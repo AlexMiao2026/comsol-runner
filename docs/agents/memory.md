@@ -1,0 +1,112 @@
+# How much memory does a model need?
+
+You rarely have to know. For a new model the runner books 16 GB, or its own estimate as soon as the mesh is
+built. A minute or two after the start it sees how much the solver asks for, and books that. For a model
+that ran before it books what that run used, plus 30 %. Read on to plan a large model, or when a job has
+failed because it is too large.
+
+## What decides it
+
+| | Effect |
+|---|---|
+| **Number of unknowns**, the values COMSOL solves for at once (degrees of freedom) | With twice the unknowns a compact part needs up to 2.5 times the memory, a thin one up to 2 times. |
+| **Shape** | A compact 3D part needs up to three times as much as a thin one, a 2D model the least. |
+| **Kind of study** | A frequency sweep needs up to 1.8 times as much as a single solve. |
+| **GPU** | Less than half the RAM for a large sweep. But Windows has to reserve about as much again as is used on the card. The runner counts that too. |
+| Many frequencies | Little on Windows: 40 frequencies took 7 % more memory than a single one, 10 in a larger model 14 %. On the Mac one long series grew from 4 to 15 GB. |
+| Cores | Little: 2.7 GB on 4 to 8 cores, 3.3 on 32, for the same model. |
+
+**The number of mesh elements is not enough.** One element makes 4 to 6 unknowns in the solid
+models of the table and made 12 in another one. COMSOL says the number when the mesh is built, before it solves.
+
+## Table
+
+GB of RAM at the highest point. Measured on 2026-12-22 on the Windows machine: a steel part, quadratic
+elements, direct solver, 4 cores. Values with "about" lie beyond the largest measured case and are calculated.
+
+| Sweep (`sweep`) with | Compact part | Thin part | 2D cross-section |
+|---|---:|---:|---:|
+| 50,000 unknowns | 1.9 | 1.4 | 1.0 |
+| 100,000 | 2.9 | 2.0 | 1.2 |
+| 250,000 | 7.5 | 3.7 | 1.7 |
+| 500,000 | 17.5 | 6.9 | about 2.5 |
+| 1,000,000 | about 43 | about 14 | about 4.0 |
+
+| Single solve (`load`) with | Compact part | Thin part | 2D cross-section |
+|---|---:|---:|---:|
+| 50,000 unknowns | 1.5 | 1.3 | 0.9 |
+| 100,000 | 2.1 | 1.7 | 1.0 |
+| 250,000 | 4.6 | 2.7 | 1.3 |
+| 500,000 | 10 | 4.8 | about 1.8 |
+| 1,000,000 | about 24 | about 9.4 | about 2.5 |
+
+| Eigenfrequencies (`eigen`) with | Compact part | Thin part | 2D cross-section |
+|---|---:|---:|---:|
+| 50,000 unknowns | 1.5 | 1.3 | 0.9 |
+| 100,000 | 2.3 | 1.7 | 1.1 |
+| 250,000 | 5.4 | 2.6 | 1.4 |
+| 500,000 | 12 | 4.4 | about 2.0 |
+| 1,000,000 | about 30 | about 8.4 | about 2.8 |
+
+These are estimates. Take the row with the next larger number of unknowns and the column with the most
+similar shape, and add 30 %. Two real models for comparison, both thin: a frequency sweep with 632,040
+unknowns needed 10.3 GB, the finer one with 1,304,421 needed 21.1 GB.
+
+## Ask the runner
+
+```text
+$ comsolq measure Ring.java "gap=0.4[mm]"
+Ring, gap=0.4[mm]: 632,040 unknowns, known after 31 s. Nothing was solved.
+may need 10 GB, estimated from the same script with another gap. The runner would book 13 GB
+fits on Windows and the Mac
+```
+
+```text
+$ comsolq measure --unknowns 500000 --kind sweep
+compact part 17.5 GB, thin part 6.9, 2D 2.5
+```
+
+The first form builds the mesh with 2 cores and 4 GB. The second answers at once, from the standard
+cases and the models that ran before. If the answer is more than COMSOL may use, submit the model all the
+same: an estimate can be far too high, and only the solver knows.
+
+## When to set it yourself
+
+| Line | Use it when |
+|---|---|
+| `//RUN memory 24` in the script | You know that it needs more than its first solve shows, because a large study follows a small one. It is a minimum. |
+| `--memory 24` | You repeat a measurement and need the same booking. The runner books exactly this, unless the solver asks for more. |
+
+Do not book more "to be safe". What you book and do not use keeps other jobs waiting.
+
+## When the estimate was wrong
+
+The runner deals with it. At most the final message mentions it.
+
+| When | What happens |
+|---|---|
+| its solver asks for more than is free, a minute or two after the start | The run is ended and waits with the right number. If that happens again, its third start gets the whole computer. |
+| the run needs more later | It gets more if there is room. It may be paused until another job has ended, and then goes on where it was. |
+| it ends with `Out of memory` | It is queued again once with 1.5 times as much. You are told only when that fails too. |
+
+## Too large for every computer
+
+The job has failed a minute or two after its start: `Too large for every computer: its solver asked for
+62 GB. COMSOL may use 52 GB on Windows and 36 GB on the Mac.` The same model handed in again fails
+too, without a start. Ways out, in this order:
+
+1. **Symmetry.** Half of the part has half the unknowns and needs less than half the memory.
+2. **A coarser mesh** where little happens. Compare one result with a finer mesh before you trust it.
+3. **2D** or axial symmetry, if the part allows it.
+4. **The disk.** The solver can keep most of its numbers there. On every direct solver, set `ooc` = `on`,
+   `incore` = `manual` and `oocmemory` = `3000`, its share of the RAM in MB. `useGpu` in the
+   [example](TipSweep.java) shows how to reach them all. In a test the model took 5.6 GB instead of 9.9
+   and 2.2 times as long, with the same result.
+5. **An iterative solver.** It needs much less, but may not converge. Try it on a small model first.
+6. **More memory for COMSOL.** The limit belongs to the owner, so ask. Windows has 64 GB, the Mac 48.
+
+Then submit the changed model.
+
+**Even larger, and yet it runs.** A model that needs more than all the RAM of a computer, such as 70 GB on
+Windows, does not ask for that much: COMSOL moves the numbers of its solver to the disk by itself. What it
+asks for then may fit. The job goes on slowly, with a [warning](problems.md#warnings-while-a-job-runs).

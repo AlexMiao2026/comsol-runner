@@ -1,0 +1,15 @@
+# Kept on the owner's computer only
+/private/
+
+# Builds and caches
+/target/
+*.class
+__pycache__/
+*.py[cod]
+
+# Left behind by COMSOL and macOS
+*.mph.lock
+*.recovery
+*.status
+.DS_Store
+._*
