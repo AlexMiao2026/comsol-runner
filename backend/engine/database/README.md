@@ -19,7 +19,8 @@ the job folders. The other computers have no database.
      +------< message                            what the agent was told, and whether it read it
 
  machine                                         this computer and the ones reached by SSH
- setting                                         who paused the queue
+ memory_sample                                   physical RAM use, capacity and pressure by computer
+ setting                                         who paused the queue, recording preferences
  submission_source                               project path for ownership checks
  job_input                                       checked script and expected files for one job
  run_control                                     process group and folder for one attempt
@@ -83,7 +84,7 @@ The file is `~/.comsol-runner/runner.db`. Once a day the engine writes a copy to
 `~/.comsol-runner/backup/` and keeps the last seven. It must not lie in a synchronised folder
 such as OneDrive, which could copy it half written.
 
-The engine saves a copy of a version 1 through 5 database in `backup/` before applying the remaining
+The engine saves a copy of a version 1 through 6 database in `backup/` before applying the remaining
 parts of `schema.sql` in one transaction. A job without checked inputs has no `job_input` row
 and cannot start. Version 3 records the RAM part of a Windows reservation separately from the
 total request. A refused allocation gives only a lower bound. A waiting job can fail without
@@ -99,6 +100,10 @@ Version 6 adds Cutoff (0) to High (1), Medium (2) and Low (3). All existing numb
 read-only `Attempt N` in the timeline and returns the job to its original place with reason `restart`.
 The `cutoff_holds` view keeps that job waiting until the Cutoff ends, is paused or loses its priority.
 An explicit stop cancels the retry. Imports can fill in missing computer details and priority once.
+Version 7 adds `memory_sample`. The queue timestamps each helper report on arrival. It keeps 25 hours
+of observations, saving a batch every 30 seconds and on shutdown. An unexpected exit can lose the
+last batch. On each computer the chart keeps the most severe observation in each time interval,
+breaking ties by the highest share of RAM used. Windows pressure includes the commit limit.
 
 ## Tried out on 2026-12-22
 

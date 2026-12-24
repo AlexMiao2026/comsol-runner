@@ -1,6 +1,7 @@
 //! One open window: the page that is shown, what every page remembers, and the note after a change.
 
 use crate::files::{self, FilesIntent, FilesView};
+use crate::jobs::{self, JobsIntent, JobsView};
 use crate::link::{Link, Question, Source};
 use crate::queue::{self, QueueIntent, QueueView};
 use crate::settings::{self, SettingsIntent, SettingsView};
@@ -33,6 +34,7 @@ pub enum Intent {
         page: PageName,
     },
     Queue(QueueIntent),
+    Jobs(JobsIntent),
     Files(FilesIntent),
     Settings(SettingsIntent),
     /// Takes back the change that the note is about.
@@ -49,6 +51,7 @@ pub enum Intent {
 pub enum PageName {
     #[default]
     Queue,
+    Jobs,
     Files,
     Settings,
 }
@@ -61,6 +64,8 @@ pub struct View {
     /// For the bar of the window: how much runs and waits.
     pub title: String,
     pub tabs: Vec<Tab>,
+    #[serde(rename = "timelineOptions")]
+    pub timeline_options: queue::TimelineOptions,
     /// Nothing until the engine has answered for the first time.
     pub page: Option<Page>,
     /// The time of what is shown.
@@ -85,6 +90,7 @@ pub struct Tab {
 #[cfg_attr(feature = "swift", derive(uniffi::Enum))]
 pub enum Page {
     Queue(QueueView),
+    Jobs(JobsView),
     Files(FilesView),
     Settings(SettingsView),
 }
@@ -158,6 +164,7 @@ struct Desk {
     link: Link,
     page: PageName,
     queue: queue::Memory,
+    jobs: jobs::Memory,
     files: files::Memory,
     settings: settings::Memory,
     state: Option<Box<State>>,
@@ -178,9 +185,10 @@ struct Posted {
 impl Desk {
     fn new(link: Link) -> Self {
         Self {
+            queue: queue::Memory::for_window(link.home()),
+            jobs: jobs::Memory::default(),
             link,
             page: PageName::default(),
-            queue: queue::Memory::default(),
             files: files::Memory::default(),
             settings: settings::Memory::default(),
             state: None,
@@ -240,10 +248,24 @@ impl Desk {
         let nothing = State::default();
         let state = self.state.as_deref().unwrap_or(&nothing);
         match intent {
-            Intent::Show { page } => self.show(page),
+            Intent::Show { page } => self.show(page, None),
             Intent::Queue(intent) => {
+                let before = self.queue.timeline_view();
                 let next = self.queue.act(intent, state);
+                let after = self.queue.timeline_view();
+                if before != after
+                    && let Some(home) = self.link.home()
+                    && let Err(error) = after.save(home)
+                {
+                    let change = self.link.new_change();
+                    let message = format!("Could not save the timeline view. {error}");
+                    self.post(PageName::Queue, change, Answer::refused(message), false);
+                }
                 self.go_on(PageName::Queue, next);
+            }
+            Intent::Jobs(intent) => {
+                let selected = self.jobs.act(intent, self.page != PageName::Jobs);
+                self.show(PageName::Jobs, selected);
             }
             Intent::Files(intent) => {
                 let result = if self.link.is_example() && matches!(intent, FilesIntent::Reveal { .. }) {
@@ -282,7 +304,7 @@ impl Desk {
         }
     }
 
-    fn show(&mut self, page: PageName) {
+    fn show(&mut self, page: PageName, inspect: Option<String>) {
         if self.page == PageName::Queue
             && page != self.page
             && let Some(state) = self.state.as_deref()
@@ -290,6 +312,12 @@ impl Desk {
             self.queue.act(QueueIntent::CancelDrag, state);
         }
         self.page = page;
+        if matches!(page, PageName::Jobs | PageName::Queue) {
+            let nothing = State::default();
+            let state = self.state.as_deref().unwrap_or(&nothing);
+            let next = self.queue.switch_selection(page == PageName::Jobs, inspect, state);
+            self.go_on(page, next);
+        }
     }
 
     fn go_on(&mut self, origin: PageName, next: Next) {
@@ -297,7 +325,7 @@ impl Desk {
             Next::Draw => {}
             Next::Ask(request) => self.link.ask(origin, request),
             Next::Show(page, job) => {
-                self.show(page);
+                self.show(page, None);
                 if page == PageName::Files
                     && let Some(state) = self.state.as_deref()
                 {
@@ -314,7 +342,7 @@ impl Desk {
         }
         let Question { page, ref request, change } = question;
         let handled = match page {
-            PageName::Queue => self.queue.answered(request, &answer),
+            PageName::Queue | PageName::Jobs => self.queue.answered(request, &answer),
             PageName::Files => self.files.answered(request, &answer),
             PageName::Settings => self.settings.answered(request, &answer),
         };
@@ -360,14 +388,35 @@ impl Desk {
         let state = self.state.as_deref();
         let page = state.map(|state| match self.page {
             PageName::Queue => Page::Queue(self.queue.view(state)),
+            PageName::Jobs => {
+                let (rows, more, stop) = self.queue.inspect(state);
+                let mut jobs = self.jobs.view(rows, more, stop);
+                // A filter or a state change can remove the selected job. Pick the first visible one.
+                if jobs.selected.is_none()
+                    && let Some(first) = jobs.rows.first()
+                {
+                    if let Next::Ask(request) = self.queue.choose(first.id.clone(), state) {
+                        self.link.ask(PageName::Jobs, request);
+                    }
+                    let (rows, more, stop) = self.queue.inspect(state);
+                    jobs = self.jobs.view(rows, more, stop);
+                }
+                Page::Jobs(jobs)
+            }
             PageName::Files => Page::Files(self.files.view(state)),
             PageName::Settings => Page::Settings(self.settings.view(state)),
         });
         View {
             title: state.map_or("COMSOL runner".into(), title),
-            tabs: [(PageName::Queue, "Queue"), (PageName::Files, "Files"), (PageName::Settings, "Settings")]
-                .map(|(page, name)| Tab { page, choice: Choice { name: name.into(), picked: page == self.page } })
-                .into(),
+            timeline_options: self.queue.options(),
+            tabs: [
+                (PageName::Queue, "Queen"),
+                (PageName::Jobs, "Jobs"),
+                (PageName::Files, "Files"),
+                (PageName::Settings, "Settings"),
+            ]
+            .map(|(page, name)| Tab { page, choice: Choice { name: name.into(), picked: page == self.page } })
+            .into(),
             page,
             clock: match (state, &self.lost) {
                 (Some(state), None) => words::clock(state.now),
@@ -411,6 +460,76 @@ mod tests {
         let mut desk = Desk::new(Link::new(Source::Example, news));
         desk.take(inbox.try_recv().unwrap());
         (desk, inbox)
+    }
+
+    #[test]
+    fn jobs_and_queen_restore_their_own_selection_without_toggling_a_shared_run() {
+        let (mut desk, inbox) = example();
+        let queen = |desk: &mut Desk| {
+            desk.act(Intent::Show { page: PageName::Queue });
+            let Some(Page::Queue(view)) = desk.view().page else { panic!() };
+            view
+        };
+        desk.act(Intent::Show { page: PageName::Jobs });
+        assert!(matches!(desk.view().page, Some(Page::Jobs(view)) if view.selected.is_some()));
+        desk.take(inbox.try_recv().unwrap());
+        let initial = queen(&mut desk);
+        assert!(initial.active.iter().chain(&initial.rows).chain(&initial.finished).all(|r| r.preview.is_empty()));
+
+        let id = "J143.4".to_string();
+        desk.act(Intent::Queue(QueueIntent::Open { id: id.clone() }));
+        desk.take(inbox.try_recv().unwrap());
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: id.clone() }));
+        let Some(Page::Jobs(view)) = desk.view().page else { panic!() };
+        let selected = view.selected.unwrap();
+        assert!(selected.preview.is_empty());
+        assert_eq!(selected.detail.unwrap().controls.target.as_ref(), Some(&id));
+        assert!(inbox.try_recv().is_err());
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J141".into() }));
+        desk.take(inbox.try_recv().unwrap());
+        desk.act(Intent::Show { page: PageName::Settings });
+        let restored = queen(&mut desk);
+        let row = restored.rows.iter().find(|r| !r.preview.is_empty()).unwrap();
+        assert_eq!(row.detail.as_ref().unwrap().controls.target.as_ref(), Some(&id));
+        desk.take(inbox.try_recv().unwrap());
+        desk.act(Intent::Show { page: PageName::Jobs });
+        let Some(Page::Jobs(view)) = desk.view().page else { panic!() };
+        assert_eq!(view.selected.unwrap().id, "J141");
+    }
+
+    #[test]
+    fn jobs_opens_the_selected_run_and_filters_independently() {
+        use crate::jobs::JobFilter;
+        let (mut desk, _inbox) = example();
+        desk.act(Intent::Queue(QueueIntent::Find { text: "not a real job".into() }));
+        desk.act(Intent::Show { page: PageName::Jobs });
+        let Some(Page::Jobs(initial)) = desk.view().page else { panic!() };
+        assert_eq!(initial.selected.unwrap().id, initial.rows[0].id);
+        assert_eq!(initial.rows.iter().filter(|row| row.picked).count(), 1);
+
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J143.4".into() }));
+        let Some(Page::Jobs(open)) = desk.view().page else { panic!() };
+        let row = open.selected.unwrap();
+        assert_eq!(row.id, "J143");
+        assert_eq!(row.detail.unwrap().controls.target.as_deref(), Some("J143.4"));
+        desk.act(Intent::Jobs(JobsIntent::Filter { filter: JobFilter::Finished }));
+        let Some(Page::Jobs(done)) = desk.view().page else { panic!() };
+        assert!(done.selected.is_some());
+        assert!(
+            done.rows
+                .iter()
+                .all(|row| matches!(row.look, queue::Look::Done | queue::Look::Failed | queue::Look::Stopped))
+        );
+        desk.act(Intent::Jobs(JobsIntent::Find { text: "unlikely name".into() }));
+        let Some(Page::Jobs(empty)) = desk.view().page else { panic!() };
+        assert!(empty.rows.is_empty() && empty.selected.is_none());
+        desk.act(Intent::Show { page: PageName::Queue });
+        let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+        assert_eq!(queue.find, "not a real job");
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J143.4".into() }));
+        let Some(Page::Jobs(reset)) = desk.view().page else { panic!() };
+        assert_eq!(reset.filter, JobFilter::All);
+        assert_eq!(reset.selected.unwrap().id, "J143");
     }
 
     #[test]
@@ -490,7 +609,7 @@ mod tests {
             category: comsolq_shared::files::Kind::Logs,
             name: "new.log".into(),
             mb: 1.0,
-            times: 1,
+            unfetched: false,
         };
         desk.answered(question, Answer::Inside { folder: "J142".into(), files: vec![log] });
         assert_eq!(desk.page, PageName::Queue);

@@ -1,12 +1,12 @@
 //! A preview belongs to one selection. The server lists the files, including any it will keep.
 
-use super::{Order, words_for};
+use super::{Order, tree, words_for};
 use crate::shared::{Next, owner_work};
-use comsolq_shared::files::{Folder, Kind};
+use comsolq_shared::files::{Folder, Inside, Kind};
 use comsolq_shared::work::Action;
 use comsolq_shared::{Answer, Request, State, words};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +17,9 @@ pub struct Cleaning {
     pub all_ticked: bool,
     pub partly_ticked: bool,
     pub text: String,
+    pub size: String,
+    pub paths: String,
+    pub active: String,
     pub kinds: Vec<CleanChoice>,
     /// Empty when there are no uncollected results to include.
     pub warning: String,
@@ -43,6 +46,7 @@ pub struct CleanChoice {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct CleanPreview {
     pub summary: String,
+    pub action: String,
     pub notes: Vec<String>,
     pub files: Vec<String>,
     /// Return this value with Delete. Empty selections have no confirmation.
@@ -52,6 +56,9 @@ pub struct CleanPreview {
 #[derive(Debug, Default)]
 pub(super) struct Selection {
     folders: BTreeMap<String, Folder>,
+    checked: BTreeMap<String, Inside>,
+    // Copy the folder itself only when its checkbox was explicitly selected.
+    directories: BTreeSet<String>,
     kinds: HashSet<Kind>,
     unfetched: bool,
     pending: Option<Request>,
@@ -72,28 +79,69 @@ struct Manifest {
 }
 
 impl Selection {
-    pub fn has(&self, folder: &Folder) -> bool {
-        self.folders.contains_key(&folder.id)
+    pub fn checked(&self, key: &str) -> bool {
+        self.checked.get(key).is_some_and(|f| self.includes(f.category))
     }
 
-    pub fn marked(&self, folder: &Folder, kind: Kind) -> bool {
-        self.has(folder)
-            && self.kinds.contains(&kind)
-            && folder.sizes.of(kind) > 0.0
-            && !(kind == Kind::Results && folder.unfetched && !self.unfetched)
+    fn includes(&self, kind: Kind) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&kind)
     }
 
-    pub fn replace(&mut self, folders: Vec<&Folder>) {
-        self.folders = folders.into_iter().map(|f| (f.id.clone(), f.clone())).collect();
+    fn entries(&self) -> impl Iterator<Item = (&String, &Inside)> {
+        self.checked.iter().filter(|(_, f)| self.includes(f.category))
+    }
+
+    pub fn count(&self, id: &str) -> usize {
+        let prefix = format!("{id}/");
+        self.checked
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .filter(|(_, f)| self.includes(f.category))
+            .count()
+    }
+
+    pub fn marked(&self, folder: &Folder, kind: Kind) -> f64 {
+        if !self.includes(kind) || folder.open {
+            return 0.0;
+        }
+        let prefix = format!("{}/{}/", folder.id, kind.id());
+        self.checked
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .filter(|(_, f)| !f.unfetched || self.unfetched)
+            .map(|(_, f)| f.mb)
+            .sum()
+    }
+
+    pub fn clear(&mut self) {
+        self.checked.clear();
+        self.folders.clear();
+        self.directories.clear();
+        self.kinds.clear();
         self.changed();
     }
 
-    pub fn tick(&mut self, folder: &Folder, picked: bool) {
-        if picked {
-            self.folders.insert(folder.id.clone(), folder.clone());
-        } else {
-            self.folders.remove(&folder.id);
+    pub fn tick(&mut self, folder: &Folder, key: &str, picked: bool, files: &[&Inside], whole: bool) {
+        if !self.kinds.is_empty() {
+            self.checked.retain(|_, f| self.kinds.contains(&f.category));
+            self.directories.clear();
+            self.kinds.clear();
         }
+        self.directories.retain(|p| !tree::under(key, p) && !tree::under(p, key));
+        if whole && picked && !files.iter().any(|f| tree::key(folder, f) == key) {
+            self.directories.insert(key.into());
+        }
+        for f in files {
+            let label = tree::key(folder, f);
+            if picked {
+                self.checked.insert(label, (*f).clone());
+            } else {
+                self.checked.remove(&label);
+            }
+        }
+        self.folders.insert(folder.id.clone(), folder.clone());
+        self.folders
+            .retain(|id, _| self.checked.range(format!("{id}/")..).next().is_some_and(|(p, _)| tree::under(p, id)));
         self.changed();
     }
 
@@ -101,27 +149,21 @@ impl Selection {
         if self.folders.is_empty() {
             return;
         }
-        let mut matched = 0;
-        for folder in &state.folders {
-            if !folder.open && self.folders.get(&folder.id) == Some(folder) {
-                matched += 1;
-            }
-        }
-        if matched != self.folders.len() {
+        let unchanged = state.folders.iter().filter(|folder| self.folders.get(&folder.id) == Some(folder)).count();
+        if unchanged != self.folders.len() {
             // The watcher can report deletion before the reply that clears the ticks.
             let deletion = self.pending.take().filter(|r| matches!(r, Request::Work(work) if !work.context.dry_run));
-            self.replace(state.folders.iter().filter(|f| !f.open && self.has(f)).collect());
+            self.clear();
             self.pending = deletion;
         }
     }
 
     fn changed(&mut self) {
         self.unfetched = false;
-        self.kinds.retain(|&kind| self.folders.values().any(|f| f.sizes.of(kind) > 0.0));
         self.invalidate();
     }
 
-    fn invalidate(&mut self) {
+    pub fn invalidate(&mut self) {
         self.preview = None;
         self.pending = None;
         self.error.clear();
@@ -130,8 +172,8 @@ impl Selection {
     pub fn choose(&mut self, order: Order, picked: bool) -> Result<(), String> {
         let kind = Kind::ALL.into_iter().find(|&kind| Order::by(kind) == order).ok_or("Choose one kind of file.")?;
         if picked {
-            if self.total(kind) <= 0.0 {
-                return Err("No files of this kind in the ticked folders.".into());
+            if !self.checked.values().any(|f| f.category == kind) {
+                return Err("No selected files of this kind.".into());
             }
             self.kinds.insert(kind);
         } else {
@@ -142,10 +184,29 @@ impl Selection {
     }
 
     fn uncollected(&self) -> usize {
-        if !self.kinds.contains(&Kind::Results) {
-            return 0;
+        self.entries().filter(|(_, f)| f.unfetched).count()
+    }
+
+    fn paths(&self) -> String {
+        let mut paths = BTreeSet::new();
+        for (key, _) in self.entries() {
+            let (id, _) = key.split_once('/').unwrap();
+            let mut path = key.as_str();
+            if self.kinds.is_empty() {
+                for (i, _) in key.match_indices('/') {
+                    if self.directories.contains(&key[..i]) {
+                        path = &key[..i];
+                        break;
+                    }
+                }
+            }
+            paths.insert(tree::absolute(&self.folders[id], path));
         }
-        self.folders.values().filter(|f| f.unfetched && f.sizes.results > 0.0).count()
+        paths.into_iter().collect::<Vec<_>>().join("\n")
+    }
+
+    fn active(&self) -> bool {
+        self.folders.values().any(|f| f.open && self.count(&f.id) > 0)
     }
 
     pub fn include_unfetched(&mut self, include: bool) -> Result<(), String> {
@@ -160,8 +221,9 @@ impl Selection {
     fn request(&self, preview: Option<String>) -> Request {
         let dry_run = preview.is_none();
         let action = Action::Clean {
-            jobs: self.folders.keys().cloned().collect(),
-            kinds: Kind::ALL.into_iter().filter(|kind| self.kinds.contains(kind)).collect(),
+            jobs: vec![],
+            kinds: vec![],
+            files: Some(self.entries().map(|(key, _)| key.clone()).collect()),
             older_seconds: None,
             unfetched: self.unfetched,
             preview,
@@ -170,8 +232,8 @@ impl Selection {
     }
 
     pub fn preview(&mut self) -> Result<Next, String> {
-        if self.pending.is_some() || self.kinds.is_empty() || self.folders.is_empty() {
-            return Err("Choose folders and kinds of files first.".into());
+        if self.pending.is_some() || self.entries().next().is_none() || self.active() {
+            return Err("Select files from finished jobs first.".into());
         }
         self.invalidate();
         let request = self.request(None);
@@ -202,7 +264,7 @@ impl Selection {
         self.pending = None;
         if !dry {
             if matches!(answer, Answer::Report(report) if report.code == 0 && report.undo.is_some()) {
-                self.replace(vec![]);
+                self.clear();
             }
             return false;
         }
@@ -213,12 +275,28 @@ impl Selection {
                 if let Ok(manifest) = parsed
                     && manifest.dry_run
                     && !manifest.preview.trim().is_empty()
+                    && manifest
+                        .files
+                        .iter()
+                        .all(|key| self.checked(key) && (self.unfetched || !self.checked[key].unfetched))
+                    && manifest.files.iter().collect::<HashSet<_>>().len() == manifest.files.len()
                 {
                     self.number += 1;
                     let count = words::plural(manifest.files.len() as i64, "file");
                     let size = words::size(manifest.bytes as f64 / (1024.0 * 1024.0));
+                    let jobs = manifest
+                        .files
+                        .iter()
+                        .filter_map(|p| p.split_once('/').map(|(id, _)| id))
+                        .collect::<HashSet<_>>();
+                    let jobs = words::plural(jobs.len() as i64, "job");
                     let preview = CleanPreview {
-                        summary: format!("Would delete {count}, {size}."),
+                        action: if manifest.files.is_empty() {
+                            "No files to remove".into()
+                        } else {
+                            format!("Remove {count}")
+                        },
+                        summary: format!("{size} · {jobs} · Run history stays."),
                         confirmation: (!manifest.files.is_empty()).then(|| self.number.to_string()),
                         files: manifest.files,
                         notes: manifest.notes,
@@ -234,46 +312,51 @@ impl Selection {
         true
     }
 
-    fn total(&self, kind: Kind) -> f64 {
-        self.folders.values().map(|f| f.sizes.of(kind)).sum()
-    }
-
-    pub fn view(&self, ended: usize) -> Cleaning {
-        let count = self.folders.len();
+    pub fn view(&self, ended: usize, selected: usize, shown: usize, mb: f64) -> Cleaning {
+        let count = self.entries().count();
         let uncollected = self.uncollected();
         let kinds = if count == 0 {
             vec![]
         } else {
             Kind::ALL
                 .map(|kind| {
-                    let size = self.total(kind);
+                    let files = self.checked.values().filter(|f| f.category == kind);
+                    let enabled = files.clone().next().is_some();
                     CleanChoice {
                         order: Order::by(kind),
                         name: words_for(kind).0.into(),
-                        size: if size > 0.0 { words::size(size) } else { "none".into() },
+                        size: words::size(files.map(|f| f.mb).sum()),
                         picked: self.kinds.contains(&kind),
-                        enabled: size > 0.0,
+                        enabled,
                     }
                 })
                 .into()
         };
+        let active = self.active();
         Cleaning {
             can_tick_all: ended > 0,
-            all_ticked: count > 0 && count == ended,
-            partly_ticked: count > 0 && count < ended,
+            all_ticked: selected > 0 && selected == ended,
+            partly_ticked: selected > 0 && selected < ended,
+            paths: self.paths(),
+            active: if active { "Active job files can only be copied.".into() } else { String::new() },
             text: if count == 0 {
-                "Tick folders to clean them. You can then choose which kinds of files go.".into()
+                "Job files".into()
             } else {
-                format!("{} ticked.", words::plural(count as i64, "folder"))
+                format!("{} selected", words::plural(count as i64, "file"))
+            },
+            size: if count == 0 {
+                format!("{} · {}", words::plural(shown as i64, "file"), words::size(mb))
+            } else {
+                words::size(self.entries().map(|(_, f)| f.mb).sum())
             },
             kinds,
-            warning: if uncollected == 0 {
+            warning: if uncollected == 0 || active {
                 String::new()
             } else {
-                format!("Results in {} have not been copied yet.", words::plural(uncollected as i64, "folder"))
+                format!("{} not yet collected.", words::plural(uncollected as i64, "file"))
             },
             unfetched: self.unfetched,
-            can_preview: self.pending.is_none() && !self.kinds.is_empty(),
+            can_preview: self.pending.is_none() && count > 0 && !active,
             busy: match &self.pending {
                 Some(Request::Work(work)) if work.context.dry_run => "Checking files…",
                 Some(_) => "Deleting…",

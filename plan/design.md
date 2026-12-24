@@ -1,11 +1,11 @@
 # Design
 
-Draft of 2026-12-22 for the [requirements](requirements.md). Built and tried out so far: the
-[three pages](../design/index.html) on simulated data, the [database](../backend/engine/database/README.md),
+This design updates the original [requirements](requirements.md). See the
+[four pages](../design/index.html) on simulated data, the [database](../backend/engine/database/README.md),
 the [example script](../docs/agents/TipSweep.java), the
 [script for model files](../backend/engine/src/runs/RunModel.java) and the
-[standard cases](../backend/engine/src/memory/MemoryCases.java) for memory. Engine, command and both windows
-exist as well, but the engine cannot take a job yet: [what works](../ARCHITECTURE.md#what-works). Numbers come
+[standard cases](../backend/engine/src/memory/MemoryCases.java) for memory. The architecture describes
+[what works](../ARCHITECTURE.md#what-works) in the engine, command and both windows. Numbers come
 from the [run history](../research/notes/run-history.md) and the [memory tests](../research/notes/memory.md).
 
 ## Overview
@@ -13,7 +13,7 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
 ```text
  this computer (Windows)                              every other computer (Mac, ...)
  +---------------------------------------+            +---------------------------------+
- |  window, 3 pages       comsolq        |            |  window       comsolq           |
+ |  window, 4 pages       comsolq        |            |  window       comsolq           |
  |  for the owner         for AI agents  |            |  the same     for AI agents     |
  |         \                 /           |            |         \       /               |
  |          the same requests            |            |          the same               |
@@ -30,7 +30,7 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
 |---|---|---|
 | `comsolq-engine` | Rust, without a window, started by the system | everything: queue, placing jobs, starting COMSOL, measuring, checking, files, database |
 | `comsolq` | Rust, a command | sends one request to the engine and prints the answer |
-| window | on Windows React in Tauri, on the Mac SwiftUI, with the [three pages](#pages) | shows the state and sends the same requests |
+| window | on Windows React in Tauri, on the Mac SwiftUI, with the [four pages](#pages) | shows the state and sends the same requests |
 
 - **All logic is in Rust, once.** The engine decides and says why ("Waiting for the GPU on Windows.").
   How a page words and arranges the rest is a library that both windows and the command use. So all
@@ -60,13 +60,14 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
   no window, no network port and no key, only a terminal. So every agent that can run commands can use it.
 - **The window sends the same requests.** What an agent does is on the page within 3 seconds, and what
   the owner does there counts for the agent's next command. Both pass the same checks.
-- **Every action on a page is a command,** in the same three groups:
+- **Every action on a page has a command.** Queen and Jobs share the same job numbers and controls.
 
 | Page | Commands |
 |---|---|
-| Queue | `submit`, `measure`, `list`, `timeline`, `show`, `wait`, `inbox`, `set`, `move`, `pause`, `resume`, `stop`, `again`, `undo` |
+| Queen | `submit`, `measure`, `list`, `timeline`, `show`, `wait`, `inbox`, `set`, `move`, `pause`, `resume`, `undo` |
+| Jobs | `list`, `show`, `set`, `move`, `pause`, `resume`, `stop`, `again`, `undo` |
 | Files | `files`, `fetch`, `clean` |
-| Settings | `machine`, `engine` |
+| Settings | `machine`, `recording`, `engine` |
 
 - **The answer leads on.** Its last line names the next useful command. `--json` gives the same content in
   fields. [commands.md](../docs/agents/commands.md) has every command with its options and exit codes, and the
@@ -219,8 +220,12 @@ applies those decisions. A preview, including `--dry-run`, never starts or inter
    that computer. Check limits, current use, cores, RAM, Windows commit, GPU and GPU memory.
    Skip computers that are paused, unreachable, short of disk or below 10 % free memory.
 3. Start a job that fits and use the remaining capacity for the next decision. A job that cannot
-   start keeps its place. Try later jobs of the same priority, then lower priorities. Waiting jobs
-   have no predicted placement or future booking.
+   start keeps its place. Try later jobs of the same priority, then lower priorities.
+
+**Next up** uses a separate pass over the same waiting jobs in priority order. Give each eligible
+computer its full capacity once, as if its active runs had finished. Show the jobs that fit together
+on each computer. The preview assigns no times, reserves no resources and leaves each job's target
+unchanged. Every actual start depends on the resources free at that moment.
 
 ### Cutoff
 
@@ -453,6 +458,18 @@ The owner may open a large program at any time, so the whole computer is watched
   ends a run itself, also one that fills the free room in its first solve. This is not tried out yet
   (M3).
 
+### Memory recording
+
+Queen and Settings show system RAM used, total RAM and memory pressure for each computer.
+On Windows the pressure thresholds above use the lower of available RAM and remaining
+commit capacity. The percentage shown is the fraction of physical RAM in use.
+
+The queue saves readings every 5 seconds by default. The owner can choose 2, 5 or 10 seconds
+or pause recording. Memory protection and current readings continue while recording is off.
+The engine retains 25 hours. For older intervals the view keeps the original sample with the
+highest pressure, breaking ties by RAM fraction and then time. The [recording command](../docs/agents/commands.md#recording)
+reads the same settings and history.
+
 ### Standard cases
 
 Something has to be known before the first job. [`MemoryCases.java`](../backend/engine/src/memory/MemoryCases.java)
@@ -590,6 +607,9 @@ connection is delivered when it is back.
   engine tries again by itself.
 - **Runs there go on without it.** The helper writes every step into the job's `runner.log`. After a gap the
   engine asks for the lines it does not have yet, so nothing is missing and nothing counts twice.
+- **Stop helper** on Queen or Settings closes the computer to new work immediately. The helper stops
+  after current jobs and transfers finish. Only the owner on the queue computer can request this,
+  cancel a pending stop or reconnect a stopped helper. A deliberate stop lasts across engine restarts.
 - **Agents and the window there** send the same requests to the helper, and it passes them on. Without a
   connection agents get exit code 5, and `comsolq wait` goes on waiting.
 - **On connecting** both sides compare version and clock. An older helper gets the new program first. Times
@@ -666,11 +686,15 @@ it a failed run would leave nothing. What is saved of a failed or stopped job is
 
 ### Cleaning
 
-The owner ticks jobs on the page and chooses which kinds of files go, for all of them at once. An agent
-does the same with `comsolq clean J139 J141 model other`.
+The owner selects whole job folders, subfolders or individual files in one tree. File options
+can narrow the selection by kind. Copying paths also works for active jobs.
 
-- **Nothing goes without being asked for.** The page shows beforehand what would be deleted and how much
-  that is, `--dry-run` prints it.
+- **Remove opens a modal dialog.** The engine previews the exact files. Review the paths,
+  total size and warnings, then confirm or cancel. The engine checks the selection and files
+  again before removal. A change requires a fresh preview.
+- **By command**, use [`comsolq clean`](../docs/agents/commands.md#clean) with one `--file` per
+  path and `--dry-run`. To confirm, repeat the selection with `--preview TOKEN` in its place.
+  Whole kinds can also be selected with `comsolq clean J139 J141 model other --dry-run`.
 - **It can be undone for 10 minutes.** Until then the files lie in `.trash` in the job folder, on the same
   disk, so deleting and bringing back take no time.
 - **Results that nobody has fetched** are named before they go. An agent also has to add `--unfetched`.
@@ -687,21 +711,40 @@ SQLite, opened only by the engine: tables, decisions and test results are in its
 
 ## Pages
 
-One window with three pages for the owner. AI agents never need it.
+The owner approved four pages in one window. Jobs separates the details of one job from
+the queue and timeline on Queen. This updates the original three-page limit in R7.
 
 | Page | Shows | What the owner does there |
 |---|---|---|
-| Queue | One time axis across computers. Below it, waiting jobs including paused runs with priority and target, then ended jobs with recorded priority and actual computer. | select a run, drag a waiting row, edit, pause, stop or run again |
-| Files | a row for each job folder with the size of every kind of file, and on top how much each kind takes altogether | tick jobs, choose kinds, delete, undo; open a folder |
-| Settings | a card for each computer: whether it is this one or an SSH address, where COMSOL and the job folder are, what it has, how much of it COMSOL may use, and what is in use now | drag a limit, change an address or a folder, switch the GPU or new jobs on and off, add or remove a computer |
+| Queen | A shared timeline, active jobs, queued jobs and a collapsible Finished section. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
+| Jobs | A searchable list with its own status filter. The selected job shows its parameters, resources, progress and log. | reverse the list, inspect a batch run, edit a waiting job, stop or retry a run, show its files |
+| Files | A tree of jobs, folders and files with their sizes. | search, sort, copy paths, show in folder, [remove and undo](#cleaning) |
+| Settings | Timeline options, memory recording and a card for each computer with connection details, usage and limits. | choose a range and sample interval, change limits or folders, control the GPU and new jobs, connect or remove a helper |
 
-- **Time runs left to right.** Each computer has one numbered slot per core, top to bottom.
+- **History** uses one numbered slot per core on each computer, top to bottom.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
-- **Select a bar** to see its slots and times. A running job opens separately with its log and controls.
-  Imported and interrupted attempts are read-only. Waiting members of a batch can share a row.
-- **Without a mouse:** the arrow keys move a job from its queue number and shift a limit, everything else is a
-  button or a field.
+  Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
+  The initial range is 15 minutes. The window saves the current range, including custom wheel zoom,
+  idle compression and visibility of RAM and Next up in `timeline-view.json`. It reopens at the live edge.
+- **RAM** uses the same time axis as runs. Hover to compare computers at one position.
+  Times without readings stay empty.
+- **Compress idle** combines the busy intervals of all computers before filtering. It shortens only
+  the gaps between them and the idle time up to Now. Each band takes at most 20 pixels or 2.5% of the
+  history width, whichever is smaller. In All, idle time takes at most a fifth of the chart. Short
+  gaps keep their actual length if they already fit. Runs share one scale, and each band still maps
+  to its full time interval.
+- **Now** always shows the current time. When looking back, the end of history has its own time label.
+  Progress and the optional [Next up](#scheduling) preview occupy separate columns on the right.
+- **Select a bar or row** to show one line of details under its row on Queen. Select it again to close it.
+  A finished bar expands **Finished**. Peak RAM comes from the run report. A dash means no reading is available.
+  Choose **Open in Jobs** for the full log and controls. The two pages remember their own filters and selections.
+- **Right-click a waiting row** to change resources or priority for the jobs in that row. A **Next up** bar
+  edits just that run, even when several runs share one row. Imported and interrupted attempts are read-only.
+- **Move a waiting row** by dragging its handle or using the arrow keys there. The job takes the
+  target row's priority. At a boundary, dropping after the last High row puts the job in High,
+  while dropping before the first Medium row puts it in Medium. Click the handle to choose priority.
+- **Without a mouse**, use the arrow keys on a handle to move a job or on a limit to change it.
 - **A failed job** is counted on top in red, and a click there shows only those. A warning stands beside the
   progress. Nothing else asks for attention.
 - **Size:** on Windows it works down to a width of 400 pixels. Below 860 the page scrolls as a whole and a job
@@ -733,13 +776,15 @@ behave.
 | `undo` | `number` | `comsolq undo` | yes |
 | start the engine | nothing. The window does it itself, because no engine answers. | `comsolq engine start` | yes |
 | `set` | `jobs`, and any of `priority`, `machine`, `cores`, `memory`, `gpu` (`null` means automatic) | `comsolq set` | |
-| `move` | `jobs`, one of `first`, `before`, `after`, and optional `machine` | `comsolq move` | |
+| `move` | `jobs`, one of `first`, `last`, `before`, `after`, and optional `priority` and `machine` | `comsolq move` | yes |
 | `pause` jobs | `jobs`, `paused` | `comsolq pause J142`, `comsolq resume J142` | |
 | `stop` | `jobs`, `keep`: whether the solved steps are kept, and optional `note` for the agent | `comsolq stop` | |
 | `again` | `jobs` | `comsolq again` | |
 | `keepModel` | `jobs`, `keep` | `comsolq set J142 --keep-model` | |
-| `clean` | `folders`, `categories` | `comsolq clean` | |
+| `clean` | `files`, `unfetched`, confirmation token in `preview` | `comsolq clean --file PATH --dry-run`, then `--preview TOKEN` | yes |
+| `record` | `recording` with `enabled` and `interval` | `comsolq recording --on --interval 5` | yes |
 | `connect` | `name`, `address` | `comsolq machine add` | |
+| `helper` | `machine`, `connect` | `comsolq machine mac --reconnect`, `comsolq machine mac --stop-helper` | yes |
 | `check` | `machine` | `comsolq machine check` | |
 | `remove` | `machine` | `comsolq machine remove` | |
 

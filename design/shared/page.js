@@ -66,5 +66,5 @@ window.panel = (function () {
     }
   }
 
-  return { $, el, button, icon, machineIcon, setText, redraw, keyed };
+  return { $, el, svg, button, icon, machineIcon, setText, redraw, keyed };
 })();

@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import type { QueueCommand, QueueControls, QueueField, StopPrompt } from "../shared/contract";
-import { Icon, type Shape } from "../shared/Icon";
-import { Tick } from "../shared/Tick";
-import { act } from "./act";
+import type { QueueCommand, QueueControls, QueueField, StopPrompt } from "./contract";
+import { Icon, type Shape } from "./Icon";
+import { JobMenu } from "./JobMenu";
+import { Priority } from "./Priority";
+import { Tick } from "./Tick";
+import { act } from "./jobAction";
 
 type Controls = { controls: QueueControls };
 
@@ -10,11 +12,11 @@ type Controls = { controls: QueueControls };
 export function Field({ target, field }: { target: string | null; field: QueueField }) {
   const picked = field.options.findIndex((option) => option.picked);
   const current = field.options[picked];
-  return (
+  const select = (
     <select
-      className={current?.hue == null ? undefined : `priority hue-${current.hue}`}
+      className={current?.hue == null ? undefined : `priority priority-${current.hue}`}
       aria-label={`${field.label} for ${target ?? "ticked jobs"}`}
-      title={current?.name}
+      title={[current?.name, field.hint].filter(Boolean).join("\n")}
       value={picked}
       onChange={(event) => {
         const value = field.options[event.currentTarget.selectedIndex]?.edit;
@@ -22,10 +24,25 @@ export function Field({ target, field }: { target: string | null; field: QueueFi
       }}
     >
       {field.options.map(({ name, edit, hue }, i) => (
-        <option key={i} value={i} disabled={edit === null} className={hue === null ? undefined : `priority hue-${hue}`}>{name}</option>
+        <option key={i} value={i} disabled={edit === null} className={hue === null ? undefined : `priority priority-${hue}`}>{name}</option>
       ))}
     </select>
   );
+  return current?.hue == null ? select : (
+    <span className="priority-select"><Priority hue={current.hue} />{select}</span>
+  );
+}
+
+type PriorityProps = {
+  target: string;
+  field: QueueField;
+  at: { x: number; y: number };
+  close: () => void;
+};
+
+/** Use the same choices as the inline field, including its current selection and warning. */
+export function PriorityMenu({ target, field, at, close }: PriorityProps) {
+  return <JobMenu target={target} at={at} close={close} direct={field} />;
 }
 
 const icons: Partial<Record<QueueCommand, Shape>> = {

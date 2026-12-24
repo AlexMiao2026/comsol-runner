@@ -1,4 +1,4 @@
-//! The three pages: what they show and what can be done on them.
+//! The four pages: what they show and what can be done on them.
 //!
 //! ```text
 //!  engine ---- State ---> Window ---- View ---> a front end draws it
@@ -10,6 +10,7 @@
 //! window remembers of it, `act` answers to an intent, `view` makes what is drawn. [`Window`] holds them together.
 
 pub mod files;
+pub mod jobs;
 pub mod queue;
 pub mod settings;
 pub mod shared;

@@ -174,8 +174,9 @@ class Jobs(unittest.TestCase):
 
     def check_files(self, job, members):
         listing = self.ask("files", "J1")["files"]
-        results = {f["name"]: f["times"] for f in listing if f["category"] == "results"}
-        self.assertEqual(results, {"tip.csv": 2, "field.png": 2})
+        results = ("tip.csv", "field.png")
+        self.assertCountEqual([f["name"] for f in listing if f["category"] == "results"],
+                              [f"{member}/{name}" for member in members for name in results])
         self.assertEqual(self.ask("clean", "J1", "results")["data"]["files"], [])
         destination = self.project / "results"
         fetch = ("fetch", "J1", "results", "model", "--to", destination)
@@ -199,6 +200,13 @@ class Jobs(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(data).hexdigest(), hashes[f"{member}/{name}"])
         self.assertEqual(self.query("SELECT count(fetched_at) FROM file WHERE category='results'"), [(4,)])
         tip = job / "results/J1.1/tip.csv"
+        exact = ("clean", "--file", "J1/results/J1.1/tip.csv")
+        preview = self.ask(*exact, "--dry-run")["data"]
+        self.assertEqual(preview["files"], [exact[-1]])
+        removed = self.ask(*exact, "--preview", preview["preview"])
+        self.assertFalse(tip.exists())
+        self.assertTrue((job / "results/J1.2/tip.csv").exists())
+        self.ask("undo", removed["undo"])
         clean = ("clean", "J1", "results")
         self.assertEqual(len(self.ask(*clean, "--dry-run")["data"]["files"]), 4)
         self.assertTrue(tip.exists())

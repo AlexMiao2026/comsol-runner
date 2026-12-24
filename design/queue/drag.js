@@ -1,100 +1,135 @@
-/* Moving waiting jobs with the mouse, in the list. */
+/* Priority changes and moving rows in the waiting list. */
 (function () {
   "use strict";
 
-  const { $, el, isWaiting, send } = panel;
+  const { $, el, send, PRIORITY, placeNear } = panel;
   const queue = panel.page("queue");
-
+  const rows = $("rows");
+  const list = $("list");
+  const line = $("drop-line");
+  const drop = $("drop");
+  const warning = "Cutoff may interrupt lower-priority jobs.";
+  const ids = (entry) => entry.waiting.map((j) => j.id);
+  const entryOf = (node) => queue.waitingRows.get(node.closest(".row").dataset.id);
   queue.moving = [];
 
-  /* Put a floating box beside a point, inside the window. */
-  function placeNear(box, x, y) {
-    const size = box.getBoundingClientRect();
-    box.style.left = `${Math.max(8, x + 16 + size.width < innerWidth ? x + 16 : x - size.width - 16)}px`;
-    box.style.top = `${Math.max(8, Math.min(innerHeight - size.height - 8, y + 18))}px`;
+  const showPriority = (node) => panel.showPriority(entryOf(node), node);
+
+  // The two halves of a boundary give the same position but different priorities.
+  function move(entry, target, before) {
+    const place = before ? { before: target.waiting[0].id } : { after: target.waiting.at(-1).id };
+    return { action: "move", jobs: ids(entry), ...place, priority: target.priority };
   }
+
+  rows.addEventListener("keydown", async (event) => {
+    const grip = event.target.closest(".grip");
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!grip || !step) return;
+    event.preventDefault();
+    const entry = entryOf(grip);
+    const target = [...queue.waitingRows.values()][entry.place - 1 + step];
+    if (!target) return;
+    await send(move(entry, target, step < 0));
+    grip.focus();
+  });
 
   // ------------------------------------------------------------------ dragging
 
-  function drag(event, { title, jobs, aim, end }) {
-    const from = { x: event.clientX, y: event.clientY };
-    const before = new Map(panel.state.jobs.filter(isWaiting).map((j) => [j.id, j]));
-    let asked = "";
-    let turn = 0;
-    let drop = null;
+  rows.addEventListener("pointerdown", (event) => {
+    const grip = event.target.closest(".grip");
+    if (!grip || event.button !== 0 || !event.isPrimary) return;
+    const entry = entryOf(grip);
+    let preview = null;
+    let command = null;
+    let frame = 0;
     let moving = false;
 
-    async function ask(target) {
-      const mine = ++turn;
-      drop = null;
-      const { command } = target;
-      const result = await window.sampleEngine.preview(command);
-      if (mine !== turn) return;
-      drop = result.ok && result.changed ? command : null;
-      const after = result.jobs?.[jobs[0]];
-      const was = before.get(jobs[0]);
-      const text = !result.ok || !after ? result.message : !result.changed ? "No change"
-        : "Place " + after.place + (after.priority !== was.priority ? ", priority becomes " + after.priority : "");
-      $("drop").hidden = false;
-      $("drop").replaceChildren(el("b", null, title), el("span", null, text));
-      panel.draw();
+    async function aim(e) {
+      const row = document.elementFromPoint(e.clientX, e.clientY)?.closest("#rows > .row");
+      if (!row || row === grip.closest(".row")) {
+        line.hidden = drop.hidden = true;
+        preview = command = null;
+        return;
+      }
+      const box = row.getBoundingClientRect();
+      const before = e.clientY < box.top + box.height / 2;
+      const target = move(entry, entryOf(row), before);
+      line.hidden = false;
+      line.style.cssText = `left:${box.left}px;width:${box.width}px;top:${(before ? box.top : box.bottom) - 1}px`;
+      if (JSON.stringify(preview) !== JSON.stringify(target)) {
+        preview = target;
+        command = null;
+        const result = await window.sampleEngine.preview(target);
+        if (preview !== target) return;
+        const after = result.jobs?.[target.jobs[0]];
+        if (result.ok && result.changed && after) command = target;
+        const text = !result.ok || !after ? result.message : !result.changed ? "No change"
+          : `${PRIORITY[after.priority]} · Place ${after.place}`;
+        drop.hidden = false;
+        drop.replaceChildren(el("b", null, entry.name), el("span", null, text));
+        if (command?.priority === "cutoff") drop.append(el("small", null, warning));
+      }
+      placeNear(drop, e.clientX, e.clientY);
+    }
+
+    function scroll(e) {
+      const box = list.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) return;
+      const speed = e.clientY < box.top + 44 ? -5 : e.clientY > box.bottom - 16 ? 5 : 0;
+      const last = list.scrollTop;
+      list.scrollTop += speed;
+      if (last === list.scrollTop) return;
+      aim(e);
+      frame = requestAnimationFrame(() => scroll(e));
     }
 
     function onMove(e) {
-      if (!moving && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 5) return;
+      if (!moving && Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 5) return;
       if (!moving) {
         moving = true;
-        queue.moving = jobs;
+        queue.moving = ids(entry);
         document.body.classList.add("dragging");
       }
-      e.preventDefault();
-      const target = aim(e);
-      const key = JSON.stringify(target);
-      if (key !== asked) {
-        asked = key;
-        if (target) ask(target);
-        else cancelPreview();
-      }
-      placeNear($("drop"), e.clientX, e.clientY);
+      cancelAnimationFrame(frame);
+      aim(e);
+      frame = requestAnimationFrame(() => scroll(e));
     }
 
-    function cancelPreview() {
-      turn += 1;
-      drop = null;
-      $("drop").hidden = true;
-      panel.draw();
-    }
-
-    async function finish(e) {
-      removeEventListener("pointermove", onMove);
-      removeEventListener("pointerup", finish);
-      removeEventListener("pointercancel", finish);
+    function finish(e) {
+      cancelAnimationFrame(frame);
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", finish);
+      grip.removeEventListener("lostpointercapture", finish);
       removeEventListener("keydown", onKey, true);
+      if (!moving) return;
       document.body.classList.remove("dragging");
       queue.moving = [];
-      const command = moving && e.type === "pointerup" && JSON.stringify(aim(e)) === asked ? drop : null;
-      if (moving) {
-        // The click that follows a drag must not open the job.
+      // Ignore the click following a drag so it cannot open the priority menu.
+      if (e.type === "pointerup") {
         const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
-        addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => removeEventListener("click", swallow, true), 0);
-      }
-      if (end) end();
-      if (command) await send(command);
-      cancelPreview();
+        grip.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => grip.removeEventListener("click", swallow, true), 0);
+        aim(e);
+        if (command) send(command);
+      } else if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+      line.hidden = drop.hidden = true;
+      preview = null;
+      queue.light(null);
     }
 
     function onKey(e) {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      finish(e);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finish(e);
+      }
     }
 
-    addEventListener("pointermove", onMove);
-    addEventListener("pointerup", finish);
-    addEventListener("pointercancel", finish);
+    grip.setPointerCapture(event.pointerId);
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", finish);
+    grip.addEventListener("lostpointercapture", finish);
     addEventListener("keydown", onKey, true);
-  }
+  });
 
-  queue.drag = drag;
+  queue.showPriority = showPriority;
 })();

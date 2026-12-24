@@ -2,7 +2,7 @@
 
 Submit Java scripts or COMSOL model files with `comsolq`. The engine starts each run when it fits,
 watches its logs and checks the output files. Use `wait` to learn how a batch ended and `fetch` to copy
-results into your project. The owner manages the same queue from Queue, Files and Settings.
+results into your project. The owner manages the same queue from Queen, Jobs, Files and Settings.
 
 ```text
  comsolq or window --> queue engine --> local COMSOL
@@ -20,14 +20,30 @@ See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/ro
 ## Look at the design
 
 Open [`design/index.html`](design/index.html) in a browser. Nothing has to be installed. The jobs are invented.
-Time runs 12 times as fast, and new ones come in by themselves.
+Time runs at normal speed. No new jobs arrive on their own.
+
+Queen starts with the last 15 minutes. Pick 15 minutes, 1 hour, 4 hours or 24 hours, or scroll
+over the timeline to zoom around the pointer. The window remembers custom ranges too.
+**Compress idle** folds time when every computer was idle into thin bands, including the gap
+after the last run. Hover over a band to see its duration.
+
+**Now** shows the current time and progress even when you look back. Choose **Live** to follow
+the clock again. Hover over the RAM bars to compare readings across computers at the same time.
+**Next up** shows one group of waiting jobs. Each computer gets
+its full CPU, memory and GPU limits once for this group. The remaining jobs stay in the waiting list.
+The preview gives no start or finish times and reserves no resources. When cores free up, the
+engine tries jobs in priority order. If one cannot fit, it tries others of the same priority
+before moving on to lower priorities.
 
 | Page | To try |
 |---|---|
-| Queue | Zoom in on the shared time axis and select a run to see its slots. Drag a waiting row to change its order. Edit priority, cores or target computer. See ended jobs below the waiting ones. |
-| Files | Tick some jobs, choose "Solved models", delete, undo. |
-| Settings | Drag the white line of cores or memory. Add a third computer with any name and address. |
+| Queen | Click a row or timeline bar to preview a job, then click again to close it. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
+| Jobs | Choose **Open in Jobs** on Queen to inspect a run. Search, filter by status, inspect parameters and logs, or change a queued job's settings. |
+| Files | Expand a job in the tree. Select a folder or individual files, copy their paths, then choose **Remove**. Review the exact paths in the confirmation dialog. Try Cancel, then remove and undo. |
+| Settings | Show or hide RAM and Next up, change the recording interval, or drag the white line to limit cores or memory. On the Mac card, try **Stop helper**, cancel the stop while jobs run or reconnect later. |
 
+[`#scene=offline`](design/index.html#scene=offline) lets you reconnect the Mac from Queen or Settings.
+[`#scene=afternoon`](design/index.html#scene=afternoon) runs 12 times as fast and adds jobs as time passes.
 [`#scene=cutoff`](design/index.html#scene=cutoff) shows a Cutoff job after it interrupts another run.
 [`#scene=empty`](design/index.html#scene=empty) shows the pages before the first job.
 
@@ -83,7 +99,7 @@ To open the live window, omit `--example` on Windows or `--args --example` on th
 |---|---|
 | [`backend/`](ARCHITECTURE.md) | Rust: the engine, what the pages show, the command `comsolq`, and what they share. In the engine also its [database](backend/engine/database/README.md), a COMSOL script that runs a model file, and one that measures how much memory models need |
 | [`frontend/`](ARCHITECTURE.md) | the windows: `windows/` with Tauri and React, `mac/` in SwiftUI |
-| [`design/`](design/index.html) | the three pages as plain HTML, CSS and JavaScript, with a simulated engine |
+| [`design/`](design/index.html) | the four pages as plain HTML, CSS and JavaScript, with a simulated engine |
 | [`plan/`](plan/) | [requirements](plan/requirements.md) with the owner's words, [design](plan/design.md), [roadmap](plan/roadmap.md) |
 | [`docs/agents/`](docs/agents/README.md) | how an AI agent controls the runner: [guide](docs/agents/README.md), [commands](docs/agents/commands.md), [script rules](docs/agents/script.md), [memory](docs/agents/memory.md), [problems](docs/agents/problems.md), [example script](docs/agents/TipSweep.java) |
 | [`research/`](research/README.md) | what our own runs show, how much memory models need, how an AI agent can be told something, existing tools, COMSOL's licence, interfaces, Rust and Tauri |

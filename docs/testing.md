@@ -118,7 +118,7 @@ Allow tens of seconds per integration check with local processes and temporary f
   It sets `COMSOLQ_TEST_BIN_DIR` and `COMSOLQ_REPLAY` for the otherwise ignored
   [live test](../backend/pages/tests/live.rs). The CLI and Rust window share a temporary
   engine. For R16 the test pauses the queue and submits one batch of 300 runs. Changing its
-  priority from Normal to High through the CLI must reach the watched Queue page within
+  priority from Medium to High through the CLI must reach the watched Queen page within
   three seconds. Also check bulk priority, drag preview
   and drop, a limit and its undo after a later command, a running job across window close
   and reopen, and a clean preview followed by deletion and byte-for-byte restoration.
@@ -206,10 +206,18 @@ This tests a controlled exit only. Forced crashes, login and reboot are outside 
 ## Visual checks
 
 For a page change update the [interactive draft](../design/index.html) first. Use the
-[example commands](../README.md#build-and-run) to open both real windows. Compare all three pages at
+[example commands](../README.md#build-and-run) to open both real windows. Compare all four pages at
 normal and minimum widths (400 on Windows, 960 on Mac). Check wrapping below 860 on Windows, readable
 labels, reachable controls, matching actions, at least 11 px text and 4.5:1 contrast. Allow several
-minutes per desktop. Check live changes separately with the isolated engine.
+minutes per desktop. The example is read-only. Use the isolated engine and test files for
+changes, removal previews and saved preferences.
+
+| Page | Check in both windows |
+|---|---|
+| Queen | Try all four ranges and wheel zoom. Check that RAM bars and run times stay aligned when panning or compressing idle time. Toggle previews from rows and bars. Compare peak RAM with `comsolq show ID --json`. Check start and end times and reopen a collapsed Finished section from a bar. Check drag and keyboard reordering. Right-click a waiting row to edit resources or priority, then edit a single Next up run and verify its siblings stay unchanged. |
+| Jobs | Choose **Open in Jobs** on Queen. Verify the selected run's ID, log and controls. Filter the list by status, search and reverse it. Check that Queen keeps its own filters and preview. |
+| Files | Select a single file, then a folder. Check copied paths and partial ticks. Open Remove and verify the modal shows the expected paths, total and warnings. Escape must cancel. With isolated test files, confirm and undo, then compare file contents. |
+| Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Compare the recording interval, current RAM and pressure with `comsolq recording --json`. |
 
 ## Performance
 

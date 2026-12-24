@@ -9,12 +9,13 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
 const FROM_FOUR: &str = "-- Upgrade from version 4";
 const FROM_FIVE: &str = "-- Upgrade from version 5";
+const FROM_SIX: &str = "-- Upgrade from version 6";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -64,7 +65,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=5 => {
+        old @ 1..=6 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -72,7 +73,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 2 => FROM_TWO,
                 3 => FROM_THREE,
                 4 => FROM_FOUR,
-                _ => FROM_FIVE,
+                5 => FROM_FIVE,
+                _ => FROM_SIX,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -334,6 +336,24 @@ mod tests {
         assert_eq!(timeline::page(&open(home.path())?, 0)?.total, 4);
         let backup = Connection::open(fs::read_dir(backups(home.path())?)?.next().unwrap()?.path())?;
         assert_eq!(version(&backup), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn telemetry_migration_keeps_the_queue_and_backs_up_version_six() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_SIX).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        drop(db);
+        let db = open(home.path())?;
+        assert_eq!(version(&db), VERSION);
+        assert_eq!(db.query_row("SELECT count(*) FROM job", [], |r| r.get::<_, u32>(0))?, 4);
+        db.execute("INSERT INTO memory_sample VALUES (1000,'win',100,1000,0)", [])?;
+        assert!(db.execute("INSERT INTO memory_sample VALUES (3000,'win',2000,1000,0)", []).is_err());
+        let backup = Connection::open(fs::read_dir(backups(home.path())?)?.next().unwrap()?.path())?;
+        assert_eq!(version(&backup), 6);
+        assert!(backup.prepare("SELECT * FROM memory_sample").is_err());
         Ok(())
     }
 

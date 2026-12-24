@@ -12,10 +12,12 @@ fn example() -> State {
         agent: "cli".into(),
         path: id.into(),
         runs: 1,
+        files: 2,
         open,
         ended_at: 0.0,
         sizes: Sizes { original: 1.0, results: 2.0, ..Sizes::default() },
         unfetched: id == "J1",
+        unfetched_count: u32::from(id == "J1"),
     };
     State {
         folders: vec![
@@ -34,7 +36,18 @@ fn request(next: Next) -> Request {
 }
 
 fn preview(memory: &mut Memory, state: &State) -> Request {
-    memory.act(TickAll { picked: true }, state).unwrap();
+    if let Next::Ask(read) = memory.act(TickAll { picked: true }, state).unwrap() {
+        let file = |name: &str, unfetched| json!({"category":"results","name":name,"mb":2.0,"unfetched":unfetched});
+        let input = json!({"category":"original","name":"Clip.java","mb":1.0,"unfetched":false});
+        let data = json!({"J1":[input,file("a.csv",true)], "J2":[input,file("b.csv",false)]});
+        let reply = match &read {
+            Request::Files(files::Request::Inside { folder }) => {
+                Answer::Inside { folder: folder.clone(), files: serde_json::from_value(data[folder].clone()).unwrap() }
+            }
+            _ => Answer::Report(Box::new(Report { message: String::new(), data, code: 0, undo: None })),
+        };
+        memory.answered(&read, &reply);
+    }
     memory.act(Kind { order: Order::Results, picked: true }, state).unwrap();
     request(memory.act(Preview, state).unwrap())
 }
@@ -52,17 +65,30 @@ fn report(files: &[&str]) -> Answer {
 fn only_ended_visible_folders_are_selected_and_uncollected_results_need_consent() {
     let state = example();
     let mut memory = Memory::default();
-    assert!(memory.act(Tick { folder: "J3".into(), picked: true }, &state).is_err());
+    let active = request(memory.act(Tick { folder: "J3".into(), picked: true }, &state).unwrap());
+    memory.answered(
+        &active,
+        &Answer::Inside {
+            folder: "J3".into(),
+            files: vec![Inside {
+                category: files::Kind::Original,
+                name: "Clip.java".into(),
+                mb: 1.0,
+                unfetched: false,
+            }],
+        },
+    );
+    assert_eq!(memory.view(&state).cleaning.paths, "J3");
     assert!(memory.act(Preview, &state).is_err());
     let Request::Work(work) = preview(&mut memory, &state) else { panic!() };
     assert_eq!(work.context, Context { dry_run: true, ..Context::owner() });
-    let Action::Clean { jobs, kinds, unfetched, preview: None, .. } = work.action else { panic!() };
-    assert_eq!(jobs, ["J1", "J2"]);
-    assert_eq!(kinds, [files::Kind::Results]);
+    let Action::Clean { jobs, kinds, files: Some(paths), unfetched, preview: None, .. } = work.action else { panic!() };
+    assert!(jobs.is_empty() && kinds.is_empty());
+    assert_eq!(paths, ["J1/results/a.csv", "J2/results/b.csv"]);
     assert!(!unfetched);
     let view = memory.view(&state);
-    assert!(view.cleaning.all_ticked && !view.cleaning.warning.is_empty());
-    assert!(!view.unfinished[0].selectable && !view.unfinished[0].ticked);
+    assert!(view.cleaning.partly_ticked && !view.cleaning.warning.is_empty());
+    assert!(view.unfinished[0].selectable && !view.unfinished[0].ticked);
     assert!(!view.rows[0].sizes[1].marked && view.rows[1].sizes[1].marked);
     assert!(!view.cleaning.kinds[2].enabled);
     memory.act(Unfetched { include: true }, &state).unwrap();
@@ -71,9 +97,11 @@ fn only_ended_visible_folders_are_selected_and_uncollected_results_need_consent(
     assert!(matches!(work.action, Action::Clean { unfetched: true, .. }));
     memory.act(Project { name: Some("fan-noise".into()) }, &state).unwrap();
     assert!(!memory.view(&state).cleaning.unfetched);
+    assert!(memory.act(Preview, &state).is_err());
+    memory.act(TickAll { picked: true }, &state).unwrap();
     let Request::Work(work) = request(memory.act(Preview, &state).unwrap()) else { panic!() };
-    let Action::Clean { jobs, .. } = work.action else { panic!() };
-    assert_eq!(jobs, ["J1"]);
+    let Action::Clean { files: Some(paths), .. } = work.action else { panic!() };
+    assert_eq!(paths, ["J1/original/Clip.java", "J1/results/a.csv"]);
     memory.act(Find { text: "no such folder".into() }, &state).unwrap();
     assert!(!memory.view(&state).cleaning.can_tick_all);
     assert!(memory.act(Preview, &state).is_err());
@@ -155,13 +183,13 @@ fn inside_follows_clean_and_undo_but_ignores_the_clock_and_other_folders() {
     let mut state = example();
     let mut memory = Memory::default();
     let read = request(memory.arrive("J1", &state));
-    let file = Inside { category: files::Kind::Results, name: "a.csv".into(), mb: 2.0, times: 1 };
+    let file = Inside { category: files::Kind::Results, name: "a.csv".into(), mb: 2.0, unfetched: true };
     let answer = Answer::Inside { folder: "J1".into(), files: vec![file] };
     assert!(memory.answered(&read, &answer));
     state.now += 2.0;
     state.folders[1].sizes.results = 0.0;
     assert_eq!(memory.refresh(&state), Next::Draw);
-    assert_eq!(memory.view(&state).rows[0].inside.as_ref().unwrap().kinds[1].files.len(), 1);
+    assert_eq!(memory.view(&state).rows[0].inside.as_ref().unwrap().kinds[1].files.len(), 2);
     state.folders[0].sizes.results = 0.0;
     assert_eq!(request(memory.refresh(&state)), read);
     assert!(memory.view(&state).rows[0].inside.as_ref().unwrap().kinds[1].files.is_empty());
@@ -174,4 +202,117 @@ fn inside_follows_clean_and_undo_but_ignores_the_clock_and_other_folders() {
     let second = memory.view(&state).rows[1].inside.clone().unwrap();
     assert!(second.kinds[1].files.is_empty());
     assert_eq!(second.message, "Folder unavailable.");
+}
+
+#[test]
+fn nested_checks_are_exact_and_a_cancelled_preview_is_spent() {
+    let mut state = example();
+    state.folders[1].path = r"D:\jobs\J2".into();
+    let mut memory = Memory::default();
+    let a = request(memory.act(Open { folder: "J1".into() }, &state).unwrap());
+    let b = request(memory.act(Open { folder: "J2".into() }, &state).unwrap());
+    let file = |name: &str| Inside { category: files::Kind::Results, name: name.into(), mb: 1.0, unfetched: false };
+    memory.answered(
+        &b,
+        &Answer::Inside { folder: "J2".into(), files: vec![file("J2.1/force.csv"), file("J2.10/force.csv")] },
+    );
+    memory.answered(&a, &Answer::Inside { folder: "J1".into(), files: vec![file("a.csv")] });
+    let run = "J2/results/J2.1";
+    memory.act(Open { folder: run.into() }, &state).unwrap();
+    let path = format!("{run}/force.csv");
+    memory.act(Tick { folder: run.into(), picked: true }, &state).unwrap();
+    let view = memory.view(&state);
+    assert!(view.rows.iter().all(|r| r.inside.is_some()));
+    assert!(view.rows[1].mixed);
+    assert_eq!(view.cleaning.paths, r"D:\jobs\J2\results\J2.1");
+    let tree = &view.rows[1].inside.as_ref().unwrap().kinds[1].files;
+    assert!(tree.iter().any(|f| f.ticked && f.key == path && f.label == "force.csv"));
+    assert!(!tree.iter().any(|f| f.ticked && f.key.contains("J2.10")));
+    memory.act(Tick { folder: run.into(), picked: false }, &state).unwrap();
+    memory.act(Tick { folder: path.clone(), picked: true }, &state).unwrap();
+    assert_eq!(memory.view(&state).cleaning.paths, r"D:\jobs\J2\results\J2.1\force.csv");
+    let read = request(memory.act(Preview, &state).unwrap());
+    assert!(
+        matches!(&read, Request::Work(work) if matches!(&work.action, Action::Clean{files:Some(paths),..} if paths==std::slice::from_ref(&path)))
+    );
+    memory.answered(&read, &report(&["J2/results/J2.10/force.csv"]));
+    assert!(memory.view(&state).cleaning.preview.is_none());
+    let read = request(memory.act(Preview, &state).unwrap());
+    memory.answered(&read, &report(&[&path]));
+    let preview = memory.view(&state).cleaning.preview.unwrap();
+    assert_eq!(preview.action, "Remove 1 file");
+    assert!(preview.summary.contains("Run history stays."));
+    memory.act(Cancel, &state).unwrap();
+    assert!(memory.act(Delete { confirmation: preview.confirmation.unwrap() }, &state).is_err());
+    assert!(memory.view(&state).cleaning.can_preview);
+}
+
+#[test]
+fn partial_collection_invalidates_the_old_preview_and_refreshes_each_run() {
+    let mut state = example();
+    let batch = &mut state.folders[1];
+    batch.unfetched = true;
+    batch.unfetched_count = 2;
+    let mut memory = Memory::default();
+    let read = request(memory.arrive("J2", &state));
+    let listing = |first_unfetched| Answer::Inside {
+        folder: "J2".into(),
+        files: vec![
+            Inside {
+                category: files::Kind::Results,
+                name: "J2.1/force.csv".into(),
+                mb: 1.0,
+                unfetched: first_unfetched,
+            },
+            Inside { category: files::Kind::Results, name: "J2.2/force.csv".into(), mb: 1.0, unfetched: true },
+        ],
+    };
+    memory.answered(&read, &listing(true));
+    let first = "J2/results/J2.1/force.csv";
+    let select = Tick { folder: first.into(), picked: true };
+    memory.act(select.clone(), &state).unwrap();
+    assert!(!memory.view(&state).cleaning.warning.is_empty());
+    let check = request(memory.act(Preview, &state).unwrap());
+    memory.answered(&check, &report(&[]));
+    assert!(memory.view(&state).cleaning.preview.is_some());
+
+    state.folders[1].unfetched_count = 1;
+    assert_eq!(request(memory.refresh(&state)), read);
+    let reset = memory.view(&state).cleaning;
+    assert!(reset.paths.is_empty() && reset.preview.is_none());
+    memory.answered(&read, &listing(false));
+    memory.act(select, &state).unwrap();
+    assert!(memory.view(&state).cleaning.warning.is_empty());
+    let check = request(memory.act(Preview, &state).unwrap());
+    memory.answered(&check, &report(&[first]));
+    let cleaned = memory.view(&state).cleaning;
+    assert!(!cleaned.unfetched && cleaned.preview.unwrap().confirmation.is_some());
+    memory.act(Cancel, &state).unwrap();
+    memory.act(Tick { folder: "J2/results/J2.2/force.csv".into(), picked: true }, &state).unwrap();
+    assert!(!memory.view(&state).cleaning.warning.is_empty());
+}
+
+#[test]
+fn search_matches_can_be_folded_across_refreshes() {
+    let mut state = example();
+    state.folders.retain(|f| f.id == "J2");
+    let mut memory = Memory::default();
+    let read = request(memory.act(Find { text: "force.csv".into() }, &state).unwrap());
+    let file = Inside { category: files::Kind::Results, name: "J2.1/force.csv".into(), mb: 1.0, unfetched: false };
+    memory.answered(&read, &Answer::Inside { folder: "J2".into(), files: vec![file] });
+    let visible =
+        |memory: &Memory, state: &State| memory.view(state).rows[0].inside.as_ref().unwrap().kinds[1].files.len();
+    assert_eq!(visible(&memory, &state), 3);
+    let run = Open { folder: "J2/results/J2.1".into() };
+    let root = Open { folder: "J2".into() };
+    memory.act(run.clone(), &state).unwrap();
+    assert_eq!(visible(&memory, &state), 2);
+    memory.act(root.clone(), &state).unwrap();
+    state.now += 2.0;
+    assert_eq!(memory.refresh(&state), Next::Draw);
+    assert!(memory.view(&state).rows[0].inside.is_none());
+    memory.act(root, &state).unwrap();
+    assert_eq!(visible(&memory, &state), 2);
+    memory.act(run, &state).unwrap();
+    assert_eq!(visible(&memory, &state), 3);
 }

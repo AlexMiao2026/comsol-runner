@@ -1,0 +1,173 @@
+/* Timeline controls */
+#history { margin: 0 var(--side) 3px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+#history button { font-size: 13px; padding: 2px 9px; min-height: 28px; }
+#time-range { font-size: 12px; color: var(--dim); margin-right: auto; white-space: nowrap; }
+#time-range span:last-child { display: none; }
+#history #compress-idle { color: var(--dim); background: none; }
+#history :is(#compress-idle, #live-time)[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 15%, var(--panel)); color: var(--text); border-color: var(--accent);
+}
+
+/* All lanes and the scale above them share the same left inset. */
+#tracks {
+  --history: 2 / 3; --now: calc(100% * var(--history));
+  --label: 116px; --slots: 26px; --inset: calc(var(--label) + var(--slots));
+  --progress: 54px; --gap: 24px; --next: calc(var(--now) + var(--progress) + var(--gap));
+  --divider: repeating-linear-gradient(to bottom, var(--dim) 0 5px, transparent 5px 8px);
+  position: relative; margin: 0 var(--side);
+}
+#tracks.show-now { --divider: var(--text); }
+.scale { position: relative; margin-left: var(--inset); }
+#axis {
+  position: relative; display: block; height: 26px; min-height: 0; width: var(--now);
+  background: none; border: none; padding: 0; cursor: zoom-in;
+}
+#axis:hover { background: var(--panel); }
+#axis span, .scale b { position: absolute; white-space: nowrap; font-size: 12px; top: 4px; color: var(--dim); transform: translateX(-50%); }
+.scale b {
+  pointer-events: none; top: 3px; left: var(--now); width: max-content; background: var(--text); color: var(--page);
+  border-radius: 4px; padding: 1px 7px; font-weight: 650;
+}
+#axis .history-end { left: calc(100% - 110px); color: var(--text); }
+.next-heading { position: absolute; top: 4px; left: var(--next); font-size: 12px; font-weight: 650; }
+#lanes { position: relative; display: flex; flex-direction: column; gap: 7px; }
+#lanes::after {
+  content: ""; position: absolute; top: -5px; bottom: 0; left: calc(var(--inset) + (100% - var(--inset)) * var(--history) - 1px);
+  width: 2px; z-index: 3; background: var(--divider); box-shadow: 0 0 0 1px #0b0e1359; pointer-events: none;
+}
+.history-break {
+  position: absolute; inset: 0 0 0 auto; width: 9px; pointer-events: none;
+  background: repeating-linear-gradient(120deg, transparent 0 4px, var(--dim) 4px 5px), var(--page);
+}
+.lane { display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); }
+.lane-name { padding-top: 2px; min-width: 0; }
+.lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; overflow-wrap: anywhere; }
+.lane-name h3 .icon { color: var(--dim); }
+.lane-name small { display: block; font-size: 12px; }
+.lane-name .closed { color: var(--dim); font-size: 12px; line-height: 1.3; margin-top: 3px; }
+.lane-name .closed.bad { color: var(--bad); }
+.lane-name .closed.warn { color: var(--warn); }
+.lane-name button.helper { font-size: 12px; padding: 2px 8px; min-height: 24px; margin-top: 6px; }
+.slots { position: relative; align-self: start; height: calc(var(--count) * var(--core)); }
+.slots span { position: absolute; right: 7px; top: calc(var(--row) * var(--core)); line-height: 12px; font-size: 11px; color: var(--dim); }
+.slots span.last { top: auto; bottom: 0; }
+.plot { position: relative; overflow: hidden; height: calc(var(--count) * var(--core)); }
+.history-grid, .progress-grid, .next-grid {
+  position: absolute; top: 0; bottom: 0; overflow: hidden;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(4 * var(--core) - 1px), #283445 calc(4 * var(--core) - 1px) calc(4 * var(--core)));
+}
+.history-grid { left: 0; width: var(--now); background-color: var(--panel); }
+.progress-grid, .next-grid {
+  display: grid; place-items: center; background-color: var(--raised); color: var(--dim);
+  font-size: 12px; line-height: 14px; text-align: center;
+}
+.progress-grid { left: var(--now); width: var(--progress); }
+.next-grid { left: var(--next); right: 0; }
+.plot .tick, .idle-band { position: absolute; top: 0; bottom: 0; }
+.plot .tick { width: 1px; background: #263143; }
+.idle-band {
+  display: grid; place-items: center; overflow: hidden; container-type: size; border-inline: 1px dashed var(--edge);
+  background: repeating-linear-gradient(120deg, transparent 0 5px, var(--raised) 5px 6px), var(--page);
+}
+.idle-band span {
+  writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; color: var(--text);
+  font-size: 11px; line-height: 11px; font-weight: 600; background: var(--page); padding: 4px 0;
+}
+.idle-band span:last-child { display: none; }
+@container (max-width: 14px) or (max-height: 90px) {
+  .idle-band span:first-child { display: none; }
+  .idle-band span:last-child { display: block; }
+}
+@container (max-width: 10px) or (max-height: 18px) { .idle-band span:last-child { display: none; } }
+
+/* The parts on either side of Now keep the same slot, colour and hover state. */
+.clip {
+  position: absolute; top: calc(var(--top) * var(--core)); height: calc(var(--high) * var(--core) - 1px); min-height: 0;
+  padding: 0; border-radius: 3px; overflow: hidden; text-align: left; container-type: size;
+  display: flex; flex-direction: column; justify-content: center; color: #fff; border: 1px solid var(--hue);
+}
+.clip b, .clip strong, .clip em, .clip small {
+  display: none; font-size: 12px; line-height: 14px; white-space: nowrap; padding: 0 5px; width: 100%;
+  overflow: hidden; text-overflow: ellipsis; color: inherit; font-style: normal;
+}
+.clip b, .clip strong { font-weight: 600; }
+@container (min-height: 14px) and (min-width: 40px) { .clip strong { display: block; } }
+@container (min-height: 29px) and (min-width: 48px) { .clip em { display: block; } }
+@container (min-height: 14px) and (min-width: 97px) {
+  .clip strong, .clip em { display: none; }
+  .clip b { display: block; }
+}
+@container (min-height: 29px) and (min-width: 97px) { .clip small { display: block; } }
+.clip.actual, .clip.actual:hover:enabled { background: color-mix(in oklab, var(--hue) 35%, var(--panel)); }
+.show-now .clip.running.actual { border-radius: 3px 0 0 3px; }
+.clip.progress, .clip.progress:hover:enabled {
+  left: var(--now); width: var(--progress); align-items: center; font-size: 13px; font-weight: 700; line-height: 14px;
+  background: color-mix(in oklab, var(--hue) 47%, var(--panel));
+}
+.show-now .clip.progress { border-radius: 0 3px 3px 0; }
+.clip.next, .clip.next:hover:enabled {
+  left: var(--next); right: 0; width: auto; background: color-mix(in oklab, var(--hue) 14%, var(--panel));
+  border-style: dashed; border-color: color-mix(in oklab, var(--hue) 77%, white);
+}
+.clip.stopped, .clip.stopped:hover:enabled { background: #232a35; border-color: #6b7789; color: var(--dim); }
+.clip.failed, .clip.failed:hover:enabled { background: #5a1d25; color: #ffd0d0; border-color: #b8464f; }
+.clip.warned:enabled { border-color: var(--warn); }
+.clip:is([data-lit], .picked, :focus-visible, :hover):enabled { border-color: #fff; box-shadow: 0 0 0 1px #fff; z-index: 1; }
+
+@media (max-width: 1270px) {
+  #history { column-gap: 9px; }
+  #history button { padding-inline: 7px; }
+}
+@media (max-width: 1180px) {
+  #tracks { --label: 104px; }
+  #time-range { position: absolute; left: var(--side); transform: translateY(27px); }
+  #time-range span:first-child { display: none; }
+  #time-range span:last-child { display: block; }
+  #compress-idle { margin-left: auto; }
+}
+@media (max-width: 920px) {
+  #time-range { position: static; transform: none; width: auto; margin-right: 0; }
+  #history { gap: 5px 9px; }
+}
+@media (max-height: 740px) {
+  .lane-name { padding-top: 0; }
+  .lane-name h3 { line-height: 17px; }
+  .lane-name small, .lane-name .closed { line-height: 14px; margin-top: 1px; }
+  .lane-name button.helper { min-height: 22px; margin-top: 3px; padding-block: 1px; }
+}
+@media (max-width: 560px) {
+  #tracks { --label: 0px; --progress: 44px; --gap: 12px; }
+  .next-heading { font-size: 11px; }
+  .scale b { font-size: 11px; padding-inline: 4px; }
+  .lane { grid-template-columns: var(--slots) minmax(0, 1fr); }
+  .lane-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 4px 0; flex-wrap: wrap; }
+  .lane-name button.helper { margin-top: 0; }
+  #lanes { gap: 4px; }
+  #lanes::after { display: none; }
+  .plot::after { content: ""; position: absolute; inset: 0 auto 0 calc(var(--now) - 1px); width: 2px; z-index: 3; background: var(--divider); pointer-events: none; }
+}
+
+#tracks[data-next="false"] { --now: calc(100% - var(--progress)); }
+#tracks[data-next="false"] #lanes::after { left: calc(100% - var(--progress) - 1px); }
+#tracks .clip.next { padding-right: 22px; }
+.clip.next svg { position: absolute; right: 6px; top: calc(50% - 6px); }
+.ram-label, .ram-strip { margin-top: 4px; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.ram-label { grid-column: 1 / 3; text-overflow: ellipsis; overflow: hidden; padding-right: 3px; }
+.ram-label b { color: var(--text); font-weight: 600; }
+.ram-strip { display: flex; height: 16px; align-items: center; }
+.ram-history { height: 16px; width: var(--now); position: relative; cursor: crosshair; }
+.ram-history i { display: flex; align-items: end; position: absolute; height: 100%; padding-inline: 0.7px; color: var(--accent); }
+.ram-history i.warn { color: var(--warn); }
+.ram-history i.bad { color: var(--bad); }
+.ram-history i span { background: currentColor; width: 100%; border-radius: 1px; }
+.ram-history i[data-picked="true"] { outline: 1px solid var(--text); }
+.ram-strip > b { width: var(--progress); text-align: center; color: var(--priority-mid); }
+.ram-strip > span { margin-left: var(--gap); }
+.ram-strip strong { margin-left: 5px; }
+.ram-strip strong.good { color: var(--ok); }
+@media (max-width: 560px) {
+  .ram-label, .ram-strip { grid-column: 1 / -1; }
+  .ram-strip { padding-left: var(--slots); }
+  .ram-strip > span { font-size: 0; }
+  .ram-strip strong { font-size: 11px; margin: 0; }
+}

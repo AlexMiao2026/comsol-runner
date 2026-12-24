@@ -26,12 +26,12 @@ pub fn gb(gb: f64) -> String {
     if gb >= 10.0 || gb.fract() == 0.0 { format!("{} GB", grouped(gb.round() as i64)) } else { format!("{gb:.1} GB") }
 }
 
-/// The size of a file from MB, with few digits: `620 KB`, `8.2 MB`, `610 MB`, `1.2 GB`
+/// File sizes in MB, shown as `620 B`, `1.4 KB`, `8.2 MB`, `610 MB`, `1.2 GB`.
 pub fn size(mb: f64) -> String {
     let kb = mb * 1024.0;
     match mb {
-        _ if mb <= 0.0 => "0 KB".into(),
-        _ if kb < 999.5 => format!("{} KB", kb.round().max(1.0)),
+        _ if kb < 1.0 => format!("{} B", (kb * 1024.0).round() as u64),
+        _ if kb < 999.5 => format!("{} KB", (kb * 10.0).round() / 10.0),
         _ if mb < 9.95 => format!("{mb:.1} MB"),
         _ if mb < 999.5 => format!("{} MB", mb.round()),
         _ => format!("{:.1} GB", mb / 1024.0),
@@ -94,7 +94,11 @@ mod tests {
         assert_eq!([gb(6.42), gb(64.0), gb(1248.4)], ["6.4 GB", "64 GB", "1,248 GB"]);
         assert_eq!(
             [size(0.0), size(0.0001), size(0.5), size(0.98), size(8.2), size(610.4), size(1001.0), size(1240.0)],
-            ["0 KB", "1 KB", "512 KB", "1.0 MB", "8.2 MB", "610 MB", "1.0 GB", "1.2 GB"]
+            ["0 B", "105 B", "512 KB", "1.0 MB", "8.2 MB", "610 MB", "1.0 GB", "1.2 GB"]
+        );
+        assert_eq!(
+            [1, 640, 1023, 1024, 1280].map(|bytes| size(f64::from(bytes) / (1024.0 * 1024.0))),
+            ["1 B", "640 B", "1023 B", "1 KB", "1.3 KB"]
         );
         assert_eq!([span(20.0), span(700.0), span(3900.0)], ["under 1 min", "12 min", "1 h 5 min"]);
         assert_eq!(listed(["J141", "", "GPU"]), "J141, GPU");

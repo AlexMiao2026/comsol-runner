@@ -60,6 +60,7 @@ impl Case {
 
     fn clean(&self, jobs: &[&str], unfetched: bool) -> Action {
         Action::Clean {
+            files: None,
             jobs: jobs.iter().map(|s| s.to_string()).collect(),
             kinds: vec![Kind::Results],
             older_seconds: None,
@@ -160,6 +161,20 @@ fn a_clean_preview_cannot_expand_its_scope_or_bypass_ownership() {
     assert!(c.run(checked).unwrap_err().to_string().contains("Preview again"));
     assert_eq!(c.count("SELECT count(*) FROM event"), 0);
     assert_eq!(fs::read_dir(c.root.join("jobs/J1/results")).unwrap().count(), 3);
+}
+
+#[test]
+fn partial_collection_changes_the_folder_even_when_other_results_are_unfetched() {
+    let mut c = Case::new();
+    let batch = |c: &Case| super::read(&c.db).unwrap().into_iter().find(|f| f.id == "J2").unwrap();
+    let before = batch(&c);
+    assert_eq!(before.unfetched_count, 2);
+    c.run(c.fetch("J2.1", false)).unwrap();
+    let after = batch(&c);
+    assert_eq!(after.unfetched_count, 1);
+    assert!(before.unfetched && after.unfetched);
+    assert_eq!((before.sizes, before.files), (after.sizes, after.files));
+    assert_ne!(before, after);
 }
 
 #[test]
@@ -278,6 +293,7 @@ fn cleaning_a_batch_or_run_only_touches_its_own_folder_even_after_a_rerun() {
     )
     .unwrap();
     let clean = |id: &str| Action::Clean {
+        files: None,
         jobs: vec![id.into()],
         kinds: vec![Kind::Model],
         older_seconds: None,
@@ -476,4 +492,46 @@ fn links_tampering_and_unsafe_destinations_never_touch_the_target() {
     c.db.execute("UPDATE file SET path='../results/a.csv' WHERE path='a.csv'", []).unwrap();
     assert!(c.run(c.clean(&["J1"], true)).is_err());
     assert!(a.exists());
+}
+
+#[test]
+fn exact_clean_requires_a_preview_and_cannot_reach_a_sibling_or_a_different_run() {
+    let mut c = Case::new();
+    let exact = |paths: &[&str]| Action::Clean {
+        jobs: vec![],
+        kinds: vec![],
+        older_seconds: None,
+        unfetched: true,
+        preview: None,
+        files: Some(paths.iter().map(|p| p.to_string()).collect()),
+    };
+    let a = "J2/results/J2.1/force.csv";
+    let b = "J2/results/J2.2/force.csv";
+    assert!(c.run(exact(&[a])).is_err());
+    c.ctx.dry_run = true;
+    assert!(c.run(exact(&[a])).is_err());
+    c.db.execute("UPDATE job SET state='stopped', ended_at=99000 WHERE ended_at IS NULL", []).unwrap();
+    for paths in [&[][..], &[a, a], &["J2/results/../x"], &["J2/results/force.csv"]] {
+        assert!(c.run(exact(paths)).is_err());
+    }
+    let mut broad = exact(&[a]);
+    let Action::Clean { jobs, kinds, .. } = &mut broad else { panic!() };
+    jobs.push("J2".into());
+    kinds.push(Kind::Results);
+    assert!(c.run(broad).is_err());
+    let mut protected = exact(&[a]);
+    let Action::Clean { unfetched, .. } = &mut protected else { panic!() };
+    *unfetched = false;
+    assert_eq!(c.run(protected).unwrap().data["files"], serde_json::json!([]));
+    let confirmed = c.confirmed(exact(&[a]));
+    let mut swapped = confirmed.clone();
+    let Action::Clean { files, .. } = &mut swapped else { panic!() };
+    *files = Some(vec![b.into()]);
+    assert!(c.run(swapped).unwrap_err().to_string().contains("Preview again"));
+    let report = c.run(confirmed).unwrap();
+    assert_eq!(report.data["files"], serde_json::json!([a]));
+    assert!(!c.root.join("jobs").join(a).exists());
+    assert!(c.root.join("jobs").join(b).exists());
+    c.restore(report.undo.unwrap()).unwrap();
+    assert!(c.root.join("jobs").join(a).exists());
 }

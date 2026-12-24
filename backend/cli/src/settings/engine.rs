@@ -153,9 +153,13 @@ fn stop(runner: &Runner, installed: bool) -> Result<(), Failure> {
     if !running {
         return Ok(());
     }
-    // The reply can arrive before the engine has closed the database. Wait for its exclusive lock.
-    let lock = File::options().read(true).write(true).open(runner.home.join("engine.lock")).map_err(problem)?;
     runner.change(Request::Quit)?;
+    wait_for_exit(&runner.home)
+}
+
+// The reply can arrive before the engine has closed the database. Wait for its exclusive lock.
+pub(crate) fn wait_for_exit(home: &Path) -> Result<(), Failure> {
+    let lock = File::options().read(true).write(true).open(home.join("engine.lock")).map_err(problem)?;
     let (released, wait) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let result = lock.lock();

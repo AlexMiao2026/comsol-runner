@@ -1,11 +1,15 @@
-//! Use integer milliseconds until the final conversion to plot coordinates.
+//! Keep a real timestamp under the pointer when the visible scale changes.
 
-use super::{Mark, Run, Schedule, slots};
+use super::{
+    Gap, Mark, Run, Schedule,
+    scale::{MIN_WINDOW, Scale},
+    slots, timeline,
+};
+use crate::queue::preferences::TimelineView;
 use comsolq_shared::words;
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 1_440 * MINUTE;
-const MIN_WINDOW: i64 = 10;
 
 #[derive(Debug)]
 pub(crate) struct Axis {
@@ -14,8 +18,9 @@ pub(crate) struct Axis {
     width: i64,
     /// Zoom out can restore a chosen span even when it is wider than the history.
     span_width: i64,
-    /// None follows the most recent run.
-    center: Option<i64>,
+    /// A timestamp and its position across history. None follows Now.
+    anchor: Option<(i64, f64)>,
+    pub compress_idle: bool,
     shown: Option<Window>,
     pub(super) slots: slots::Assignments,
 }
@@ -26,22 +31,46 @@ impl Default for Axis {
             pixels: 1200.0,
             width: 0,
             span_width: 0,
-            center: None,
+            anchor: None,
+            compress_idle: false,
             shown: None,
             slots: slots::Assignments::default(),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct Window {
-    from: i64,
-    until: i64,
-    fit: i64,
+    scale: Scale,
+    origin: f64,
+    width: f64,
+    limit: f64,
+    /// An instant at Now must stay exactly on the edge even after fractional bands.
+    live_edge: Option<i64>,
     zoom_at: f64,
 }
 
 impl Axis {
+    pub fn preferences(&self) -> TimelineView {
+        TimelineView {
+            width_ms: self.width,
+            span_ms: self.span_width,
+            compress_idle: self.compress_idle,
+            ..TimelineView::default()
+        }
+    }
+
+    pub fn restore(view: TimelineView) -> Self {
+        // The largest span a window can request is u32::MAX minutes. Keep corrupt values out of time arithmetic.
+        let maximum = i64::from(u32::MAX) * MINUTE;
+        let valid_width =
+            (view.width_ms == 0 && view.span_ms == 0) || (MIN_WINDOW as i64..=maximum).contains(&view.width_ms);
+        if !valid_width || !(0..=maximum).contains(&view.span_ms) || view.span_ms % MINUTE != 0 {
+            return Self::restore(TimelineView::default());
+        }
+        Self { width: view.width_ms, span_width: view.span_ms, compress_idle: view.compress_idle, ..Self::default() }
+    }
+
     pub fn picked(&self, minutes: u32) -> bool {
         self.width == i64::from(minutes) * MINUTE
     }
@@ -59,92 +88,88 @@ impl Axis {
     }
 
     pub fn live(&mut self) {
-        self.center = None;
+        self.anchor = None;
     }
 
     pub fn pan(&mut self, forward: bool) {
-        if self.width > 0
-            && let Some(shown) = self.shown
+        if let Some(shown) = &self.shown
+            && if forward { shown.live_edge.is_none() } else { shown.origin > 0.0 }
         {
-            self.center = Some(if forward { shown.until } else { shown.from });
+            self.anchor = Some((shown.time(if forward { 1.0 } else { 0.0 }), 0.5));
         }
     }
 
     pub fn focus(&mut self, at: f64) {
-        if let Some(shown) = self.shown
+        if let Some(shown) = &self.shown
             && (0.0..=1.0).contains(&at)
+            && shown.width > MIN_WINDOW
         {
-            self.center = Some(shown.from + (at * shown.width() as f64).round() as i64);
-            self.width = (shown.width() / 4).max(MIN_WINDOW);
+            self.anchor = Some((shown.time(at), 0.5));
+            self.width = (shown.width / 4.0).round().max(MIN_WINDOW) as i64;
         }
     }
 
     pub fn zoom(&mut self, at: f64, inward: bool) {
-        let Some(shown) = self.shown else { return };
+        let Some(shown) = &self.shown else { return };
         if !(0.0..=1.0).contains(&at) {
             return;
         }
-        let old = shown.width();
-        let limit = shown.fit.max(self.span_width);
-        let width = if inward {
-            ((old + 1) / 2).max(MIN_WINDOW)
-        } else if old < limit {
-            old.saturating_mul(2).min(limit)
+        let old = shown.width;
+        let width = if inward && old > MIN_WINDOW {
+            (old / 2.0).round().max(MIN_WINDOW)
+        } else if !inward && old < shown.limit {
+            (old * 2.0).min(shown.limit)
         } else {
             return;
         };
-        if width == old {
-            return;
-        }
-        if !inward && width == limit && limit == shown.fit {
+        // The fitted length can be fractional, but a zoom step rounds to milliseconds.
+        if !inward && shown.limit - width < 1.0 && shown.limit == shown.scale.fit {
             self.span(0);
             return;
         }
-        // The buttons keep following the newest run. Otherwise preserve the
-        // time under the pointer, subject to the same bounds as pan and focus.
-        if self.center.is_some() || at != shown.zoom_at {
-            let shift = (at * (old - width) as f64).round() as i64;
-            self.center = Some(shown.from + shift + width / 2);
+        if self.anchor.is_some() || at != shown.zoom_at {
+            self.anchor = Some((shown.time(at), at));
         }
-        self.width = width;
+        self.width = width as i64;
     }
 
-    pub(super) fn layout<'a>(&mut self, mut runs: impl Iterator<Item = &'a Run<'a>>, now: i64) -> (Window, Schedule) {
-        self.shown = None;
-        let first = runs.next();
-        let mut start = first.map_or(now, |r| r.start);
-        let mut end = first.map_or(now, |r| r.end);
-        let mut running = first.is_some_and(|r| r.look == super::Look::Running);
-        for run in runs {
-            start = start.min(run.start);
-            end = end.max(run.end);
-            running |= run.look == super::Look::Running;
-        }
-        // Leave room at both edges for point events and the clock, without shifting the
-        // scale when an active run ends and the clock disappears.
-        let margin = (48.0 / self.pixels).clamp(0.02, 0.2);
-        let fit = ((end - start) as f64 / (1.0 - 2.0 * margin)).ceil() as i64;
-        let fit = fit.max(MIN_WINDOW);
-        let width = if self.width == 0 { fit } else { self.width };
-        let pad = ((width as f64 * margin).round() as i64).max(1);
-        let latest = end + pad - width;
-        let earliest = (start - pad).min(latest);
-        let from = self.center.map_or(latest, |center| (center - width / 2).clamp(earliest, latest));
-        let zoom_at = if self.center.is_none() { (end - from) as f64 / width as f64 } else { 0.5 };
-        let window = Window { from, until: from + width, fit, zoom_at };
-        self.shown = Some(window);
-        let show_now = running && (from..=window.until).contains(&now);
+    pub(super) fn layout<'a>(&mut self, runs: impl Iterator<Item = &'a Run<'a>>, now: i64) -> (&Window, Schedule) {
+        let scale = Scale::new(runs, now, self.compress_idle, self.width, self.pixels);
+        let limit = if scale.has_idle { scale.fit } else { scale.fit.max(self.span_width as f64) };
+        let width = if self.width == 0 || scale.has_idle && self.width as f64 >= scale.fit {
+            scale.fit
+        } else {
+            self.width as f64
+        };
+        let latest = scale.project(now) - width;
+        // Summing the same bands in a different order can leave a fraction of a pixel.
+        let latest = if width == scale.fit { latest.min(0.0) } else { latest };
+        let earliest = latest.min(0.0);
+        let origin =
+            self.anchor.map_or(latest, |(time, at)| (scale.project(time) - at * width).clamp(earliest, latest));
+        let live = self.anchor.is_none();
+        let zoom_at = if live { 1.0 } else { 0.5 };
+        let show_now = origin == latest;
+        let live_edge = show_now.then_some(now);
+        let window = self.shown.insert(Window { scale, origin, width, limit, live_edge, zoom_at });
+        let precise = width < MINUTE as f64;
+        let gaps = window.gaps();
+        let (start, end) = (window.time(0.0), window.time(1.0));
         let schedule = Schedule {
-            now: window.at(now).clamp(0.0, 1.0),
+            now: 1.0,
             show_now,
-            clock: if show_now { tick(now, width / 10) } else { String::new() },
-            earlier: self.width > 0 && from > earliest,
-            later: self.width > 0 && from < latest,
+            live,
+            compress_idle: self.compress_idle,
+            clock: format!("Now {}", &stamp(now, precise)[11..]),
+            earlier: origin > earliest,
+            later: origin < latest,
             zoom_at,
             can_zoom_in: width > MIN_WINDOW,
-            can_zoom_out: width < fit.max(self.span_width),
-            range: range(from, window.until, width < MINUTE),
-            marks: window.marks(self.pixels, now, show_now),
+            can_zoom_out: width < limit,
+            range: range(start, end, precise),
+            short_range: format!("{} – {}", tick(start, MINUTE), tick(end, MINUTE)),
+            marks: window.marks(self.pixels, &gaps, show_now),
+            gaps,
             ..Schedule::default()
         };
         (window, schedule)
@@ -152,28 +177,54 @@ impl Axis {
 }
 
 impl Window {
-    fn width(self) -> i64 {
-        self.until - self.from
+    pub(super) fn time(&self, at: f64) -> i64 {
+        if at == 1.0
+            && let Some(now) = self.live_edge
+        {
+            return now;
+        }
+        self.scale.restore(self.origin + self.width * at)
     }
 
-    fn at(self, time: i64) -> f64 {
-        (time - self.from) as f64 / self.width() as f64
+    pub(super) fn at(&self, time: i64) -> f64 {
+        if self.live_edge == Some(time) {
+            return 1.0;
+        }
+        (self.scale.project(time) - self.origin) / self.width
     }
 
-    pub(super) fn clip(self, start: i64, end: i64) -> Option<(f64, f64)> {
+    pub(super) fn clip(&self, start: i64, end: i64) -> Option<(f64, f64)> {
+        let left = self.at(start);
         if start == end {
-            return (self.from..self.until).contains(&start).then(|| (self.at(start), 0.0));
+            return (0.0..=1.0).contains(&left).then_some((left, 0.0));
         }
-        if end <= self.from || start >= self.until {
-            return None;
-        }
-        let left = self.at(start.max(self.from));
-        Some((left, self.at(end.min(self.until)) - left))
+        let left = left.max(0.0);
+        let right = self.at(end).min(1.0);
+        (right > left).then_some((left, right - left))
     }
 
-    fn marks(self, pixels: f64, now: i64, show_now: bool) -> Vec<Mark> {
+    fn gaps(&self) -> Vec<Gap> {
+        self.scale
+            .gaps
+            .iter()
+            .filter_map(|gap| {
+                let (left, width) = self.clip(gap.start, gap.end)?;
+                let length = gap.end - gap.start;
+                let duration = timeline::duration(length);
+                let when = range(gap.start, gap.end, length < MINUTE);
+                Some(Gap {
+                    left,
+                    width,
+                    label: format!("// {}", duration.trim_end_matches(" 0 s")),
+                    about: format!("All computers idle for {duration} · {when}"),
+                })
+            })
+            .collect()
+    }
+
+    fn marks(&self, pixels: f64, gaps: &[Gap], show_now: bool) -> Vec<Mark> {
         let count = ((pixels / 100.0) as i64).clamp(2, 200);
-        let target = self.width() / count;
+        let target = self.width as i64 / count;
         let every = [
             1,
             2,
@@ -206,17 +257,39 @@ impl Window {
         .into_iter()
         .find(|&step| step >= target)
         .unwrap_or_else(|| (target / DAY + 1) * DAY);
-        let midnight = milliseconds_at_midnight(self.from);
-        let first = self.from + (midnight - self.from).rem_euclid(every);
-        (first..self.until)
-            .step_by(every as usize)
-            .map(|time| {
-                let at = self.at(time);
-                let distance = (at - self.at(now)).abs() * pixels;
-                let room = at.min(1.0 - at) * pixels >= 44.0 && (!show_now || distance >= 96.0);
-                Mark { at, text: if room { tick(time, every) } else { String::new() }, gone: time < now }
-            })
-            .collect()
+        let from = self.time(0.0);
+        let until = self.time(1.0);
+        let midnight = milliseconds_at_midnight(from);
+        let next_tick = |start: i64| start + (midnight - start).rem_euclid(every);
+        let mut time = next_tick(from);
+        let mut marks = Vec::new();
+        let inset = if every < 1000 { 45.0 } else { 30.0 };
+        let show_end = !show_now && pixels >= 160.0;
+        let reserved = if show_end { 160.0 } else { 70.0 };
+        while time < until {
+            // Jump straight across idle intervals even at millisecond zoom.
+            let index = self.scale.gaps.partition_point(|gap| gap.end <= time);
+            if let Some(gap) = self.scale.gaps.get(index)
+                && gap.start <= time
+            {
+                time = next_tick(gap.end);
+                continue;
+            }
+            let at = self.at(time);
+            let next = gaps.partition_point(|gap| (at - gap.left - gap.width) * pixels >= inset);
+            let room = at * pixels >= inset
+                && (1.0 - at) * pixels >= inset + reserved
+                && gaps.get(next).is_none_or(|gap| (gap.left - at) * pixels >= inset);
+            if room {
+                marks.push(Mark { at, text: tick(time, every), gone: true });
+            }
+            time += every;
+        }
+        if show_end {
+            // The window offsets this label to leave the actual clock at Now.
+            marks.push(Mark { at: 1.0, text: stamp(until, self.width < MINUTE as f64)[11..].into(), gone: false });
+        }
+        marks
     }
 }
 

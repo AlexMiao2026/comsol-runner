@@ -100,7 +100,14 @@ impl Pair {
 }
 
 fn clean(job: &str, kind: Kind) -> Action {
-    Action::Clean { jobs: vec![job.into()], kinds: vec![kind], older_seconds: None, unfetched: false, preview: None }
+    Action::Clean {
+        files: None,
+        jobs: vec![job.into()],
+        kinds: vec![kind],
+        older_seconds: None,
+        unfetched: false,
+        preview: None,
+    }
 }
 
 #[test]

@@ -64,6 +64,7 @@ fn unique(db: &Connection, id: &str, name: &str, address: Option<&str>) -> Resul
 }
 
 fn unused(db: &Connection, id: &str) -> Result<()> {
+    bridge::lifecycle::check_edit(db, id)?;
     let busy = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM attempt WHERE machine_id=?1 AND ended_at IS NULL)
              OR EXISTS(SELECT 1 FROM job WHERE asked_machine=?1 AND ended_at IS NULL)",
@@ -268,6 +269,9 @@ pub fn commit(db: &mut Connection, by: history::By, request: &Request, prepared:
     {
         return Err("The job folder must match the one approved on the helper.".into());
     }
+    if matches!(action, Machine::Add { .. } | Machine::Remove { .. }) {
+        bridge::lifecycle::reset(&tx, &saved.id)?;
+    }
     saved.save(&tx)?;
     let name = &saved.name;
     let mut message = match action {
@@ -358,6 +362,9 @@ pub(super) fn undo(tx: &Transaction, before: &Value) -> Result<String> {
     }
     if restored.removed_at.is_none() {
         unique(tx, &restored.id, &restored.name, restored.address.as_deref())?;
+    }
+    if restored.removed_at != current.removed_at {
+        bridge::lifecycle::reset(tx, &restored.id)?;
     }
     restored.save(tx)?;
     Ok(format!("The settings of {} are as before.", restored.name))

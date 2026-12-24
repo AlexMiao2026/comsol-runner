@@ -47,6 +47,10 @@ pub enum Action {
     Move {
         jobs: Vec<String>,
         place: Place,
+        /// None adjusts priority only as far as the move needs.
+        priority: Option<Priority>,
+        /// Window moves apply only to the waiting list the owner saw.
+        expected: Option<WaitingOrder>,
         machine: Option<Choice<String>>,
     },
     Pause {
@@ -88,6 +92,8 @@ pub enum Action {
         replace: bool,
     },
     Clean {
+        /// Exact paths require empty jobs and kinds so an older engine cannot widen the selection.
+        files: Option<Vec<String>>,
         jobs: Vec<String>,
         kinds: Vec<Kind>,
         older_seconds: Option<u64>,
@@ -142,6 +148,42 @@ pub enum ModelKind {
     Sweep,
     Eigen,
     Load,
+}
+
+pub const CUTOFF_WARNING: &str = "Cutoff may interrupt lower-priority jobs.";
+
+/// Order and grouping of the waiting rows. The engine and the window compare the same snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitingOrder(Vec<WaitingRun>);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct WaitingRun {
+    id: String,
+    priority: Priority,
+    order: i64,
+    machine: Option<String>,
+    held: Option<String>,
+    paused: bool,
+}
+
+impl WaitingOrder {
+    pub fn of(state: &crate::State) -> Self {
+        Self(
+            state
+                .jobs
+                .iter()
+                .filter(|job| job.is_waiting())
+                .map(|job| WaitingRun {
+                    id: job.id.clone(),
+                    priority: job.priority,
+                    order: job.order,
+                    machine: job.set.machine.clone(),
+                    held: job.restart_after.clone(),
+                    paused: job.paused,
+                })
+                .collect(),
+        )
+    }
 }
 
 /// An absent field leaves the current value alone. Auto explicitly clears a fixed choice.

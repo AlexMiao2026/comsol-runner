@@ -20,9 +20,17 @@ WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 DEBUG = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
 EXE = ".exe" if WINDOWS else ""
 
-PAGES = ("queue", "files", "settings")
-# Every block has these three folders. On the Mac they are written as Swift writes modules.
-BLOCKS = ("backend/engine/src", "backend/pages/src", "backend/cli/src", "frontend/windows/src", "frontend/mac", "design")
+# Queen and Jobs use the same queue commands and engine operations.
+DOMAINS = ("queue", "files", "settings")
+PAGES = ("queue", "jobs", "files", "settings")
+BLOCKS = {
+    "backend/engine/src": DOMAINS,
+    "backend/cli/src": DOMAINS,
+    "backend/pages/src": PAGES,
+    "frontend/windows/src": PAGES,
+    "frontend/mac": PAGES,
+    "design": PAGES,
+}
 # How a file reaches into the folder of another page, by its ending.
 REACHES = {
     ".rs": r"\b(?:crate|super|comsolq_pages|comsolq_shared)::(?:\{{[^;]*?\b)?{page}\b",
@@ -61,9 +69,9 @@ def read(path):
 
 def pages_apart():
     found = []
-    for block in BLOCKS:
+    for block, required in BLOCKS.items():
         folders = {folder.name.lower(): folder for folder in (ROOT / block).iterdir() if folder.is_dir()}
-        for page in PAGES:
+        for page in required:
             if page not in folders:
                 found.append(f"{block} has no folder {page}")
                 continue
@@ -100,14 +108,14 @@ def colours():
     palette = read("frontend/mac/Shared/Palette.swift")
     swift = {re.sub("([A-Z])", r"-\1", name).lower(): value for name, value in re.findall(r"let (\w+) = Color\(hex: 0x([0-9a-f]{6})\)", palette)}
     swift_hues = re.findall(r"0x([0-9a-f]{6})", re.search(r"let hues = \[(.*?)\]", palette)[1])
-    design, design_hues = named("design/shared/look.css"), hues("design/queue/queue.css", "hue")
+    design, design_hues = named("design/shared/look.css"), hues("design/shared/look.css", "hue")
     found = []
     for what, theirs in (("Windows", named("frontend/windows/src/shared/look.css")), ("the Mac", swift)):
         for name in sorted(design.keys() | theirs.keys()):
             if design.get(name) != theirs.get(name):
                 found.append(f"{name} is {design.get(name)} in the design and {theirs.get(name)} on {what}")
     lists = {
-        "projects on Windows": hues("frontend/windows/src/queue/queue.css", "hue"),
+        "projects on Windows": hues("frontend/windows/src/shared/look.css", "hue"),
         "projects on the Mac": swift_hues,
         "kinds of files in the design, with the last": hues("design/files/files.css", "kind") + design_hues[-1:],
         "kinds of files on Windows, with the last": hues("frontend/windows/src/files/files.css", "kind") + design_hues[-1:],
@@ -232,7 +240,7 @@ def by_command():
 
 
 def main():
-    say("queue, files and settings know nothing of each other", pages_apart())
+    say("Queen, Jobs, Files and Settings keep their code separate", pages_apart())
     say("nobody but the engine uses the engine", crates())
     say("the design and both windows have the same colours", colours())
     say("the documents' links", links())

@@ -392,3 +392,16 @@ BEGIN
 END;
 
 PRAGMA user_version = 6;
+
+-- Upgrade from version 6
+-- Queue clock, also for samples from a helper. One time index for loading and expiring all computers.
+CREATE TABLE memory_sample (
+  at_ms       INTEGER NOT NULL,
+  machine_id  TEXT NOT NULL REFERENCES machine,
+  used_mb     INTEGER NOT NULL CHECK (used_mb BETWEEN 0 AND total_mb),
+  total_mb    INTEGER NOT NULL CHECK (total_mb > 0),
+  pressure    INTEGER NOT NULL CHECK (pressure BETWEEN 0 AND 3), -- normal, hold, freeze, stop
+  PRIMARY KEY (at_ms, machine_id)
+) STRICT, WITHOUT ROWID;
+
+PRAGMA user_version = 7;

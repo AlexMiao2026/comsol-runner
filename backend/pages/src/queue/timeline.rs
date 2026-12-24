@@ -139,6 +139,15 @@ impl Pages {
         true
     }
 
+    pub fn more(&self, state: &State) -> String {
+        let history = self.loaded.as_ref().unwrap_or(&state.timeline);
+        if self.pending.is_none() && (history.runs.len() as u64) < history.total {
+            "Show older runs".into()
+        } else {
+            String::new()
+        }
+    }
+
     pub fn view(&self, state: &State) -> RunTimeline {
         let history = self.loaded.as_ref().unwrap_or(&state.timeline);
         let mut tracks = Vec::new();
@@ -154,11 +163,10 @@ impl Pages {
             });
             tracks[index].runs.push(card(run));
         }
-        let more = self.pending.is_none() && (history.runs.len() as u64) < history.total;
         RunTimeline {
             title: format!("Run history · {}", words::grouped(history.total as i64)),
             tracks,
-            more: if more { "Show older runs".into() } else { String::new() },
+            more: self.more(state),
         }
     }
 }

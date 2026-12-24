@@ -1,119 +1,14 @@
 //! The same actions and choices apply to a row, one run in it, or the ticked rows.
 
 use super::Memory;
-use super::list::{priority, priority_hue};
+use super::list::{Data, priority, priority_hue};
 use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
 use comsolq_shared::{State, words};
-use serde::{Deserialize, Serialize};
 
-const CORES: [u32; 10] = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64];
+const CORES: [u32; 15] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 24, 32, 48, 64];
 const MEMORY: [u32; 11] = [4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256];
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueCheck {
-    pub checked: bool,
-    pub mixed: bool,
-}
-
-impl QueueCheck {
-    pub(super) fn from(values: impl Iterator<Item = bool>) -> Option<Self> {
-        let mut values = values.peekable();
-        let first = *values.peek()?;
-        let mixed = values.any(|v| v != first);
-        Some(Self { checked: first && !mixed, mixed })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueBulk {
-    pub text: String,
-    pub controls: QueueControls,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueControls {
-    /// Job, batch or run number. None for all ticked entries.
-    pub target: Option<String>,
-    pub fields: Vec<QueueField>,
-    pub keep: Option<QueueCheck>,
-    pub buttons: Vec<QueueButton>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueField {
-    pub kind: QueueFieldKind,
-    pub label: String,
-    pub options: Vec<QueueOption>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
-pub enum QueueFieldKind {
-    Machine,
-    Cores,
-    Priority,
-    Memory,
-    Gpu,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueOption {
-    pub name: String,
-    pub picked: bool,
-    pub hue: Option<u8>,
-    /// None for the placeholder when the jobs have different settings.
-    pub edit: Option<QueueEdit>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
-pub enum QueueEdit {
-    Machine { id: Option<String> },
-    Cores { count: Option<u32> },
-    Memory { gb: Option<u32> },
-    Gpu { on: Option<bool> },
-    Cutoff,
-    High,
-    Medium,
-    Low,
-    Keep { keep: bool },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct QueueButton {
-    pub label: String,
-    pub command: QueueCommand,
-    pub danger: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
-pub enum QueueCommand {
-    StartNext,
-    Pause,
-    Resume,
-    Stop,
-    Remove,
-    Again,
-}
+use crate::shared::job::*;
 
 pub(super) enum Location {
     Row,
@@ -123,20 +18,20 @@ pub(super) enum Location {
 }
 
 impl Memory {
-    pub(super) fn bulk(&self, state: &State) -> Option<QueueBulk> {
+    pub(super) fn bulk(&self, data: &Data) -> Option<QueueBulk> {
         if self.ticked.is_empty() {
             return None;
         }
-        let jobs = self.selected(state, None);
+        let jobs = self.selected(data.state, None);
         let mut text = format!("{} ticked", self.ticked.len());
         if jobs.len() > self.ticked.len() {
             text.push_str(&format!(", {} runs", jobs.len()));
         }
-        Some(QueueBulk { text, controls: view(state, &jobs, None, Location::Bulk) })
+        Some(QueueBulk { text, controls: view(data, &jobs, None, Location::Bulk) })
     }
 }
 
-pub(super) fn view(state: &State, jobs: &[&Job], target: Option<&str>, location: Location) -> QueueControls {
+pub(super) fn view(data: &Data, jobs: &[&Job], target: Option<&str>, location: Location) -> QueueControls {
     use QueueCommand::*;
     let mut view = QueueControls { target: target.map(str::to_owned), ..Default::default() };
     let row = matches!(location, Location::Row);
@@ -146,16 +41,16 @@ pub(super) fn view(state: &State, jobs: &[&Job], target: Option<&str>, location:
     };
     if !waiting.is_empty() {
         if !matches!(location, Location::Detail) {
-            view.fields.push(machines(state, &waiting));
-            view.fields.push(numbers(state, &waiting, true));
-            view.fields.push(priorities(&waiting));
-        }
-        if !row {
-            view.fields.push(numbers(state, &waiting, false));
+            view.fields.push(machines(data.state, &waiting));
+            view.fields.push(numbers(data, &waiting, true, row));
+            view.fields.push(numbers(data, &waiting, false, row));
             let capable: Vec<_> = waiting.iter().copied().filter(|job| job.can_use_gpu).collect();
             if !capable.is_empty() {
                 view.fields.push(gpu(&capable, capable.len() != waiting.len()));
             }
+            view.fields.push(priorities(&waiting));
+        }
+        if !row {
             if waiting.iter().any(|j| !j.paused) {
                 button("Start next", StartNext);
                 button("Pause", Pause);
@@ -201,12 +96,13 @@ fn field(
         hue,
         edit: Some(edit),
     }));
-    QueueField { kind, label: label.into(), options }
+    let hint = if kind == QueueFieldKind::Priority { comsolq_shared::work::CUTOFF_WARNING } else { "" };
+    QueueField { kind, hint: hint.into(), label: label.into(), options }
 }
 
 fn machines(state: &State, jobs: &[&Job]) -> QueueField {
     let chosen = common(jobs, |j| j.set.machine.clone());
-    let mut options = vec![("Any computer".into(), QueueEdit::Machine { id: None }, None)];
+    let mut options = vec![("Any".into(), QueueEdit::Machine { id: None }, None)];
     options
         .extend(state.machines.iter().map(|m| (m.name.clone(), QueueEdit::Machine { id: Some(m.id.clone()) }, None)));
     if let Some(Some(id)) = &chosen
@@ -214,20 +110,31 @@ fn machines(state: &State, jobs: &[&Job]) -> QueueField {
     {
         options.push((id.clone(), QueueEdit::Machine { id: Some(id.clone()) }, None));
     }
-    field(QueueFieldKind::Machine, "Computer", chosen.map(|id| QueueEdit::Machine { id }), options)
+    field(QueueFieldKind::Machine, "Platform", chosen.map(|id| QueueEdit::Machine { id }), options)
 }
 
-fn numbers(state: &State, jobs: &[&Job], cores: bool) -> QueueField {
+fn numbers(data: &Data, jobs: &[&Job], cores: bool, compact: bool) -> QueueField {
+    let state = data.state;
     let (kind, label, steps) = if cores {
-        (QueueFieldKind::Cores, "Cores", CORES.as_slice())
+        (QueueFieldKind::Cores, "CPU cores", CORES.as_slice())
     } else {
         (QueueFieldKind::Memory, "Memory", MEMORY.as_slice())
     };
     let most = state.machines.iter().map(|m| if cores { m.core_limit } else { m.memory_limit }).max().unwrap_or(0);
     let chosen = common(jobs, |j| if cores { j.set.cores } else { j.set.memory });
     let edit = |n| if cores { QueueEdit::Cores { count: n } } else { QueueEdit::Memory { gb: n } };
-    let text = |n| if cores { words::plural(n, "core") } else { format!("{n} GB") };
-    let mut options = vec![("Auto".into(), edit(None), None)];
+    let text = |n: u32| match (cores, compact) {
+        (false, _) => format!("{n} GB"),
+        (true, false) => words::plural(n, "core"),
+        (true, true) => n.to_string(),
+    };
+    let suggested = common(jobs, |job| {
+        data.candidates.get(job.id.as_str()).map(|next| if cores { next.cores } else { next.memory })
+    })
+    .flatten();
+    let auto =
+        suggested.filter(|_| chosen == Some(None)).map_or_else(|| "Auto".into(), |n| format!("Auto ~{}", text(n)));
+    let mut options = vec![(auto, edit(None), None)];
     // Include a nonstandard value set by command, also after a machine limit changed.
     let mut values: Vec<_> = steps.iter().copied().filter(|n| *n <= most).chain(chosen.flatten()).collect();
     values.extend((most > 0).then_some(most));
@@ -261,8 +168,8 @@ fn gpu(jobs: &[&Job], subset: bool) -> QueueField {
         common(jobs, |j| edit(j.set.gpu)),
         [
             ("Auto".into(), edit(None), None),
-            ("Only with it".into(), edit(Some(Gpu::On)), None),
-            ("Without it".into(), edit(Some(Gpu::Off)), None),
+            ("On".into(), edit(Some(Gpu::On)), None),
+            ("Off".into(), edit(Some(Gpu::Off)), None),
         ],
     )
 }

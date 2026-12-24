@@ -51,6 +51,12 @@ impl<'a> Computer<'a> {
             && self.capacity.shortage(Resources::default(), needed).is_none()
     }
 
+    /// Even the smallest job needs a core and a whole GB of memory.
+    pub fn has_room(&self) -> bool {
+        let minimum = Resources { cores: 1, memory: 1, commit: 1., gpu: 0 };
+        self.closed.is_empty() && self.capacity.shortage(self.active, minimum).is_none()
+    }
+
     pub fn new(machine: &'a Machine, now: f64, inputs: &Inputs) -> Self {
         let limits = inputs.machines.get(&machine.id);
         let left = |total: u32, used: f64, limit: u32| limit.min((f64::from(total) - used.max(0.)).floor() as u32);
@@ -60,7 +66,7 @@ impl<'a> Computer<'a> {
         if closed.is_empty() && machine.comsol.is_empty() && !inputs.replay {
             closed = "COMSOL was not found".into();
         }
-        Self {
+        let mut computer = Self {
             machine,
             candidates: Vec::new(),
             stopping: HashMap::new(),
@@ -74,7 +80,9 @@ impl<'a> Computer<'a> {
             measured_gb: 0.,
             gpu_gb,
             closed,
-        }
+        };
+        computer.check_pressure(0.);
+        computer
     }
 
     pub fn active(&mut self, job: &mut Job, now: f64, estimate: &Estimate, inputs: &Inputs) {
@@ -116,14 +124,18 @@ impl<'a> Computer<'a> {
         }
     }
 
-    pub fn count_live_use(&mut self) {
-        let m = self.machine;
-        let total = f64::from(m.memory);
-        // A solver's first allocation can arrive between the slower machine samples.
-        let free = total - m.others.memory - m.ours.memory.max(self.measured_gb);
+    fn check_pressure(&mut self, managed: f64) {
+        let total = f64::from(self.machine.memory);
+        let free = total - self.machine.others.memory - managed;
         if self.closed.is_empty() && pressure(free, total) != Pressure::Normal {
             self.closed = "Less than 10% of memory is free".into();
         }
+    }
+
+    pub fn count_live_use(&mut self) {
+        let m = self.machine;
+        // A solver's first allocation can arrive between the slower machine samples.
+        self.check_pressure(m.ours.memory.max(self.measured_gb));
         // Aggregate samples may include work which has no job in the queue. Count only the excess.
         let excess = |used: f64, active: u32| (used.ceil() as u32).saturating_sub(active);
         let memory = excess(m.ours.memory, self.active.memory);

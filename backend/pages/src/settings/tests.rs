@@ -1,7 +1,66 @@
 use super::{Action, Answer, Change, Command, MachineField, Memory, Next, Request, SettingsIntent, State};
 use crate::example::Example;
+use crate::shared::Tone;
 use SettingsIntent::*;
+use comsolq_shared::settings::{self, HelperState};
 use comsolq_shared::work::{Context, Report};
+
+#[test]
+fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty() {
+    let mut page = Memory::default();
+    let mut state = Example::load().state;
+    state.recording = settings::Recording { enabled: false, interval: 10 };
+    state.machines[0].online = false;
+    let view = page.view(&state);
+    assert_eq!(view.intervals, [2, 5, 10]);
+    assert_eq!(view.interval, 10);
+    assert!(!view.recording);
+    assert_eq!(view.cards[0].ram.usage, "No data");
+    assert_eq!(view.cards[0].ram_fill, 0.);
+    assert_eq!(
+        page.act(Record { enabled: true, interval: 2 }),
+        Next::Ask(settings::Request::Record { recording: settings::Recording { enabled: true, interval: 2 } }.into())
+    );
+}
+
+#[test]
+fn only_registered_helpers_offer_controls_and_stops_do_not_change_pause_preferences() {
+    use HelperState::*;
+    let mut state = Example::load().state;
+    let mut memory = Memory::default();
+    let local = memory.view(&state).cards.into_iter().find(|card| !card.can_remove).unwrap();
+    assert!(local.helper.is_none());
+    let index = state.machines.iter().position(|machine| machine.address.is_some()).unwrap();
+    let id = state.machines[index].id.clone();
+    for (helper, online, label, connect, enabled, tone) in [
+        (None, true, "Stop helper", false, true, Tone::Warn),
+        (None, false, "Reconnect", true, true, Tone::Bad),
+        (Some(Draining), true, "Cancel stop", true, true, Tone::Plain),
+        (Some(Closing), true, "Stopping…", false, false, Tone::Plain),
+        (Some(Stopped), false, "Reconnect", true, true, Tone::Plain),
+        (Some(Connecting), false, "Connecting…", true, false, Tone::Plain),
+        (Some(Failed), false, "Reconnect", true, true, Tone::Warn),
+    ] {
+        let machine = &mut state.machines[index];
+        machine.paused = true;
+        machine.helper = helper;
+        machine.online = online;
+        let closed = machine.closed(state.now);
+        let card = memory.view(&state).cards.remove(index);
+        assert!(!card.takes_jobs);
+        assert!(card.status.text.starts_with(&closed));
+        assert_eq!(card.status.tone, tone);
+        let control = card.helper.unwrap();
+        assert_eq!((control.label.as_str(), control.connect, control.enabled), (label, connect, enabled));
+        assert!(!control.hint.is_empty());
+        if enabled {
+            let request = ask(&mut memory, Helper { machine: id.clone(), connect });
+            assert_eq!(request, Request::Settings(settings::Request::Helper { machine: id.clone(), connect }));
+        }
+    }
+    state.via_helper = true;
+    assert!(memory.view(&state).cards.iter().all(|card| card.helper.is_none()));
+}
 
 fn ask(memory: &mut Memory, intent: SettingsIntent) -> Request {
     let Next::Ask(request) = memory.act(intent) else { panic!("expected a request") };

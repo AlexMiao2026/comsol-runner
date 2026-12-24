@@ -5,10 +5,12 @@
 
 mod helper;
 mod hub;
+pub mod lifecycle;
 #[cfg(test)]
 mod tests;
 mod transport;
 
+pub use comsolq_shared::settings::Pin;
 pub use helper::{helper, installed};
 pub use hub::{Hub, Update};
 
@@ -32,14 +34,6 @@ fn isolated_only() -> bool {
     std::env::var_os("COMSOLQ_HOME").is_some()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Pin {
-    id: String,
-    pub folder: String,
-    replay: bool,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Helper {
@@ -49,6 +43,8 @@ pub struct Helper {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Sample {
+    #[serde(default)]
+    busy: bool,
     usage: Usage,
     disk: f64,
     total: f64,

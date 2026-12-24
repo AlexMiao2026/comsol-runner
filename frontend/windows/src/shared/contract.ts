@@ -4,55 +4,59 @@
 /**
  * One computer.
  */
-export type Card = { id: string, name: string, system: System, 
+export type Card = { id: string, name: string, system: System,
 /**
  * What it has, in one line.
  */
-about: string, status: Remark, 
+about: string, status: Remark, helper: HelperControl | null,
 /**
  * How it is reached, and its folders.
  */
-connection: Array<MachineSetting>, canRemove: boolean, busy: string, 
+connection: Array<MachineSetting>, canRemove: boolean, busy: string,
 /**
  * Of cores and of memory.
  */
-gauges: Array<Gauge>, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+gauges: Array<Gauge>, ram: RamReading, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */
 export type Choice = { name: string, picked: boolean, };
 export type CleanChoice = { order: Order, name: string, size: string, picked: boolean, enabled: boolean, };
-export type CleanPreview = { summary: string, notes: Array<string>, files: Array<string>, 
+export type CleanPreview = { summary: string, action: string, notes: Array<string>, files: Array<string>,
 /**
  * Return this value with Delete. Empty selections have no confirmation.
  */
 confirmation: string | null, };
-export type Cleaning = { canTickAll: boolean, allTicked: boolean, partlyTicked: boolean, text: string, kinds: Array<CleanChoice>, 
+export type Cleaning = { canTickAll: boolean, allTicked: boolean, partlyTicked: boolean, text: string, size: string, paths: string, active: string, kinds: Array<CleanChoice>,
 /**
  * Empty when there are no uncollected results to include.
  */
 warning: string, unfetched: boolean, canPreview: boolean, busy: string, error: string, preview: CleanPreview | null, };
 /**
- * A contiguous part of one run. All its parts have the same job key.
+ * A contiguous part of one job. Left and width are fractions of its own column.
  */
-export type Clip = { key: string, job: string, entry: string, archive: boolean, hue: number, look: Look, left: number, width: number, top: number, rows: number, percent: number, 
+export type Clip = { key: string, job: string, entry: string,
+/**
+ * Next up can edit this run even when its queue row contains several runs.
+ */
+menu: QueueControls | null, archive: boolean, hue: number, priorityHue: number, look: Look, left: number, width: number, top: number, rows: number, percent: number,
 /**
  * Names from long to short. The first one with enough room is shown, one line for each part.
  */
 names: Array<string>, more: Array<string>, warned: boolean, picked: boolean, about: string, };
-export type Column = { 
+export type Column = {
 /**
  * What a click on its head puts on top.
  */
-order: Order, name: string, about: string, size: string, 
+order: Order, name: string, about: string, size: string,
 /**
  * Its part of everything, from 0 to 1, and in words.
  */
-share: number, shareText: string, 
+share: number, shareText: string,
 /**
  * The bar has to be this many pixels wide for the words.
  */
-shareRoom: number, sorted: boolean, 
+shareRoom: number, sorted: boolean,
 /**
  * The part of this kind marked for cleaning.
  */
@@ -65,20 +69,20 @@ export type Contents = { path: string, kinds: Array<KindFiles>, message: string,
  * How many jobs are in a state. A click shows only those.
  */
 export type Count = { look: Look, jobs: number, word: string, picked: boolean, };
-export type Detail = { 
+export type Detail = {
 /**
  * Only of a batch.
  */
-runs: Runs | null, 
+runs: Runs | null,
 /**
  * Of a job, or of the run that was picked.
  */
 facts: Facts | null, controls: QueueControls, };
-export type Disk = { text: string, 
+export type Disk = { text: string,
 /**
  * The part of it that is in use, from 0 to 1.
  */
-used: number, 
+used: number,
 /**
  * GB that stay free.
  */
@@ -87,85 +91,99 @@ keep: number, };
  * A name and its value.
  */
 export type Fact = { name: string, value: string, };
-export type Facts = { title: string, params: Array<Param>, run: Array<Fact>, remark: Remark | null, 
+export type Facts = { title: string, params: Array<Param>, run: Array<Fact>, remark: Remark | null, peak: string | null, solver: SolverChart | null,
 /**
  * Empty: nothing yet.
  */
 log: string, events: Array<string>, };
-export type File = { name: string, 
-/**
- * How many runs have one of this name, if several do.
- */
-times: string, size: string, };
+export type File = { name: string, key: string, path: string, label: string, count: string, depth: number, directory: boolean, expanded: boolean, mixed: boolean, ticked: boolean, hue: number, size: string, };
 /**
  * What the owner does on this page.
  */
-export type FilesIntent = { "find": { text: string, } } | { "project": { name: string | null, } } | { "sort": { order: Order, } } | { "open": { folder: string, } } | { "reveal": { folder: string, } } | { "tick": { folder: string, picked: boolean, } } | { "tickAll": { picked: boolean, } } | { "kind": { order: Order, picked: boolean, } } | { "unfetched": { include: boolean, } } | "preview" | { "delete": { confirmation: string, } };
-export type FilesView = { 
+export type FilesIntent = { "find": { text: string, } } | { "project": { name: string | null, } } | { "sort": { order: Order, } } | { "open": { folder: string, } } | { "reveal": { folder: string, } } | { "tick": { folder: string, picked: boolean, } } | { "tickAll": { picked: boolean, } } | { "kind": { order: Order, picked: boolean, } } | { "unfetched": { include: boolean, } } | "preview" | "cancel" | { "delete": { confirmation: string, } };
+export type FilesView = {
 /**
  * The size of everything, and in how many folders.
  */
-total: string, folders: string, free: string, find: string, 
+total: string, folders: string, free: string, find: string,
 /**
  * The first one means all projects.
  */
-projects: Array<Choice>, 
+projects: Array<Choice>,
 /**
  * What the head of the first column says. It puts the newest on top.
  */
-head: string, newestFirst: boolean, 
+head: string, newestFirst: boolean, sort: Order, descending: boolean,
 /**
  * One for each kind, then one for all of them.
  */
-columns: Array<Column>, rows: Array<FolderRow>, 
+columns: Array<Column>, rows: Array<FolderRow>,
 /**
  * Folders of jobs that have not ended, and what stands above them.
  */
-unfinished: Array<FolderRow>, unfinishedHead: string, 
+unfinished: Array<FolderRow>, unfinishedHead: string,
 /**
  * Why there are no rows, if there are none.
  */
 nothing: string, cleaning: Cleaning, };
-export type FolderRow = { id: string, ticked: boolean, selectable: boolean, name: string, about: string, 
+export type FolderRow = { id: string, ticked: boolean, mixed: boolean, count: string, path: string, hue: number, selectable: boolean, name: string, about: string,
 /**
  * In the order of the columns.
  */
-sizes: Array<Size>, all: string, 
+sizes: Array<Size>, all: string,
 /**
  * Only of the open one.
  */
 inside: Contents | null, };
+export type Gap = { left: number, width: number, label: string, about: string, };
 /**
  * A bar for what a computer has, with the limit for COMSOL and what is in use now.
  */
-export type Gauge = { limit: Limit, name: string, 
+export type Gauge = { limit: Limit, name: string,
 /**
  * `20 of 24`
  */
-text: string, value: number, most: number, 
+text: string, value: number, most: number,
 /**
  * Parts of the bar, from 0 to 1, and the same in words.
  */
 ours: number, others: number, oursText: string, othersText: string, };
-export type Gpu = { text: string, 
+export type Gpu = { text: string,
 /**
  * COMSOL can use it.
  */
-usable: boolean, 
+usable: boolean,
 /**
  * COMSOL may use it.
  */
 allowed: boolean, };
 /**
+ * One control for the registered helper, shared by Queue and Settings.
+ */
+export type HelperControl = { label: string, hint: string, connect: boolean, enabled: boolean, };
+/**
  * What the owner does.
  */
-export type Intent = { "show": { page: PageName, } } | { "queue": QueueIntent } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
+export type Intent = { "show": { page: PageName, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
+export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, progress: string, cores: string, picked: boolean, };
+export type JobFilter = "all" | "running" | "queued" | "finished" | "failed" | "stopped";
+export type JobMetric = { title: string, value: string, context: string, priority: number | null, };
+export type JobsIntent = { "inspect": { id: string, } } | { "browse": { finished: boolean, } } | { "filter": { filter: JobFilter, } } | { "find": { text: string, } } | "reverse";
+export type JobsView = { find: string, filter: JobFilter, reversed: boolean, rows: Array<JobChoice>, selected: Row | null, metrics: Array<JobMetric>, stop: StopPrompt | null, more: string, };
 export type KindFiles = { marked: boolean, files: Array<File>, };
-export type Lane = { id: string, name: string, system: System, closed: string, usage: string, 
+export type Lane = { id: string, name: string, system: System, closed: string, closedTone: Tone, helper: HelperControl | null, usage: string, ram: RamReading, bars: Array<RamBar>,
 /**
  * One row per logical slot. A later change to the limit cannot hide a run.
  */
-rows: number, slots: Array<SlotMark>, clips: Array<Clip>, };
+rows: number,
+/**
+ * Minimum height of a slot in pixels, including room for progress and waiting labels.
+ */
+minCore: number, slots: Array<SlotMark>,
+/**
+ * Actual history, followed by two independent columns without a time scale.
+ */
+clips: Array<Clip>, progress: Array<Clip>, nextUp: Array<Clip>, };
 export type Limit = "cores" | "memory";
 /**
  * How a job looks. A job that is stopping looks like a running one.
@@ -174,18 +192,18 @@ export type Look = "running" | "waiting" | "paused" | "done" | "failed" | "stopp
 /**
  * The engine does not answer.
  */
-export type Lost = { text: string, 
+export type Lost = { text: string,
 /**
  * What the button to start it says. Empty: starting it does not help.
  */
 start: string, };
 export type MachineField = "name" | "address" | "comsol" | "folder";
-export type MachineSetting = { name: string, value: string, 
+export type MachineSetting = { name: string, value: string,
 /**
  * Absent for the description of the computer that holds the queue.
  */
 field: MachineField | null, };
-export type Mark = { at: number, 
+export type Mark = { at: number,
 /**
  * Empty where it would stand too close to the clock or to an end.
  */
@@ -194,7 +212,7 @@ export type NewComputer = { connecting: boolean, help: string, };
 /**
  * What came of the last change.
  */
-export type Note = { text: string, bad: boolean, 
+export type Note = { text: string, bad: boolean,
 /**
  * Pass this number back with Undo. A delayed click must never undo a different change.
  */
@@ -202,20 +220,21 @@ undo: string | null, };
 /**
  * What stands on top: the newest folder, or the one with the most of a kind or of all.
  */
-export type Order = "newest" | "original" | "results" | "model" | "logs" | "other" | "all";
-export type Page = { "queue": QueueView } | { "files": FilesView } | { "settings": SettingsView };
-export type PageName = "queue" | "files" | "settings";
-export type Param = { name: string, value: string, 
+export type Order = "newest" | "name" | "original" | "results" | "model" | "logs" | "other" | "all";
+export type Page = { "queue": QueueView } | { "jobs": JobsView } | { "files": FilesView } | { "settings": SettingsView };
+export type PageName = "queue" | "jobs" | "files" | "settings";
+export type Param = { name: string, value: string,
 /**
  * The runs of the batch have different ones.
  */
 varies: boolean, };
 export type Part = { look: Look, runs: number, percent: number, };
-export type Progress = { 
+export type PressureLevel = { name: string, detail: string, tone: Tone, };
+export type Progress = {
 /**
  * One part for a job, one for each run of a batch.
  */
-parts: Array<Part>, 
+parts: Array<Part>,
 /**
  * `63%`, or empty.
  */
@@ -225,74 +244,88 @@ export type QueueBulk = { text: string, controls: QueueControls, };
 export type QueueButton = { label: string, command: QueueCommand, danger: boolean, };
 export type QueueCheck = { checked: boolean, mixed: boolean, };
 export type QueueCommand = "startNext" | "pause" | "resume" | "stop" | "remove" | "again";
-export type QueueControls = { 
+export type QueueControls = {
 /**
  * Job, batch or run number. None for all ticked entries.
  */
 target: string | null, fields: Array<QueueField>, keep: QueueCheck | null, buttons: Array<QueueButton>, };
 export type QueueEdit = { "machine": { id: string | null, } } | { "cores": { count: number | null, } } | { "memory": { gb: number | null, } } | { "gpu": { on: boolean | null, } } | "cutoff" | "high" | "medium" | "low" | { "keep": { keep: boolean, } };
-export type QueueField = { kind: QueueFieldKind, label: string, options: Array<QueueOption>, };
+export type QueueField = { hint: string, kind: QueueFieldKind, label: string, options: Array<QueueOption>, };
 export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu";
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "files": { job: string, } };
-export type QueueOption = { name: string, picked: boolean, hue: number | null, 
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "files": { job: string, } };
+export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.
  */
 edit: QueueEdit | null, };
-export type QueuePreview = { title: string, text: string, ready: boolean, bad: boolean, };
-export type QueueView = { counts: Array<Count>, 
+export type QueuePreview = { id: string, anchor: string, after: boolean, title: string, text: string, warning: string, ready: boolean, bad: boolean, };
+export type QueueView = { counts: Array<Count>,
 /**
  * Whether new starts are paused.
  */
-finish: string, paused: boolean, spans: Array<Span>, timeline: RunTimeline, schedule: Schedule, projects: Array<Project>, find: string, 
+finish: string, paused: boolean, spans: Array<Span>, timeline: RunTimeline, schedule: Schedule, projects: Array<Project>, find: string,
 /**
  * A running job opened from the chart.
  */
-selected: Row | null, waitingTitle: string, rows: Array<Row>, finishedTitle: string, finished: Array<Row>, tickAll: QueueCheck | null, bulk: QueueBulk | null, stop: StopPrompt | null, preview: QueuePreview | null, 
+selected: Row | null, active: Array<Row>, collapsed: boolean, waitingTitle: string, rows: Array<Row>, finishedTitle: string, finished: Array<Row>, tickAll: QueueCheck | null, bulk: QueueBulk | null, stop: StopPrompt | null, preview: QueuePreview | null,
 /**
  * What the button for more ended jobs says. Empty: there are no more.
  */
-more: string, 
+more: string,
 /**
  * Why the list is empty, if it is.
  */
 nothing: string, };
+export type RamBar = { left: number, width: number, height: number, reading: RamReading, };
+export type RamReading = { label: string, usage: string, percent: string, pressure: string, tone: Tone, about: string, };
 /**
  * A sentence, and how serious it is.
  */
 export type Remark = { text: string, tone: Tone, };
-export type Row = { 
+export type Row = {
 /**
  * The number of the job or batch.
  */
-id: string, name: string, 
+id: string,
 /**
- * Its number, project and agent.
+ * Original job number, also for an imported run.
  */
-about: string, hue: number, look: Look, 
+displayId: string, name: string, subtitle: string,
+/**
+ * Tooltip with the job number, files, project and agent.
+ */
+about: string, hue: number, look: Look,
 /**
  * Its place in the queue, while it waits.
  */
-place: number | null, 
+place: number | null,
 /**
  * None once all runs have ended.
  */
-ticked: boolean | null, movable: boolean, 
+ticked: boolean | null, movable: boolean,
 /**
  * A history record with no corresponding local job.
  */
-archive: boolean, 
+archive: boolean,
 /**
  * Tooltip for the Resume shortcut. Empty hides it.
  */
-resume: string, controls: QueueControls, 
+resume: string, controls: QueueControls,
 /**
  * Empty when the runs of a batch have different files.
  */
-file: string, params: Array<Param>, machine: string, cores: string, memory: string, gpu: boolean, priority: string, priorityHue: number, progress: Progress, 
+file: string, params: Array<Param>, machine: string, cores: string, memory: string, gpuText: string, started: string, ended: string, elapsed: string, timeHint: string, status: string, nextUp: string, nextHint: string,
+/**
+ * The previous visible waiting row has a different priority.
+ */
+boundary: boolean, priority: string, priorityHue: number, progress: Progress,
+/**
+ * A compact summary under the open row on Queen.
+ */
+preview: Array<Fact>,
 /**
  * Only of the open one.
  */
@@ -303,7 +336,7 @@ export type RunTrack = { id: string, name: string, runs: Array<RunCard>, };
 /**
  * Two parameters make a table with one of them on each side. Otherwise `columns` and `sides` are empty.
  */
-export type Runs = { corner: string, columns: Array<string>, sides: Array<string>, 
+export type Runs = { corner: string, columns: Array<string>, sides: Array<string>,
 /**
  * Row by row.
  */
@@ -311,30 +344,44 @@ tiles: Array<Tile>, };
 /**
  * Places on the time axis are parts of its width, from 0 to 1.
  */
-export type Schedule = { now: number, showNow: boolean, clock: string, range: string, earlier: boolean, later: boolean, 
+export type Schedule = { now: number, showNow: boolean, live: boolean, compressIdle: boolean, clock: string, range: string, shortRange: string, earlier: boolean, later: boolean,
 /**
  * Anchor for zoom buttons. The wheel uses the pointer instead.
  */
-zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: Array<Mark>, lanes: Array<Lane>, };
+zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: Array<Mark>, gaps: Array<Gap>, lanes: Array<Lane>, };
 /**
  * What the owner does on this page.
  */
-export type SettingsIntent = { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
-export type SettingsView = { cards: Array<Card>, add: NewComputer | null, };
-export type Size = { marked: boolean, 
+export type SettingsIntent = { "record": { enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
+export type SettingsView = { cards: Array<Card>, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
+export type Size = { marked: boolean,
 /**
  * Empty: there is nothing of this kind.
  */
-text: string, 
+text: string,
 /**
  * Its part of the largest size on the page, from 0 to 1.
  */
 part: number, };
-export type SlotMark = { 
+export type SlotMark = {
 /**
  * Zero-based row. The text counts from one.
  */
 row: number, text: string, };
+export type SolverChart = { samples: string, batches: string,
+/**
+ * Vertical tick labels, from top to bottom.
+ */
+times: Array<string>, counts: Array<string>, points: Array<SolverPoint>, };
+export type SolverPoint = {
+/**
+ * Horizontal tick, empty between labelled batches.
+ */
+tick: string,
+/**
+ * Fractions of the chart height measured from the bottom.
+ */
+time: number, count: number, timeLabel: string, countLabel: string, };
 export type Span = { minutes: number, choice: Choice, };
 export type StopPrompt = { title: string, text: string, label: string, };
 /**
@@ -342,28 +389,29 @@ export type StopPrompt = { title: string, text: string, label: string, };
  */
 export type System = "windows" | "mac" | "linux";
 export type Tab = { page: PageName, choice: Choice, };
-export type Tile = { run: string, 
+export type Tile = { run: string,
 /**
  * What is different in it. In a table it stands on the sides.
  */
 name: string, text: string, look: Look, percent: number, warned: boolean, picked: boolean, };
+export type TimelineOptions = { showRam: boolean, showNext: boolean, compressIdle: boolean, spans: Array<Span>, customSpan: string, };
 export type Tone = "good" | "plain" | "warn" | "bad";
 /**
  * Everything there is to draw.
  */
-export type View = { 
+export type View = {
 /**
  * For the bar of the window: how much runs and waits.
  */
-title: string, tabs: Array<Tab>, 
+title: string, tabs: Array<Tab>, timelineOptions: TimelineOptions,
 /**
  * Nothing until the engine has answered for the first time.
  */
-page: Page | null, 
+page: Page | null,
 /**
  * The time of what is shown.
  */
-clock: string, lost: Lost | null, 
+clock: string, lost: Lost | null,
 /**
  * Everything shown is made up.
  */

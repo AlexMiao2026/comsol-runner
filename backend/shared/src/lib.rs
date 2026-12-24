@@ -112,6 +112,9 @@ impl Answer {
 pub struct State {
     /// The engine's clock.
     pub now: f64,
+    /// Helper lifecycle changes are available only on the computer that owns the queue.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub via_helper: bool,
     /// The whole queue is paused: nothing new starts.
     pub paused: bool,
     /// In the order the engine met them.
@@ -119,6 +122,9 @@ pub struct State {
     pub batches: Vec<queue::Batch>,
     /// All runs that wait or go on, and the last ones that ended.
     pub jobs: Vec<queue::Job>,
+    /// One group of waiting jobs that fits across the computers, in queue order.
+    #[serde(default)]
+    pub next_up: Vec<queue::Candidate>,
     /// First page of run history. Its timestamps are in milliseconds.
     #[serde(default)]
     pub timeline: queue::Timeline,
@@ -126,6 +132,11 @@ pub struct State {
     pub run_counts: Option<queue::RunCounts>,
     pub folders: Vec<files::Folder>,
     pub machines: Vec<settings::Machine>,
+    #[serde(default)]
+    pub recording: settings::Recording,
+    /// Peaks in time order by machine ID. Missing periods contain no samples.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub memory_history: std::collections::BTreeMap<String, Vec<settings::Sample>>,
 }
 
 impl State {

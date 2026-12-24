@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum Request {
     /// The files in one folder.
     Inside { folder: String },
+    /// Read several folders together for search and bulk selection.
+    Index { folders: Vec<String> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +50,7 @@ pub struct Folder {
     pub agent: String,
     pub path: String,
     pub runs: u32,
+    pub files: u32,
     /// Some of its runs have not ended yet, so its files stay as they are.
     pub open: bool,
     #[serde(rename = "endedAt")]
@@ -55,6 +58,9 @@ pub struct Folder {
     pub sizes: Sizes,
     /// It has results that nobody has copied into a project.
     pub unfetched: bool,
+    /// A partial fetch changes the listing even while other results remain uncollected.
+    #[serde(rename = "unfetchedCount")]
+    pub unfetched_count: u32,
 }
 
 /// MB of each kind.
@@ -93,11 +99,34 @@ impl Sizes {
     }
 }
 
-/// Files of the same name from several runs are one entry.
+/// A single recorded path, relative to its category and including its run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inside {
     pub category: Kind,
     pub name: String,
     pub mb: f64,
-    pub times: u32,
+    pub unfetched: bool,
+}
+
+/// Exact cleaning uses the same labels as the preview, including a batch run when present.
+pub fn file_folder(label: &str) -> Result<&str, String> {
+    let mut parts = label.splitn(3, '/');
+    if let (Some(folder), Some(kind), Some(name)) = (parts.next(), parts.next(), parts.next())
+        && crate::queue::valid_id(folder)
+        && !folder.contains('.')
+        && Kind::ALL.iter().any(|k| k.id() == kind)
+        && valid_path(name)
+    {
+        return Ok(folder);
+    }
+    Err(format!("Expected an exact path like J1/results/tip.csv, got {label}."))
+}
+
+pub fn valid_path(name: &str) -> bool {
+    name.split('/').all(|part| {
+        !matches!(part, "" | "." | "..")
+            && !part.ends_with(['.', ' '])
+            && !part.contains([':', '\\'])
+            && !part.chars().any(char::is_control)
+    })
 }

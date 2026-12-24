@@ -19,10 +19,11 @@ public struct PlainButton: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .fixedSize()
-            .padding(.horizontal, 11)
-            .frame(minHeight: 28)
-            .background(picked || hovered ? Palette.hover : Palette.raised, in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(picked ? Palette.accent : Palette.edge))
+            .font(.small)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 26)
+            .background(picked || hovered ? Palette.hover : Palette.raised, in: .capsule)
+            .overlay(Capsule().strokeBorder(picked ? Palette.accent : Palette.line))
             .contentShape(.rect)
             .onHover { hovered = $0 }
     }

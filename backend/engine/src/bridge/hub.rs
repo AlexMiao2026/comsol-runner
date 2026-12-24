@@ -4,13 +4,14 @@
 #[cfg(test)]
 mod tests;
 
-use super::{COMMAND, Helper, Pin, Sample, TIMEOUT, registered, transport};
+use super::{COMMAND, Helper, Pin, Sample, TIMEOUT, lifecycle, registered, transport};
 use crate::settings::{self, probe::Description};
 use crate::shared::doors::Order;
+use crate::shared::history;
 use crate::shared::{Result, now, seconds};
 use comsolq_engine::relay::Peer;
 use comsolq_engine::runs::{command, worker::remote::Link};
-use comsolq_shared::settings::Machine;
+use comsolq_shared::settings::{HelperState, Machine, Request as Settings};
 use comsolq_shared::{Answer, Call, Request, queue};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ struct Slot {
     stop: Sender<()>,
     link: Link,
     last: Option<(i64, Sample)>,
+    connecting: bool,
 }
 
 impl Drop for Slot {
@@ -54,6 +56,7 @@ enum Event {
     Up(Peer, Box<Description>, Sample, Sender<()>),
     Usage(Sample),
     Down(String),
+    Shutdown(std::result::Result<HelperState, String>),
 }
 
 pub struct Hub<T> {
@@ -84,14 +87,30 @@ impl<T: Send + 'static> Hub<T> {
         })
     }
 
+    fn registration(&self, db: &Connection, machine: &Machine) -> Result<Option<Pin>> {
+        if machine.address.is_none() || (self.isolated && !self.replay) {
+            return Ok(None);
+        }
+        Ok(registered(db, &machine.id)?.filter(|pin| pin.replay == self.replay && pin.folder == machine.folder))
+    }
+
+    pub fn request(&self, db: &mut Connection, by: history::By, machine: &Machine, connect: bool) -> Result<Answer> {
+        if self.registration(db, machine)?.is_none() {
+            return Ok(Answer::refused("Choose a registered helper in the same mode as this queue."));
+        }
+        lifecycle::request(db, by, machine, connect)
+    }
+
     pub fn refresh(&mut self, db: &Connection, machines: &[Machine]) -> Result<HashMap<String, Link>> {
         let mut current = HashMap::new();
         for machine in machines {
             let Some(address) = &machine.address else { continue };
-            let Some(pin) = registered(db, &machine.id)? else { continue };
-            if pin.replay != self.replay || pin.folder != machine.folder || (self.isolated && !self.replay) {
+            if machine.helper == Some(HelperState::Stopped)
+                || machine.helper == Some(HelperState::Failed) && !lifecycle::busy(db, &machine.id)?
+            {
                 continue;
             }
+            let Some(pin) = self.registration(db, machine)? else { continue };
             let target = Arc::new(Target {
                 id: machine.id.clone(),
                 address: address.clone(),
@@ -99,9 +118,10 @@ impl<T: Send + 'static> Hub<T> {
                 comsol: machine.comsol.clone(),
             });
             let mut link = Link::default();
+            let connecting = machine.helper == Some(HelperState::Connecting);
             if let Some(existing) = self.slots.get(&machine.id) {
                 link = existing.link.clone();
-                if existing.target == target {
+                if existing.target == target && existing.connecting == connecting {
                     current.insert(machine.id.clone(), link);
                     continue;
                 }
@@ -111,12 +131,41 @@ impl<T: Send + 'static> Hub<T> {
             let allowed = Arc::new(AtomicBool::new(true));
             let supervisor =
                 Supervisor { target: target.clone(), orders: self.orders.clone(), allowed: allowed.clone(), cancel };
-            thread::Builder::new().spawn(move || supervisor.run())?;
-            self.slots.insert(machine.id.clone(), Slot { target, link: link.clone(), stop, allowed, last: None });
+            thread::Builder::new().spawn(move || supervisor.run(connecting))?;
+            self.slots
+                .insert(machine.id.clone(), Slot { target, link: link.clone(), stop, allowed, last: None, connecting });
             current.insert(machine.id.clone(), link);
         }
         self.slots.retain(|id, _| current.contains_key(id));
         Ok(current)
+    }
+
+    pub fn drain(&self, db: &Connection, machines: &mut [Machine]) -> Result<()> {
+        for machine in machines.iter_mut().filter(|m| m.online && m.helper == Some(HelperState::Draining)) {
+            if lifecycle::busy(db, &machine.id)? {
+                continue;
+            }
+            let Some(slot) = self.slots.get(&machine.id) else { continue };
+            if slot.last.is_some_and(|(_, sample)| sample.busy) {
+                continue;
+            }
+            let Some(peer) = slot.link.peer() else { continue };
+            let target = slot.target.clone();
+            let orders = self.orders.clone();
+            lifecycle::save(db, &machine.id, Some(HelperState::Closing))?;
+            machine.helper = Some(HelperState::Closing);
+            let worker = thread::Builder::new().spawn(move || {
+                let result = target.shutdown(&peer).map_err(|e| e.to_string());
+                let update = Update { target, event: Event::Shutdown(result) };
+                let _ = orders.send(Order::Remote(Box::new(update)));
+            });
+            if let Err(error) = worker {
+                lifecycle::save(db, &machine.id, Some(HelperState::Draining))?;
+                machine.helper = Some(HelperState::Draining);
+                return Err(error.into());
+            }
+        }
+        Ok(())
     }
 
     /// Machine edits can race the arrival of a connection. Never grant a previous registration access.
@@ -129,6 +178,10 @@ impl<T: Send + 'static> Hub<T> {
             Event::Up(peer, info, sample, accepted) => {
                 if peer.alive() {
                     settings::connected(db, id, *info)?;
+                    if slot.connecting || lifecycle::state(db, id)? == Some(HelperState::Failed) {
+                        lifecycle::save(db, id, None)?;
+                        slot.connecting = false;
+                    }
                     slot.last = Some((now(), sample));
                     slot.link.set(Some(peer));
                     let _ = accepted.send(());
@@ -145,7 +198,28 @@ impl<T: Send + 'static> Hub<T> {
                 if let Some((last, _)) = slot.last {
                     db.execute("UPDATE machine SET seen_at=? WHERE id=?", rusqlite::params![last, id])?;
                 }
-                log.write(&format!("Cannot reach {id}: {reason}"));
+                if lifecycle::state(db, id)? != Some(HelperState::Closing) {
+                    log.write(&format!("Cannot reach {id}: {reason}"));
+                }
+                if slot.connecting {
+                    lifecycle::save(db, id, Some(HelperState::Failed))?;
+                    slot.connecting = false;
+                    return Ok(true);
+                }
+            }
+            Event::Shutdown(result) => {
+                let state = result.unwrap_or_else(|error| {
+                    log.write(&format!("Could not stop {id}: {error}"));
+                    HelperState::Failed
+                });
+                if state == HelperState::Draining
+                    && let Some((_, sample)) = &mut slot.last
+                {
+                    // Wait for a fresh usage report before asking again.
+                    sample.busy = true;
+                }
+                lifecycle::save(db, id, Some(state))?;
+                return Ok(true);
             }
         }
         Ok(false)
@@ -170,6 +244,19 @@ impl<T: Send + 'static> Hub<T> {
     }
 }
 
+impl Target {
+    fn shutdown(&self, peer: &Peer) -> Result<HelperState> {
+        let token = peer.call("helper.prepareStop", Value::Null, TIMEOUT)?;
+        if token.is_null() {
+            // A command on the helper is still transferring files.
+            return Ok(HelperState::Draining);
+        }
+        let token = token.as_str().ok_or("No shutdown token.")?;
+        transport::control(&self.address, &self.pin, Some(token.into()))?;
+        Ok(HelperState::Stopped)
+    }
+}
+
 struct Supervisor<T> {
     target: Arc<Target>,
     orders: Sender<Order<T>>,
@@ -183,7 +270,13 @@ impl<T: Send + 'static> Supervisor<T> {
         self.orders.send(Order::Remote(Box::new(update))).map_err(|_| "The queue stopped.".into())
     }
 
-    fn run(self) {
+    fn run(self, start: bool) {
+        if start
+            && let Err(error) = transport::control(&self.target.address, &self.target.pin, None)
+            && (self.send(Event::Down(error.to_string())).is_err() || !self.wait(1))
+        {
+            return;
+        }
         let mut delay = 1;
         while self.allowed.load(Ordering::Acquire) {
             let access = Access {
@@ -288,7 +381,7 @@ impl<T> Access<T> {
                     &call.request,
                     Request::State
                         | Request::Queue(queue::Request::Pause { .. } | queue::Request::Timeline { .. })
-                        | Request::Settings(_)
+                        | Request::Settings(Settings::Change { .. } | Settings::Record { .. })
                         | Request::Files(_)
                 ) {
                     return Err("Make this request on the computer with the queue.".into());

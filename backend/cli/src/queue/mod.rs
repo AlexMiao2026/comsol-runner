@@ -48,7 +48,10 @@ fn as_json(mut state: State, filters: Vec<QueueIntent>) -> String {
         state.batches.retain(|batch| shown.contains(&batch.id));
         state.jobs.retain(|job| shown.contains(job.submission()));
     }
-    fields(&state, &["now", "paused", "projects", "batches", "jobs"])
+    // --mine may already have narrowed the queue before the other filters.
+    let ids: HashSet<_> = state.jobs.iter().map(|job| &job.id).collect();
+    state.next_up.retain(|next| ids.contains(&next.id));
+    fields(&state, &["now", "paused", "projects", "batches", "jobs", "nextUp"])
 }
 
 fn view(state: &State, filters: Vec<QueueIntent>) -> QueueView {
@@ -84,7 +87,9 @@ fn line(row: &Row) -> Vec<String> {
         row.id.clone(),
         row.name.clone(),
         [row.file.clone()].into_iter().chain(params).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "),
-        comsolq_shared::words::listed([&*row.machine, &row.cores, if row.gpu { "GPU" } else { "" }]),
+        row.priority.clone(),
+        format!("{}, CPU {}, memory {}, GPU {}", row.machine, row.cores, row.memory, row.gpu_text),
+        if row.ticked.is_some() { format!("Next up {}", row.next_up) } else { format!("Started {}", row.started) },
         comsolq_shared::words::listed([
             &*progress.percent,
             &progress.text,
@@ -97,7 +102,7 @@ fn line(row: &Row) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use comsolq_shared::queue::JobState;
+    use comsolq_shared::queue::{Candidate, JobState, Priority};
     use serde_json::{Value, json};
 
     fn example() -> State {
@@ -155,6 +160,30 @@ mod tests {
     }
 
     #[test]
+    fn next_up_uses_only_jobs_still_in_the_filtered_queue() {
+        let mut state = example();
+        let plan = |id: &str| Candidate { id: id.into(), machine: "mac".into(), cores: 12, memory: 16, gpu: false };
+        state.next_up = vec![plan("J145"), plan("J147.2")];
+        let filters = vec![QueueIntent::Find { text: "J145".into() }];
+        let output = text(&view(&state, filters.clone()), false);
+        for word in ["High", "CPU 12", "memory Auto ~16 GB", "GPU Auto", "Next up Mac"] {
+            assert!(output.contains(word), "{output}");
+        }
+        let result: Value = serde_json::from_str(&as_json(state.clone(), filters)).unwrap();
+        assert_eq!(result["nextUp"], json!([plan("J145")]));
+        state.jobs.retain(|job| job.id == "J147.2");
+        let result: Value = serde_json::from_str(&as_json(state, vec![])).unwrap();
+        assert_eq!(result["nextUp"], json!([plan("J147.2")]));
+    }
+
+    #[test]
+    fn moves_accept_only_a_known_priority() {
+        let args = |word: &str| Args::new(["J2", "--after", "J1", "--priority", word].map(str::to_owned).into());
+        assert!(matches!(move_jobs(args("cutoff")).unwrap(), Action::Move { priority: Some(Priority::Cutoff), .. }));
+        assert!(move_jobs(args("urgent")).is_err());
+    }
+
+    #[test]
     fn unfiltered_json_keeps_the_whole_queue() {
         let state = example();
         let result: Value = serde_json::from_str(&as_json(state.clone(), vec![])).unwrap();
@@ -162,7 +191,7 @@ mod tests {
             result,
             json!({
                 "now": state.now, "paused": state.paused, "projects": state.projects,
-                "batches": state.batches, "jobs": state.jobs,
+                "batches": state.batches, "jobs": state.jobs, "nextUp": state.next_up,
             })
         );
     }

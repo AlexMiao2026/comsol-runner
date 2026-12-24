@@ -5,7 +5,8 @@ use crate::queue;
 use crate::shared::{Result, now, seconds};
 use comsolq_engine::memory::{self, Match, Peak};
 use comsolq_engine::runs::command::replay_home;
-use comsolq_engine::schedule::{self, Decisions, Demand, Inputs};
+pub(super) use comsolq_engine::schedule::plan_checked as plan;
+use comsolq_engine::schedule::{Demand, Inputs};
 use comsolq_shared::State;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -264,27 +265,4 @@ pub(super) fn oversized(db: &mut Connection, state: &State, inputs: &Inputs) -> 
         changed = true;
     }
     Ok(changed)
-}
-
-/// Old and example jobs have no checked inputs. Keep them visible without reserving a slot.
-pub(super) fn plan(state: &mut State, inputs: &Inputs) -> Decisions {
-    if inputs.jobs.is_empty() {
-        return Decisions::default();
-    }
-    if state.jobs.iter().all(|job| job.is_ended() || inputs.jobs.contains_key(&job.id)) {
-        return schedule::plan_with(state, inputs);
-    }
-    let mut checked = State {
-        now: state.now,
-        paused: state.paused,
-        machines: state.machines.clone(),
-        jobs: state.jobs.iter().filter(|job| inputs.jobs.contains_key(&job.id)).cloned().collect(),
-        ..State::default()
-    };
-    let decisions = schedule::plan_with(&mut checked, inputs);
-    let planned = state.jobs.iter_mut().filter(|job| inputs.jobs.contains_key(&job.id));
-    for (job, updated) in planned.zip(checked.jobs) {
-        *job = updated;
-    }
-    decisions
 }

@@ -27,6 +27,11 @@ impl Example {
             Request::Files(files::Request::Inside { folder }) => {
                 Answer::Inside { files: self.inside.get(folder).cloned().unwrap_or_default(), folder: folder.clone() }
             }
+            Request::Files(files::Request::Index { folders }) => {
+                let index: HashMap<_, _> =
+                    folders.iter().filter_map(|id| self.inside.get(id).map(|list| (id, list))).collect();
+                Answer::Report(Box::new(Report { message: String::new(), data: json!(index), code: 0, undo: None }))
+            }
             Request::Work(work) => match &work.action {
                 Action::Show { jobs, lines: Some(lines), follow: false } => {
                     let [id] = jobs.as_slice() else { return Answer::refused(READ_ONLY) };

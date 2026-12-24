@@ -4,11 +4,14 @@ use crate::settings::probe;
 use crate::shared::Result;
 use comsolq_engine::relay::Peer;
 use comsolq_engine::runs::{command, worker};
+use comsolq_shared::settings::{Control, Pin};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::env;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub(super) fn mapped(root: &Path, name: &str, json: &str) -> Result<PathBuf> {
     let entries: HashMap<String, PathBuf> = serde_json::from_str(json)?;
@@ -78,4 +81,48 @@ pub(super) fn connect(
         let _ = child.kill();
         let _ = child.wait();
     })?)
+}
+
+/// The same route as the data link, including its isolation and SSH restrictions.
+/// Only the attached queue can get the token needed to stop a live helper.
+pub(super) fn control(address: &str, pin: &Pin, stop: Option<String>) -> Result<()> {
+    let (mut command, replay) = route(address)?;
+    if pin.replay != replay {
+        return Err("Wrong helper mode.".into());
+    }
+    let input = serde_json::to_vec(&Control { pin: pin.clone(), stop })?;
+    let mut child =
+        command.arg("--helper-control").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap().take(8);
+    let (send, reply) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let sent = stdin.write_all(&input);
+        drop(stdin);
+        let mut output = Vec::new();
+        if sent.is_ok() && stdout.read_to_end(&mut output).is_ok() {
+            let _ = send.send(output);
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success()
+                    && reply
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .is_ok_and(|output| output == b"ok\n")
+                {
+                    return Ok(());
+                }
+                return Err("The registered helper did not confirm the request.".into());
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::park_timeout(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Timed out waiting for the helper.".into());
+            }
+        }
+    }
 }

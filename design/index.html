@@ -1,11 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-scene="forecast">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COMSOL runner</title>
 <link rel="stylesheet" href="shared/look.css">
+<link rel="stylesheet" href="shared/jobs.css">
 <link rel="stylesheet" href="queue/queue.css">
+<link rel="stylesheet" href="jobs/jobs.css">
+<link rel="stylesheet" href="queue/axis.css">
 <link rel="stylesheet" href="files/files.css">
 <link rel="stylesheet" href="settings/settings.css">
 </head>
@@ -14,6 +17,7 @@
 <header class="top">
   <h1><svg viewBox="0 0 20 16" aria-hidden="true"><rect x="0" y="1" width="12" height="6" rx="1.5"/><rect x="13.5" y="1" width="6.5" height="6" rx="1.5"/><rect x="0" y="9" width="6.5" height="6" rx="1.5"/><rect x="8" y="9" width="12" height="6" rx="1.5"/></svg>COMSOL runner</h1>
   <nav aria-label="Pages"></nav>
+  <select id="zoom" aria-label="Timeline range"></select>
   <p id="live"></p>
 </header>
 
@@ -23,6 +27,8 @@
 </div>
 
 <main></main>
+<dialog id="stop-dialog" aria-labelledby="stop-title"></dialog>
+<div id="priority-menu" class="priority-menu" role="menu" aria-label="Set priority" popover></div>
 <div id="toast" role="status"></div>
 
 <!-- What the pages share, then a folder for each page. A page adds itself to the window. -->
@@ -30,11 +36,17 @@
 <script src="shared/words.js"></script>
 <script src="shared/sample-engine.js"></script>
 <script src="shared/window.js"></script>
+<script src="shared/jobs.js"></script>
+<script src="shared/job-controls.js"></script>
 <script src="queue/queue.js"></script>
+<script src="queue/menu.js"></script>
 <script src="queue/drag.js"></script>
 <script src="queue/timeline.js"></script>
+<script src="queue/memory.js"></script>
 <script src="queue/schedule.js"></script>
 <script src="queue/list.js"></script>
+<script src="jobs/jobs.js"></script>
+<script src="jobs/detail.js"></script>
 <script src="files/files.js"></script>
 <script src="settings/settings.js"></script>
 <script>panel.start("queue");</script>

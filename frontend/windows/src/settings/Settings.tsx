@@ -1,13 +1,19 @@
-import { type CSSProperties, useEffect, useRef } from "react";
-import type { Card, Gauge, MachineSetting, NewComputer, SettingsIntent, SettingsView } from "../shared/contract";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Card, Gauge, MachineSetting, NewComputer, SettingsIntent, SettingsView, TimelineOptions } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { send } from "../shared/runner";
+import { TimelineMenu } from "../shared/TimelineMenu";
 import "./settings.css";
 
 const act = (intent: SettingsIntent) => send({ settings: intent });
 
-/** The page Settings: a card for each computer. */
-export function Settings({ view }: { view: SettingsView }) {
+type Props = { view: SettingsView; timelineOptions: TimelineOptions };
+
+export function Settings({ view, timelineOptions }: Props) {
+  const [section, setSection] = useState("");
+  const card = view.cards.find(item => section === `computer:${item.id}`)
+    ?? (section === "recording" || section === "timeline" ? undefined : view.cards[0]);
+  const current = card ? `computer:${card.id}` : section === "timeline" ? "timeline" : "recording";
   const addButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   function cancel() {
@@ -20,60 +26,162 @@ export function Settings({ view }: { view: SettingsView }) {
       addButton.current?.focus();
     }
   }, [view.add]);
+  const preferences = [["recording", "Memory recording"], ["timeline", "Timeline"]] as const;
   return (
     <section id="page-settings" className="page" aria-label="Settings">
-      <div className="cards">
-        {view.cards.map((card) => <Computer key={card.id} card={card} />)}
-        <section className="card add" aria-label="Another computer">
-          {view.add ? <AddComputer form={view.add} cancel={cancel} /> : (
-            <button ref={addButton} type="button" id="add-machine" onClick={() => act({ adding: { open: true } })}>
-              <Icon shape="add" />Add a computer
-            </button>
-          )}
-        </section>
+      <aside className="settings-nav" aria-label="Settings sections" inert={Boolean(view.add)}>
+        <h3>Computers</h3>
+        {view.cards.map(item => (
+          <button type="button" className="pref-pick" key={item.id} aria-pressed={card === item}
+            onClick={() => setSection(`computer:${item.id}`)}>
+            <Icon shape={item.system} />
+            <span><b>{item.name}</b><small className={item.status.tone}>{item.status.text}</small></span>
+          </button>
+        ))}
+        <select aria-label="Settings section" value={current} onChange={e => setSection(e.currentTarget.value)}>
+          {view.cards.map(item => <option key={item.id} value={`computer:${item.id}`}>{item.name}</option>)}
+          {preferences.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </select>
+        <button ref={addButton} type="button" id="add-machine" onClick={() => act({ adding: { open: true } })}>
+          <Icon shape="add" />Add a computer
+        </button>
+        <h3>Preferences</h3>
+        {preferences.map(([key, name]) => (
+          <button className="pref-pick" key={key} type="button" aria-pressed={current === key} onClick={() => setSection(key)}>
+            <span className={`pref-icon ${key}`} aria-hidden="true" />{name}<Icon shape="chevron" />
+          </button>
+        ))}
+      </aside>
+      <div className="settings-detail" key={view.add ? "adding" : current}>
+        {view.add ? <AddComputer form={view.add} cancel={cancel} />
+          : card ? <Computer card={card} summary={view.summary} configure={() => setSection("recording")} />
+          : <Preferences view={view} timelineOptions={timelineOptions} recording={current === "recording"} />}
       </div>
     </section>
   );
 }
 
-function Computer({ card }: { card: Card }) {
-  const { id: machine, gpu, disk } = card;
+function Preference({ name, hint, children }: { name: string; hint: string; children?: ReactNode }) {
+  return <div className="setting"><div><h4>{name}</h4><small>{hint}</small></div>{children}</div>;
+}
+
+function Preferences({ view, timelineOptions, recording }: Props & { recording: boolean }) {
+  const ram = (
+    <Preference name="Show RAM bars" hint="Align memory use with the run timeline.">
+      <Switch label="Show RAM bars" on={timelineOptions.showRam} set={enabled => send({ queue: { showRam: { enabled } } })} />
+    </Preference>
+  );
+  return recording ? (
+    <section className="card">
+      <header><h2>Memory recording</h2><p>{view.summary}</p></header>
+      <div className="part">
+        <h3>History</h3>
+        <Preference name="Record memory use and pressure" hint="Collect samples while the engine is running.">
+          <Switch label="Record memory use and pressure" on={view.recording}
+            set={enabled => act({ record: { enabled, interval: view.interval } })} />
+        </Preference>
+        <Preference name="Sample interval" hint="Time between system measurements">
+          <div className="intervals" role="group" aria-label="Sampling interval">
+            {view.intervals.map(interval => (
+              <button type="button" key={interval} aria-pressed={interval === view.interval}
+                onClick={() => act({ record: { enabled: view.recording, interval } })}>{interval} s</button>
+            ))}
+          </div>
+        </Preference>
+        {ram}
+      </div>
+      <div className="part">
+        <h3>Pressure levels</h3>
+        <small>Pressure follows available physical RAM. On Windows the lower of available RAM and remaining commit capacity counts, both measured as percentages.</small>
+        {view.levels.map(level => (
+          <div className="setting" key={level.name}>
+            <b className={`state ${level.tone}`}>{level.name}</b><small>{level.detail}</small>
+          </div>
+        ))}
+      </div>
+    </section>
+  ) : (
+    <section className="card">
+      <header><h2>Timeline</h2><p>View preferences</p></header>
+      <div className="part">
+        <h3>Display</h3>
+        <Preference name="Time range" hint="Choose how much history to show.">
+          <TimelineMenu options={timelineOptions} />
+        </Preference>
+        {ram}
+        <Preference name="Show next up" hint="Show eligible jobs for each computer.">
+          <Switch label="Show next up" on={timelineOptions.showNext} set={enabled => send({ queue: { showNext: { enabled } } })} />
+        </Preference>
+        <Preference name="Compress idle" hint="Shorten gaps between runs.">
+          <Switch label="Compress idle" on={timelineOptions.compressIdle} set={enabled => send({ queue: { compressIdle: { enabled } } })} />
+        </Preference>
+      </div>
+    </section>
+  );
+}
+
+function Metric({ name, value, hint, fill }: { name: string; value: string; hint: ReactNode; fill: number }) {
+  return (
+    <div className="metric">
+      <span>{name}</span><b>{value}</b><small>{hint}</small>
+      <div className="meter" aria-hidden="true"><i style={{ width: `${fill * 100}%` }} /></div>
+    </div>
+  );
+}
+
+function Computer({ card, summary, configure }: { card: Card; summary: string; configure: () => void }) {
+  const { id: machine, gpu, disk, helper, ram } = card;
   return (
     <section className="card" aria-label={card.name}>
       <header>
         <Icon shape={card.system} />
-        <h2>{card.name}</h2>
-        <p>{card.about}</p>
+        <div>
+          <div className="identity"><h2>{card.name}</h2><span className={`state ${card.status.tone}`}>{card.status.text}</span></div>
+          <p>{card.about}</p>
+        </div>
+        {helper && (
+          <button type="button" className="small" title={helper.hint} disabled={!helper.enabled || Boolean(card.busy)}
+            aria-label={`${helper.label} on ${card.name}`}
+            onClick={() => act({ helper: { machine, connect: helper.connect } })}>{helper.label}</button>
+        )}
       </header>
-      <p className={`state ${card.status.tone}`}>{card.status.text}</p>
+      <div className="machine-summary">
+        {card.gauges.filter(gauge => gauge.limit === "cores").map(cpu =>
+          <Metric key={cpu.limit} name="CPU cores" value={cpu.oursText} hint={cpu.othersText} fill={cpu.ours} />)}
+        <Metric name="RAM used" value={ram.usage} fill={card.ramFill}
+          hint={<span title={ram.about} className={ram.tone}>{ram.percent}{ram.pressure && ` · ${ram.pressure} pressure`}</span>} />
+        <Metric name="Disk" value={disk.text} hint="Space in use" fill={disk.used} />
+      </div>
+      <div className="part">
+        <h3>Resource limits</h3>
+        <small>Drag the white line to set the most COMSOL may use.</small>
+        {card.gauges.map(gauge => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
+        <Preference name="GPU" hint={gpu.text}>
+          {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
+        </Preference>
+        <Preference name="Keep disk space free" hint="Minimum free space before starting a job">
+          <Keep gb={disk.keep} set={gb => act({ keep: { machine, gb } })} />
+        </Preference>
+      </div>
+      <div className="part">
+        <h3>Scheduling</h3>
+        <Preference name="Accept new jobs" hint="Current jobs keep running when paused.">
+          <Switch label="Accept new jobs" on={card.takesJobs} set={jobs => act({ takes: { machine, jobs } })} />
+        </Preference>
+        <Preference name="Memory recording" hint={summary}>
+          <button type="button" className="small" onClick={configure}>Configure</button>
+        </Preference>
+      </div>
       <fieldset className="part" disabled={Boolean(card.busy)}>
         <div className="connection">
           <h3>Connection</h3>
           <small role="status">{card.busy}</small>
           <button type="button" className="small" onClick={() => act({ check: { machine } })}>Check</button>
+          {card.canRemove && <button type="button" className="small plain" aria-label={`Remove ${card.name}`}
+            onClick={() => act({ remove: { machine } })}>Remove</button>}
         </div>
-        {card.connection.map((item) => <Setting key={item.name} machine={machine} item={item} />)}
+        {card.connection.map(item => <Setting key={item.name} machine={machine} item={item} />)}
       </fieldset>
-      <div className="part">
-        <h3>COMSOL may use at most <small>drag the white line</small></h3>
-        {card.gauges.map((gauge) => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
-        <div className="setting">
-          <h4>GPU</h4>
-          <small>{gpu.text}</small>
-          {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={(allowed) => act({ gpu: { machine, allowed } })} />}
-        </div>
-        <div className="setting">
-          <h4>Disk</h4>
-          <small>{disk.text}</small>
-          <Keep gb={disk.keep} set={(gb) => act({ keep: { machine, gb } })} />
-        </div>
-        <div className="disk" aria-hidden="true"><i style={{ width: `${disk.used * 100}%` }} /></div>
-      </div>
-      <footer>
-        <label className="takes"><Switch label="Takes new jobs" on={card.takesJobs} set={(jobs) => act({ takes: { machine, jobs } })} />Takes new jobs</label>
-        {card.canRemove && <button type="button" className="small plain" disabled={Boolean(card.busy)}
-          onClick={() => act({ remove: { machine } })}>Remove</button>}
-      </footer>
     </section>
   );
 }

@@ -1,6 +1,6 @@
 //! One row per ended run. A matching local job supplies logs, files and actions.
 
-use super::list::{self, Entry};
+use super::list::{self, Data, Entry};
 use super::{Detail, Facts, Look, Memory, Part, Progress, Row, job_hue, timeline};
 use crate::shared::Fact;
 use comsolq_shared::queue::RunRecord;
@@ -8,7 +8,8 @@ use comsolq_shared::{State, words};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn rows(page: &Memory, state: &State) -> Vec<Row> {
+pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
+    let state = data.state;
     let mut local: HashMap<_, _> = page.jobs(state).filter(|job| job.is_ended()).map(|job| (&job.id, job)).collect();
     let mut seen = HashSet::new();
     let mut ended = Vec::new();
@@ -19,21 +20,21 @@ pub(super) fn rows(page: &Memory, state: &State) -> Vec<Row> {
         if run.source.is_empty()
             && let Some(job) = local.remove(&run.id)
         {
-            if page.matches_job(job) || page.matches_record(run) {
-                let mut row = list::row(page, state, &Entry::single(job), None);
+            if !filter || page.matches_job(job) || page.matches_record(run) {
+                let mut row = list::row(page, data, &Entry::single(job), None);
                 if !run.machine_name.is_empty() && state.machine(&run.machine).is_none() {
                     row.machine.clone_from(&run.machine_name);
                 }
                 ended.push((run.end_ms, row));
             }
-        } else if page.matches_record(run) {
+        } else if !filter || page.matches_record(run) {
             ended.push((run.end_ms, archive(page, state, run)));
         }
     }
     // The engine keeps whole local batches, even if only their latest run fits on the first history page.
-    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && page.matches_job(j)) {
+    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && (!filter || page.matches_job(j))) {
         let end = (job.ended_at.unwrap_or_default() * 1000.0).round() as i64;
-        ended.push((end, list::row(page, state, &Entry::single(job), None)));
+        ended.push((end, list::row(page, data, &Entry::single(job), None)));
     }
     ended.sort_by_key(|(end, _)| Reverse(*end));
     ended.into_iter().map(|(_, row)| row).collect()
@@ -49,7 +50,7 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         .collect::<Vec<_>>()
         .join(" · ");
     let priority = run.priority.map_or("Unknown", list::priority);
-    let cores = run.cores.map_or_else(String::new, |n| words::plural(n, "core"));
+    let cores = run.cores.map_or_else(|| "—".into(), |n| words::plural(n, "core"));
     let end = run.end_ms as f64 / 1000.0;
     let duration = run
         .start_ms
@@ -70,6 +71,8 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
                 params: vec![],
                 run: facts,
                 remark: None,
+                peak: None,
+                solver: None,
                 log: String::new(),
                 events: vec![],
             }),
@@ -81,8 +84,12 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         Look::Failed => "Failed",
         _ => "Stopped",
     };
+    let (started, ended, elapsed, time_hint) =
+        list::times(run.start_ms.map(|ms| ms as f64 / 1000.0), Some(end), state.now, false);
     Row {
         id,
+        display_id: run.id.clone(),
+        subtitle: if run.source.is_empty() { run.project.clone() } else { run.source.clone() },
         name: run.name.clone(),
         about,
         hue: job_hue(&run.id),
@@ -97,8 +104,16 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         params: vec![],
         machine: run.machine_name.clone(),
         cores,
-        memory: String::new(),
-        gpu: false,
+        memory: "—".into(),
+        gpu_text: "—".into(),
+        started,
+        ended,
+        elapsed,
+        time_hint,
+        status: status.into(),
+        next_up: "—".into(),
+        next_hint: String::new(),
+        boundary: false,
         priority: priority.into(),
         priority_hue: list::priority_hue(run.priority),
         progress: Progress {
@@ -108,6 +123,7 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
             more: duration,
             remark: None,
         },
+        preview: vec![],
         detail,
     }
 }

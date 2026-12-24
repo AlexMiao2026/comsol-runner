@@ -309,7 +309,7 @@ fn edit_waiting_batch(run: &Replay, live: &Live) {
             && q.counts.iter().any(|c| c.look == Look::Waiting && c.jobs == u64::from(RUNS))
             && q.rows.iter().any(|r| r.id == batch && r.look == Look::Waiting && r.priority == priority)
     };
-    live.queue(Instant::now(), |q| waiting(q, "Medium"));
+    live.queue(Instant::now(), |q| waiting(q, "Mid"));
 
     let start = Instant::now();
     run.ask(&["set", batch, "--priority", "high"]);
@@ -338,6 +338,7 @@ fn commands_and_the_live_window_share_one_queue() {
     live.queue(start, |q| !q.paused);
     let running = |q: &QueueView| {
         q.rows.iter().all(|r| r.id != "J1")
+            && q.active.iter().any(|r| r.id == "J1" && r.look == Look::Running && r.started != "—" && r.ended == "—")
             && q.schedule
                 .lanes
                 .iter()
@@ -360,6 +361,7 @@ fn commands_and_the_live_window_share_one_queue() {
     run.ask(&["wait", "J1", "--for", "15s"]);
     live.queue(Instant::now(), |q| {
         q.rows.iter().all(|r| r.id != "J1")
+            && q.active.iter().all(|r| r.id != "J1")
             && q.selected.is_none()
             && q.finished.iter().any(|r| r.id == "J1" && r.look == Look::Done && r.detail.is_some())
             && q.timeline.tracks.iter().flat_map(|track| &track.runs).any(|card| {

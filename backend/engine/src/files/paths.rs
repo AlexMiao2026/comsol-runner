@@ -10,12 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 pub(super) fn relative(name: &str) -> Result<()> {
-    if name.split('/').any(|part| {
-        matches!(part, "" | "." | "..")
-            || part.ends_with(['.', ' '])
-            || part.contains([':', '\\'])
-            || part.chars().any(char::is_control)
-    }) {
+    if !comsolq_shared::files::valid_path(name) {
         return Err(format!("Invalid file in the job folder: {name}.").into());
     }
     Ok(())

@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -97,11 +97,33 @@ pub fn resolve_from(db: &Connection, request: &Request, origin: Option<&Origin>)
 
 fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> {
     let ctx = &request.context;
+    let mut exact = HashSet::new();
+    let folders: Vec<String>;
+    let all = Kind::ALL.to_vec();
     let (jobs, kinds, dest, older, unfetched) = match &request.action {
         Action::Fetch { jobs, kinds, to, replace } => {
             (jobs, kinds, Some(fetch::Destination::new(db, to, *replace)?), None, false)
         }
-        Action::Clean { jobs, kinds, older_seconds, unfetched, .. } if jobs.is_empty() == older_seconds.is_some() => {
+        Action::Clean { files: Some(paths), jobs, kinds, older_seconds, unfetched, preview } => {
+            if paths.is_empty() || !jobs.is_empty() || !kinds.is_empty() || older_seconds.is_some() {
+                return Err("Give only exact paths with --file, or choose jobs and kinds.".into());
+            }
+            if !ctx.dry_run && preview.as_deref().is_none_or(|token| token.trim().is_empty()) {
+                return Err("Check these files with --dry-run first, then confirm with --preview.".into());
+            }
+            let mut ids = BTreeSet::new();
+            for path in paths {
+                ids.insert(comsolq_shared::files::file_folder(path)?);
+                if !exact.insert(path.as_str()) {
+                    return Err(format!("{path} was listed twice.").into());
+                }
+            }
+            folders = ids.into_iter().map(String::from).collect();
+            (&folders, &all, None, None, *unfetched)
+        }
+        Action::Clean { files: None, jobs, kinds, older_seconds, unfetched, .. }
+            if jobs.is_empty() == older_seconds.is_some() =>
+        {
             (jobs, kinds, None, *older_seconds, *unfetched)
         }
         _ => return Err("Name the jobs or give their age.".into()),
@@ -126,8 +148,9 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
     } else {
         operations::select_named(db, jobs, ctx, true)?
     };
-    let clean_scope = if dest.is_none() {
-        Some(serde_json::to_vec(&(&ctx.project, ctx.any, jobs, kinds, older, unfetched))?)
+    let exact_only = !exact.is_empty();
+    let clean_scope = if let Action::Clean { files, .. } = &request.action {
+        Some(serde_json::to_vec(&(&ctx.project, ctx.any, jobs, kinds, older, unfetched, files))?)
     } else {
         None
     };
@@ -218,6 +241,9 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
                 sha256: r.get(5)?,
                 fetched: r.get(6)?,
             };
+            if exact_only && !exact.remove(entry.label().as_str()) {
+                continue;
+            }
             if result.dest.is_none() && kind == Kind::Results && !entry.fetched {
                 let label = entry.label();
                 if !unfetched {
@@ -228,6 +254,9 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
             }
             result.files.push(entry);
         }
+    }
+    if let Some(missing) = exact.into_iter().next() {
+        return Err(format!("{missing} is missing or in an unfinished folder. Preview again.").into());
     }
     Ok(result)
 }

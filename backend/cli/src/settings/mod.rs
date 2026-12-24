@@ -1,12 +1,15 @@
 //! The commands of the page Settings.
 
 mod engine;
+mod recording;
 pub use engine::engine;
+pub(crate) use engine::wait_for_exit;
+pub use recording::recording;
 
 use crate::shared::{Args, Failure, Output, Runner, fields, table};
 use comsolq_pages::settings::{Card, Memory};
 use comsolq_shared::State;
-use comsolq_shared::settings::{Change, Machine, Request};
+use comsolq_shared::settings::{Change, HelperState, Machine, Request};
 use comsolq_shared::work::{Action, Machine as Manage};
 
 /// Every computer, or a change to one of them.
@@ -20,6 +23,7 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     let gpu = args.value("--gpu")?;
     let disk_keep = args.number("--keep-free")?;
     let (pause, resume) = (args.flag("--pause"), args.flag("--resume"));
+    let (connect, stop) = (args.flag("--reconnect"), args.flag("--stop-helper"));
     if pause && resume {
         return Err(Failure::refused("Choose --pause or --resume."));
     }
@@ -33,6 +37,38 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
         None
     };
     args.done()?;
+    if connect || stop {
+        if connect == stop || changes || target.is_some() {
+            return Err(Failure::refused("Use --reconnect or --stop-helper on its own with machine NAME."));
+        }
+        let name = name.filter(|s| !s.trim().is_empty()).ok_or_else(|| Failure::refused("Name a helper."))?;
+        let denied = "Only the owner on the queue computer can control a helper.";
+        if runner.context.session.as_deref().is_some_and(|s| !s.starts_with("wt:") && !s.starts_with("terminal:")) {
+            return Err(Failure::refused(denied));
+        }
+        let state = runner.state()?;
+        if state.via_helper {
+            return Err(Failure::refused(denied));
+        }
+        let machine = named(&state, &name)?;
+        if machine.address.is_none() {
+            return Err(Failure::refused("This computer holds the queue."));
+        }
+        if runner.context.dry_run {
+            let action = match (connect, machine.helper) {
+                (true, Some(HelperState::Draining)) => "Cancel the pending stop",
+                (true, _) => "Reconnect the registered helper",
+                (false, _) => "Stop the helper after jobs and file transfers finish",
+            };
+            let message = format!("Preview only. {action} on {}.", machine.name);
+            return Ok(Output::success(if runner.json {
+                serde_json::json!({"message":message, "dryRun":true}).to_string()
+            } else {
+                message
+            }));
+        }
+        return runner.change(Request::Helper { machine: machine.id.clone(), connect }).map(Output::success);
+    }
     let limits = |machine: Option<&Machine>| -> Result<Change, Failure> {
         Ok(Change {
             core_limit: cores.as_deref().map(|n| most("--cores", n, machine.map(|m| m.cores))).transpose()?,
@@ -128,6 +164,7 @@ fn text(card: &Card) -> String {
     );
     let gpu = if card.gpu.usable && !card.gpu.allowed { ", COMSOL leaves it alone" } else { "" };
     rows.push(line("GPU", format!("{}{gpu}", card.gpu.text)));
+    rows.push(line("RAM", card.ram.about.clone()));
     rows.push(line("Disk", format!("{}, {} GB stay free", card.disk.text, card.disk.keep)));
     format!("{}: {}\n{}\n{}", card.name, card.about, card.status.text, table(&rows, &[]))
 }

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Files } from "./files/Files";
+import { Jobs } from "./jobs/Jobs";
 import { Queue } from "./queue/Queue";
 import { Settings } from "./settings/Settings";
-import type { Lost, Note, Page, View } from "./shared/contract";
+import type { Lost, Note, Page, View, TimelineOptions } from "./shared/contract";
+import { TimelineMenu } from "./shared/TimelineMenu";
 import { attach, send } from "./shared/runner";
 
 /** The frame around the pages: their names, the time, whether the engine answers, and the note after a change. */
@@ -32,20 +34,22 @@ export function Window() {
             </button>
           ))}
         </nav>
+        {view.page && "queue" in view.page && <TimelineMenu options={view.timelineOptions} />}
         {view.example && <p className="example">Example</p>}
         <p id="live" className={view.lost ? "lost" : ""}>{view.clock}</p>
       </header>
       {view.lost && <LostLine lost={view.lost} />}
-      <main>{view.page && <PageOf page={view.page} />}</main>
+      <main>{view.page && <PageOf page={view.page} timelineOptions={view.timelineOptions} />}</main>
       <div id="toast" role="status">{view.note && <NoteLine note={view.note} />}</div>
     </>
   );
 }
 
-function PageOf({ page }: { page: Page }) {
-  if ("queue" in page) return <Queue view={page.queue} />;
+function PageOf({ page, timelineOptions }: { page: Page; timelineOptions: TimelineOptions }) {
+  if ("queue" in page) return <Queue view={page.queue} options={timelineOptions} />;
+  if ("jobs" in page) return <Jobs view={page.jobs} />;
   if ("files" in page) return <Files view={page.files} />;
-  return <Settings view={page.settings} />;
+  return <Settings view={page.settings} timelineOptions={timelineOptions} />;
 }
 
 function LostLine({ lost }: { lost: Lost }) {

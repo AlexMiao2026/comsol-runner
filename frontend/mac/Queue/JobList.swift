@@ -2,230 +2,296 @@ import Backend
 import Shared
 import SwiftUI
 
-private let headerHeight: CGFloat = 29
-private let compactRowHeight: CGFloat = 46
+/// One grid aligns start and end times for running, queued and finished rows.
+struct JobColumns {
+    let gap: CGFloat
+    let widths: [CGFloat]
+    let action: CGFloat = 56
+    let compact: Bool
 
-/// Keep the same columns in the waiting and ended tables and in the opened running job.
-func jobColumns(width: CGFloat) -> Columns {
-    let narrow = width < 1180
-    return Columns([
-        .fixed(18), .fixed(26), .share(1.1, least: narrow ? 150 : 190),
-        .share(1.5, least: narrow ? 120 : 170), .fixed(narrow ? 126 : 142),
-        .fixed(narrow ? 98 : 108), .fixed(narrow ? 78 : 92),
-        .share(0.9, least: narrow ? 148 : 190), .fixed(30),
-    ], in: width - 40, gap: narrow ? 8 : 12)
+    init(width: CGFloat) {
+        let narrow = width < 1180
+        compact = width <= 1030
+        gap = narrow ? 4 : 7
+        let cells: [Columns.Width] = [
+            .fixed(22), .fixed(16), .fixed(narrow ? 60 : 78), .share(1.6, least: 92),
+            .fixed(narrow ? 75 : 100), .fixed(narrow ? 52 : 69), .fixed(narrow ? 78 : 106),
+            .fixed(narrow ? 52 : 66), .fixed(narrow ? 82 : 98), .share(1, least: 90),
+            .fixed(compact ? 61 : 63), .fixed(compact ? 61 : 63), .fixed(compact ? 51 : 56), .fixed(action),
+        ]
+        widths = Columns(cells, in: width - 40, gap: gap).widths
+    }
+}
+
+private extension Row {
+    var previewTarget: String { detail?.controls.target ?? id }
 }
 
 struct JobList: View {
     let view: QueueView
-    let columns: Columns
+    let columns: JobColumns
     @Binding var hovered: String?
+    @Binding var position: ScrollPosition
+    let jobs: (JobsIntent) -> Void
     let act: Act
-    @State private var waitingContent: CGFloat?
 
-    var body: some View {
-        GeometryReader { area in
-            let limit = min(area.size.height * 0.45, headerHeight + 5 * compactRowHeight)
-            let estimate = CGFloat(max(1, view.rows.count)) * compactRowHeight
-            let waitingHeight = min(limit, headerHeight + (waitingContent ?? estimate))
-            VStack(spacing: 0) {
-                table(view.rows, waiting: true).frame(height: waitingHeight)
-                table(view.finished, waiting: false)
-            }
-        }
-        .background(Palette.panel)
+    // Two clips can select different runs in the same visible row.
+    private struct Selection: Equatable {
+        let row: String
+        let target: String
     }
 
-    private func table(_ rows: [Row], waiting: Bool) -> some View {
+    private var selection: Selection? {
+        for section in [view.active, view.rows, view.collapsed ? [] : view.finished] {
+            if let row = section.first(where: { !$0.preview.isEmpty }) {
+                return Selection(row: row.id, target: row.previewTarget)
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
         VStack(spacing: 0) {
-            head(waiting: waiting)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows, id: \.id) { row in
-                            JobRow(row: row, columns: columns, highlighted: $hovered, act: act)
-                        }
-                        if rows.isEmpty {
-                            Text(waiting ? view.nothing : "No ended jobs.")
-                                .foregroundStyle(Palette.dim).frame(maxWidth: .infinity).padding(14)
-                        }
-                        if !waiting, !view.timeline.more.isEmpty {
+            head
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    rows(view.active)
+                    if !view.active.isEmpty { Palette.edge.frame(height: 1) }
+                    rows(view.rows)
+                    if view.active.isEmpty, !view.nothing.isEmpty {
+                        Text(view.nothing).foregroundStyle(Palette.dim).padding(14)
+                    }
+                    HStack {
+                        Button(view.finishedTitle, systemImage: view.collapsed ? "chevron.right" : "chevron.down") {
+                            act(.toggleFinished)
+                        }.font(.strong)
+                        Spacer()
+                        Button("View in Jobs ↗") { jobs(.browse(finished: true)) }.foregroundStyle(Palette.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .frame(height: 32)
+                    .background(Palette.raised)
+                    if !view.collapsed {
+                        rows(view.finished)
+                        if view.finished.isEmpty { Text("No finished jobs.").foregroundStyle(Palette.dim).padding(14) }
+                        if !view.timeline.more.isEmpty {
                             Button(view.timeline.more) { act(.olderRuns) }
                                 .buttonStyle(PlainButton()).padding(.horizontal, 20).padding(.vertical, 10)
                         }
                     }
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
-                        if waiting { waitingContent = height }
-                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .dragRegion(waiting ? .list : nil)
-                .onChange(of: rows.first { $0.detail != nil }?.id) { _, id in
-                    if let id { scroll.scrollTo(id, anchor: .top) }
-                }
+                .scrollTargetLayout()
+                .dragRegion(.content)
             }
+            .scrollPosition($position)
+            .onChange(of: selection, initial: true) { _, selected in
+                if let selected { position.scrollTo(id: selected.row) }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .dragRegion(.list)
+        }
+        .background(Palette.panel)
+    }
+
+    private func rows(_ entries: [Row]) -> some View {
+        ForEach(entries, id: \.id) { row in
+            JobRow(row: row, columns: columns, highlighted: $hovered,
+                   inspect: { jobs(.inspect(id: row.previewTarget)) }, act: act)
         }
     }
 
-    private func head(waiting: Bool) -> some View {
+    private var head: some View {
         HStack(spacing: columns.gap) {
+            Color.clear.frame(width: columns.widths[0])
             Group {
-                if waiting, let check = view.tickAll {
-                    Tick("Tick all waiting jobs shown", checked: check.checked, mixed: check.mixed) {
+                if let check = view.tickAll {
+                    Tick("Tick all shown queued jobs", checked: check.checked, mixed: check.mixed) {
                         act(.tickAll(ticked: $0))
                     }
                 } else { Color.clear }
             }
-            .frame(width: columns.widths[0])
-            Color.clear.frame(width: columns.widths[1])
-            Text(waiting ? view.waitingTitle : view.finishedTitle)
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                .frame(width: columns.widths[2], alignment: .leading).accessibilityAddTraits(.isHeader)
-            let names = ["Parameters", waiting ? "Target computer" : "Ran on", "Cores, memory", "Priority", waiting ? "Status" : "Result", ""]
+            .frame(width: columns.widths[1])
+            let names = ["ID", "Job", "Platform", "CPU", "Memory", "GPU", "Priority", "Status", "Start time", "End time", "Elapsed"]
             ForEach(Array(names.enumerated()), id: \.offset) { column, name in
-                Text(name).frame(width: columns.widths[column + 3], alignment: .leading)
+                Text(name).frame(width: columns.widths[column + 2], alignment: .leading).lineLimit(1)
             }
+            Color.clear.frame(width: columns.action)
         }
-        .font(.small)
+        .font(.system(size: 12))
         .foregroundStyle(Palette.dim)
         .padding(.horizontal, 20)
-        .frame(height: headerHeight)
-        .background(Color(hex: 0x171e29))
+        .frame(height: 29)
+        .background(Palette.raised)
         .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
     }
 }
 
 struct JobRow: View {
     let row: Row
-    let columns: Columns
+    let columns: JobColumns
     @Binding var highlighted: String?
+    let inspect: () -> Void
     let act: Act
-    @FocusState private var focused: Bool
 
     private var hue: Color { Palette.hue(row.hue) }
+    private var priority: QueueField? { row.controls.fields.first { $0.kind == .priority } }
+    private var expanded: Bool { !row.preview.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: columns.gap) {
-                Group {
-                    if let ticked = row.ticked {
-                        Tick("Tick \(row.name)", checked: ticked) { act(.tick(id: row.id, ticked: $0)) }
-                    } else { Color.clear }
-                }
-                .frame(width: columns.widths[0], height: 26)
-                handle.frame(width: columns.widths[1])
-                Button { act(.open(id: row.id)) } label: {
-                    name.frame(width: columns.widths[2], alignment: .leading).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(row.detail == nil ? "Closed" : "Open")
-                params.frame(width: columns.widths[3], alignment: .leading)
-                    .contentShape(.rect).onTapGesture { act(.open(id: row.id)) }
-                cell(.machine, row.machine, row.gpu ? "GPU" : "").frame(width: columns.widths[4], alignment: .leading)
-                cell(.cores, row.cores, row.memory).frame(width: columns.widths[5], alignment: .leading)
-                cell(.priority, row.priority, priorityHue: row.priorityHue).frame(width: columns.widths[6], alignment: .leading)
-                HStack(spacing: 8) {
-                    ProgressCell(progress: row.progress, hue: hue)
-                        .contentShape(.rect).onTapGesture { act(.open(id: row.id)) }
-                    if !row.resume.isEmpty {
-                        Button("Resume") { act(.command(target: row.controls.target, command: .resume)) }
-                            .buttonStyle(PlainButton()).font(.small).foregroundStyle(Palette.accent)
-                            .help(row.resume).accessibilityLabel("Resume \(row.name)")
-                    }
-                }
-                .frame(width: columns.widths[7], alignment: .leading)
-                HStack { Commands(controls: row.controls, act: act, compact: true) }
-                    .frame(width: columns.widths[8], alignment: .trailing)
-            }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 20)
-            .frame(minHeight: compactRowHeight)
-            .background(highlighted == row.id || row.ticked == true ? Palette.raised : .clear)
-            .contentShape(.rect)
-            .onHover { inside in
-                if inside { highlighted = row.id }
-                else if highlighted == row.id { highlighted = nil }
-            }
-            .accessibilityElement(children: .contain)
-            if let detail = row.detail {
-                JobDetail(job: row.id, archive: row.archive, detail: detail, hue: hue, act: act)
-            }
+            cells
+                .font(.small.monospacedDigit())
+                .padding(.vertical, 4)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 36)
+                .overlay(alignment: .top) { row.boundary ? Palette.edge.frame(height: 1) : nil }
+            if expanded { preview }
+        }
+        .background {
+            // Only empty space falls through here. Buttons and menus own their clicks.
+            background.contentShape(.rect).onTapGesture(perform: open)
+        }
+        .contentShape(.rect)
+        .onHover { inside in
+            if inside { highlighted = row.id }
+            else if highlighted == row.id { highlighted = nil }
+        }
+        .accessibilityElement(children: .contain)
+        .contextMenu {
+            JobMenu(title: row.displayId, controls: row.controls, inspect: inspect, act: act)
         }
         .dragRegion(row.movable ? .row(row.id) : nil)
-        .background(row.detail == nil ? .clear : Color(hex: 0x141a23))
-        .overlay(alignment: .leading) { row.detail == nil ? nil : hue.frame(width: 3) }
+        .overlay(alignment: .leading) { expanded ? hue.frame(width: 3) : nil }
         .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
     }
 
-    @ViewBuilder private var handle: some View {
-        if row.movable {
-            sign
-                .dragRegion(.handle(row.id))
-                .focusable()
-                .focused($focused)
-                .onTapGesture { focused = true }
-                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
-                    act(.step(id: row.id, down: key.key == .downArrow))
-                    return .handled
-                }
-                .help("Drag, or use the up and down arrows to move this job.")
-                .accessibilityLabel("Move \(row.name)")
-                .accessibilityAdjustableAction { direction in
-                    act(.step(id: row.id, down: direction == .increment))
-                }
-        } else { sign }
+    private var background: Color {
+        if expanded { return Palette.raised }
+        if row.ticked == true { return Color(hex: 0x14283c) }
+        return highlighted == row.id ? Palette.raised : .clear
     }
 
-    private var sign: some View {
-        Group {
-            if let place = row.place, row.look == .waiting {
-                Text("\(place)").font(.strong)
-            } else {
-                Image(systemName: row.look.symbol).font(.system(size: 12, weight: .semibold))
+    private var preview: some View {
+        HStack(spacing: columns.compact ? 10 : 16) {
+            ForEach(row.preview, id: \.name) { fact in
+                HStack(spacing: 5) {
+                    Text(fact.name).foregroundStyle(Palette.dim).fixedSize()
+                    Text(fact.value).foregroundStyle(Palette.text)
+                }
+                .help("\(fact.name) · \(fact.value)")
+                .accessibilityElement(children: .combine)
             }
         }
-        .foregroundStyle(row.look == .running ? .white : row.look == .waiting ? Palette.text : row.look == .done ? Palette.ok : row.look == .failed ? Palette.bad : row.look == .paused ? Palette.warn : Palette.dim)
-        .frame(width: 26, height: 26)
-        .background(row.look == .running ? hue.on(.black, 0.62) : row.look == .waiting ? Color(hex: 0x232c39) : row.look == .failed ? Palette.badFill : .clear, in: .rect(cornerRadius: 6))
+        .font(.small.monospacedDigit())
+        .lineLimit(1)
+        .padding(.leading, columns.compact ? 20 : 76)
+        .padding(.trailing, 20)
+        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+        .padding(.bottom, 7)
+        .contentShape(.rect).onTapGesture(perform: open)
+    }
+
+    private var cells: some View {
+        HStack(spacing: columns.gap) {
+            Group {
+                if row.movable, let priority {
+                    JobGrip(row: row, field: priority, act: act)
+                } else { sign }
+            }
+            .frame(width: columns.widths[0], height: 28)
+            Group {
+                if let ticked = row.ticked {
+                    Tick("Tick \(row.name)", checked: ticked) { act(.tick(id: row.id, ticked: $0)) }
+                } else { Color.clear }
+            }
+            .frame(width: columns.widths[1], height: 26)
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 2).fill(hue).frame(width: 9, height: 9)
+                Text(row.displayId).font(.code).foregroundStyle(Palette.dim).lineLimit(1)
+            }
+            .frame(width: columns.widths[2], alignment: .leading)
+            .help(row.displayId)
+            .contentShape(.rect).onTapGesture { open() }
+            Button(action: open) {
+                name.frame(width: columns.widths[3], alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(row.about)
+            .accessibilityHint(expanded ? "Hide preview" : "Show preview")
+            .accessibilityAddTraits(expanded ? .isSelected : [])
+            cell(.machine, row.machine).frame(width: columns.widths[4], alignment: .leading)
+            cell(.cores, row.cores).frame(width: columns.widths[5], alignment: .leading)
+            cell(.memory, row.memory).frame(width: columns.widths[6], alignment: .leading)
+            cell(.gpu, row.gpuText).frame(width: columns.widths[7], alignment: .leading)
+            cell(.priority, row.priority, priorityHue: row.priorityHue)
+                .frame(width: columns.widths[8], alignment: .leading)
+            status.frame(width: columns.widths[9], alignment: .leading)
+            ForEach(Array([row.started, row.ended, row.elapsed].enumerated()), id: \.offset) { index, value in
+                Text(value).lineLimit(1).help(row.timeHint).foregroundStyle(Palette.dim)
+                    .frame(width: columns.widths[10 + index], alignment: .leading)
+                    .contentShape(.rect).onTapGesture(perform: open)
+            }
+            HStack(spacing: 0) {
+                Commands(controls: row.controls, act: act, compact: true)
+                Button(action: inspect) {
+                    Image(systemName: "arrow.up.right").frame(width: 28, height: 28).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.accent)
+                .help("Open in Jobs").accessibilityLabel("Open \(row.name) in Jobs")
+            }
+            .frame(width: columns.action, alignment: .trailing)
+        }
+    }
+
+    private func open() { act(.open(id: row.previewTarget)) }
+
+    private var sign: some View {
+        Image(systemName: row.look.symbol).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(row.look == .running ? .white : row.look == .done ? Palette.ok : row.look == .failed ? Palette.bad : Palette.dim)
+            .frame(width: 24, height: 28)
+            .background(row.look == .running ? hue.on(.black, 0.62) : row.look == .failed ? Palette.badFill : .clear,
+                        in: .rect(cornerRadius: 5))
+            .onTapGesture { open() }
     }
 
     private var name: some View {
+        HStack(spacing: 7) {
+            if !columns.compact {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11)).foregroundStyle(Palette.dim)
+                    .frame(width: 12).accessibilityHidden(true)
+            }
+            Text(row.name).font(.strong).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func cell(_ kind: QueueFieldKind, _ text: String, priorityHue: UInt8? = nil) -> some View {
+        if let field = row.controls.fields.first(where: { $0.kind == kind }) {
+            FieldMenu(field: field, target: row.controls.target, act: act)
+        } else {
+            HStack(spacing: 4) {
+                if let priorityHue { PriorityMark(priorityHue) }
+                Text(text).lineLimit(1).help(text)
+            }
+                .padding(.vertical, priorityHue == nil ? 0 : 4)
+                .priorityTint(priorityHue)
+                .onTapGesture { open() }
+        }
+    }
+
+    private var status: some View {
         HStack(spacing: 8) {
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
-                .rotationEffect(.degrees(row.detail == nil ? 0 : 90)).frame(width: 12)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 7) {
-                    RoundedRectangle(cornerRadius: 2.5).fill(hue).frame(width: 9, height: 9)
-                    Text(row.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                }
-                Text(row.about).font(.small).foregroundStyle(Palette.dim)
+            ProgressCell(progress: row.progress, hue: hue, status: row.status)
+                .help([row.progress.text, row.progress.more, row.nextHint].filter { !$0.isEmpty }.joined(separator: "\n"))
+                .contentShape(.rect).onTapGesture { open() }
+            if !row.resume.isEmpty {
+                Button("Resume") { act(.command(target: row.controls.target, command: .resume)) }
+                    .buttonStyle(PlainButton()).font(.small).foregroundStyle(Palette.accent)
+                    .help(row.resume).accessibilityLabel("Resume \(row.name)")
             }
-        }
-    }
-
-    private var params: some View {
-        Flow {
-            if !row.file.isEmpty { Text(row.file).font(.code).foregroundStyle(Palette.dim).padding(.vertical, 1) }
-            ForEach(row.params, id: \.self) { param in
-                (Text(param.name.isEmpty ? "" : "\(param.name) ").foregroundStyle(param.varies ? hue.on(.white, 0.25) : Palette.dim) + Text(param.value))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background(param.varies ? hue.on(Palette.panel, 0.24) : Color(hex: 0x1c232e), in: .rect(cornerRadius: 4))
-            }
-        }
-    }
-
-    private func cell(_ kind: QueueFieldKind, _ first: String, _ second: String = "", priorityHue: UInt8? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if let field = row.controls.fields.first(where: { $0.kind == kind }) {
-                FieldMenu(field: field, target: row.controls.target, act: act)
-            } else {
-                Text(first)
-                    .padding(.vertical, priorityHue == nil ? 0 : 4)
-                    .priorityTint(priorityHue)
-                    .onTapGesture { act(.open(id: row.id)) }
-            }
-            if !second.isEmpty { Text(second).font(.small).foregroundStyle(Palette.dim) }
         }
     }
 }
@@ -233,6 +299,7 @@ struct JobRow: View {
 private struct ProgressCell: View {
     let progress: JobProgress
     let hue: Color
+    let status: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -246,8 +313,11 @@ private struct ProgressCell: View {
                 .frame(height: 6)
                 .clipShape(.rect(cornerRadius: 3))
             }
-            (Text(progress.percent.isEmpty ? "" : "\(progress.percent) ").fontWeight(.semibold) + Text(progress.text)
-                + Text(progress.more.isEmpty ? "" : ", \(progress.more)").font(.small).foregroundStyle(Palette.dim))
+            HStack(spacing: 3) {
+                Text(progress.parts.count > 1 ? progress.text : status).lineLimit(1)
+                Spacer(minLength: 0)
+                if !progress.percent.isEmpty { Text(progress.percent).bold() }
+            }
             if let remark = progress.remark { Text(remark.text).foregroundStyle(remark.tone.color) }
         }
     }

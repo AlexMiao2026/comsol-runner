@@ -6,21 +6,27 @@
   const { $, el, machineIcon, button, setText, redraw, keyed, closedText, plural, gb, listed, send } = panel;
 
   const page = panel.addPage("settings", "Settings", `
-    <div class="cards">
+    <aside class="settings-nav" aria-label="Settings sections">
+      <h3>Computers</h3>
+      <div id="machine-picks"></div>
+      <select id="pref-select" aria-label="Settings section"></select>
+      <button type="button" id="add-machine"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>Add a computer</button>
+      <h3>Preferences</h3>
+      <div id="preferences"></div>
+    </aside>
+    <div id="settings-detail" class="settings-detail">
       <div id="machines"></div>
-      <section class="card add" aria-label="Another computer">
-        <button type="button" id="add-machine"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>Add a computer</button>
+      <div id="pref-detail"></div>
         <form id="add-form" hidden>
           <h2>Add a computer</h2>
           <label class="field"><span>Name</span><input type="text" id="new-name" required maxlength="24" placeholder="Lab PC"></label>
-          <label class="field"><span>SSH address</span><input type="text" id="new-address" required spellcheck="false" placeholder="lab, or user@192.168.1.20"></label>
-          <p>The same address as in a terminal: <code>ssh lab</code>. The runner puts its part there, reads cores, memory and GPU, and looks for COMSOL.</p>
+          <label class="field"><span>SSH address</span><input type="text" id="new-address" required spellcheck="false" placeholder="lab"></label>
+          <p>Use the address you use with SSH. The runner checks the computer and looks for COMSOL.</p>
           <div class="buttons">
             <button type="button" class="plain" id="add-cancel">Cancel</button>
             <button type="submit" class="solid" id="add-connect">Connect</button>
           </div>
         </form>
-      </section>
     </div>`);
 
   // ------------------------------------------------------------------ parts of a card
@@ -76,12 +82,101 @@
     return { node: el("label", { class: "field" }, el("span", null, label), input), update(text) { known = text; if (document.activeElement !== input && input.value !== text) input.value = text; } };
   }
 
+  const preferences = [["recording", "Memory recording"], ["timeline", "Timeline"]];
+  let section = "";
+  function choose(key) {
+    section = key;
+    $("settings-detail").scrollTop = 0;
+    page.draw();
+  }
+
+  function summary() {
+    const { enabled, interval } = panel.state.recording;
+    return enabled ? `Usage and pressure · Every ${interval} seconds` : "Recording is paused";
+  }
+
+  function preference(name, hint, control) {
+    return el("div", { class: "setting" }, el("div", null, el("h4", null, name), el("small", null, hint)), control);
+  }
+
+  function makePreferences(title, options, recording) {
+    const change = (name, hint, key) => {
+      const control = toggle(name, (value) => panel.changeTimeline({ [key]: value }));
+      control.update(options[key]);
+      return preference(name, hint, control.node);
+    };
+    const ram = change("Show RAM bars", "Align memory use with the run timeline.", "showRam");
+    const body = el("section", { class: "card" },
+      el("header", null, el("h2", null, title), el("p", null, section === "recording" ? summary() : "View preferences")));
+    if (section === "timeline") {
+      const range = el("select", { "aria-label": "Timeline range",
+        on: { change: e => panel.changeTimeline({ minutes: Number(e.target.value) }) } });
+      if (options.customSpan) range.append(el("option", { disabled: true, selected: true }, options.customSpan));
+      for (const { minutes, choice } of options.spans) {
+        range.append(el("option", { value: minutes, selected: choice.picked }, choice.name));
+      }
+      body.append(el("div", { class: "part" }, el("h3", null, "Display"),
+        preference("Time range", "Choose how much history to show.", range), ram,
+        change("Show next up", "Show eligible jobs for each computer.", "showNext"),
+        change("Compress idle", "Shorten gaps between runs.", "compressIdle")));
+    } else {
+      const record = (enabled, interval) => send({ action: "record", enabled, interval });
+      const label = "Record memory use and pressure";
+      const control = toggle(label, enabled => record(enabled, recording.interval));
+      control.update(recording.enabled);
+      const intervals = el("div", { class: "intervals", role: "group", "aria-label": "Sampling interval" });
+      for (const seconds of [2, 5, 10]) {
+        const pick = button(`${seconds} s`, "", () => record(recording.enabled, seconds));
+        pick.setAttribute("aria-pressed", String(seconds === recording.interval));
+        intervals.append(pick);
+      }
+      body.append(el("div", { class: "part" }, el("h3", null, "History"),
+        preference(label, "Collect samples while the engine is running.", control.node),
+        preference("Sample interval", "Time between system measurements", intervals), ram));
+      const levels = [["Normal", "10% or more available", "good"], ["Hold new jobs", "5% to under 10% available", "warn"],
+        ["Pause a job", "3% to under 5% available", "warn"], ["Stop a job", "Under 3% available", "bad"]];
+      body.append(el("div", { class: "part" }, el("h3", null, "Pressure levels"),
+        el("small", null, "Pressure follows available physical RAM. On Windows the lower of available RAM and remaining commit capacity counts, both measured as percentages."),
+        levels.map(([name, text, tone]) => el("div", { class: "setting" },
+          el("b", { class: `state ${tone}` }, name), el("small", null, text)))));
+    }
+    return body;
+  }
+
+  function status(m) {
+    const closed = closedText(m);
+    const tone = m.helperStopped || m.stopping ? "plain" : !m.online ? "bad" : closed ? "warn" : "good";
+    return { tone, text: `${closed || (m.address ? "Connected" : "Ready")}${m.online ? `, COMSOL ${m.version}` : ""}` };
+  }
+
+  function metric(name, value, hint, fill) {
+    const bar = el("i");
+    bar.style.width = `${fill * 100}%`;
+    return el("div", { class: "metric" }, el("span", null, name), el("b", null, value), el("small", null, hint),
+      el("div", { class: "meter", "aria-hidden": "true" }, bar));
+  }
+
+  function metrics(m) {
+    const cpu = Math.round(m.use.cores);
+    const { ram } = m;
+    const percent = ram ? ram.usedMb / ram.totalMb : 0;
+    const [name, tone] = ram ? { normal: ["Normal", "good"], hold: ["High", "warn"],
+      freeze: ["Very high", "warn"], stop: ["Critical", "bad"] }[ram.pressure] : ["", "plain"];
+    return [
+      metric("CPU cores", `COMSOL ${cpu}`, `others ${Math.round(m.others.cores)}`, cpu / m.cores),
+      metric("RAM used", ram ? `${(ram.usedMb / 1024).toFixed(1)} / ${gb(ram.totalMb / 1024)}` : "No data",
+        el("span", { class: tone }, ram ? `${Math.round(percent * 100)}% · ${name} pressure` : "—"), percent),
+      metric("Disk", `${gb(m.disk)} of ${gb(m.diskTotal)} free`, "Space in use", 1 - m.disk / m.diskTotal),
+    ];
+  }
+
   // ------------------------------------------------------------------ one computer
 
   function makeCard({ id }) {
     const set = (settings) => send(Object.assign({ action: "machine", machine: id }, settings));
     const head = el("header");
-    const state = el("p", { class: "state" });
+    const stats = el("div", { class: "machine-summary" });
+    const name = field("Name", text => set({ name: text }));
     const local = el("p", { class: "local" }, el("b", null, "This computer"), el("span", null, "The runner works here and keeps the files of all jobs here."));
     const address = field("SSH address", (text) => set({ address: text }));
     const check = button("Check", "small", async () => {
@@ -91,35 +186,42 @@
       check.disabled = false;
       setText(check, "Check");
     });
-    const reach = el("div", { class: "reach" }, address.node, check);
     const comsol = field("COMSOL folder", (text) => set({ comsol: text }));
     const folder = field("Job folder", (text) => set({ folder: text }));
     const cores = gauge("Cores", "", (coreLimit) => set({ coreLimit }));
     const memory = gauge("Memory", "GB", (memoryLimit) => set({ memoryLimit }));
     const gpu = toggle("COMSOL may use the GPU", (gpuAllowed) => set({ gpuAllowed }));
-    const gpuText = el("small");
-    const gpuLine = el("div", { class: "setting" }, el("h4", null, "GPU"), gpuText, gpu.node);
-    const disk = el("i");
-    const diskText = el("small");
+    const gpuText = el("span");
+    const gpuLine = preference("GPU", gpuText, gpu.node);
     const keep = el("input", { type: "number", min: 1, step: 1, "aria-label": "GB of disk to keep free" });
     keep.addEventListener("change", () => { keep.blur(); if (Number(keep.value) > 0) set({ diskKeep: Number(keep.value) }); else panel.draw(); });
-    const diskLine = el("div", { class: "setting" }, el("h4", null, "Disk"), diskText, el("label", null, "keep ", keep, " GB free"));
-    const takes = toggle("Takes new jobs", (on) => set({ paused: !on }));
+    const diskLine = preference("Keep disk space free", "Minimum free space before starting a job",
+      el("label", null, "keep ", keep, " GB free"));
+    const takes = toggle("Accept new jobs", (on) => set({ paused: !on }));
     const remove = button("Remove", "small plain", () => send({ action: "remove", machine: id }));
+    const recordSummary = el("span");
 
     return {
-      node: el("section", { class: "card", "data-machine": id }, head, state,
-        el("div", { class: "part" }, el("h3", null, "Connection"), local, reach, comsol.node, folder.node),
-        el("div", { class: "part" }, el("h3", null, "COMSOL may use at most ", el("small", null, "drag the white line")), cores.node, memory.node, gpuLine, diskLine, el("div", { class: "disk", "aria-hidden": "true" }, disk)),
-        el("footer", null, el("label", { class: "takes" }, takes.node, "Takes new jobs"), remove)),
+      node: el("section", { class: "card", "data-machine": id }, head, stats,
+        el("div", { class: "part" }, el("h3", null, "Resource limits"),
+          el("small", null, "Drag the white line to set the most COMSOL may use."), cores.node, memory.node, gpuLine, diskLine),
+        el("div", { class: "part" }, el("h3", null, "Scheduling"),
+          preference("Accept new jobs", "Current jobs keep running when paused.", takes.node),
+          preference("Memory recording", recordSummary, button("Configure", "small", () => choose("recording")))),
+        el("div", { class: "part" }, el("div", { class: "connection" }, el("h3", null, "Connection"), check, remove),
+          name.node, local, address.node, comsol.node, folder.node)),
       update(m) {
-        redraw(head, [m.name, m.chip, m.cores, m.memory, m.gpu, m.system], () => [machineIcon(m), el("h2", null, m.name), el("p", null, listed([m.chip, plural(m.cores, "core"), gb(m.memory), m.gpu ? m.gpu.name : "", m.system]))]);
-        const closed = closedText(m);
-        state.className = `state ${!m.online ? "bad" : closed ? "warn" : "ok"}`;
-        setText(state, `${closed || (m.address ? "Connected" : "Ready")}${m.online ? `, COMSOL ${m.version}` : ""}`);
+        const { text, tone } = status(m);
+        const about = listed([m.chip, plural(m.cores, "core"), gb(m.memory), m.gpu ? m.gpu.name : "", m.system]);
+        redraw(head, [m.name, about, text, tone, m.address], () => [machineIcon(m),
+          el("div", null, el("div", { class: "identity" }, el("h2", null, m.name), el("span", { class: `state ${tone}` }, text)),
+            el("p", null, about)), panel.helperControl(m)]);
+        redraw(stats, [m.use.cores, m.others.cores, m.ram?.usedMb, m.ram?.pressure, m.disk, m.diskTotal], () => metrics(m));
+        setText(recordSummary, summary());
         local.hidden = Boolean(m.address);
-        reach.hidden = !m.address;
+        address.node.hidden = !m.address;
         remove.hidden = !m.address;
+        name.update(m.name);
         if (m.address) address.update(m.address);
         comsol.update(m.comsol);
         folder.update(m.folder);
@@ -128,8 +230,6 @@
         gpu.node.hidden = !m.gpu;
         gpu.update(m.gpuAllowed);
         setText(gpuText, m.gpu ? `${m.gpu.name}, ${m.gpu.memory} GB, one job at a time${m.gpuInUse ? ", in use" : ""}` : "None that COMSOL can use");
-        disk.style.width = `${(1 - m.disk / m.diskTotal) * 100}%`;
-        setText(diskText, `${gb(m.disk)} of ${gb(m.diskTotal)} free`);
         if (document.activeElement !== keep && Number(keep.value) !== m.diskKeep) keep.value = m.diskKeep;
         takes.update(!m.paused);
       },
@@ -142,7 +242,9 @@
 
   function showForm(open) {
     form.hidden = !open;
-    $("add-machine").hidden = open;
+    document.querySelector(".settings-nav").inert = open;
+    $("machines").hidden = $("pref-detail").hidden = open;
+    $("settings-detail").scrollTop = 0;
     if (open) $("new-name").focus();
     else form.reset();
   }
@@ -169,5 +271,35 @@
     if (result.ok) showForm(false);
   });
 
-  page.draw = () => keyed($("machines"), panel.state.machines, (m) => m.id, makeCard);
+  $("pref-select").addEventListener("change", e => choose(e.target.value));
+  for (const [key, name] of preferences) {
+    const node = button([el("span", { class: `pref-icon ${key}`, "aria-hidden": "true" }), name, panel.icon("chevron")],
+      "pref-pick", () => choose(key));
+    node.id = `pref-${key}`;
+    $("preferences").append(node);
+  }
+
+  page.draw = () => {
+    const { machines, recording } = panel.state;
+    const sections = [...machines.map(m => [`computer:${m.id}`, m.name]), ...preferences];
+    if (!sections.some(([key]) => key === section)) section = sections[0][0];
+    redraw($("pref-select"), sections, () => sections.map(([value, name]) => el("option", { value }, name)));
+    $("pref-select").value = section;
+    keyed($("machine-picks"), machines, m => m.id, ({ id }) => {
+      const key = `computer:${id}`;
+      const node = button("", "pref-pick", () => choose(key));
+      return { node, update(m) {
+        const { text, tone } = status(m);
+        redraw(node, [m.name, text, tone], () => [machineIcon(m),
+          el("span", null, el("b", null, m.name), el("small", { class: tone }, text))]);
+        node.setAttribute("aria-pressed", String(section === key));
+      } };
+    });
+    for (const [key] of preferences) $(`pref-${key}`).setAttribute("aria-pressed", String(section === key));
+    keyed($("machines"), machines.filter(m => `computer:${m.id}` === section), m => m.id, makeCard);
+    const selected = preferences.find(([key]) => key === section);
+    const options = panel.timelineOptions();
+    redraw($("pref-detail"), [section, options, recording],
+      () => selected ? makePreferences(selected[1], options, recording) : null);
+  };
 })();

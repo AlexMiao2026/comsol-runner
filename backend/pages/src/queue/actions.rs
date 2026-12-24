@@ -5,17 +5,9 @@ use crate::shared::{Next, owner_work};
 use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
 use comsolq_shared::work::{Action, Changes, Choice, Place};
 use comsolq_shared::{State, words};
-use serde::Serialize;
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct StopPrompt {
-    pub title: String,
-    pub text: String,
-    pub label: String,
-}
+use super::StopPrompt;
 
 #[derive(Debug)]
 pub(super) struct PendingStop {
@@ -196,7 +188,7 @@ impl Memory {
         }
         let jobs = ids(&jobs);
         match command {
-            StartNext => ask(Action::Move { jobs, place: Place::First, machine: None }),
+            StartNext => ask(Action::Move { jobs, place: Place::First, priority: None, expected: None, machine: None }),
             Pause | Resume => ask(Action::Pause { jobs, paused: command == Pause }),
             Remove => ask(Action::Stop { jobs, mine: false, waiting_only: true, keep: true, note: None }),
             Again | Stop => unreachable!(),

@@ -21,6 +21,7 @@ vm.runInNewContext(readFileSync(here("shared/sample-engine.js"), "utf8"), {
 
 let state;
 window.sampleEngine.subscribe((now) => { state = now; });
+state.nextUp = window.sampleEngine.nextUp();
 const inside = {};
 for (const { id } of state.folders) inside[id] = await window.sampleEngine.files(id);
 
@@ -29,11 +30,10 @@ for (const machine of state.machines) {
   delete machine.speed;
   if (machine.gpu) delete machine.gpu.speed;
 }
-for (const folder of state.folders) delete folder.files;
 
 /* One line for each job, folder and computer. */
 const lines = (list) => `[\n${list.map((item) => `  ${JSON.stringify(item)}`).join(",\n")}\n]`;
 const fields = (object, indent) => Object.entries(object).map(([key, value]) => `${indent}${JSON.stringify(key)}: ${Array.isArray(value) ? lines(value) : JSON.stringify(value)}`).join(",\n");
 const file = process.argv[2] ?? here("../backend/pages/example/afternoon.json");
 writeFileSync(file, `{\n"state": {\n${fields(state, "")}\n},\n"inside": {\n${Object.entries(inside).map(([id, files]) => `${JSON.stringify(id)}: ${JSON.stringify(files)}`).join(",\n")}\n}\n}\n`);
-console.log(`${state.jobs.length} jobs, ${state.folders.length} folders`);
+console.log(`${state.jobs.length} jobs, ${state.folders.length} folders, ${state.nextUp.length} next up`);

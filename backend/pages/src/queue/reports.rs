@@ -1,15 +1,16 @@
 //! The live state omits logs and older submissions. Read both on demand and keep them off the watch stream.
 
-use super::{Memory, Next};
+use super::{Memory, Next, SolverChart, timeline};
 use crate::shared::owner_work;
-use comsolq_shared::queue::{Job, JobState, Priority, RunRecord, Step};
+use comsolq_shared::queue::{Fixed, Job, JobState, Priority, RunRecord, Step};
 use comsolq_shared::work::Action;
 use comsolq_shared::{Answer, Request, State, words};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 const PAGE: usize = 60;
-const LOG_LINES: u32 = 80;
+// The solver writes progress as well as cumulative timings to the same log.
+const LOG_LINES: u32 = 512;
 
 #[derive(Debug, Default)]
 pub(super) struct Reports {
@@ -27,7 +28,13 @@ pub(super) struct Reports {
 #[derive(Debug, PartialEq)]
 struct LogKey {
     id: String,
+    start: Option<f64>,
+    measured: Option<f64>,
     state: JobState,
+    set: Fixed,
+    priority: Priority,
+    paused: bool,
+    keep_model: Option<bool>,
     percent: u8,
     step: u32,
     stage: String,
@@ -38,6 +45,8 @@ struct LogKey {
 pub(super) struct Details {
     id: String,
     pub log: Vec<String>,
+    #[serde(skip)]
+    pub solver: Option<SolverChart>,
     #[serde(default)]
     pub events: Vec<String>,
     #[serde(rename = "peakMemory")]
@@ -52,21 +61,38 @@ impl Memory {
     }
 
     pub(super) fn show_log(&mut self, state: &State, force: bool) -> Next {
-        let wanted = self.run.as_ref().or(self.open.as_ref());
-        let key = self.jobs(state).find(|j| Some(&j.id) == wanted).map(|job| LogKey {
+        let job = self.selected_id().and_then(|id| {
+            let wanted = timeline::local_id(id).unwrap_or(id);
+            self.jobs(state).find(|j| j.id == wanted)
+        });
+        let mut key = job.map(|job| LogKey {
             id: job.id.clone(),
+            start: job.start,
+            measured: job.in_use.as_ref().map(|usage| usage.memory),
             state: job.state,
+            set: job.set.clone(),
+            priority: job.priority,
+            paused: job.paused,
+            keep_model: job.keep_model,
             percent: job.percent,
             step: job.step.done,
             stage: job.stage.clone(),
             warning: job.warning.clone(),
         });
         let reports = &mut self.reports;
+        match (&reports.log, &mut key) {
+            (None, None) => return Next::Draw,
+            (Some(old), Some(new)) if old.id == new.id && old.start == new.start => {
+                // A lower live reading cannot raise the peak. Keep the log cached in that case.
+                let peak = reports.details.as_ref().and_then(|details| details.peak);
+                if new.measured <= old.measured || new.measured <= peak {
+                    new.measured = old.measured;
+                }
+            }
+            _ => reports.details = None,
+        }
         if !force && reports.log == key {
             return Next::Draw;
-        }
-        if reports.log.as_ref().map(|k| &k.id) != key.as_ref().map(|k| &k.id) {
-            reports.details = None;
         }
         reports.log = key;
         let Some(key) = &reports.log else {
@@ -154,7 +180,7 @@ impl Reports {
     }
 
     pub fn details(&self, job: &Job) -> Option<&Details> {
-        self.details.as_ref().filter(|d| d.id == job.id)
+        self.details.as_ref().filter(|d| d.id == job.id && self.log.as_ref().is_some_and(|k| k.start == job.start))
     }
 
     pub fn answered(&mut self, request: &Request, answer: &Answer) -> bool {
@@ -180,8 +206,10 @@ impl Reports {
                     }
                     return true;
                 }
-                let Ok(details) = Details::deserialize(&data[0]) else { return false };
+                let Ok(mut details) = Details::deserialize(&data[0]) else { return false };
                 if self.log.as_ref().is_some_and(|key| key.id == details.id) {
+                    details.solver = SolverChart::from_log(&details.log);
+                    details.events.reverse();
                     self.details = Some(details);
                 }
                 true

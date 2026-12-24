@@ -79,7 +79,8 @@ pub fn move_jobs(mut args: Args) -> Result<Action, Failure> {
         return Err(Failure::refused("Choose one place: --first, --last, --before JOB or --after JOB."));
     };
     let machine = machine(&mut args)?;
-    Ok(Action::Move { jobs: args.jobs(true)?, place, machine })
+    let priority = priority(&mut args)?;
+    Ok(Action::Move { jobs: args.jobs(true)?, place, priority, expected: None, machine })
 }
 
 pub fn stop(mut args: Args) -> Result<Action, Failure> {
@@ -94,15 +95,19 @@ pub fn stop(mut args: Args) -> Result<Action, Failure> {
     Ok(Action::Stop { jobs, mine, waiting_only, keep, note })
 }
 
-fn changes(args: &mut Args) -> Result<Changes, Failure> {
-    let priority = match args.value("--priority")?.as_deref() {
+fn priority(args: &mut Args) -> Result<Option<Priority>, Failure> {
+    Ok(match args.value("--priority")?.as_deref() {
         None => None,
         Some("cutoff") => Some(Priority::Cutoff),
         Some("high") => Some(Priority::High),
         Some("medium") => Some(Priority::Medium),
         Some("low") => Some(Priority::Low),
         _ => return Err(Failure::refused("--priority takes cutoff, high, medium or low.")),
-    };
+    })
+}
+
+fn changes(args: &mut Args) -> Result<Changes, Failure> {
+    let priority = priority(args)?;
     let gpu = match args.value("--gpu")?.as_deref() {
         None => None,
         Some("auto") => Some(Choice::Auto),

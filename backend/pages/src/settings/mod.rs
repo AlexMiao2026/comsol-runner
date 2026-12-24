@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::shared::{Next, Remark, System, Tone, owner_work};
-use comsolq_shared::settings::{self, Change, Machine};
+use crate::shared::{HelperControl, Next, RamReading, Remark, System, Tone, closed_tone, owner_work, ram};
+use comsolq_shared::settings::{self, Change, Machine, Recording};
 use comsolq_shared::work::{Action, Machine as Command};
 use comsolq_shared::{Answer, Request, State, words};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,10 @@ struct Dragged {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Enum))]
 pub enum SettingsIntent {
+    Record {
+        enabled: bool,
+        interval: u8,
+    },
     /// The mouse holds the limit here.
     Drag {
         machine: String,
@@ -56,6 +60,10 @@ pub enum SettingsIntent {
     Takes {
         machine: String,
         jobs: bool,
+    },
+    Helper {
+        machine: String,
+        connect: bool,
     },
     Edit {
         machine: String,
@@ -113,6 +121,20 @@ pub enum Limit {
 pub struct SettingsView {
     pub cards: Vec<Card>,
     pub add: Option<NewComputer>,
+    pub recording: bool,
+    pub interval: u8,
+    pub intervals: Vec<u8>,
+    pub summary: String,
+    pub levels: Vec<PressureLevel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct PressureLevel {
+    pub name: String,
+    pub detail: String,
+    pub tone: Tone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -135,12 +157,15 @@ pub struct Card {
     /// What it has, in one line.
     pub about: String,
     pub status: Remark,
+    pub helper: Option<HelperControl>,
     /// How it is reached, and its folders.
     pub connection: Vec<MachineSetting>,
     pub can_remove: bool,
     pub busy: String,
     /// Of cores and of memory.
     pub gauges: Vec<Gauge>,
+    pub ram: RamReading,
+    pub ram_fill: f64,
     pub gpu: Gpu,
     pub disk: Disk,
     pub takes_jobs: bool,
@@ -190,6 +215,9 @@ pub struct Disk {
 impl Memory {
     pub fn act(&mut self, intent: SettingsIntent) -> Next {
         let (machine, change) = match intent {
+            SettingsIntent::Record { enabled, interval } => {
+                return Next::Ask(settings::Request::Record { recording: Recording { enabled, interval } }.into());
+            }
             SettingsIntent::Drag { machine, limit, value } => {
                 self.dragged = Some(Dragged { machine, limit, value });
                 return Next::Draw;
@@ -207,6 +235,7 @@ impl Memory {
             }
             SettingsIntent::Keep { machine, gb } => (machine, Change { disk_keep: Some(gb), ..Change::default() }),
             SettingsIntent::Takes { machine, jobs } => (machine, Change { paused: Some(!jobs), ..Change::default() }),
+            SettingsIntent::Helper { machine, connect } => return HelperControl::request(machine, connect),
             SettingsIntent::Adding { open } => {
                 if self.pending_for(None).is_none() {
                     self.adding = open;
@@ -275,8 +304,26 @@ impl Memory {
     }
 
     pub fn view(&self, state: &State) -> SettingsView {
+        let Recording { enabled, interval } = state.recording;
         SettingsView {
-            cards: state.machines.iter().map(|m| self.card(m, state.now)).collect(),
+            recording: enabled,
+            interval,
+            intervals: Recording::INTERVALS.to_vec(),
+            summary: if enabled {
+                format!("Usage and pressure · Every {interval} seconds")
+            } else {
+                "Recording is paused".into()
+            },
+            levels: [
+                ("Normal", "10% or more available", Tone::Good),
+                ("Hold new jobs", "5% to under 10% available", Tone::Warn),
+                ("Pause a job", "3% to under 5% available", Tone::Warn),
+                ("Stop a job", "Under 3% available", Tone::Bad),
+            ]
+            .into_iter()
+            .map(|(name, detail, tone)| PressureLevel { name: name.into(), detail: detail.into(), tone })
+            .collect(),
+            cards: state.machines.iter().map(|m| self.card(state, m)).collect(),
             add: self.adding.then(|| NewComputer {
                 connecting: self.pending_for(None).is_some(),
                 help: "Use the address you use with SSH. The runner checks the computer and looks for COMSOL.".into(),
@@ -284,7 +331,7 @@ impl Memory {
         }
     }
 
-    fn card(&self, machine: &Machine, now: f64) -> Card {
+    fn card(&self, state: &State, machine: &Machine) -> Card {
         let gpu = machine.gpu.as_ref();
         Card {
             id: machine.id.clone(),
@@ -297,7 +344,10 @@ impl Memory {
                 gpu.map_or("", |gpu| &gpu.name),
                 &machine.system,
             ]),
-            status: status(machine, now),
+            status: status(machine, state.now),
+            ram: ram(state, &machine.id),
+            ram_fill: machine.ram.filter(|_| machine.online).map_or(0., settings::Ram::fraction),
+            helper: HelperControl::of(state, machine),
             connection: connection(machine),
             can_remove: machine.address.is_some(),
             busy: match self.pending_for(Some(&machine.id)) {
@@ -391,6 +441,7 @@ fn status(machine: &Machine, now: f64) -> Remark {
     Remark {
         text: if machine.online { format!("{state}, {comsol}") } else { state.into() },
         tone: match () {
+            () if machine.helper.is_some() => closed_tone(machine),
             () if !machine.online || machine.version.is_empty() => Tone::Bad,
             () if !closed.is_empty() => Tone::Warn,
             () => Tone::Good,

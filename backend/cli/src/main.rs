@@ -19,7 +19,8 @@ comsolq submit FILE ... [name=value ...] [--each name=a,b] [--runs CSV] [--tell 
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
 comsolq timeline [--json]               or   timeline import FILE --source LABEL
-comsolq timeline --slots --json [--span MINUTES] [--focus FRACTION] [--zoom STEPS [--at FRACTION]]
+comsolq timeline --slots --json [--span MINUTES] [--compress-idle]
+                               [--focus FRACTION] [--zoom STEPS [--at FRACTION]]
                                [--earlier|--later]    +1 halves the duration, -1 doubles it
 comsolq show JOB ... [--log --lines 40|--follow]
 comsolq wait [JOB ...] [--for 25m]      or   wait --wake
@@ -27,14 +28,18 @@ comsolq inbox [--all]
 comsolq set|again JOB ... [--priority cutoff|high|medium|low] [--cores N] [--memory GB] [--machine NAME]
                           [--gpu on|off] [--keep-model [off]]    use auto to clear a fixed choice
 comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
+                     [--priority cutoff|high|medium|low]
 comsolq pause|resume [JOB ...]          without jobs this controls the whole queue
 comsolq stop JOB ...|--mine [--waiting-only] [--kill] [--note TEXT]
 comsolq files [JOB] [--mine|--project NAME] [--older 30d] [--search TEXT] [--sort KIND]
 comsolq fetch JOB ... [KIND ...] --to DIR [--replace]
 comsolq clean JOB ...|--older 30d KIND ... [--unfetched] [--preview TOKEN]
+comsolq clean --file PATH [--file PATH ...] [--unfetched] (--dry-run | --preview TOKEN)
 comsolq machine [NAME]                  the computers and their limits
 comsolq machine NAME [--cores N] [--memory GB] [--gpu on|off] [--keep-free GB] [--pause|--resume]
+comsolq machine NAME --reconnect|--stop-helper    owner on the queue computer only
 comsolq machine add NAME --ssh ADDRESS  or   machine check|remove NAME
+comsolq recording [--on|--off] [--interval 2|5|10]    system memory use and pressure
 comsolq undo NUMBER
 comsolq engine [status|log [--lines N]|start|stop|restart|install [--window PATH] [--helper]|uninstall]
 comsolq help COMMAND                    details and examples, or help agent for the guide
@@ -90,6 +95,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("fetch") => runner.work(files::fetch(args)?),
         Some("clean") => runner.work(files::clean(args)?),
         Some("machine") => settings::machine(&runner, args),
+        Some("recording") => settings::recording(&runner, args),
         Some("engine") => settings::engine(&runner, args),
         Some("undo") => runner.undo(args).map(Output::success),
         Some("help") => help(args, json),

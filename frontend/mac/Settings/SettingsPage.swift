@@ -2,245 +2,196 @@ import Backend
 import Shared
 import SwiftUI
 
-/// The page Settings: a card for each computer.
+private enum Selection: Hashable {
+    case computer(String), recording, timeline
+}
+
 public struct SettingsPage: View {
     let view: SettingsView
+    let timelineOptions: TimelineOptions
+    let timeline: (QueueIntent) -> Void
     let act: (SettingsIntent) -> Void
-    @State private var width: CGFloat = 0
+    @State private var selection: Selection?
 
-    public init(view: SettingsView, act: @escaping (SettingsIntent) -> Void) {
+    public init(view: SettingsView, timelineOptions: TimelineOptions, timeline: @escaping (QueueIntent) -> Void,
+                act: @escaping (SettingsIntent) -> Void) {
         self.view = view
+        self.timelineOptions = timelineOptions
+        self.timeline = timeline
         self.act = act
     }
 
+    private var selected: Selection {
+        let first = view.cards.first.map { Selection.computer($0.id) } ?? .recording
+        guard let selection else { return first }
+        if case .computer(let id) = selection, !view.cards.contains(where: { $0.id == id }) { return first }
+        return selection
+    }
+
     public var body: some View {
+        GeometryReader { box in
+            HStack(spacing: 0) {
+                sidebar.frame(width: min(350, max(270, box.size.width * 0.30)))
+                Palette.line.frame(width: 1)
+                ScrollView {
+                    if let form = view.add {
+                        AddComputer(form: form, act: act).padding(18)
+                    } else {
+                        details
+                    }
+                }
+                .id(selected)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var sidebar: some View {
         ScrollView {
-            // As many side by side as there is room for.
-            let places = max(1, min(view.cards.count + 1, Int((width + gap) / (370 + gap))))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top), count: places), spacing: gap) {
-                ForEach(view.cards, id: \.id) { Computer(card: $0, act: act) }
-                AddComputer(form: view.add, act: act)
+            VStack(alignment: .leading, spacing: 0) {
+                heading("Computers")
+                ForEach(view.cards, id: \.id) { card in
+                    row(.computer(card.id), card.name, card.system.symbol, status: card.status)
+                }
+                Button { act(.adding(open: true)) } label: {
+                    Label("Add a computer", systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14).contentShape(.rect)
+                }
+                .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                heading("Preferences")
+                row(.recording, "Memory recording", "memorychip")
+                row(.timeline, "Timeline", "chart.bar.xaxis")
             }
-            .frame(maxWidth: 1500, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
         }
+        .disabled(view.add != nil)
+        .background(Palette.panel)
     }
 
-    private let gap: CGFloat = 16
-}
+    private func heading(_ name: String) -> some View {
+        Text(name).font(.small.weight(.semibold)).foregroundStyle(Palette.dim)
+            .padding(.horizontal, 14).frame(height: 36)
+    }
 
-private struct Computer: View {
-    let card: Card
-    let act: (SettingsIntent) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: card.system.symbol).font(.system(size: 24, weight: .light)).foregroundStyle(Palette.accent).frame(width: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(card.name).font(.system(size: 18, weight: .semibold))
-                    Text(card.about).foregroundStyle(Palette.dim)
-                }
-            }
-            HStack(spacing: 8) {
-                Circle().frame(width: 9, height: 9)
-                Text(card.status.text)
-                Spacer()
-                Button(card.busy.isEmpty ? "Check" : card.busy) { act(.check(machine: card.id)) }
-                    .buttonStyle(PlainButton()).foregroundStyle(Palette.text)
-                    .disabled(!card.busy.isEmpty)
-            }
-            .foregroundStyle(card.status.tone.color)
-            part("Connection") {
-                ForEach(card.connection, id: \.name) { fact in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(fact.name).foregroundStyle(Palette.dim)
-                        if let field = fact.field {
-                            ConnectionField(label: fact.name, value: fact.value) {
-                                act(.edit(machine: card.id, field: field, value: $0))
-                            }
-                            .disabled(!card.busy.isEmpty)
-                        } else {
-                            Text(fact.value).textSelection(.enabled)
-                        }
-                    }
-                }
-            }
-            part("COMSOL may use at most", hint: "drag the white line") {
-                ForEach(card.gauges, id: \.limit) { gauge in
-                    LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {
-                        act(.limit(machine: card.id, limit: gauge.limit, value: $0))
-                    }
-                }
-                setting("GPU", card.gpu.text) {
-                    if card.gpu.usable {
-                        toggle("COMSOL may use the GPU", on: card.gpu.allowed) { act(.gpu(machine: card.id, allowed: $0)) }
-                    }
-                }
-                setting("Disk", card.disk.text) {
-                    KeepField(gb: card.disk.keep) { act(.keep(machine: card.id, gb: $0)) }
-                }
-                GeometryReader { box in
-                    Color(hex: 0x24486d)
-                    Palette.hues.last.frame(width: box.size.width * card.disk.used)
-                }
-                .frame(height: 6)
-                .clipShape(.rect(cornerRadius: 3))
-                .accessibilityHidden(true)
-            }
-            Palette.line.frame(height: 1)
+    private func row(_ key: Selection, _ name: String, _ icon: String, status: Remark? = nil) -> some View {
+        let picked = view.add == nil && selected == key
+        return Button { selection = key } label: {
             HStack(spacing: 10) {
-                toggle("Takes new jobs", on: card.takesJobs) { act(.takes(machine: card.id, jobs: $0)) }
-                Text("Takes new jobs")
-                Spacer()
-                if card.canRemove {
-                    Button("Remove") { act(.remove(machine: card.id)) }
-                        .buttonStyle(PlainButton()).disabled(!card.busy.isEmpty)
-                        .accessibilityLabel("Remove \(card.name)")
+                Image(systemName: icon).font(.system(size: 16)).frame(width: 24).foregroundStyle(Palette.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.strong)
+                    if let status { Text(status.text).font(.small).foregroundStyle(status.tone.color) }
                 }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .background(Palette.panel, in: .rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line))
-    }
-
-    private func part(_ title: String, hint: String = "", @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Palette.line.frame(height: 1)
-            HStack {
-                Text(title).font(.strong)
                 Spacer()
-                Text(hint).font(.small).foregroundStyle(Palette.dim)
+                if status == nil { Image(systemName: "chevron.right").foregroundStyle(Palette.dim) }
             }
-            content()
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 42)
+            .background(picked ? Palette.ok.on(Palette.panel, 0.14) : Color.clear)
+            .overlay(alignment: .leading) { if picked { Palette.ok.frame(width: 3) } }
+            .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
-    private func setting(_ name: String, _ text: String, @ViewBuilder _ control: () -> some View) -> some View {
-        HStack(spacing: 8) {
-            Text(name).frame(width: 62, alignment: .leading)
-            Text(text).font(.small).foregroundStyle(Palette.dim)
-            Spacer()
-            control()
-        }
-        .frame(minHeight: 28)
-    }
-
-    private func toggle(_ label: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
-        Toggle(label, isOn: Binding(get: { on }, set: { set($0) })).toggleStyle(.switch).labelsHidden().tint(Palette.accent)
-    }
-}
-
-/// A bar with a handle: the handle is the limit for COMSOL, the fill is what is in use.
-private struct LimitBar: View {
-    let gauge: LimitGauge
-    let drag: (UInt32) -> Void
-    let drop: (UInt32) -> Void
-    @FocusState private var active: Bool
-
-    var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text(gauge.name).frame(width: 62, alignment: .leading)
-                Text(gauge.text).font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Group {
-                    Text("In use:")
-                    key(Palette.accent, gauge.oursText)
-                    key(Palette.hue(5), gauge.othersText)
-                }
-                .font(.small)
-                .foregroundStyle(Palette.dim)
+    @ViewBuilder private var details: some View {
+        switch selected {
+        case .computer(let id):
+            if let card = view.cards.first(where: { $0.id == id }) {
+                Computer(card: card, summary: view.summary, act: act) { selection = .recording }
             }
-            GeometryReader { box in
-                let width = box.size.width
-                let limit = width * CGFloat(gauge.value) / CGFloat(gauge.most)
-                ZStack(alignment: .leading) {
-                    Color(hex: 0x1c232e)
-                    Color(hex: 0x24486d).frame(width: limit)
-                    Palette.accent.frame(width: width * gauge.ours)
-                    Palette.hue(5).frame(width: width * gauge.others).frame(maxWidth: .infinity, alignment: .trailing)
-                    Canvas { context, size in
-                        // One part for each core or GB, for every fourth where that would be too fine.
-                        let step = gauge.most > 40 ? 4 : 1
-                        for n in stride(from: step, to: Int(gauge.most), by: step) {
-                            let x = size.width * CGFloat(n) / CGFloat(gauge.most)
-                            context.fill(Path(CGRect(x: x - 2, y: 0, width: 2, height: size.height)), with: .color(Palette.panel))
+        case .recording:
+            VStack(alignment: .leading, spacing: 0) {
+                title("Memory recording", view.summary)
+                settingsGroup("History", "memorychip") {
+                    preferenceRow("Record memory use and pressure", "Collect samples while the engine is running.") {
+                        settingsToggle("Record memory use and pressure", view.recording) {
+                            act(.record(enabled: $0, interval: view.interval))
                         }
                     }
+                    preferenceRow("Sample interval", "Time between system measurements") {
+                        Picker("Sampling interval", selection: Binding(get: { view.interval }, set: {
+                            act(.record(enabled: view.recording, interval: $0))
+                        })) {
+                            ForEach(Array(view.intervals), id: \.self) { interval in
+                                Text("\(interval) s").tag(interval)
+                            }
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 164)
+                    }
+                    ramToggle
                 }
-                .frame(height: 20)
-                .clipShape(.rect(cornerRadius: 5))
-                .overlay(alignment: .leading) { Capsule().fill(.white).frame(width: 4, height: 26).offset(x: limit - 2) }
-                .contentShape(.rect)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag(value(at: $0.location.x, of: width)) }
-                        .onEnded { drop(value(at: $0.location.x, of: width)) }
-                )
+                settingsGroup("Pressure levels", "waveform.path.ecg") {
+                    Text("Pressure follows available physical RAM. On Windows the lower of available RAM and remaining commit capacity counts, both measured as percentages.")
+                        .font(.small).foregroundStyle(Palette.dim)
+                    ForEach(view.levels, id: \.name) { level in
+                        HStack {
+                            Circle().fill(level.tone.color).frame(width: 8, height: 8)
+                            Text(level.name)
+                            Spacer()
+                            Text(level.detail).foregroundStyle(Palette.dim)
+                        }.frame(minHeight: 32)
+                    }
+                }
             }
-            .frame(height: 26)
-            .focusable()
-            .focused($active)
-            .onMoveCommand { direction in
-                if direction == .left, gauge.value > 1 { drop(gauge.value - 1) }
-                if direction == .right, gauge.value < gauge.most { drop(gauge.value + 1) }
-            }
-            .accessibilityElement()
-            .accessibilityLabel("Most \(gauge.name.lowercased()) for COMSOL")
-            .accessibilityValue(gauge.text)
-            .accessibilityAdjustableAction { direction in
-                if direction == .decrement, gauge.value > 1 { drop(gauge.value - 1) }
-                if direction == .increment, gauge.value < gauge.most { drop(gauge.value + 1) }
+        case .timeline:
+            VStack(alignment: .leading, spacing: 0) {
+                title("Timeline", "View preferences")
+                settingsGroup("Display", "chart.bar.xaxis") {
+                    preferenceRow("Time range", "Choose how much history to show.") {
+                        TimelineMenu(options: timelineOptions, act: timeline)
+                    }
+                    ramToggle
+                    preferenceRow("Show next up", "Show eligible jobs for each computer.") {
+                        settingsToggle("Show next up", timelineOptions.showNext) { timeline(.showNext(enabled: $0)) }
+                    }
+                    preferenceRow("Compress idle", "Shorten gaps between runs.") {
+                        settingsToggle("Compress idle", timelineOptions.compressIdle) { timeline(.compressIdle(enabled: $0)) }
+                    }
+                }
             }
         }
     }
 
-    private func value(at x: CGFloat, of width: CGFloat) -> UInt32 {
-        UInt32(min(CGFloat(gauge.most), max(1, (x / width * CGFloat(gauge.most)).rounded())))
+    private var ramToggle: some View {
+        preferenceRow("Show RAM bars", "Align memory use with the run timeline.") {
+            settingsToggle("Show RAM bars", timelineOptions.showRam) { timeline(.showRam(enabled: $0)) }
+        }
     }
 
-    private func key(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 11, height: 11)
-            Text(text)
-        }
+    private func title(_ name: String, _ hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.system(size: 18, weight: .semibold))
+            Text(hint).font(.small).foregroundStyle(Palette.dim)
+        }.padding(18)
     }
 }
 
-/// GB of disk that stay free. It counts when the field is left or with Enter.
-private struct KeepField: View {
-    let gb: UInt32
-    let set: (UInt32) -> Void
-    @State private var typed = ""
-    @FocusState private var active: Bool
+@MainActor
+func settingsGroup<Content: View>(_ title: String, _ icon: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 9) {
+        Label(title, systemImage: icon).font(.strong).foregroundStyle(Palette.accent)
+        content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 18).padding(.vertical, 14)
+    .overlay(alignment: .top) { Palette.line.frame(height: 1) }
+}
 
-    var body: some View {
-        HStack(spacing: 5) {
-            Text("keep")
-            TextField("GB of disk to keep free", text: $typed)
-                .textFieldStyle(.plain)
-                .focused($active)
-                .foregroundStyle(Palette.text)
-                .padding(.horizontal, 6)
-                .frame(width: 54, height: 26)
-                .background(Palette.page, in: .rect(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? Palette.accent : Palette.edge))
-                .onAppear { typed = "\(gb)" }
-                .onChange(of: gb) { if !active { typed = "\(gb)" } }
-                .onSubmit { active = false }
-                .onChange(of: active) { if !active { done() } }
-            Text("GB free")
+@MainActor
+func preferenceRow<Content: View>(_ title: String, _ hint: String, @ViewBuilder control: () -> Content) -> some View {
+    HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.strong)
+            Text(hint).font(.small).foregroundStyle(Palette.dim)
         }
-        .foregroundStyle(Palette.dim)
+        Spacer()
+        control()
     }
+    .frame(minHeight: 42)
+}
 
-    private func done() {
-        if let wanted = UInt32(typed), wanted != gb { set(wanted) }
-        typed = "\(gb)"
-    }
+@MainActor
+func settingsToggle(_ label: String, _ on: Bool, set: @escaping (Bool) -> Void) -> some View {
+    Toggle(label, isOn: Binding(get: { on }, set: { set($0) })).toggleStyle(.switch).labelsHidden().tint(Palette.ok)
 }

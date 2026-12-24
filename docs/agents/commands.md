@@ -7,11 +7,10 @@ between local solves and helper replay.
 
 | Page | Commands |
 |---|---|
-| [Queue](#page-queue) | hand in: [submit](#submit), [measure](#measure) |
-| | follow: [wait](#wait), [inbox](#inbox), [list](#list), [timeline](#timeline), [show](#show) |
-| | change: [set](#set), [move](#move), [pause and resume](#pause-and-resume), [stop](#stop), [again](#again), [undo](#undo) |
+| [Queen](#page-queen) | [submit](#submit), [measure](#measure), [wait](#wait), [inbox](#inbox), [list](#list), [timeline](#timeline), [move](#move), [pause and resume](#pause-and-resume) |
+| [Jobs](#page-jobs) | [list](#list), [show](#show), [set](#set), [pause and resume](#pause-and-resume), [stop](#stop), [again](#again), [undo](#undo) |
 | [Files](#page-files) | [files](#files), [fetch](#fetch), [clean](#clean) |
-| [Settings](#page-settings), for the owner | [machine](#machine), [engine](#engine) |
+| [Settings](#page-settings), for the owner | [recording](#recording), [machine](#machine), [engine](#engine) |
 
 ## Rules for all commands
 
@@ -38,7 +37,7 @@ between local solves and helper replay.
 | 5 | The engine cannot be reached. | [problems.md](problems.md#the-runner-itself) |
 | 6 | `wait` only: you are needed. There is a question about the rest of a batch, or a warning about the last run that is going. | [problems.md](problems.md#questions-to-you) |
 
-## Page Queue
+## Page Queen
 
 ### submit
 
@@ -159,8 +158,9 @@ This is an inactivity estimate. The runner cannot tell whether the session close
 
 ### Priorities
 
-Within each priority, jobs are tried in submission order unless moved. A job that cannot start
-now keeps its place. The runner tries the next job, even at a lower priority. A paused job waits.
+The runner tries Cutoff, High, Medium, then Low. Within each priority it uses submission order
+unless jobs have moved. A job that cannot start now keeps its place. The runner tries later jobs
+of the same priority before looking at lower priorities. It skips paused jobs.
 
 **Cutoff can cost other jobs their progress.** The runner first looks for free resources on all
 eligible computers. If necessary, it stops only the lower-priority runs needed to make room on one
@@ -194,6 +194,7 @@ $ comsolq
 comsolq timeline
 comsolq timeline --json > runs.json
 comsolq timeline --slots --json
+comsolq timeline --slots --json --span 60 --compress-idle
 comsolq timeline --slots --json --span 5 --earlier
 comsolq timeline --slots --json --zoom 2 --at 0.25
 comsolq timeline --slots --json --focus 0.5 --zoom -1
@@ -207,19 +208,44 @@ start time or cores. `replay` distinguishes test runs from COMSOL. `priority` is
 Local jobs have an empty source. An interrupted run uses `Attempt N` with the same job number.
 `machineCores` and `system` give the computer's physical core count and operating system when known.
 
-`--slots --json` gives the Queue view with `counts`, `schedule` and `spans`. The waiting `rows` include
-paused jobs, priority and target. The `finished` rows show recorded priority and the computer used.
-One time axis covers all computers. A slot represents one booked core. Only started runs appear,
-from their recorded start to their end or to the current time while running or stopping. The default
-fits the full history. Use `--span` with a value in minutes from `spans` (0 fits all).
+`--slots --json` gives the Queen view with `counts`, `schedule` and `spans`. Running jobs are in
+`active`. The queued `rows` include paused jobs, priority and target. The `finished` rows show
+recorded priority and the computer used. See `started`, `ended` and `elapsed` for the time columns.
+Each computer in `schedule.lanes` includes these fields.
 
-Time positions range from 0 on the left to 1 on the right. Each `--focus 0.5` centres the view
-on the midpoint and cuts the visible duration to a quarter. Replace 0.5 with any position.
+- `clips` shows actual runs on the shared time axis. One slot represents one booked core. A bar
+  starts when a run starts and ends at its finish or at **Now** while running or stopping.
+- `progress` shows current percentages in a fixed column.
+- `ram` shows current system memory use and pressure. The `bars` cover the same time axis as
+  the runs. See [recording](#recording) for the original readings and their units.
+- `nextUp` shows one group of waiting runs that could fit together. The runner tries jobs in
+  [priority order](#priorities), counting each eligible computer's full capacity once as if current
+  runs had finished. **Next up** gives no start or finish times, reserves no resources and does
+  not bind a job to a computer. When resources free up, the runner checks what fits then.
+
+The command fits all history through **Now** by default (`--span 0`). Use `--span` with a value in
+minutes from `spans`. The desktop presets are 15, 60, 240 and 1440. A new window starts at 15
+minutes and remembers the last range, including a custom zoom from the mouse wheel. Command
+options apply only to that call.
+
+`--compress-idle` shortens gaps where all computers were idle,
+including time after the last run. Gaps already narrower than a band keep their length.
+With idle gaps, the span shows up to the full compressed history. See `schedule.gaps` for the
+bands in view. The recorded times stay unchanged.
+
+`schedule.clock` always gives the current time. `schedule.range` gives the real start and end
+of the visible history. `showNow` says whether that history reaches the current time, and `live`
+says whether the view follows the clock. When looking back, the final mark at 1 gives the
+historical end time if there is room for it.
+
+Time positions run from 0 to 1 across history alone.
+Each `--focus 0.5` centres the view on the midpoint and cuts the visible duration to a quarter.
+Replace 0.5 with any position.
 Use `--zoom 2` to zoom in two steps or `--zoom -1` to zoom out one step. Zoom applies after
-any focus. Each step halves or doubles the duration down to 10 ms or up to the wider of the
-full history and the chosen span.
+any focus. Each step halves or doubles the displayed duration. Zoom in down to 10 ms or zoom out
+to the full history. On a linear axis, zooming out can also restore a wider span.
 Use `--at 0.25` to keep the time a quarter of the way across in place where possible. Without
-`--at`, zoom follows the latest run or uses the centre after a focus. The schedule gives this
+`--at`, zoom follows **Now** or uses the centre after a focus. The schedule gives this
 position in `zoomAt` and the available directions in `canZoomIn` and `canZoomOut`.
 Use `--earlier` or `--later` to pan after zooming.
 
@@ -230,6 +256,11 @@ own jobs and interrupted attempts are copied. A repeat adds no duplicates and ca
 computer details or priority from an older export. Any conflict for the same source and job ID
 refuses the whole import. Imported core counts must be between 1 and 4096. Imports only add history.
 They do not add jobs or computers, copy files or change what can run.
+
+## Page Jobs
+
+Use [list](#list) to find a job, then `show` for its details. Queen and Jobs share the same
+job numbers and actions. Each page keeps its own search.
 
 ### show
 
@@ -282,10 +313,21 @@ undo: comsolq undo 812
 
 ### move
 
-| Command | Effect |
-|---|---|
-| `comsolq move J146 --before J145` | Changes the place in the queue. Also `--after J145` and `--last`, and together with `--machine`. Priority changes only as needed to fit between the new neighbours. |
-| `comsolq move J146 --first` | To the front, also past other projects. Moving ahead of a Cutoff requires explicitly choosing Cutoff first. |
+Move waiting jobs together in their current order. Choose one place with `--first`, `--last`,
+`--before JOB` or `--after JOB`. You can also set `--machine NAME` and `--priority cutoff|high|medium|low`.
+
+Dragging a row gives it the priority of the row you drop it on. At a group boundary, use
+`--priority` to choose which group to join. For example, if J145 is the last High job and J147
+is the first Medium job, these two moves put J146 in the same place with different priorities.
+
+```text
+comsolq move J146 --after J145 --priority high
+comsolq move J146 --before J147 --priority medium
+```
+
+The priority must fit between the new neighbours. Without `--priority`, the runner changes each
+job's priority only as needed to fit. To move a lower-priority job ahead of a Cutoff, choose
+`--priority cutoff` explicitly. [Cutoff](#priorities) can interrupt running jobs.
 
 Going past jobs of others, or up to `high` or `cutoff`, is for what the owner is [waiting for](README.md#rules).
 
@@ -356,7 +398,7 @@ Ask for `--keep-model` if you need a solved model. Use `files` to see what remai
 | Command | Prints |
 |---|---|
 | `comsolq files` | every folder with the size of each kind, newest first, and the free disk |
-| `comsolq files J142` | the path of the folder and every file in it, and whether its results were fetched |
+| `comsolq files J142` | the folder path and each file's kind, relative name and size. Add `--json` for the `unfetched` flag. |
 | `--mine`, `--project NAME`, `--search TEXT`, `--older 30d`, `--sort model` | limit or sort it |
 
 ```text
@@ -393,25 +435,31 @@ only results are copied. Name other kinds explicitly, as in
 ### clean
 
 ```text
-comsolq clean JOB ... KIND ... [--unfetched] [--preview TOKEN]
-comsolq clean --older 30d KIND ... [--unfetched] [--preview TOKEN]
+comsolq clean --file PATH [--file PATH ...] [--unfetched] (--dry-run | --preview TOKEN)
+comsolq clean JOB ... KIND ... [--unfetched] [--dry-run | --preview TOKEN]
+comsolq clean --older 30d KIND ... [--unfetched] [--dry-run | --preview TOKEN]
 ```
 
-Deletes these kinds of files from the folders of these jobs. `comsolq undo` brings them back for 10 minutes,
-then they are gone. Look with `--dry-run` first. The selection follows the physical folders
-shown by `files`. Cleaning the old folder after `again` leaves the replacement folder alone.
-To delete only the files you checked, replace `--dry-run` with `--preview TOKEN`. Use the token
-from the preview (`data.preview` in JSON). If the selection or files changed, nothing is deleted.
+For individual files, use `comsolq files J142 --json` and join `folder`, each file's `category`
+and its `name` with forward slashes. Keep the run folder in a batch name. Repeat `--file`
+once per path. Do not mix exact paths with job arguments, kinds or `--older`.
+
+Exact paths require a preview. Review the files, bytes and notes from `--dry-run`. Repeat the
+same selection in the same order, replacing `--dry-run` with `--preview TOKEN` from the answer
+(`data.preview` in JSON). A changed selection or file invalidates the preview.
 
 ```text
-$ comsolq clean J139 J141 model other
-deleted 6 files, 790 MB, of 2 jobs
-undo: comsolq undo 815, until 17:38
+comsolq clean --file J142/logs/J142.1/runner.log --file J142/logs/J142.2/runner.log --dry-run
+comsolq clean --file J142/logs/J142.1/runner.log --file J142/logs/J142.2/runner.log --preview TOKEN
 ```
+
+Use the same preview steps for whole kinds, starting with `comsolq clean J139 J141 model other --dry-run`.
+Cleaning the original folder after `again` leaves the replacement folder alone. Use `comsolq undo`
+with the change number within 10 minutes to restore the files.
 
 - `--older 30d` means every job of your project that ended before. Another project needs `--any`.
 - `all` stands for all five kinds.
-- Jobs that wait or run are left out, and the answer names them.
+- Files of waiting and running jobs are protected. Select only finished jobs for removal.
 - Results that were never fetched stay. `--unfetched` deletes them too: then nobody has them any more.
 - The job itself stays in the list, with its parameters, times and peak memory. `comsolq again` still
   needs the original inputs. If cleaned, retry from the original computer and project with
@@ -422,6 +470,30 @@ undo: comsolq undo 815, until 17:38
 Settings belong to the owner. Agents only read them, unless the owner asks for a change. The one exception is
 `comsolq engine start` after [exit code 5](problems.md#the-runner-itself).
 
+### recording
+
+```text
+comsolq recording [--interval 2|5|10] [--on|--off] [--json]
+```
+
+With no change options, read the recording settings and current system memory use and pressure
+for each computer. Add `--json` for the following fields.
+
+| Field | Meaning |
+|---|---|
+| `recording` | `enabled` and `interval` in seconds for the whole queue. The default is on every 5 seconds. |
+| `now` | Queue time in seconds since the Unix epoch. |
+| `current` | Latest reading by computer ID, or `null` when unavailable. Each reading has `atMs`, `usedMb`, `totalMb` and `pressure`. |
+| `memoryHistory` | Up to 25 hours per computer. Each sample is `[time in milliseconds, used RAM in MB, total RAM in MB, pressure]`. Older intervals keep the reading with the highest pressure, then the highest fraction of RAM used. |
+
+Pressure levels are `normal`, `hold`, `freeze` and `stop`. On Windows pressure uses the lower
+of available physical RAM and remaining commit capacity. A computer can therefore be under
+pressure even when the RAM percentage looks low.
+
+Only change settings at the owner's request. Use `comsolq recording --on --interval 2 --dry-run`
+to preview. Omitted settings stay unchanged. `--off` pauses new history samples. Current readings
+and memory protection continue, and older readings expire on schedule.
+
 ### machine
 
 | Command | Effect |
@@ -431,10 +503,17 @@ Settings belong to the owner. Agents only read them, unless the owner asks for a
 | `comsolq machine win --gpu off`, `--gpu on` | whether COMSOL may use the GPU |
 | `comsolq machine win --keep-free 50` | GB of disk that stay free. Below that nothing new starts there. |
 | `comsolq machine mac --pause`, `--resume` | no new jobs there; running ones finish |
+| `comsolq machine mac --stop-helper` | Stop taking new jobs there immediately. Stop the helper once current jobs and file transfers finish. |
+| `comsolq machine mac --reconnect` | Cancel a pending stop while work finishes, or reconnect a registered helper that is offline. |
 | `comsolq machine add "Lab PC" --ssh lab` | Connects a helper over SSH. A first add by the owner can install a supplied Mac package. |
 | `comsolq machine mac --ssh ADDRESS` | changes its address. In the same way `--name`, `--comsol FOLDER` for where COMSOL is, `--folder FOLDER` for where its jobs run. |
 | `comsolq machine check mac` | whether it answers, and which COMSOL is there |
 | `comsolq machine remove "Lab PC"` | Takes it out of the settings. Refused while jobs run there. |
+
+Only the owner on the queue computer can use `--stop-helper` or `--reconnect`. Use one at a time
+with `machine NAME`, without other machine changes. Both support `--dry-run`. Check progress with
+`comsolq machine`. After a confirmed stop the helper stays stopped until reconnected. Its pause
+setting and history stay intact.
 
 **Add a helper from the queue computer**
 
@@ -516,14 +595,24 @@ covers a controlled engine restart on Windows.
 
 This maps the [interactive draft](../../design/index.html) to commands.
 
-| On the page Queue | Command |
+| On the page Queen | Command |
 |---|---|
-| Counts and list | `comsolq list`, `comsolq list --ended` |
-| Shared time axis, slots and ended runs | `comsolq timeline --slots --json`, [zoom and pan](#timeline) |
+| Running and queued jobs, Finished section | `comsolq list`, `comsolq list --ended` |
+| History, progress and Next up | `comsolq timeline --slots --json`, [zoom and pan](#timeline) |
+| "1 hour" and "Compress idle" | `comsolq timeline --slots --json --span 60 --compress-idle` |
+| RAM history and pressure | `comsolq recording --json` |
+| "Stop helper", "Cancel stop" or "Reconnect" | `comsolq machine mac --stop-helper`, `comsolq machine mac --reconnect` |
 | Search field, a project, "failed" | `comsolq list` with `--search blade`, `--project fan-noise`, `--state failed` |
-| Open a job | `comsolq show J141 --log` |
-| Drag a waiting row or use arrow keys on the queue number | `comsolq move J146 --before J145` or `--after J145` |
+| Drag a waiting row or use arrow keys on its handle | `comsolq move J146 --after J145 --priority high` when J145 is in the [High group](#move) |
 | What would happen, while dragging | the same command with `--dry-run` |
+| Several ticked jobs | use several numbers with `comsolq set`, `move`, `pause` or `resume` |
+| "Pause queue", "Resume queue" | `comsolq pause`, `comsolq resume` |
+
+| On the page Jobs | Command |
+|---|---|
+| Find a job, filter by status | `comsolq list --search blade`, `comsolq list --state waiting`, `comsolq list --ended --state failed` |
+| Open a job or a run, see its log | `comsolq show J141 --log`, `comsolq show J142.4 --log` |
+| Show files | `comsolq files J142` |
 | Change computer, cores, priority, memory or GPU | `comsolq set J146 --priority high` |
 | "Keep the solved model" | `comsolq set J146 --keep-model` |
 | "Start next" | `comsolq move J146 --first` |
@@ -532,23 +621,25 @@ This maps the [interactive draft](../../design/index.html) to commands.
 | "Remove" | `comsolq stop J141 --waiting-only` |
 | The line for the agent there | `comsolq stop J141 --note "The gap must be 0.4 mm"` |
 | "Run again" | `comsolq again J139` |
-| Several ticked jobs | the same commands with several numbers |
 | "Undo" | `comsolq undo 812` |
-| "Pause queue", "Resume queue" | `comsolq pause`, `comsolq resume` |
 
 | On the page Files | Command |
 |---|---|
-| The table, a click on the head of a column | `comsolq files`, `comsolq files --sort model` |
-| Open a job | `comsolq files J142` |
-| Tick jobs and choose kinds | `comsolq clean J139 J141 model other --dry-run` |
-| "Delete" | replace `--dry-run` with `--preview TOKEN` |
+| Search the tree, sort by size | `comsolq files --search blade`, `comsolq files --sort all` |
+| Expand a job, get paths | `comsolq files J142 --json` |
+| Select jobs and limit by kind | `comsolq clean J139 J141 model other --dry-run` |
+| Select individual files and choose "Remove" | `comsolq clean --file J141/logs/runner.log --dry-run`. Repeat `--file` for more [paths](#clean). |
+| Confirm in the dialog, then undo | Replace `--dry-run` with `--preview TOKEN`. To restore the files, run `comsolq undo NUMBER` within 10 minutes. |
 
 | On the page Settings | Command |
 |---|---|
 | The cards | `comsolq machine` |
+| Timeline range, RAM and Next up | `comsolq timeline --slots --json --span 15` returns both series. The window saves visibility locally. |
+| Recording and sample interval | `comsolq recording --on --interval 5`, `comsolq recording --off` |
 | Drag the white line | `comsolq machine win --cores 20`, `comsolq machine win --memory 52` |
 | GPU, "keep ... GB free" | `comsolq machine win --gpu off`, `comsolq machine win --keep-free 50` |
 | "Takes new jobs" | `comsolq machine mac --pause`, `comsolq machine mac --resume` |
+| "Stop helper", "Cancel stop" or "Reconnect" | `comsolq machine mac --stop-helper`, `comsolq machine mac --reconnect` |
 | SSH address, COMSOL folder, job folder | `comsolq machine mac --ssh ADDRESS --comsol FOLDER --folder FOLDER` |
 | "Check" | `comsolq machine check mac` |
 | "Add a computer" | `comsolq machine add "Lab PC" --ssh lab` |

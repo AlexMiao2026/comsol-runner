@@ -125,3 +125,15 @@ fn malformed_usage_cannot_add_capacity() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn only_confirmed_stops_and_pending_drains_survive_a_restart() -> Result<()> {
+    use comsolq_shared::settings::HelperState::*;
+    let db = database::for_test();
+    for (before, after) in [(Stopped, Stopped), (Draining, Draining), (Connecting, Failed), (Closing, Failed)] {
+        lifecycle::save(&db, "lab", Some(before))?;
+        lifecycle::recover(&db)?;
+        assert_eq!(lifecycle::state(&db, "lab")?, Some(after));
+    }
+    Ok(())
+}

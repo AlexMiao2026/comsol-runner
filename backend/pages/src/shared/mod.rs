@@ -1,7 +1,15 @@
 //! What more than one page uses.
 
+pub mod job;
+mod memory;
+pub use memory::{RamReading, ram};
+
 use crate::PageName;
-use comsolq_shared::{Request, work};
+#[cfg(test)]
+pub(crate) use comsolq_shared::settings::Pressure;
+use comsolq_shared::settings::{self, Machine};
+pub(crate) use comsolq_shared::settings::{HelperState, Ram, Sample};
+use comsolq_shared::{Request, State, work};
 use serde::Serialize;
 
 /// The owner's window can work across projects and has no current project or agent session.
@@ -56,6 +64,50 @@ pub enum Tone {
     Plain,
     Warn,
     Bad,
+}
+
+/// One control for the registered helper, shared by Queue and Settings.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct HelperControl {
+    pub label: String,
+    pub hint: String,
+    pub connect: bool,
+    pub enabled: bool,
+}
+
+impl HelperControl {
+    pub(crate) fn of(state: &State, machine: &Machine) -> Option<Self> {
+        use HelperState::*;
+        if state.via_helper || machine.address.is_none() {
+            return None;
+        }
+        let (label, hint, connect, enabled) = match machine.helper {
+            Some(Draining) => ("Cancel stop", "Keep the helper running.", true, true),
+            Some(Connecting) => ("Connecting…", "Waiting for the helper to connect.", true, false),
+            Some(Closing) => ("Stopping…", "Waiting for the helper to stop.", false, false),
+            None if machine.online => (
+                "Stop helper",
+                "Stop taking new jobs and close the helper after jobs and transfers finish.",
+                false,
+                true,
+            ),
+            Some(Stopped | Failed) | None => ("Reconnect", "Start the helper if needed and reconnect.", true, true),
+        };
+        Some(Self { label: label.into(), hint: hint.into(), connect, enabled })
+    }
+
+    pub(crate) fn request(machine: String, connect: bool) -> Next {
+        Next::Ask(settings::Request::Helper { machine, connect }.into())
+    }
+}
+
+pub(crate) fn closed_tone(machine: &Machine) -> Tone {
+    match machine.helper {
+        Some(HelperState::Failed) | None => Tone::Warn,
+        Some(_) => Tone::Plain,
+    }
 }
 
 /// Which picture stands for a computer.

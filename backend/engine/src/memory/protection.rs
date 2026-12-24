@@ -63,13 +63,7 @@ pub fn caps(available_mb: u64, booked_mb: &[u64]) -> Option<Vec<u64>> {
     Some(booked_mb.iter().map(|mb| mb + share).collect())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pressure {
-    Normal,
-    Hold,
-    Freeze,
-    Stop,
-}
+pub use comsolq_shared::settings::Pressure;
 
 pub fn pressure(free_gb: f64, total_gb: f64) -> Pressure {
     if free_gb < total_gb * 0.03 {

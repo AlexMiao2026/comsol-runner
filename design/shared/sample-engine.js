@@ -3,6 +3,7 @@
  *   sampleEngine.subscribe(listener)   listener(state) at once and after every change
  *   sampleEngine.send(command)         resolves to { ok, message, undo }
  *   sampleEngine.preview(command)      the order as it would be after `set` or `move`
+ *   sampleEngine.nextUp()              one group of waiting jobs that fits on the computers
  *   sampleEngine.files(id)             resolves to the files in the folder of a job or batch
  *   sampleEngine.olderRuns()           extends the timeline by one page
  * `state` has the fields of `State` in backend/shared. export-example.mjs saves one for the two apps.
@@ -86,7 +87,14 @@
     return options;
   }
 
-  const closed = (m) => !m.online || m.paused || m.disk < m.diskKeep;
+  function closedReason(machine) {
+    if (machine.helperStopped) return `${machine.name} helper stopped.`;
+    if (machine.stopping) return `${machine.name} is finishing current jobs.`;
+    if (!machine.online) return `${machine.name} is offline.`;
+    if (machine.paused) return `${machine.name} is paused.`;
+    if (machine.disk < machine.diskKeep) return `${machine.name} has too little free disk space.`;
+    return "";
+  }
 
   function capacity(machine) {
     return {
@@ -104,13 +112,31 @@
 
   const fits = (room, option) => room.cores >= option.cores && room.memory >= option.memory && room.gpu >= Number(option.gpu);
 
+  function openOptions(job) {
+    return optionsFor(job).filter((option) => !closedReason(machineOf(option.machine)));
+  }
+
+  const firstFit = (options, rooms) => options.find((option) => fits(rooms.get(option.machine), option));
+
+  /* Give each computer its full capacity once, regardless of when current runs finish. */
+  function nextUp() {
+    if (sim.paused) return [];
+    const rooms = new Map(sim.machines.map((machine) => [machine.id, capacity(machine)]));
+    const group = [];
+    for (const job of waitingJobs()) {
+      if (job.paused || job.blocker) continue;
+      const option = firstFit(openOptions(job), rooms);
+      if (!option) continue;
+      book(rooms.get(option.machine), option);
+      group.push({ id: job.id, ...option });
+    }
+    return group;
+  }
+
   /* Try idle resources everywhere first. Only commit to stops if the entire set would suffice. */
   function choose(job, rooms) {
-    const options = optionsFor(job).filter((option) => {
-      const machine = machineOf(option.machine);
-      return !closed(machine) && fits(capacity(machine), option);
-    });
-    const free = options.find((option) => fits(rooms.get(option.machine), option));
+    const options = openOptions(job).filter((option) => fits(capacity(machineOf(option.machine)), option));
+    const free = firstFit(options, rooms);
     if (free) return { option: free, victims: [] };
     job.why = options.length ? "Waiting for resources." : "No available computer fits these settings.";
     if (job.priority !== "cutoff") return null;
@@ -152,8 +178,11 @@
       if (job.handover) reserve(job, rooms);
     }
     for (const job of waiting) {
+      const target = job.set.machine && machineOf(job.set.machine);
+      const reason = target && closedReason(target);
       if (job.paused) job.why = "Paused.";
       else if (sim.paused) job.why = "The queue is paused.";
+      else if (reason) job.why = reason;
       else if (job.blocker) job.why = "Restarts after " + job.blocker.id + ".";
       else if (!job.handover) {
         const chosen = choose(job, rooms);
@@ -291,27 +320,23 @@
   function publicFolder(folder) {
     const jobs = jobsOf(folder);
     const files = kept(folder);
+    const unfetchedCount = files.filter((f) => f.category === "results" && !f.fetched).length;
     const sizes = Object.fromEntries(CATEGORIES.map((c) => [c, files.filter((f) => f.category === c).reduce((sum, f) => sum + f.mb, 0)]));
     return {
       id: folder.id, name: folder.name, project: folder.project, agent: folder.agent, path: `${sim.machines[0].folder}\\${folder.id}`,
       runs: folder.runs || jobs.length, open: jobs.some((j) => !isEnded(j)),
       endedAt: folder.endedAt || Math.max(0, ...jobs.map((j) => j.endedAt || 0)),
-      sizes, files: files.length, unfetched: files.some((f) => f.category === "results" && !f.fetched),
+      sizes, files: files.length, unfetched: unfetchedCount > 0, unfetchedCount,
     };
   }
 
-  /* Files of the same name from several runs are one entry. */
+  const relativeName = (id, file) => file.run && file.run !== id ? `${file.run}/${file.name}` : file.name;
+
   function filesIn(id) {
     const folder = sim.folders.find((f) => f.id === id);
-    const groups = new Map();
-    for (const { category, name, mb } of folder ? kept(folder) : []) {
-      const key = `${category}/${name}`;
-      const group = groups.get(key) || { category, name, mb: 0, times: 0 };
-      group.mb += mb;
-      group.times += 1;
-      groups.set(key, group);
-    }
-    return [...groups.values()];
+    return folder ? kept(folder).map((f) => ({
+      category: f.category, name: relativeName(id, f), mb: f.mb, unfetched: f.category === "results" && !f.fetched,
+    })) : [];
   }
 
   /* Some time after the end an agent copies the results into its project. */
@@ -325,13 +350,22 @@
 
   // ------------------------------------------------------------------ time passes
 
+  function setConnection(machine, online) {
+    machine.stopping = !online && activeOn(machine.id).length > 0;
+    machine.online = online || machine.stopping;
+    machine.helperStopped = !machine.online;
+    if (machine.online) machine.lastSeen = sim.now;
+  }
+
   function step(seconds) {
     sim.now += seconds;
     for (const machine of sim.machines) if (machine.online) machine.lastSeen = sim.now;
     for (const job of sim.jobs.filter(isActive)) if (machineOf(job.run.machine).online) advance(job, sim.now);
+    for (const machine of sim.machines) if (machine.stopping) setConnection(machine, false);
     dispatch();
     agentsFetch();
     if (sim.goesOn && !sim.paused && waitingJobs().length < FEW_WAITING) { handInNext(); dispatch(); }
+    recordMemory(sim.now);
   }
 
   // ------------------------------------------------------------------ state for the panel
@@ -363,11 +397,44 @@
       percent: job.state === "done" ? 100 : Math.min(99, Math.floor(share * 100)),
       step: { word: job.word, done: Math.floor(share * job.steps), total: job.steps },
       stage: !isActive(job) ? "" : job.state === "stopping" ? "Stopping" : building ? "Building the mesh" : share >= 1 ? "Checking the files" : "",
-      inUse: isActive(job) ? { memory: job.peak * (building ? 0.3 : 0.92 + 0.08 * share), cores: run.cores * (building ? 0.2 : run.gpu ? 0.4 : 0.72) } : null,
+      inUse: isActive(job) ? { memory: jobMemory(job, time), cores: run.cores * (building ? 0.2 : run.gpu ? 0.4 : 0.72) } : null,
       why: job.why, restartAfter: job.blocker?.id, error: job.error || "",
       warning: job.slow && isActive(job) && share > 0.2 ? `Slow: ${run.step.toFixed(0)} s per ${job.word.toLowerCase()}, usually ${run.usual.toFixed(0)} s.` : "",
       log: logOf(job), endedAt: job.endedAt, toldAt: job.toldAt,
     };
+  }
+
+  function jobMemory(job, time) {
+    return job.peak * (time - job.run.start < BUILD ? 0.3 : 0.92 + 0.08 * solved(job, time));
+  }
+
+  // Example background programs change their working sets independently of the solver.
+  function otherMemory(machine, time) {
+    const t = time - sim.begin;
+    const burst = Math.max(0, 1 - Math.abs(t + 430) / 155);
+    return machine.others.memory + 7 + 4 * Math.sin(t / 86 + machine.cores) + 0.8 * Math.cos(t / 24)
+      + burst * (machine.id === "mac" ? 19 : 11);
+  }
+
+  function reading(machine, time, solver) {
+    const totalMb = machine.memory * 1024;
+    const usedMb = Math.min(totalMb, Math.round((solver + otherMemory(machine, time)) * 1024));
+    const free = (totalMb - usedMb) / totalMb;
+    const pressure = free < 0.03 ? "stop" : free < 0.05 ? "freeze" : free < 0.1 ? "hold" : "normal";
+    return { atMs: Math.round(time * 1000), usedMb, totalMb, pressure };
+  }
+
+  function recordMemory(time) {
+    for (const machine of sim.machines) {
+      const history = sim.memoryHistory[machine.id] ??= [];
+      const latest = history.at(-1)?.[0] ?? 0;
+      if (history.length > 1300) history.splice(0, history.length - 1200);
+      if (!sim.recording.enabled || time > machine.lastSeen || time * 1000 < latest + sim.recording.interval * 1000) continue;
+      const active = sim.jobs.filter((j) => j.run?.machine === machine.id && j.run.start <= time && (!j.endedAt || time < j.endedAt));
+      const used = active.reduce((sum, j) => sum + jobMemory(j, time), 0);
+      const { atMs, usedMb, totalMb, pressure } = reading(machine, time, used);
+      history.push([atMs, usedMb, totalMb, pressure]);
+    }
   }
 
   function publicMachine(machine) {
@@ -377,11 +444,14 @@
     return Object.assign({}, machine, {
       use: { cores: machine.online ? sum("cores") : 0, memory: machine.online ? sum("memory") : 0 },
       gpuInUse: active.some((j) => j.gpu),
-      others: { cores: machine.others.cores * wave, memory: machine.others.memory },
+      others: { cores: machine.others.cores * wave, memory: otherMemory(machine, sim.now) },
+      memoryMb: machine.memory * 1024,
+      ram: machine.online ? reading(machine, sim.now, sum("memory")) : null,
     });
   }
 
   const snapshot = () => JSON.parse(JSON.stringify({
+    recording: sim.recording, memoryHistory: sim.memoryHistory,
     now: sim.now, paused: sim.paused, machines: sim.machines.map(publicMachine), projects: sim.projects, batches: sim.batches,
     jobs: sim.jobs.filter((j) => !(j.interrupted && isEnded(j))).map(publicJob), folders: sim.folders.map(publicFolder),
     runCounts: Object.fromEntries(["done", "failed", "stopped"].map((state) => [state, sim.history.filter((r) => r.state === state).length])),
@@ -436,20 +506,29 @@
       ];
       return { ok: true, message: `${who(jobs)}: ${words.filter(Boolean).join(", ")}.` };
     },
-    /* A job keeps its priority where that fits between its new neighbours, else it takes the nearest. */
+    /* At a boundary, either neighbouring priority is valid. */
     move(command) {
       const moved = find(command.jobs).filter((j) => j.state === "waiting").sort(queueOrder);
       if (!moved.length) return { ok: false, message: "A running job cannot be moved." };
       const rest = waitingJobs().filter((j) => !moved.includes(j));
-      const place = (id) => rest.findIndex((j) => j.id === id);
-      const at = command.first ? 0 : command.before ? place(command.before) : command.after ? place(command.after) + 1 : rest.filter((j) => queueOrder(j, moved[0]) < 0).length;
-      if (rest[at]?.priority === "cutoff" && moved.some((job) => job.priority !== "cutoff")) {
+      let at;
+      if (command.first) at = 0;
+      else if (command.before || command.after) {
+        at = rest.findIndex((j) => j.id === (command.before || command.after));
+        if (at < 0) return { ok: false, message: "The target job is no longer waiting." };
+        if (command.after) at++;
+      } else if (command.priority) at = rest.filter((j) => rank(j.priority) >= rank(command.priority)).length;
+      else at = rest.filter((j) => queueOrder(j, moved[0]) < 0).length;
+      if (!command.priority && rest[at]?.priority === "cutoff" && moved.some((job) => job.priority !== "cutoff")) {
         return { ok: false, message: "Choose Cutoff explicitly to move ahead of a Cutoff job." };
       }
       const lowest = rest[at] ? rank(rest[at].priority) : 0;
       const highest = rest[at - 1] ? rank(rest[at - 1].priority) : LEVELS.length - 1;
+      if (command.priority && (rank(command.priority) < lowest || rank(command.priority) > highest)) {
+        return { ok: false, message: "That place belongs to a different priority." };
+      }
       for (const job of moved) {
-        job.priority = LEVELS[Math.min(highest, Math.max(lowest, rank(job.priority)))];
+        job.priority = command.priority || LEVELS[Math.min(highest, Math.max(lowest, rank(job.priority)))];
         if ("machine" in command) job.set.machine = command.machine;
       }
       rest.slice(0, at).concat(moved, rest.slice(at)).forEach((job, i) => { job.order = i; });
@@ -492,24 +571,43 @@
       sim.paused = paused;
       return { ok: true, message: paused ? "Queue paused. Running jobs go on." : "The queue goes on." };
     },
+    record({ enabled, interval }) {
+      if (![2, 5, 10].includes(interval)) return { ok: false, message: "Choose a sample interval of 2, 5 or 10 seconds." };
+      const previous = sim.recording;
+      sim.recording = { enabled, interval };
+      const message = enabled ? `Recording memory every ${interval} seconds.` : "Recording is paused.";
+      return { ok: true, message, undo: remember(() => { sim.recording = previous; return "Undone."; }) };
+    },
     machine(command) {
       const machine = machineOf(command.machine);
-      const keys = ["coreLimit", "memoryLimit", "gpuAllowed", "diskKeep", "paused", "name", "address", "comsol", "folder"].filter((key) => key in command);
+      const keys = ["coreLimit", "memoryLimit", "gpuAllowed", "diskKeep", "paused", "name", "address", "comsol", "folder", "online"].filter((key) => key in command);
       if (command.diskKeep >= machine.diskTotal) return { ok: false, message: `The disk of ${machine.name} has only ${machine.diskTotal.toLocaleString("en-US")} GB.` };
+      const stopRequested = machine.stopping || machine.helperStopped;
       const before = Object.fromEntries(keys.map((key) => [key, machine[key]]));
       Object.assign(machine, Object.fromEntries(keys.map((key) => [key, command[key]])));
+      if ("online" in command) setConnection(machine, command.online);
       const say = {
         coreLimit: () => `COMSOL may use ${count(machine.coreLimit, "core")} on ${machine.name}.`,
         memoryLimit: () => `COMSOL may use ${machine.memoryLimit} GB on ${machine.name}.`,
         gpuAllowed: () => `COMSOL ${machine.gpuAllowed ? "may use" : "leaves"} the GPU of ${machine.name}${machine.gpuAllowed ? "" : " alone"}.`,
         diskKeep: () => `${machine.diskKeep} GB stay free on ${machine.name}.`,
         paused: () => (machine.paused ? `${machine.name} takes no new jobs.` : `${machine.name} takes jobs again.`),
+        online: () => machine.stopping ? `${machine.name} will stop after its running jobs finish.` :
+          machine.online ? `${machine.name} is connected.` : `${machine.name} is offline.`,
         name: () => `Now called ${machine.name}.`,
         address: () => `${machine.name} is reached at ${machine.address}.`,
         comsol: () => `COMSOL on ${machine.name}: ${machine.comsol}`,
         folder: () => `Jobs on ${machine.name} run in ${machine.folder}`,
       };
-      return { ok: true, message: say[keys[0]](), undo: remember(() => { Object.assign(machine, before); return "Undone."; }) };
+      return { ok: true, message: say[keys[0]](), undo: remember(() => {
+        Object.assign(machine, before);
+        // An interrupted connection is different from a request to stop the helper.
+        if ("online" in command) {
+          if (stopRequested || before.online) setConnection(machine, !stopRequested);
+          else Object.assign(machine, { stopping: false, helperStopped: false });
+        }
+        return "Undone.";
+      }) };
     },
     /* The engine connects, installs its part there and reads what the computer has. */
     connect({ name, address }) {
@@ -537,8 +635,18 @@
       return { ok: true, message: `${machine.name} removed.`, undo: remember(() => { sim.machines.splice(at, 0, machine); return "Undone."; }) };
     },
     /* The files go to a trash folder on the same disk, so this takes no time and can be undone. */
-    clean({ folders: ids, categories }) {
-      const files = sim.folders.filter((f) => ids.includes(f.id) && !isOpen(f)).flatMap(kept).filter((f) => categories.includes(f.category));
+    clean({ paths, unfetched, preview }) {
+      const wanted = new Set(paths);
+      const matches = sim.folders.filter((f) => !isOpen(f)).flatMap((folder) => kept(folder).map((file) => ({
+        file, path: `${folder.id}/${file.category}/${relativeName(folder.id, file)}`,
+      }))).filter(({ path }) => wanted.has(path));
+      const approved = matches.filter(({ file }) => unfetched || file.category !== "results" || file.fetched);
+      const token = JSON.stringify(matches);
+      if (!preview) return { ok: true, preview: token, paths: approved.map(({ path }) => path),
+        kept: matches.length - approved.length, mb: approved.reduce((n, { file }) => n + file.mb, 0) };
+      if (preview !== token || !approved.length) return { ok: false, message: "The selection changed. Check it again." };
+      const ids = [...new Set(approved.map(({ path }) => path.split("/")[0]))];
+      const files = approved.map(({ file }) => file);
       const freed = files.reduce((sum, f) => sum + f.mb, 0);
       files.forEach((f) => { f.deletedAt = sim.now; });
       sim.machines[0].disk += freed / 1024;
@@ -551,9 +659,9 @@
         }),
       };
     },
-    reveal({ folder }) {
+    reveal({ folder, subpath = "" }) {
       const { path } = publicFolder(sim.folders.find((f) => f.id === folder));
-      return { ok: true, message: `The app opens ${path} here.` };
+      return { ok: true, message: `The app opens ${path}${subpath} here.` };
     },
     undo({ number }) {
       const restore = undoLog.get(number);
@@ -673,10 +781,12 @@
       const model = models[i % models.length];
       const folder = { id: `J${137 - i * 3}`, name: `${model.name.split(",")[0]}${i < 8 ? "" : `, version ${4 - Math.floor(i / 8)}`}`, project: model.project, agent: model.agent, files: [], runs: model.runs, endedAt: sim.now - (0.3 + i * 1.7 + random()) * 86400 };
       sim.folders.push(folder);
-      const file = (category, name, mb) => folder.files.push({ category, name, mb: mb * (0.7 + random() * 0.6), run: null, fetched: i > 2 || random() > 0.5, deletedAt: null });
+      let run = null;
+      const file = (category, name, mb) => folder.files.push({ category, name, mb: mb * (0.7 + random() * 0.6), run, fetched: i > 2 || random() > 0.5, deletedAt: null });
       file("original", model.file, 0.02);
       model.inputs.forEach(([name, mb]) => file("original", name, mb));
       for (let r = 0; r < model.runs; r++) {
+        if (model.runs > 1) run = `${folder.id}.${r + 1}`;
         const broke = model.model > 0 && random() < 0.15;
         if (broke) {
           file("model", "partial.mph", model.model * 0.5);
@@ -729,12 +839,49 @@
     add(Object.assign({}, IMAGES, { priority: "low", paused: true }));
   }
 
+  function forecastScene(offline) {
+    const mac = machineOf("mac");
+    mac.coreLimit = 15;
+    const layer = { ...STACK, file: "layer_stack.mph", inputs: [["layer_stack.mph", 34]] };
+    function job(model, name, cores, fields, settings) {
+      const sample = add({ ...model, name, ...fields });
+      Object.assign(sample.set, { cores }, settings);
+      return sample;
+    }
+
+    // Both computers were idle between the two sets of runs.
+    began(job(FULL, "Cover response", 14, { work: 445 }), "win", 40 * 60);
+    began(job(CLIP, "Clip stiffness", 8, { work: 85 }), "mac", 39 * 60);
+    began(job(layer, "Layer strain", 7, { work: 51, priority: "low" }), "mac", 38 * 60);
+    began(job(BLADES, "Blade modes", 8), "win", 36 * 60);
+
+    began(job(COVER, "Fan acoustics", 14, { steps: 54, priority: "high" }), "win", 15 * 60, true);
+    began(job(CLIP, "Clip contact", 8, { fails: 0.36 }), "win", 15 * 60);
+    began(job(MOUNT, "Mount response", 9, { work: offline ? 58 : 108 }), "mac", 14 * 60);
+    began(job(layer, "Layer bending", 6, { work: offline ? 36 : 86 }), "mac", 11 * 60);
+    began(job(MODES, "Mount modes", 8, { work: 69 }), "win", 9 * 60);
+    if (offline) {
+      setConnection(mac, false);
+      mac.lastSeen = sim.now - 90;
+    }
+
+    job(COVER, "Fan resonance", 14, { priority: "high", steps: 22 }, { machine: "win", gpu: "on", memory: 16 });
+    job(CLIP, "Clip preload", 9, { priority: "high", work: 63 }, { machine: "mac" });
+    job(BLADES, "Blade flexure", 8, { work: 167 }, { machine: "win", memory: 8 });
+    job(layer, "Layer stress", 6, { work: 34 });
+    job(MOUNT, "Mount sweep", 12, { priority: "low", work: 42 }, { gpu: "off", memory: 14 });
+    job(MODES, "Mount damping", 10, { priority: "low", work: 54 }, { machine: "mac" });
+  }
+
   function load(scene) {
     const now = Date.now() / 1000;
+    const showForecast = scene === "forecast" || scene === "offline";
     undoLog.clear();
     silent = false;
     sim = {
-      now, wall: performance.now(), random: seeded(26), nextId: 139, nextOrder: 1000, undoNumber: 0, nextBatch: 0, goesOn: scene !== "empty",
+      begin: now, recording: { enabled: true, interval: 5 }, memoryHistory: {},
+      now, wall: performance.now(), speed: showForecast ? 1 : SPEED, random: seeded(26), nextId: 139, nextOrder: 1000, undoNumber: 0, nextBatch: 0,
+      goesOn: !showForecast && scene !== "empty",
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,
       machines: [
         {
@@ -750,8 +897,12 @@
       ],
     };
     olderFolders();
-    if (scene !== "empty") afternoon();
-    step(1);
+    if (showForecast) forecastScene(scene === "offline");
+    else if (scene !== "empty") afternoon();
+    if (scene !== "empty") {
+      for (let ago = 3600; ago > 0; ago -= ago > 1800 ? 30 : ago > 300 ? 10 : 5) recordMemory(now - ago);
+    }
+    step(showForecast ? 0 : 1);
     if (scene === "cutoff") {
       // Same Resume action as the first row, then a minute of actual simulated work.
       run({ action: "pause", jobs: ["J146"], paused: false });
@@ -760,17 +911,18 @@
     }
   }
 
-  load(new URLSearchParams(location.hash.slice(1)).get("scene") || "");
+  load(new URLSearchParams(location.hash.slice(1)).get("scene") || document.documentElement?.dataset?.scene);
   setInterval(() => {
     const wall = performance.now();
     const passed = Math.min(5, (wall - sim.wall) / 1000);
     sim.wall = wall;
     if (silent) return;
-    step(passed * SPEED);
+    step(passed * sim.speed);
     publish();
   }, TICK);
 
   window.sampleEngine = {
+    nextUp,
     subscribe(listener) {
       listeners.add(listener);
       listener(snapshot());
@@ -790,7 +942,11 @@
     /* For trying out situations from the console of the browser. */
     load(scene) { load(scene); publish(); },
     silence() { silent = true; },
-    offline(id, away) { machineOf(id).online = !away; },
+    offline(id, away) {
+      Object.assign(machineOf(id), { online: !away, stopping: false, helperStopped: false });
+      dispatch();
+      publish();
+    },
     pass(seconds) { for (let left = seconds; left > 0; left -= 5) step(Math.min(5, left)); publish(); },
   };
 

@@ -1,8 +1,8 @@
 //! One decision for the queue, previews and dispatch. Only the actor can apply it.
 //!
 //! ```text
-//! running jobs + measurements -> current capacity per computer
-//! waiting jobs in queue order  -> immediate starts or selective Cutoff stops
+//! waiting jobs in queue order + full budgets -> Next up
+//!                             + live room    -> immediate starts or selective Cutoff stops
 //! ```
 
 mod machine;
@@ -10,7 +10,7 @@ mod resources;
 
 use crate::memory::Estimate;
 use comsolq_shared::State;
-use comsolq_shared::queue::{Job, Priority};
+use comsolq_shared::queue::{Candidate, Job, Priority};
 use machine::Computer;
 use resources::Resources;
 use std::collections::{HashMap, HashSet};
@@ -141,20 +141,39 @@ pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     computer.probe_fits()
 }
 
+/// Old and example jobs have no checked inputs. Keep them visible without reserving a slot.
+pub fn plan_checked(state: &mut State, inputs: &Inputs) -> Decisions {
+    plan(state, inputs, None)
+}
+
+/// For simulated queues with a default estimate for jobs without measurements.
 pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
+    plan(state, inputs, Some(&Demand::default()))
+}
+
+fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisions {
+    state.next_up.clear();
+    if inputs.jobs.is_empty() && default.is_none() {
+        return Decisions::default();
+    }
     let now = state.now;
-    let mut computers: Vec<_> = state
-        .machines
-        .iter()
-        .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
-        .map(|m| Computer::new(m, now, inputs))
-        .collect();
-    let default = Demand::default();
+    let computers = || {
+        state
+            .machines
+            .iter()
+            .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
+            .map(|m| Computer::new(m, now, inputs))
+            .collect::<Vec<_>>()
+    };
+    let mut live = computers();
     let mut waiting = Vec::new();
     for job in &mut state.jobs {
+        if job.is_ended() {
+            continue;
+        }
+        let Some(demand) = inputs.jobs.get(&job.id).or(default) else { continue };
         if job.is_active() {
-            if let Some(c) = computers.iter_mut().find(|c| Some(&c.machine.id) == job.machine.as_ref()) {
-                let demand = inputs.jobs.get(&job.id).unwrap_or(&default);
+            if let Some(c) = live.iter_mut().find(|c| Some(&c.machine.id) == job.machine.as_ref()) {
                 c.active(job, now, demand.estimate(job.gpu), inputs);
             }
         } else if job.is_waiting() {
@@ -168,53 +187,44 @@ pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
                 job.why = "The queue is paused.".into();
             } else if let Some(cutoff) = &job.restart_after {
                 job.why = format!("Restarts after {cutoff}.");
+            } else if inputs.probes > 0 && demand.measuring {
+                job.why = "Being measured. COMSOL is building the mesh.".into();
+            } else if demand.replacing_active {
+                job.why = "Waits for the previous run to stop.".into();
             } else {
-                waiting.push(job);
+                waiting.push((job, demand));
             }
         }
     }
-    for computer in &mut computers {
+    if waiting.is_empty() {
+        return Decisions::default();
+    }
+    waiting.sort_by_key(|(job, _)| (job.priority, job.order));
+    next_up(&waiting, computers(), &mut state.next_up);
+    for computer in &mut live {
         computer.reserve_probes(inputs.probes, &inputs.mesh_usage);
         computer.count_live_use();
     }
     // Finish a handover before spending the capacity it already claimed.
     let handovers: HashSet<_> = inputs.cutoff_holds.values().collect();
-    waiting.sort_by_key(|j| (!handovers.contains(&j.id), j.priority, j.order));
+    if !handovers.is_empty() {
+        waiting.sort_by_key(|(job, _)| !handovers.contains(&job.id));
+    }
     let mut decisions = Decisions::default();
-    for job in waiting {
-        let demand = inputs.jobs.get(&job.id).unwrap_or(&default);
-        if inputs.probes > 0 && demand.measuring {
-            job.why = "Being measured. COMSOL is building the mesh.".into();
-            continue;
-        }
-        if demand.replacing_active {
-            job.why = "Waits for the previous run to stop.".into();
-            continue;
-        }
+    for (job, demand) in waiting {
         let held = handovers.contains(&job.id);
-        if held && computers.iter_mut().any(|c| c.handover(job, demand)) {
+        if held && live.iter_mut().any(|c| c.handover(job, demand)) {
             continue;
         }
 
-        let mut best: Option<Choice> = None;
-        job.why = "No matching computer is available.".into();
-        for preempt in [false, true] {
-            if preempt && (best.is_some() || job.priority != Priority::Cutoff || held) {
-                break;
+        let choice = match choose(&live, job, demand, !held && job.priority == Priority::Cutoff) {
+            Ok(choice) => choice,
+            Err(why) => {
+                job.why = why;
+                continue;
             }
-            for (index, computer) in computers.iter().enumerate() {
-                if job.set.machine.as_ref().is_some_and(|id| *id != computer.machine.id) {
-                    continue;
-                }
-                match computer.choose(index, job, demand, preempt) {
-                    Ok(choice) if best.as_ref().is_none_or(|old| choice.better_than(old)) => best = Some(choice),
-                    Err(why) => job.why = why,
-                    _ => {}
-                }
-            }
-        }
-        let Some(choice) = best else { continue };
-        let computer = &mut computers[choice.computer];
+        };
+        let computer = &mut live[choice.computer];
         computer.book(&choice);
         if !choice.release.victims.is_empty() {
             job.why = format!("Waiting for {} to stop.", choice.release.victims.join(", "));
@@ -234,6 +244,50 @@ pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
         });
     }
     decisions
+}
+
+/// Spend each computer's budget once, without active runs, probes or Cutoff stops.
+fn next_up(waiting: &[(&mut Job, &Demand)], mut rooms: Vec<Computer>, group: &mut Vec<Candidate>) {
+    rooms.retain(Computer::has_room);
+    for (job, demand) in waiting {
+        if rooms.is_empty() {
+            break;
+        }
+        let Ok(choice) = choose(&rooms, job, demand, false) else { continue };
+        let room = &mut rooms[choice.computer];
+        room.book(&choice);
+        group.push(Candidate {
+            id: job.id.clone(),
+            machine: room.machine.id.clone(),
+            cores: choice.need.cores,
+            memory: choice.need.memory,
+            gpu: choice.need.gpu > 0,
+        });
+        if !room.has_room() {
+            rooms.remove(choice.computer);
+        }
+    }
+}
+
+fn choose(computers: &[Computer], job: &Job, demand: &Demand, allow_stops: bool) -> Result<Choice, String> {
+    let mut best: Option<Choice> = None;
+    let mut failure = None;
+    for preempt in [false, true] {
+        if preempt && (!allow_stops || best.is_some()) {
+            break;
+        }
+        for (index, computer) in computers.iter().enumerate() {
+            if job.set.machine.as_ref().is_some_and(|id| *id != computer.machine.id) {
+                continue;
+            }
+            match computer.choose(index, job, demand, preempt) {
+                Ok(choice) if best.as_ref().is_none_or(|old| choice.better_than(old)) => best = Some(choice),
+                Err(why) => failure = Some(why),
+                _ => {}
+            }
+        }
+    }
+    best.ok_or_else(|| failure.unwrap_or_else(|| "No matching computer is available.".into()))
 }
 
 fn clear(job: &mut Job) {

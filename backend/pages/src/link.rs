@@ -38,19 +38,21 @@ impl Question {
 }
 
 /// Reads update separate parts of a page. A new log must not displace an answer about history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Read {
     Log,
     History,
     Timeline,
     Drag,
-    Inside,
+    Inside(String),
+    Index,
     Cleaning,
 }
 
 fn reading(request: &Request) -> Option<Read> {
     match request {
-        Request::Files(_) => Some(Read::Inside),
+        Request::Files(comsolq_shared::files::Request::Inside { folder }) => Some(Read::Inside(folder.clone())),
+        Request::Files(comsolq_shared::files::Request::Index { .. }) => Some(Read::Index),
         Request::Queue(queue::Request::Timeline { .. }) => Some(Read::Timeline),
         Request::Work(work) => match work.action {
             Action::Show { .. } => Some(Read::Log),
@@ -90,7 +92,14 @@ impl Link {
     }
 
     pub fn is_example(&self) -> bool {
-        matches!(self.backend, Backend::Example(_))
+        self.home().is_none()
+    }
+
+    pub fn home(&self) -> Option<&Path> {
+        match &self.backend {
+            Backend::Engine(home) => Some(home),
+            Backend::Example(_) => None,
+        }
     }
 
     pub fn new_change(&mut self) -> u64 {
@@ -197,7 +206,13 @@ mod tests {
 
     fn reorder(anchor: u32, preview: bool) -> Request {
         owner_work(
-            Action::Move { jobs: vec!["J141".into()], place: Place::Before(format!("J{anchor}")), machine: None },
+            Action::Move {
+                jobs: vec!["J141".into()],
+                place: Place::Before(format!("J{anchor}")),
+                priority: None,
+                expected: None,
+                machine: None,
+            },
             preview,
         )
     }

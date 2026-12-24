@@ -105,6 +105,7 @@ See [inbox](commands.md#inbox) for how unread messages pass to another agent.
 | run a model file with another value | `comsolq submit plate.mph "gap=0.6[mm]"` |
 | know when a job would start, without submitting it | `comsolq submit Ring.java --dry-run` |
 | see the queue | `comsolq` |
+| see running, queued and finished jobs with the last hour of the timeline | `comsolq timeline --slots --json --span 60` |
 | see progress, time left and checks, or which run of a batch is which file | `comsolq show J146` |
 | change priority or cores while it waits | `comsolq set J146 --priority high --cores 8` |
 | try it first, also before other projects | `comsolq move J146 --first` |
@@ -114,8 +115,10 @@ See [inbox](commands.md#inbox) for how unread messages pass to another agent.
 | run it once more with other settings | `comsolq again J146 --memory 40` |
 | take back your last change | `comsolq undo 812`, with the number from its answer |
 | see what takes space in the job folders | `comsolq files --mine` |
-| delete solved models and rests of several jobs | `comsolq clean J139 J141 model other` |
+| preview removal of solved models and other files | `comsolq clean J139 J141 model other --dry-run` |
+| remove one file | `comsolq clean --file J141/logs/runner.log --dry-run`, then [confirm the preview](commands.md#clean) |
 | see how busy the computers are | `comsolq machine` |
+| inspect current RAM use, pressure and recent history | [`comsolq recording --json`](commands.md#recording) |
 | read again what the runner told you | `comsolq inbox --all` |
 | know what has ended while you were away | `comsolq list --ended --last 1d --mine` |
 

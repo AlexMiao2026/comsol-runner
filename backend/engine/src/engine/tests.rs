@@ -41,7 +41,7 @@ fn reads_pulses_and_changes_leave_jobs_and_folders_alone() {
     engine.state.now = 0.0;
     assert!(state(ask(&mut engine, Request::State)).now > 0.0);
     assert!(
-        matches!(ask(&mut engine, Inside { folder: "J2".into() }), Answer::Inside { files, .. } if files.len() == 2)
+        matches!(ask(&mut engine, Inside { folder: "J2".into() }), Answer::Inside { files, .. } if files.len() == 3)
     );
     assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
 

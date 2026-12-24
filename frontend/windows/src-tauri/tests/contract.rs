@@ -33,7 +33,9 @@ fn the_page_knows_the_types_of_the_backend() {
     let mut types = Types { config: Config::new(), found: BTreeMap::new() };
     types.visit::<View>();
     types.visit::<Intent>();
-    let wanted = [HEAD.to_owned()].into_iter().chain(types.found.into_values()).collect::<Vec<_>>().join("\n") + "\n";
+    let declarations = types.found.into_values().collect::<Vec<_>>().join("\n");
+    let body = declarations.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+    let wanted = format!("{HEAD}\n{body}\n");
 
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/shared/contract.ts");
     let there = fs::read_to_string(&file).unwrap_or_default().replace("\r\n", "\n");

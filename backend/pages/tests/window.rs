@@ -75,8 +75,14 @@ fn the_queue_counts_filters_and_opens() {
         [(Look::Running, 4), (Look::Waiting, 34), (Look::Done, 14), (Look::Failed, 1), (Look::Stopped, 0)]
     );
     assert_eq!(all.waiting_title, "Waiting · 34");
-    assert_eq!(all.finished_title, "Ended · 15");
+    assert_eq!(all.finished_title, "Finished · 15");
     assert_eq!(all.finished.len(), 15);
+    assert_eq!(all.active.len(), 4);
+    assert!(all.active.iter().all(|r| r.started.len() == 8 && r.ended == "—" && r.elapsed != "—"));
+    assert!(all.rows.iter().all(|r| r.started == "—" && r.ended == "—"));
+    assert!(all.finished.iter().all(|r| r.ended.len() == 8));
+    assert!(seen.queue(QueueIntent::ToggleFinished).collapsed);
+    assert!(!seen.queue(QueueIntent::ToggleFinished).collapsed);
     assert_eq!(all.rows[0].id, "J146");
     assert_eq!(all.rows[0].priority, "Cutoff");
     assert!(all.rows[0].resume.contains("Windows"));
@@ -94,7 +100,7 @@ fn the_queue_counts_filters_and_opens() {
     assert!(failed.rows.is_empty());
     assert_eq!(failed.finished.len(), 1);
     assert_eq!(failed.finished[0].machine, "Mac");
-    assert_eq!(failed.finished[0].priority, "Medium");
+    assert_eq!(failed.finished[0].priority, "Mid");
     let clips = failed.schedule.lanes.iter().flat_map(|lane| &lane.clips).collect::<Vec<_>>();
     assert!(!clips.is_empty() && clips.iter().all(|clip| clip.look == Look::Failed));
     seen.queue(QueueIntent::Look { look: Look::Failed });
@@ -250,6 +256,85 @@ fn window_routes_a_real_socket_reply_after_switching_tabs_and_undoes_the_same_ch
     server.join().unwrap();
     assert_eq!(home.canonicalize().unwrap().parent(), Some(temp.as_path()));
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
+    use std::fs;
+
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    let home = temp.join(format!("cq-axis-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let file = home.join("timeline-view.json");
+    let listener = Listener::bind(&home).unwrap();
+    let mut watches = Vec::new();
+    let mut open = |now| {
+        let seen = Seen::open(Source::Engine { home: home.clone() });
+        let mut watch = listener.accept().unwrap();
+        watch.wait_at_most(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(watch.receive::<Call>().unwrap().unwrap().request, Request::Watch);
+        watch.send(&Answer::State(Box::new(State { now, ..State::default() }))).unwrap();
+        watches.push(watch);
+        let Some(Page::Queue(queue)) = seen.until(|v| v.page.is_some()).page else { panic!() };
+        (seen, queue)
+    };
+    let picked = |queue: &QueueView, minutes| queue.spans.iter().any(|s| s.minutes == minutes && s.choice.picked);
+    let now = 1_700_000_000.0;
+    let (seen, initial) = open(now);
+    assert!(picked(&initial, 15) && !initial.schedule.compress_idle);
+    seen.queue(QueueIntent::Width { pixels: 640.0 });
+    assert!(!file.exists());
+    assert_eq!(initial.spans.iter().map(|s| s.minutes).collect::<Vec<_>>(), [15, 60, 240, 1440]);
+    seen.queue(QueueIntent::ShowRam { enabled: false });
+    seen.queue(QueueIntent::ShowNext { enabled: false });
+    seen.queue(QueueIntent::Span { minutes: 60 });
+    seen.queue(QueueIntent::CompressIdle { enabled: true });
+    drop(seen);
+
+    let (seen, preset) = open(now);
+    seen.window.redraw();
+    let restored_options = seen.until(|_| true).timeline_options;
+    assert!(!restored_options.show_ram && !restored_options.show_next);
+    assert!(picked(&preset, 60) && preset.schedule.compress_idle);
+    seen.queue(QueueIntent::Span { minutes: 1440 });
+    let zoom = seen.queue(QueueIntent::Zoom { at: 0.25, inward: true });
+    assert!(!zoom.schedule.live && zoom.spans.iter().all(|s| !s.choice.picked));
+    drop(seen);
+
+    let (seen, restored) = open(now + 600.0);
+    assert!(restored.schedule.live && restored.schedule.compress_idle && restored.schedule.can_zoom_out);
+    let clock = comsolq_shared::words::clock;
+    assert_eq!(restored.schedule.short_range, format!("{} – {}", clock(now + 600.0 - 43_200.0), clock(now + 600.0)));
+    assert!(picked(&seen.queue(QueueIntent::Zoom { at: 1.0, inward: false }), 1440));
+    seen.queue(QueueIntent::Span { minutes: 0 });
+    drop(seen);
+
+    let (seen, all) = open(now);
+    assert!(all.spans.iter().all(|s| !s.choice.picked) && all.schedule.compress_idle);
+    fs::write(&file, "{").unwrap();
+    seen.window.redraw();
+    seen.until(|v| v.page.is_some());
+    seen.queue(QueueIntent::Span { minutes: 0 });
+    drop(seen);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{");
+    let (seen, recovered) = open(now);
+    assert_eq!(recovered, initial);
+    drop(seen);
+    fs::write(&file, r#"{"width_ms":9223372036854775807,"span_ms":0,"compress_idle":true}"#).unwrap();
+    let (seen, invalid) = open(now);
+    assert_eq!(invalid, initial);
+    seen.queue(QueueIntent::Span { minutes: 1 });
+    for _ in 0..6 {
+        seen.queue(QueueIntent::Focus { at: 0.5 });
+    }
+    let focused = seen.queue(QueueIntent::Live);
+    assert!(focused.schedule.range.contains('.'));
+    drop(seen);
+    let (seen, reopened) = open(now);
+    assert_eq!(reopened, focused);
+    drop((seen, watches, listener));
+    assert_eq!(home.canonicalize().unwrap().parent(), Some(temp.as_path()));
+    fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

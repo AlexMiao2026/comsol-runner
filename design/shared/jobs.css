@@ -1,0 +1,35 @@
+.priority-low { --priority: var(--priority-low); }
+.priority-medium { --priority: var(--priority-mid); }
+.priority-high { --priority: var(--priority-high); }
+.priority-cutoff { --priority: var(--priority-cutoff); }
+.priority-mark { flex: none; width: 12px; height: 12px; fill: var(--priority); vertical-align: middle; }
+.priority-mark .idle { fill: var(--edge); }
+.priority-label { display: inline-flex; align-items: center; gap: 4px; color: var(--priority); font-weight: 600; }
+.priority-select { position: relative; display: flex; align-items: center; }
+.priority-select .priority-mark { position: absolute; left: 4px; pointer-events: none; }
+.priority-select select.priority { padding-left: 20px; margin-left: 0; color: var(--priority); font-weight: 600;
+  background-color: color-mix(in oklab, var(--priority) 10%, var(--panel)); width: 100%; }
+option.priority { color: var(--priority); background: var(--raised); }
+
+.foot, .fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.fields:empty { display: none; }
+.fields label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dim); }
+.fields select { color: var(--text); max-width: 220px; min-height: 28px; padding: 2px 6px; }
+.fields .check { color: var(--text); }
+
+#drop, .priority-menu { position: fixed; inset: auto; margin: 0; z-index: 20; max-width: 340px; background: #202938; color: var(--text); border: 1px solid #46546a; border-radius: 8px; padding: 9px 13px; box-shadow: 0 8px 28px #000a; }
+#drop { white-space: pre-line; display: grid; gap: 4px; pointer-events: none; }
+.priority-menu { padding: 5px; }
+.priority-menu :is(b, small) { display: block; padding: 5px 10px; }
+.priority-menu b { font-size: 12px; color: var(--dim); }
+.priority-menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border-color: transparent; padding: 4px 9px; }
+.priority-menu button:hover, .priority-menu button:focus-visible { background: var(--edge); }
+.priority-menu button[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+.priority-menu small { border-top: 1px solid var(--edge); margin-top: 3px; }
+#stop-dialog { margin: auto; width: min(480px, calc(100vw - 32px)); background: var(--raised); color: var(--text); border: 1px solid var(--edge); border-radius: 12px; padding: 20px 22px; }
+#stop-dialog::backdrop { background: #05070bb0; }
+#stop-dialog[open] { display: grid; gap: 14px; }
+#stop-dialog h2 { font-size: 17px; }
+#stop-dialog p, #stop-dialog label { color: var(--dim); }
+#stop-dialog label { display: grid; gap: 5px; }
+#stop-dialog .buttons { justify-content: flex-end; }

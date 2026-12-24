@@ -15,7 +15,7 @@ use comsolq_engine::{
 use comsolq_shared::{
     State,
     queue::{InUse, Job},
-    settings::{Machine, Usage},
+    settings::{Machine, Ram, Usage},
 };
 use rusqlite::{Connection, params};
 
@@ -50,6 +50,7 @@ impl Workers {
         inputs.machines.clear();
         inputs.replay_helpers.clear();
         for machine in &mut state.machines {
+            machine.ram = None;
             let local = machine.address.is_none();
             let sample = self.samples.get(&machine.id);
             if !local {
@@ -134,6 +135,16 @@ impl Workers {
                 fraction = fraction.min(left as f64 / total as f64);
             }
             let pressure = memory::pressure(fraction, 1.);
+            let total_mb = if local { computer.memory_mb } else { machine.memory_mb };
+            let used_mb = (usage.memory * GB as f64).round() as u32;
+            if total_mb > 0 && used_mb <= total_mb {
+                machine.ram = Some(Ram {
+                    at_ms: if local { computer.measured_at } else { (machine.last_seen * 1000.).round() as i64 },
+                    used_mb,
+                    total_mb,
+                    pressure,
+                });
+            }
             inputs.machines.insert(
                 machine.id.clone(),
                 Limits {

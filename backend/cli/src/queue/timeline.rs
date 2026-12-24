@@ -18,7 +18,18 @@ pub fn timeline(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
             runner.change(Request::ImportTimeline { source, timeline }).map(Output::success)
         }
         Some(_) => Err(Failure::refused("Use comsolq timeline or comsolq timeline import FILE --source LABEL.")),
-        None if args.flag("--slots") => slots(runner, args),
+        None if args.flag("--slots") => {
+            if !runner.json {
+                return Err(Failure::refused("Use comsolq timeline --slots --json for the queue view."));
+            }
+            slots(args, || {
+                let mut state = runner.state()?;
+                if state.timeline.total > state.timeline.runs.len() as u64 {
+                    state.timeline = export(runner, state.timeline)?;
+                }
+                Ok(state)
+            })
+        }
         None => {
             args.done()?;
             let timeline = export(runner, Timeline::default())?;
@@ -50,13 +61,14 @@ fn fraction(args: &mut Args, name: &str) -> Result<Option<f64>, Failure> {
         .transpose()
 }
 
-fn slots(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
-    if !runner.json {
-        return Err(Failure::refused("Use comsolq timeline --slots --json for the queue view."));
-    }
+fn slots(mut args: Args, load: impl FnOnce() -> Result<State, Failure>) -> Result<Output, Failure> {
+    let compress_idle = args.flag("--compress-idle");
     let minutes = args.number::<u32>("--span")?.unwrap_or(0);
-    if !SPANS.iter().any(|&(value, _)| value == minutes) {
-        let choices = SPANS.map(|(value, _)| value.to_string()).join(", ");
+    let mut spans = SPANS.to_vec();
+    spans.extend([(0, "All"), (1, "1 min"), (5, "5 min"), (30, "30 min"), (120, "2 hours"), (480, "8 hours")]);
+    spans.sort_unstable_by_key(|s| s.0);
+    if !spans.iter().any(|&(value, _)| value == minutes) {
+        let choices = spans.iter().map(|(value, _)| value.to_string()).collect::<Vec<_>>().join(", ");
         return Err(Failure::refused(format!("--span takes minutes from this list: {choices}.")));
     }
     let mut focus = Vec::new();
@@ -75,12 +87,10 @@ fn slots(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     };
     args.done()?;
 
-    let mut state = runner.state()?;
-    if state.timeline.total > state.timeline.runs.len() as u64 {
-        state.timeline = export(runner, state.timeline)?;
-    }
+    let state = load()?;
     let mut memory = Memory::default();
     memory.act(QueueIntent::Span { minutes }, &state);
+    memory.act(QueueIntent::CompressIdle { enabled: compress_idle }, &state);
     let mut view = memory.view(&state);
     // Each action operates on the range drawn by the previous view.
     for at in focus {
@@ -100,6 +110,7 @@ fn slots(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
         memory.act(QueueIntent::Pan { forward }, &state);
         view = memory.view(&state);
     }
+    view.spans = spans.into_iter().map(|(minutes, name)| memory.span_choice(minutes, name)).collect();
     let data = serde_json::to_string(&view).map_err(|e| Failure::refused(e.to_string()))?;
     Ok(Output::success(data))
 }
@@ -126,6 +137,65 @@ fn export(runner: &Runner, mut history: Timeline) -> Result<Timeline, Failure> {
         history.runs.extend(page.runs);
         if history.runs.len() as u64 == history.total {
             return Ok(history);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn args(options: &str) -> Args {
+        Args::new(options.split_whitespace().map(String::from).collect())
+    }
+
+    #[test]
+    fn slots_accept_an_hour_and_compression_and_keep_plain_history_linear() {
+        let history = || {
+            let timeline = serde_json::from_value(json!({
+                "total": 1, "runs": [{
+                    "source": "", "id": "J1", "name": "Fan", "project": "fan-noise",
+                    "machine": "win", "machineName": "Desktop", "cores": 2,
+                    "startMs": 0, "endMs": 600000, "state": "done", "replay": true
+                }]
+            }))
+            .unwrap();
+            Ok(State { now: 1200.0, timeline, ..State::default() })
+        };
+        let read = |options| {
+            let output = slots(args(options), history).unwrap();
+            serde_json::from_str::<Value>(&output.text).unwrap()
+        };
+        let linear = read("--span 60");
+        let compact = read("--compress-idle --span 60");
+        assert_eq!(linear["schedule"]["compressIdle"], false);
+        assert_eq!(linear["schedule"]["gaps"], json!([]));
+        let plain_width = linear["schedule"]["lanes"][0]["clips"][0]["width"].as_f64().unwrap();
+        assert!((plain_width - 1.0 / 6.0).abs() < 1e-9);
+        assert_eq!(compact["schedule"]["compressIdle"], true);
+        assert_eq!(compact["schedule"]["gaps"][0]["label"], "// 10 min");
+        assert_eq!(compact["schedule"], read("--compress-idle")["schedule"]);
+        assert_eq!(compact["schedule"], read("--compress-idle --span 60 --earlier")["schedule"]);
+        let lane = &compact["schedule"]["lanes"][0];
+        assert_eq!(lane["nextUp"], json!([]));
+        assert_eq!(lane["progress"], json!([]));
+        assert!((lane["clips"][0]["width"].as_f64().unwrap() - 60.0 / 61.0).abs() < 1e-9);
+        assert_eq!(linear["timeline"], compact["timeline"]);
+        let focused = read("--span 60 --compress-idle --focus 0.9 --zoom 1 --at 0.5 --earlier");
+        assert_eq!(focused["schedule"]["live"], false);
+        assert_eq!(focused["schedule"]["later"], true);
+        assert_eq!(focused["schedule"]["showNow"], false);
+        assert_eq!(focused["schedule"]["clock"], compact["schedule"]["clock"]);
+        let end = focused["schedule"]["marks"].as_array().unwrap().last().unwrap();
+        assert_eq!(end["at"], 1.0);
+        assert!(focused["schedule"]["range"].as_str().unwrap().ends_with(end["text"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn invalid_slot_options_fail_before_loading_history() {
+        for options in ["--span 61", "--compress-idle --compress-idle", "--focus 1.1", "--earlier --later"] {
+            assert!(slots(args(options), || panic!("should not contact the queue")).is_err());
         }
     }
 }

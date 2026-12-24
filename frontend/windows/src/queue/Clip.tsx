@@ -1,38 +1,43 @@
 import type { CSSProperties } from "react";
 import type { Clip } from "../shared/contract";
-import { act } from "./act";
+import { act } from "../shared/jobAction";
+import { Priority } from "../shared/Priority";
+import { useJobMenu } from "./useJobMenu";
 
-/** Keep even a point event visible at either end of the axis. */
-export function ClipButton({ clip, axis }: { clip: Clip; axis: number }) {
-  const width = Math.max(2, clip.width * axis - 1);
-  const left = Math.min(clip.left * axis, axis - width);
-  const room = width - 12; // border and padding
-  const name = room > 0 && clip.names.find((text) => text && titlePen.measureText(text).width <= room);
-  const more = name && clip.more.find((text) => detailPen.measureText(text).width <= room);
-  const classes = ["clip", "hue-" + clip.hue, clip.look, clip.warned && "warned", clip.picked && "picked"];
-  return (
+type Kind = "actual" | "progress" | "next";
+
+export function ClipButton({ clip, kind }: { clip: Clip; kind: Kind }) {
+  const { triggers, menu } = useJobMenu(clip.job, clip.menu);
+  const classes = ["clip", kind, "hue-" + clip.hue, clip.look, clip.warned && "warned", clip.picked && "picked"];
+  const style = { "--top": clip.top, "--high": clip.rows } as CSSProperties;
+  if (kind === "actual") {
+    // Even an instantaneous event at either edge has a clickable width.
+    style.left = `min(${clip.left * 100}%, 100% - 2px)`;
+    style.width = `max(2px, ${clip.width * 100}%)`;
+  }
+  return <>
     <button
       type="button"
       className={classes.filter(Boolean).join(" ")}
-      style={{ left, width, "--top": clip.top, "--high": clip.rows } as CSSProperties}
+      style={style}
       title={clip.about}
       aria-label={clip.about}
       aria-pressed={clip.picked}
       data-entry={clip.entry}
       data-run={clip.job}
       onClick={() => act({ open: { id: clip.job } })}
+      {...triggers}
     >
-      {name && <b>{name}</b>}
-      {more && <small>{more}</small>}
+      {kind === "progress" ? `${clip.percent}%` : (
+        <>
+          {kind === "next" && <Priority hue={clip.priorityHue} />}
+          <b>{clip.names[0]}</b>
+          <strong>{clip.names.at(-1)}</strong>
+          <em>{clip.names[1]}</em>
+          <small>{clip.more[0]}</small>
+        </>
+      )}
     </button>
-  );
+    {menu}
+  </>;
 }
-
-const family = getComputedStyle(document.documentElement).fontFamily;
-function penFor(font: string) {
-  const pen = document.createElement("canvas").getContext("2d")!;
-  pen.font = `${font} ${family}`;
-  return pen;
-}
-const titlePen = penFor("700 12px");
-const detailPen = penFor("12px");

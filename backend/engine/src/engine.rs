@@ -4,6 +4,7 @@ mod planning;
 mod preparation;
 mod running;
 mod sizing;
+mod telemetry;
 
 use crate::settings::Computer;
 use crate::shared::doors::{self, Order};
@@ -14,6 +15,7 @@ use comsolq_engine::runs::command;
 use comsolq_engine::schedule::{Decisions, Inputs};
 use comsolq_shared::connection::{Listener, PULSE};
 use comsolq_shared::queue::Request as Queue;
+use comsolq_shared::settings::Request as Settings;
 use comsolq_shared::work::Action;
 use comsolq_shared::{Answer, Call, Request, State, work};
 use preparation::{Finished, Pool, Prepared, Submission};
@@ -42,6 +44,7 @@ impl Changes {
 pub struct Engine {
     db: Connection,
     computer: Computer,
+    recorder: telemetry::Recorder,
     state: State,
     inputs: Inputs,
     workers: execution::Workers,
@@ -84,10 +87,13 @@ impl Engine {
 
     fn load(db: Connection, computer: Computer) -> Result<Self> {
         execution::manifest::register(&db)?;
+        let mut state = State::default();
+        let recorder = telemetry::Recorder::load(&db, &mut state, now())?;
         let mut engine = Self {
             db,
             computer,
-            state: State::default(),
+            recorder,
+            state,
             inputs: Inputs::default(),
             workers: execution::Workers::default(),
             hub: None,
@@ -106,6 +112,7 @@ impl Engine {
     /// Goes on until somebody asks it to end.
     pub fn work(mut self, listener: Listener, log: &Log) -> Result<()> {
         let (updates, orders) = doors::open(listener);
+        bridge::lifecycle::recover(&self.db)?;
         self.hub = Some(bridge::Hub::new(updates.clone())?);
         self.changed.machines = true;
         self.refresh()?;
@@ -141,18 +148,25 @@ impl Engine {
                 if let Err(error) = self.notify(&pool) {
                     log.write(&error.to_string());
                 }
-                next_look = Instant::now() + if self.workers.busy() { Duration::from_secs(1) } else { PULSE };
+                if let Err(error) = self.recorder.save_due(&mut self.db, &mut self.state, now()) {
+                    log.write(&format!("Could not save memory readings. {error}"));
+                }
+                let pulse = if self.workers.busy() { Duration::from_secs(1) } else { PULSE };
+                next_look = Instant::now() + self.recorder.delay(&self.state, pulse);
                 continue;
             }
             let result = match orders.recv_timeout(wait) {
                 Ok(Order::Ask { call, answer, .. }) if call.request == Request::Quit => {
                     log.stopped_by(&call.who);
+                    if let Err(error) = self.recorder.flush(&mut self.db, now()) {
+                        log.write(&format!("Could not save memory readings. {error}"));
+                    }
                     reply(answer, self.answer(call), log);
                     return Ok(());
                 }
                 Ok(order) => self.handle(order, &pool, log),
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Disconnected) => return self.recorder.flush(&mut self.db, now()),
             };
             if let Err(error) = result {
                 log.write(&error.to_string());
@@ -305,7 +319,21 @@ impl Engine {
                 return Ok(answer);
             }
             Request::Files(request) => return files::act(&self.db, request),
-            Request::Settings(request) => (settings::act(&mut self.db, by, request)?, &mut self.changed.machines),
+            Request::Settings(Settings::Record { recording }) => {
+                (settings::recording::change(&mut self.db, by, recording)?, &mut self.changed.machines)
+            }
+            Request::Settings(Settings::Change { machine, change }) => {
+                (settings::change(&mut self.db, by, &machine, &change)?, &mut self.changed.machines)
+            }
+            Request::Settings(Settings::Helper { machine, connect }) => {
+                self.refresh()?;
+                let target = self.state.machine(&machine).ok_or("Choose a registered helper.")?;
+                let hub = self.hub.as_ref().ok_or("The queue has no helper connections.")?;
+                let answer = hub.request(&mut self.db, by, target, connect)?;
+                self.changed.machines = matches!(answer, Answer::Done { .. });
+                return Ok(answer);
+            }
+            Request::Settings(Settings::QuitHelper { .. }) => return Ok(Answer::refused("This is the queue.")),
             Request::Undo { number, context } => return self.undo(by, number, &context),
             Request::Work(request) => return self.operation(by, &request),
             Request::Quit => return Ok(Answer::done("The engine stops.", None)),
@@ -376,6 +404,7 @@ impl Engine {
             self.state.folders = files::read(&self.db)?;
         }
         if self.changed.machines {
+            self.state.recording = settings::recording::read(&self.db)?;
             self.state.machines = settings::read(&self.db, &self.computer)?;
             // A rename needs no job read. Keep names from removed computers and other queues.
             for run in &mut self.state.timeline.runs {
@@ -396,8 +425,10 @@ impl Engine {
             self.inputs.mesh_usage = self.sizing.sample();
             if let Some(hub) = &self.hub {
                 self.workers.set_samples(hub.samples(&mut self.state.machines));
+                hub.drain(&self.db, &mut self.state.machines)?;
             }
             self.workers.account(&mut self.state, &mut self.inputs, &self.computer);
+            self.recorder.observe(&mut self.state);
             self.plan_with_sizing();
             self.changed = Changes::default();
         }

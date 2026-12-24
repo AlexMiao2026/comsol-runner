@@ -1,114 +1,145 @@
-import type { CSSProperties } from "react";
-import type { Param, Progress, QueueView, Row } from "../shared/contract";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import type { Progress, QueueFieldKind, QueueView, Row } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { Tick } from "../shared/Tick";
-import { act } from "./act";
-import { Commands, Field } from "./Controls";
-import { JobDetail } from "./Detail";
+import { act } from "../shared/jobAction";
+import { Commands, Field, PriorityMenu } from "../shared/JobControls";
+import { send } from "../shared/runner";
+import { Priority } from "../shared/Priority";
 import { dragRow } from "./drag";
+import { inspect, useJobMenu } from "./useJobMenu";
 
-/** The two tables share columns so the target and actual computers line up. */
+/** Keep active, queued and finished rows on one grid, including while a drag scrolls it. */
 export function List({ view }: { view: QueueView }) {
   return (
-    <div id="job-lists">
-      <div className="table" id="list" role="table" aria-label="Waiting jobs">
-        <Header title={view.waitingTitle} tickAll={view.tickAll} />
-        {view.rows.map((row) => <JobRow key={row.id} row={row} />)}
-        {view.nothing && <p className="none">{view.nothing}</p>}
+    <div id="list" className="table" role="table" aria-label="Job queue">
+      <Header tickAll={view.tickAll} />
+      <div id="active" role="rowgroup">{view.active.map(row => <JobRow key={row.id} row={row} />)}</div>
+      <div id="rows" role="rowgroup">{view.rows.map(row => <JobRow key={row.id} row={row} />)}</div>
+      {!view.active.length && view.nothing && <p className="none">{view.nothing}</p>}
+      <div className="finished-heading">
+        <button type="button" className="small plain" aria-expanded={!view.collapsed} aria-controls="ended"
+          onClick={() => act("toggleFinished")}>{view.collapsed ? "▸" : "▾"} {view.finishedTitle}</button>
+        <button type="button" className="small plain" onClick={() => send({ jobs: { browse: { finished: true } } })}>View in Jobs ↗</button>
       </div>
-      <div className="table" id="finished" role="table" aria-label="Ended jobs">
-        <Header title={view.finishedTitle} />
-        {view.finished.map((row) => <JobRow key={row.id} row={row} />)}
-        {!view.finished.length && <p className="none">No ended jobs.</p>}
+      <div id="ended" role="rowgroup" hidden={view.collapsed}>
+        {!view.collapsed && view.finished.map(row => <JobRow key={row.id} row={row} />)}
+        {!view.finished.length && <p className="none">No finished jobs.</p>}
         {view.timeline.more && <button type="button" className="small" id="older-runs" onClick={() => act("olderRuns")}>{view.timeline.more}</button>}
       </div>
     </div>
   );
 }
 
-function Header({ title, tickAll }: { title: string; tickAll?: QueueView["tickAll"] }) {
-  const waiting = tickAll !== undefined;
+function Header({ tickAll }: Pick<QueueView, "tickAll">) {
   return (
     <div className="cells head" role="row">
+      <div role="columnheader" />
       <div className="c-tick" role="columnheader">
-        {waiting && <Tick aria-label="Tick all shown waiting jobs" disabled={!tickAll} checked={tickAll?.checked ?? false}
+        {<Tick aria-label="Tick all shown queued jobs" disabled={!tickAll} checked={tickAll?.checked ?? false}
           mixed={tickAll?.mixed} onChange={(event) => act({ tickAll: { ticked: event.currentTarget.checked } })} />}
       </div>
-      <div role="columnheader" />
-      <div className="c-name" role="columnheader">{title}</div>
-      <div className="params" role="columnheader">Parameters</div>
-      <div className="c-machine" role="columnheader">{waiting ? "Target computer" : "Ran on"}</div>
-      <div className="c-cores" role="columnheader">Cores, memory</div>
+      <div className="c-id" role="columnheader">ID</div>
+      <div className="c-name" role="columnheader">Job</div>
+      <div className="c-machine" role="columnheader">Platform</div>
+      <div className="c-cores" role="columnheader">CPU</div>
+      <div className="c-memory" role="columnheader">Memory</div>
+      <div className="c-gpu" role="columnheader">GPU</div>
       <div className="c-priority" role="columnheader">Priority</div>
-      <div className="progress" role="columnheader">{waiting ? "Status" : "Result"}</div>
-      <div role="columnheader" />
+      <div className="progress" role="columnheader">Status</div>
+      <div className="c-time" role="columnheader">Start time</div>
+      <div className="c-time" role="columnheader">End time</div>
+      <div className="c-time" role="columnheader">Elapsed</div>
+      <div className="c-act" role="columnheader" />
     </div>
   );
 }
 
-export function JobRow({ row }: { row: Row }) {
-  const { id, look, detail, controls, movable } = row;
-  const open = () => act({ open: { id } });
-  const inline = (kind: "machine" | "cores" | "priority", text: string) => {
+function JobRow({ row }: { row: Row }) {
+  const { id, look, preview, controls, movable } = row;
+  const [gripMenu, setGripMenu] = useState<{ x: number; y: number }>();
+  const priority = controls.fields.find((field) => field.kind === "priority");
+  const element = useRef<HTMLDivElement>(null);
+  const opened = preview.length > 0;
+  const selected = opened ? row.detail?.controls.target ?? id : undefined;
+  const { triggers, menu } = useJobMenu(selected ?? id, controls);
+  useLayoutEffect(() => {
+    if (selected) element.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selected]);
+  const open = () => act({ open: { id: selected ?? id } });
+  const inline = (kind: QueueFieldKind, text: string) => {
     const field = controls.fields.find((field) => field.kind === kind);
     return field ? <Field target={controls.target} field={field} /> : <span>{text}</span>;
   };
-  const classes = ["row", `hue-${row.hue}`, look, detail && "opened", row.ticked && "ticked"];
-  const sign = row.place && look === "waiting" ? row.place : look !== "waiting" && <Icon shape={look} />;
+  const classes = ["row", `hue-${row.hue}`, look, opened && "opened", row.ticked && "ticked", row.boundary && "boundary"];
   return (
-    <div className={classes.filter(Boolean).join(" ")} role="row" data-entry={id} data-movable={movable}>
+    <div ref={element} className={classes.filter(Boolean).join(" ")} role="row" data-entry={id} data-movable={movable} {...triggers}>
       <div className="cells" onClick={(event) => { if (!(event.target as Element).closest("button, select, input")) open(); }}>
-        <div className="c-tick" role="cell">
-          {row.ticked !== null && <Tick aria-label={`Tick ${id}`} checked={row.ticked}
-            onChange={(event) => act({ tick: { id, ticked: event.currentTarget.checked } })} />}
-        </div>
         <div role="cell">
           {movable ? (
-            <button type="button" className={`sign ${look}`} onClick={open}
-              title="Drag or use the up and down arrows to change the order"
-              aria-label={`${id}, place ${row.place} in the queue. Use the up and down arrows to move.`}
+            <button type="button" className="grip" onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setGripMenu({ x: box.left, y: box.bottom });
+            }}
+              title="Drag or use the arrow keys to move. Click to set priority."
+              aria-haspopup="menu" aria-expanded={Boolean(gripMenu)}
+              aria-label={`Move ${id}, place ${row.place}, or set priority`}
               onPointerDown={(event) => dragRow(event, id)}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                 event.preventDefault();
                 act({ step: { id, down: event.key === "ArrowDown" } });
               }}
-            >{sign}</button>
-          ) : <span className={`sign ${look}`} role="img" aria-label={look}>{sign}</span>}
+            />
+          ) : <span className={`sign ${look}`} role="img" aria-label={row.status}>{look !== "waiting" && <Icon shape={look} />}</span>}
         </div>
+        <div className="c-tick" role="cell">
+          {row.ticked !== null && <Tick aria-label={`Tick ${id}`} checked={row.ticked}
+            onChange={(event) => act({ tick: { id, ticked: event.currentTarget.checked } })} />}
+        </div>
+        <div className="c-id" role="cell"><code title={row.displayId}>{row.displayId}</code></div>
         <div className="c-name" role="cell">
-          <button type="button" className="name" aria-expanded={Boolean(detail)} onClick={open}>
+          <button type="button" className="name" title={row.about} aria-label={"Preview " + row.name} aria-expanded={opened} onClick={open}>
             <Icon shape="chevron" className="chevron" />
             <b>{row.name}</b>
-            <small>{row.about}</small>
           </button>
         </div>
-        <div className="params" role="cell">
-          {row.file && <code>{row.file}</code>}
-          {row.params.map((param) => <ParamChip key={param.name + param.value} param={param} />)}
+        <div className="c-machine" role="cell">{inline("machine", row.machine)}</div>
+        <div className="c-cores" role="cell">{inline("cores", row.cores)}</div>
+        <div className="c-memory" role="cell">{inline("memory", row.memory)}</div>
+        <div className="c-gpu" role="cell">{inline("gpu", row.gpuText)}</div>
+        <div className="c-priority" role="cell">
+          {priority ? <Field target={controls.target} field={priority} /> :
+            <span className={"priority-label priority-" + row.priorityHue}><Priority hue={row.priorityHue} />{row.priority}</span>}
         </div>
-        <div className="c-machine" role="cell">{inline("machine", row.machine)}{row.gpu && <small>GPU</small>}</div>
-        <div className="c-cores" role="cell">{inline("cores", row.cores)}<small>{row.memory}</small></div>
-        <div className={`c-priority hue-${row.priorityHue}`} role="cell">{inline("priority", row.priority)}</div>
-        <div className="progress" role="cell">
-          <ProgressCell progress={row.progress} />
+        <div className="progress" role="cell" title={[row.progress.text, row.progress.more, row.nextHint].filter(Boolean).join("\n")}>
+          <ProgressCell progress={row.progress} status={row.status} />
           {row.resume && (
             <button type="button" className="small" title={row.resume} aria-label={"Resume " + id}
               onClick={() => act({ command: { target: controls.target, command: "resume" } })}>Resume</button>
           )}
         </div>
-        <div className="c-act" role="cell"><Commands controls={controls} compact /></div>
+        <div className="c-time" role="cell" title={row.timeHint}>{row.started}</div>
+        <div className="c-time" role="cell" title={row.timeHint}>{row.ended}</div>
+        <div className="c-time" role="cell" title={row.timeHint}>{row.elapsed}</div>
+        <div className="c-act" role="cell">
+          <Commands controls={controls} compact />
+          <button type="button" className="inspect" title="Open in Jobs" aria-label={"Open " + row.name + " in Jobs"}
+            onClick={() => inspect(selected ?? id)}>↗</button>
+        </div>
       </div>
-      {detail && <JobDetail job={id} archive={row.archive} detail={detail} />}
+      {opened && <div className="job-preview" role="cell">
+        {preview.map(({ name, value }) => (
+          <span key={name} title={`${name} · ${value}`}><small>{name}</small>{value}</span>
+        ))}
+      </div>}
+      {menu}
+      {gripMenu && priority && <PriorityMenu field={priority} target={controls.target ?? id} at={gripMenu} close={() => setGripMenu(undefined)} />}
     </div>
   );
 }
 
-function ParamChip({ param: { name, value, varies } }: { param: Param }) {
-  return <span className={varies ? "param varies" : "param"}>{name && <i>{name} </i>}{value}</span>;
-}
-
-function ProgressCell({ progress: { parts, percent, text, more, remark } }: { progress: Progress }) {
+function ProgressCell({ progress: { parts, percent, text, remark }, status }: { progress: Progress; status: string }) {
   const batch = parts.length > 1;
   return (
     <div>
@@ -118,7 +149,7 @@ function ProgressCell({ progress: { parts, percent, text, more, remark } }: { pr
         </div>
       )}
       {!batch && percent && <div className="bar"><i style={{ width: percent }} /></div>}
-      <p>{percent && <b>{percent} </b>}{text}{more && <small>, {more}</small>}</p>
+      <p>{percent && <b>{percent}</b>}{batch ? text : status}</p>
       {remark && <p className={remark.tone}>{remark.text}</p>}
     </div>
   );

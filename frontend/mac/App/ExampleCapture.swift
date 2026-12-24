@@ -23,7 +23,7 @@ final class ExampleCapture {
     private let folder: URL
     private let window: NSWindow
     private let model = Model()
-    private let pages: [PageName] = [.queue, .files, .settings]
+    private let pages: [PageName] = [.queue, .jobs, .files, .settings]
     private let sizes = [CGSize(width: 1440, height: 900), CGSize(width: 960, height: 600)]
     private var index = 0
     private var drawing = false

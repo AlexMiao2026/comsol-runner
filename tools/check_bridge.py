@@ -91,14 +91,17 @@ class Bridge(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, f"{home.name} failed to start")
 
     @contextmanager
-    def running(self, home):
+    def running(self, home, *, stopped=False):
         helper = home == self.helper
         args = [self.engine, "--helper"] if helper else [self.engine]
         with subprocess.Popen(args, env=self.env[home], cwd=home, stdin=subprocess.DEVNULL) as engine:
             try:
                 self.ready(home, engine)
                 yield
-                self.assertIsNone(engine.poll(), f"{home.name} exited unexpectedly")
+                if stopped:
+                    self.assertEqual(engine.wait(timeout=10), 0)
+                else:
+                    self.assertIsNone(engine.poll(), f"{home.name} exited unexpectedly")
             except Exception:
                 log = home / "engine.log"
                 if log.exists():
@@ -127,6 +130,68 @@ class Bridge(unittest.TestCase):
         self.assertEqual(Path(status["home"]), self.helper)
         self.assertEqual(len(status["machines"]), 2)
         self.assertTrue(all(m["online"] for m in status["machines"]))
+        self.assertFalse((self.helper / "runner.db").exists())
+
+    def helper_state(self, expected):
+        deadline = time.monotonic() + 20
+        while True:
+            machine = self.ask(self.queue, "machine", "Lab")
+            if machine.get("helper") == expected:
+                return machine
+            self.assertLess(time.monotonic(), deadline, machine)
+
+    def test_helper_lifecycle(self):
+        stop = ("machine", "Lab", "--stop-helper")
+        reconnect = ("machine", "Lab", "--reconnect")
+        with self.running(self.helper, stopped=True), self.running(self.queue):
+            self.ask(self.queue, "machine", "add", "Lab", "--ssh", "lab")
+            self.connected()
+            self.ask(self.helper, *stop, code=2)
+            self.ask(self.queue, *stop, "--as", "agent", code=2)
+            self.ask(self.queue, *stop, "--reconnect", code=2)
+            self.ask(self.queue, *stop, "--pause", code=2)
+            self.assertTrue(self.ask(self.queue, *stop, "--dry-run")["dryRun"])
+            self.assertTrue(self.helper_state(None)["online"])
+            self.submit_remote("J1", 60)
+            attempt = self.remote_running("J1")
+            self.ask(self.queue, *stop)
+            self.assertTrue(self.helper_state("draining")["online"])
+            self.ask(self.queue, *reconnect)
+            self.assertTrue(self.helper_state(None)["online"])
+            self.ask(self.queue, *stop)
+            self.ask(self.queue, "machine", "Lab", "--pause")
+            self.ask(self.queue, "machine", "Lab", "--resume")
+            self.assertFalse(self.helper_state("draining")["paused"])
+            self.ask(self.queue, "machine", "Lab", "--pause")
+            self.ask(self.queue, "wait", "J1", "--for", "18s")
+            self.assertFalse(self.helper_state("stopped")["online"])
+            self.released("J1", attempt)
+            self.fetch(self.queue, "J1")
+        with self.running(self.queue):
+            self.assertTrue(self.helper_state("stopped")["paused"])
+            self.assertTrue(self.ask(self.queue, *reconnect, "--dry-run")["dryRun"])
+            pin = self.helper / "helper.json"
+            original = pin.read_bytes()
+            pin.write_text(json.dumps({**json.loads(original), "id": "a" * 32}), encoding="utf-8")
+            try:
+                self.ask(self.queue, *reconnect)
+                self.assertFalse(self.helper_state("failed")["online"])
+                lines = self.ask(self.helper, "engine", "log")["lines"]
+                self.assertEqual(sum("Helper started." in line for line in lines), 1)
+            finally:
+                pin.write_bytes(original)
+            try:
+                self.env[self.queue]["WT_SESSION"] = "test"
+                self.ask(self.queue, *reconnect, "--as", "owner")
+                self.connected()
+                self.assertTrue(self.helper_state(None)["paused"])
+                self.assertEqual(self.query("SELECT id FROM attempt"), [(1,)])
+                self.ask(self.queue, *stop)
+                self.helper_state("stopped")
+                self.ask(self.queue, "machine", "remove", "Lab")
+                self.assertFalse(self.query("SELECT * FROM setting WHERE name='lifecycle:lab'"))
+            finally:
+                self.ask(self.helper, "engine", "stop")
         self.assertFalse((self.helper / "runner.db").exists())
 
     def test_bridge(self):

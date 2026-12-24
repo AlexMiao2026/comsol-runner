@@ -1,5 +1,5 @@
 use super::*;
-use comsolq_shared::queue::{Fixed, Gpu, InUse, JobState, Priority, Step};
+use comsolq_shared::queue::{Fixed, Gpu, InUse, JobState, Priority, RunCounts, Step};
 use comsolq_shared::settings::{GpuCard, Machine, Usage};
 
 fn machine(id: &str) -> Machine {
@@ -12,6 +12,8 @@ fn machine(id: &str) -> Machine {
         cores: 24,
         core_limit: 20,
         memory: 64,
+        memory_mb: 64 * 1024,
+        ram: None,
         memory_limit: 52,
         gpu: Some(GpuCard { name: "GPU".into(), memory: 24 }),
         gpu_allowed: true,
@@ -22,6 +24,7 @@ fn machine(id: &str) -> Machine {
         version: "6.4".into(),
         folder: String::new(),
         online: true,
+        helper: None,
         paused: false,
         last_seen: 100.,
         ours: Usage::default(),
@@ -80,6 +83,121 @@ fn running(j: &mut Job) {
     j.end = Some(200.);
 }
 
+fn next_ids(state: &State) -> Vec<&str> {
+    state.next_up.iter().map(|c| c.id.as_str()).collect()
+}
+
+#[test]
+fn one_group_fits_twelve_cores_while_dispatch_fills_the_live_gap() {
+    let mut state = queue(6);
+    state.machines[0].core_limit = 12;
+    running(&mut state.jobs[0]);
+    for (job, cores) in state.jobs[1..].iter_mut().zip([10, 8, 4, 2, 1]) {
+        job.set.cores = Some(cores);
+    }
+    state.jobs[2].order = 1;
+    state.jobs[5].priority = Priority::Low;
+    state.jobs[5].order = 0;
+    let history = RunCounts { done: 21, failed: 3, stopped: 1 };
+    state.run_counts = Some(history);
+    let inputs = Inputs::default();
+    for (used, started) in [(12, None), (11, Some("J6")), (10, Some("J5")), (8, Some("J4"))] {
+        state.jobs[0].in_use = Some(InUse { cores: f64::from(used), memory: 12. });
+        let decisions = plan_with(&mut state, &inputs);
+        assert_eq!(decisions.starts.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), started.as_slice());
+        assert!(decisions.preemptions.is_empty());
+        assert_eq!(next_ids(&state), ["J3", "J4"]);
+        assert_eq!(state.next_up.iter().map(|c| c.cores).collect::<Vec<_>>(), [8, 4]);
+        assert_eq!(state.jobs[1].order, 2);
+        assert_eq!(state.jobs[1].why, "Waiting for cores on win.");
+        assert_eq!(state.jobs.iter().filter(|j| j.is_waiting()).count(), 5);
+        assert_eq!(state.run_counts, Some(history));
+    }
+    state.jobs[0].state = JobState::Done;
+    state.jobs[2].state = JobState::Done;
+    assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
+    assert_eq!(next_ids(&state), ["J2", "J5"]);
+}
+
+#[test]
+fn next_up_uses_priority_and_manual_order_even_during_handover() {
+    let mut state = queue(6);
+    for job in &mut state.jobs {
+        job.set.memory = Some(4);
+        job.set.cores = Some(4);
+    }
+    state.jobs[0].priority = Priority::Low;
+    state.jobs[2].priority = Priority::High;
+    cutoff(&mut state.jobs[3], 4);
+    cutoff(&mut state.jobs[4], 4);
+    state.jobs[4].order = 1;
+    let mut inputs = Inputs::default();
+    inputs.cutoff_holds.insert("J6".into(), "J4".into());
+    let decisions = plan_with(&mut state, &inputs);
+    assert_eq!(next_ids(&state), ["J5", "J4", "J3", "J2", "J1"]);
+    assert_eq!(decisions.starts[0].id, "J4");
+    assert_eq!(state.jobs[5].restart_after.as_deref(), Some("J4"));
+}
+
+#[test]
+fn next_up_spends_ram_and_gpu_once_per_eligible_computer() {
+    let mut state = queue(6);
+    state.machines.push(machine("mac"));
+    for m in &mut state.machines {
+        m.memory_limit = 20;
+    }
+    running(&mut state.jobs[0]);
+    state.jobs[0].gpu = true;
+    state.machines[0].gpu_in_use = true;
+    for job in &mut state.jobs[1..4] {
+        job.can_use_gpu = true;
+        job.set.gpu = Some(Gpu::On);
+        job.set.cores = Some(2);
+        job.set.memory = Some(10);
+    }
+    state.jobs[1].set.machine = Some("win".into());
+    state.jobs[4].set.memory = Some(11);
+    state.jobs[5].set.memory = Some(10);
+    let inputs = Inputs::default();
+    let starts = plan_with(&mut state, &inputs).starts;
+    assert_eq!(starts.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["J3", "J6"]);
+    assert_eq!(next_ids(&state), ["J2", "J3", "J6"]);
+    assert_eq!(
+        state.next_up.iter().map(|c| (c.machine.as_str(), c.memory, c.gpu)).collect::<Vec<_>>(),
+        [("win", 10, true), ("mac", 10, true), ("win", 10, false)]
+    );
+    state.machines[0].paused = true;
+    plan_with(&mut state, &inputs);
+    assert_eq!(next_ids(&state), ["J3", "J6"]);
+    state.machines[1].online = false;
+    plan_with(&mut state, &inputs);
+    assert!(state.next_up.is_empty());
+}
+
+#[test]
+fn checked_queue_omits_blocked_and_unchecked_jobs_and_clears_stale_candidates() {
+    let mut state = queue(6);
+    let mut inputs = Inputs { probes: 1, ..Inputs::default() };
+    for job in &state.jobs[1..] {
+        inputs.jobs.entry(job.id.clone()).or_default();
+    }
+    state.jobs[1].paused = true;
+    inputs.jobs.get_mut("J3").unwrap().measuring = true;
+    inputs.jobs.get_mut("J4").unwrap().replacing_active = true;
+    inputs.cutoff_holds.insert("J5".into(), "J6".into());
+    cutoff(&mut state.jobs[5], 8);
+    assert_eq!(plan_checked(&mut state, &inputs).starts[0].id, "J6");
+    assert_eq!(next_ids(&state), ["J6"]);
+    assert_eq!(state.jobs[0], job(1));
+    let mut wire = serde_json::to_value(&state).unwrap();
+    assert_eq!(wire["nextUp"], serde_json::json!([{"id":"J6","machine":"win","cores":8,"memory":16,"gpu":false}]));
+    wire.as_object_mut().unwrap().remove("nextUp");
+    assert!(serde_json::from_value::<State>(wire).unwrap().next_up.is_empty());
+    inputs.jobs.clear();
+    assert!(plan_checked(&mut state, &inputs).is_empty());
+    assert!(state.next_up.is_empty());
+}
+
 #[test]
 fn skip_a_blocked_job_then_try_the_same_tier_before_a_lower_tier() {
     let mut state = queue(4);
@@ -117,6 +235,7 @@ fn no_new_start_on_hold_and_no_capacity_from_a_frozen_run() {
     assert!(state.jobs[2].machine.is_none());
     state.paused = true;
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
+    assert!(state.next_up.is_empty());
     assert!(state.jobs[1].start.is_none());
     assert_eq!(state.jobs[0].start, Some(50.));
     state.paused = false;
@@ -167,6 +286,7 @@ fn gpu_and_windows_commit_room_are_separate_from_ram() {
     assert_eq!(state.jobs[1].start, None);
     inputs.machines.get_mut("win").unwrap().commit_gb = Some(27.);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
+    assert_eq!(next_ids(&state), ["J2"]);
     assert!(state.jobs[0].why.contains("reserve"));
     state.machines[0].gpu_allowed = false;
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
@@ -391,10 +511,12 @@ fn handover_holds_only_what_is_needed_until_confirmed_then_restarts_in_order() {
         let pending = plan_with(&mut state, &inputs);
         assert!(pending.preemptions.is_empty());
         assert_eq!(pending.starts, first.starts);
+        assert_eq!(next_ids(&state), ["J3", "J4", "J5"]);
     }
     state.jobs[0].state = JobState::Waiting;
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J3");
     assert_eq!(state.jobs[0].why, "Restarts after J3.");
+    assert_eq!(next_ids(&state), ["J3", "J4", "J5"]);
     running(&mut state.jobs[2]);
     state.jobs[2].cores = Some(11);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J5");
@@ -463,6 +585,14 @@ fn ten_thousand_queues_respect_limits_order_and_preview() {
         let expected = plan_with(&mut preview, &inputs).starts;
         let due = plan_with(&mut state, &inputs).starts;
         assert_eq!(due, expected, "preview {case}");
+        assert_eq!(state.next_up.len(), due.len(), "idle queue {case}");
+        for (candidate, start) in state.next_up.iter().zip(&due) {
+            assert_eq!(
+                (&candidate.id, &candidate.machine, candidate.cores, candidate.memory, candidate.gpu),
+                (&start.id, &start.machine, start.cores, start.memory, start.gpu),
+                "idle queue {case}"
+            );
+        }
         assert_eq!(state, preview);
         for j in &earlier.jobs {
             assert_eq!(state.jobs.iter().find(|other| other.id == j.id), Some(j), "delayed in {case}");

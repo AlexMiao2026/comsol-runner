@@ -27,38 +27,28 @@ struct ConnectionField: View {
 }
 
 struct AddComputer: View {
-    let form: NewComputer?
+    let form: NewComputer
     let act: (SettingsIntent) -> Void
     @State private var name = ""
     @State private var address = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let form {
-                Text("Add a computer").font(.system(size: 18, weight: .semibold))
-                LabeledContent("Name") { TextField("Name", text: $name).labelsHidden() }
-                LabeledContent("SSH address") { TextField("SSH address", text: $address).labelsHidden() }
-                Text(form.help).foregroundStyle(Palette.dim)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { act(.adding(open: false)) }.keyboardShortcut(.cancelAction)
-                    Button(form.connecting ? "Connecting…" : "Connect") {
-                        act(.add(name: name, address: address))
-                    }
-                    .keyboardShortcut(.defaultAction)
+            Text("Add a computer").font(.system(size: 18, weight: .semibold))
+            LabeledContent("Name") { TextField("Name", text: $name).labelsHidden() }
+            LabeledContent("SSH address") { TextField("SSH address", text: $address).labelsHidden() }
+            Text(form.help).foregroundStyle(Palette.dim)
+            HStack {
+                Spacer()
+                Button("Cancel") { act(.adding(open: false)) }.keyboardShortcut(.cancelAction)
+                Button(form.connecting ? "Connecting…" : "Connect") {
+                    act(.add(name: name, address: address))
                 }
-                .buttonStyle(PlainButton())
-            } else {
-                Button { act(.adding(open: true)) } label: {
-                    Label("Add a computer", systemImage: "plus")
-                        .frame(maxWidth: .infinity)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
             }
+            .buttonStyle(PlainButton())
         }
-        .disabled(form?.connecting == true)
-        .onChange(of: form == nil) { name = ""; address = "" }
+        .disabled(form.connecting)
         .padding(20)
         .background(Palette.panel, in: .rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.edge, style: .init(dash: [4])))

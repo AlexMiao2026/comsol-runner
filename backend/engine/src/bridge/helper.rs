@@ -11,7 +11,7 @@ use comsolq_engine::runs::{
     worker::{self, remote::Server},
 };
 use comsolq_shared::connection::Listener;
-use comsolq_shared::{Answer, Call, Request};
+use comsolq_shared::{Answer, Request, settings, starting};
 use serde_json::{Value, json};
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 const IDENTITY: &str = "helper.json";
 
@@ -64,8 +65,66 @@ pub(super) fn identity(home: &Path, folder: &str, replay: bool) -> Result<Pin> {
 
 type Queue = Arc<Mutex<Option<Peer>>>;
 
+struct Stop {
+    token: String,
+    peer: Peer,
+    expires: Instant,
+}
+
+/// Issuing a stop token and admitting a file command must be mutually exclusive.
+#[derive(Default)]
+struct Commands {
+    active: Arc<()>,
+    stop: Option<Stop>,
+}
+
+impl Commands {
+    fn idle(&self) -> bool {
+        Arc::strong_count(&self.active) == 1
+    }
+
+    fn pending(&mut self) -> Option<&Stop> {
+        if self.stop.as_ref().is_some_and(|stop| Instant::now() >= stop.expires || !stop.peer.alive()) {
+            self.stop = None;
+        }
+        self.stop.as_ref()
+    }
+
+    fn admit(&mut self, request: &Request) -> Result<Option<Arc<()>>> {
+        if !matches!(request, Request::Work(_) | Request::Undo { .. }) {
+            return Ok(None);
+        }
+        if self.pending().is_some() {
+            return Err("The helper is stopping. Reconnect it before starting another command.".into());
+        }
+        Ok(Some(self.active.clone()))
+    }
+
+    fn prepare(&mut self, peer: &Peer) -> std::result::Result<Value, String> {
+        if !self.idle() || !peer.alive() || self.pending().is_some() {
+            return Ok(Value::Null);
+        }
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+        let token = format!("{:032x}", u128::from_be_bytes(bytes));
+        // The control process has at most 40 seconds to complete the second step.
+        let expires = Instant::now() + Duration::from_secs(40);
+        self.stop = Some(Stop { token: token.clone(), peer: peer.clone(), expires });
+        Ok(Value::String(token))
+    }
+
+    fn confirm(&mut self, token: &str) -> bool {
+        if self.pending().is_none_or(|stop| stop.token != token) {
+            return false;
+        }
+        self.stop = None;
+        true
+    }
+}
+
 struct Service {
     queue: Queue,
+    commands: Mutex<Commands>,
     helper: Helper,
     orders: mpsc::Sender<Order<SyncSender<Sample>>>,
     server: Server,
@@ -73,10 +132,28 @@ struct Service {
 }
 
 impl Service {
-    fn sample(computer: &mut Computer, folder: &Path) -> Sample {
+    fn idle(&self) -> bool {
+        self.commands.lock().unwrap().idle() && self.server.idle()
+    }
+
+    fn stop(&self, home: &Path, token: &str) -> Result<()> {
+        if !self.commands.lock().unwrap().confirm(token) {
+            return Err("Only the attached queue can request a stop.".into());
+        }
+        if !self.idle() || read_pin(home)? != self.helper.pin {
+            return Err("The helper is busy or its connection changed.".into());
+        }
+        if !self.helper.pin.replay && std::env::var_os("COMSOLQ_HOME").is_none() {
+            starting::login(home, starting::Login::Disable)?;
+        }
+        Ok(())
+    }
+
+    fn sample(&self, computer: &mut Computer, folder: &Path) -> Sample {
         computer.look();
         let (disk, total) = computer.disk(folder);
         Sample {
+            busy: !self.idle(),
             usage: computer.in_use(),
             disk,
             total,
@@ -111,6 +188,7 @@ impl Service {
                 if queue.as_ref().is_some_and(Peer::alive) {
                     return Err("Another queue is using this helper.".into());
                 }
+                self.commands.lock().unwrap().stop = None;
                 *queue = Some(peer.clone());
                 attached.store(true, Ordering::Release);
                 drop(queue);
@@ -118,6 +196,13 @@ impl Service {
             }
             _ if !attached.load(Ordering::Acquire) || !peer.alive() => Err("The queue has not connected.".into()),
             "helper.sample" => self.usage(),
+            "helper.prepareStop" => {
+                let mut commands = self.commands.lock().unwrap();
+                if !self.server.idle() {
+                    return Ok(Value::Null);
+                }
+                commands.prepare(peer)
+            }
             m if m.starts_with("transfer.") => self.transfers.handle(m, body),
             m if m.starts_with("gateway.") => crate::gateway::deliver(&self.transfers, m, body),
             m if m.starts_with("worker.") => self.server.handle(peer, m, body),
@@ -165,6 +250,7 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
     let disk = job_folder();
     let service = Arc::new(Service {
         queue: queue.clone(),
+        commands: Mutex::default(),
         helper: Helper { pin, info },
         orders,
         server,
@@ -172,18 +258,25 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
     });
     worker::ensure_folder(&home.join("bridge"))?;
     let bridge = Listener::bind(&home.join("bridge"))?;
-    thread::Builder::new().spawn(move || service.listen(bridge))?;
+    let incoming = service.clone();
+    thread::Builder::new().spawn(move || incoming.listen(bridge))?;
     log.write("Helper started.");
     let (watch, watchers) = mpsc::channel();
     thread::Builder::new().spawn(move || follow(watchers))?;
     for order in inbox {
         if let Order::Finished(reply) = &order {
-            let _ = reply.try_send(Service::sample(&mut computer, &disk));
+            let _ = reply.try_send(service.sample(&mut computer, &disk));
             continue;
         }
         if let Order::Ask { call, answer, .. } = &order
-            && call.request == Request::Quit
+            && matches!(call.request, Request::Quit | Request::Settings(settings::Request::QuitHelper { .. }))
         {
+            if let Request::Settings(settings::Request::QuitHelper { token }) = &call.request
+                && let Err(error) = service.stop(home, token)
+            {
+                let _ = answer.send(Answer::refused(error.to_string()));
+                continue;
+            }
             log.stopped_by(&call.who);
             let _ = answer.send(Answer::done("The helper stops.", None));
             break;
@@ -195,8 +288,19 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
         match order {
             Order::Ask { call, answer, .. } => {
                 let transfers = transfers.clone();
+                let command = match service.commands.lock().unwrap().admit(&call.request) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        let _ = answer.send(Answer::refused(error.to_string()));
+                        continue;
+                    }
+                };
                 thread::Builder::new().spawn(move || {
-                    let result = forward(&peer, &transfers, call);
+                    let result = if command.is_some() {
+                        crate::gateway::forward(&peer, &transfers, call)
+                    } else {
+                        peer.call("queue.ask", json!(call), COMMAND).and_then(forwarded_answer)
+                    };
                     if result.is_ok() || peer.alive() {
                         let _ = answer.send(result.unwrap_or_else(Answer::refused));
                     }
@@ -210,12 +314,12 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
     Ok(())
 }
 
-fn forward(peer: &Peer, transfers: &Transfers, call: Call) -> std::result::Result<Answer, String> {
-    if matches!(call.request, Request::Work(_) | Request::Undo { .. }) {
-        return crate::gateway::forward(peer, transfers, call);
+fn forwarded_answer(value: Value) -> std::result::Result<Answer, String> {
+    let mut answer = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    if let Answer::State(state) = &mut answer {
+        state.via_helper = true;
     }
-    let answer = peer.call("queue.ask", json!(call), COMMAND)?;
-    serde_json::from_value(answer).map_err(|e| e.to_string())
+    Ok(answer)
 }
 
 // Share a single upstream subscription between any number of local windows and agents.
@@ -225,11 +329,82 @@ fn follow(watchers: Receiver<(Peer, SyncSender<Answer>)>) {
         let mut reset = true;
         while !clients.is_empty() {
             let Ok(value) = peer.call("queue.watch", json!(reset), TIMEOUT) else { break };
-            let Ok(answer @ Answer::State(_)) = serde_json::from_value(value) else { break };
+            let Ok(answer @ Answer::State(_)) = forwarded_answer(value) else { break };
             reset = false;
             clients.extend(watchers.try_iter().map(|(_, sender)| sender));
             clients.retain(|sender| !matches!(sender.try_send(answer.clone()), Err(TrySendError::Disconnected(_))));
         }
         let _ = peer.call("queue.unwatch", Value::Null, TIMEOUT);
+    }
+}
+
+#[test]
+fn only_the_forwarded_copy_of_a_state_marks_the_helper_connection() {
+    let local = Answer::State(Box::default());
+    let value = json!(local);
+    assert!(value["state"].get("viaHelper").is_none());
+    assert_eq!(serde_json::from_value::<Answer>(value.clone()).unwrap(), local);
+    let remote = forwarded_answer(value).unwrap();
+    assert_eq!(json!(remote)["state"]["viaHelper"], true);
+    let done = Answer::done("Changed.", None);
+    assert_eq!(forwarded_answer(json!(done)).unwrap(), done);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use comsolq_shared::connection::Connection;
+    use comsolq_shared::work::{self, Action, Context};
+
+    fn peers() -> Result<(Peer, Peer)> {
+        let folder = tempfile::tempdir()?;
+        let listener = Listener::bind(folder.path())?;
+        let incoming = thread::spawn(move || Peer::accept(listener.accept().unwrap(), true, |_, _, _| unreachable!()));
+        let peer = Peer::accept(Connection::open(folder.path())?, true, |_, _, _| unreachable!())?;
+        Ok((peer, incoming.join().unwrap()?))
+    }
+
+    #[test]
+    fn stop_waits_for_file_commands_and_blocks_only_new_gateway_requests() -> Result<()> {
+        let (peer, other) = peers()?;
+        let mut commands = Commands::default();
+        let work = work::Request { action: Action::Mine, context: Context::owner() }.into();
+        let undo = Request::Undo { number: 1, context: Context::owner() };
+        let running = commands.admit(&work)?.unwrap();
+        assert_eq!(commands.prepare(&peer)?, Value::Null);
+        drop(running);
+        let token = commands.prepare(&peer)?;
+        assert!(!commands.confirm("wrong"));
+        assert!(commands.admit(&work).is_err());
+        assert!(commands.admit(&undo).is_err());
+        assert!(commands.admit(&Request::State)?.is_none());
+        assert_eq!(commands.prepare(&peer)?, Value::Null);
+        assert!(commands.confirm(token.as_str().unwrap()));
+        assert!(!commands.confirm(token.as_str().unwrap()));
+        peer.close();
+        other.close();
+        Ok(())
+    }
+
+    #[test]
+    fn expired_or_disconnected_stop_cannot_block_commands_or_stop_a_new_connection() -> Result<()> {
+        let (peer, other) = peers()?;
+        let mut commands = Commands::default();
+        let undo = Request::Undo { number: 1, context: Context::owner() };
+        let expired = commands.prepare(&peer)?;
+        commands.stop.as_mut().unwrap().expires = Instant::now();
+        assert!(commands.admit(&undo)?.is_some());
+        assert!(!commands.confirm(expired.as_str().unwrap()));
+        let lost = commands.prepare(&peer)?;
+        peer.close();
+        other.close();
+        assert!(commands.admit(&undo)?.is_some());
+        let (next, other) = peers()?;
+        let new = commands.prepare(&next)?;
+        assert!(!commands.confirm(lost.as_str().unwrap()));
+        assert!(commands.confirm(new.as_str().unwrap()));
+        next.close();
+        other.close();
+        Ok(())
     }
 }

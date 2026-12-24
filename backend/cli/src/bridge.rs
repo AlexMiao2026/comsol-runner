@@ -1,13 +1,27 @@
 //! An SSH session carries just the helper's messages. It never owns the helper process.
 
 use comsolq_shared::connection::{Connection, bridge_line, home};
-use std::io::{self, BufRead, BufReader, Write};
+use comsolq_shared::settings::{Control, Pin, Request};
+use comsolq_shared::{Answer, Call, OWNER, starting};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
 
 pub fn run(arguments: &[String]) -> ExitCode {
+    if arguments == ["--helper-control"] {
+        return match control(&home(), io::stdin()) {
+            Ok(()) => {
+                println!("ok");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Helper control failed. {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !arguments.is_empty() {
         eprintln!("Use comsolq bridge without options.");
         return ExitCode::FAILURE;
@@ -19,6 +33,40 @@ pub fn run(arguments: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// No path or command comes from the caller. A fresh folder must never start a queue.
+fn control(folder: &Path, input: impl Read) -> Result<(), Box<dyn std::error::Error>> {
+    let control: Control = serde_json::from_reader(input.take(32768))?;
+    let identity = folder.join("helper.json");
+    let metadata = identity.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > 16384 || folder.join("runner.db").try_exists()? {
+        return Err("Expected an existing helper.".into());
+    }
+    let pin: Pin = serde_json::from_reader(std::fs::File::open(identity)?)?;
+    let replay = std::env::var_os("COMSOLQ_REPLAY").is_some()
+        && std::env::var_os("COMSOLQ_HOME").is_some()
+        && folder.canonicalize()?.starts_with(std::env::temp_dir().canonicalize()?);
+    if pin != control.pin
+        || pin.replay != replay
+        || (!replay && !starting::installed(folder))
+        || std::env::var_os("COMSOLQ_REPLAY_HELPERS").is_some()
+        || !folder.join("bridge").symlink_metadata()?.is_dir()
+    {
+        return Err("This is not the registered helper.".into());
+    }
+    if let Some(token) = control.stop {
+        let mut helper = Connection::open(folder)?;
+        helper.wait_at_most(Some(std::time::Duration::from_secs(10)))?;
+        helper.send(&Call { who: OWNER.into(), command: None, request: Request::QuitHelper { token }.into() })?;
+        if !matches!(helper.receive::<Answer>()?, Some(Answer::Done { .. })) {
+            return Err("The helper did not confirm shutdown.".into());
+        }
+        crate::settings::wait_for_exit(folder).map_err(|e| e.text)?;
+    } else {
+        starting::start(folder)?;
+    }
+    Ok(())
 }
 
 fn relay(

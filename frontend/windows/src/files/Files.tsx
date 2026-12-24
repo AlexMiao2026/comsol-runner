@@ -1,176 +1,180 @@
-import { useLayoutEffect, useRef } from "react";
-import type { Cleaning, CleanPreview, Column, Contents, FilesIntent, FilesView, FolderRow } from "../shared/contract";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import type { Cleaning, CleanPreview, File, FilesIntent, FilesView, FolderRow, Order } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { send } from "../shared/runner";
 import { Search } from "../shared/Search";
 import { Tick } from "../shared/Tick";
-import { useWidth } from "../shared/useWidth";
 import "./files.css";
 
 const act = (intent: FilesIntent) => send({ files: intent });
+const tick = (folder: string, picked: boolean) => act({ tick: { folder, picked } });
+const hues = ["kind-original", "kind-results", "kind-model", "kind-logs", "kind-other"];
 
-/** The page Files: a row for each folder with the size of every kind of file. */
+function Glyph({ name }: { name: "copy" | "trash" | "file" | "reveal" }) {
+  const paths = {
+    copy: "M2 10V2h8v2M6 6h8v8H6z",
+    trash: "M2 4h12M6 4V2h4v2M4 4l.6 10h6.8L12 4M7 7v4m2-4v4",
+    file: "M3 1h6l4 4v10H3ZM9 1v4h4M6 8h4m-4 3h4",
+    reveal: "M7 13H1V3h5l2 2h6v3M9 14l5-5m-4 0h4v4",
+  };
+  return <svg className={"icon " + (name === "file" ? "leaf file-icon" : "")} viewBox="0 0 16 16" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
 export function Files({ view }: { view: FilesView }) {
-  const kinds = view.columns.filter((column) => column.order !== "all");
-  const [bar, width] = useWidth<HTMLDivElement>();
   const { cleaning } = view;
+  const sort = (order: Order, label: string) => (
+    <button className="plain" aria-pressed={view.sort === order} onClick={() => act({ sort: { order } })}>
+      {label} {view.sort !== order ? "↕" : view.descending ? "↓" : "↑"}
+    </button>
+  );
   return (
     <section className="page" id="files" aria-label="Files">
-      <div className="summary">
-        <p className="headline"><b>{view.total}</b> in {view.folders}<span>{view.free}</span></p>
-        <Search text={view.find} hint="Find a folder" label="Find folders by name, project or agent" find={(text) => act({ find: { text } })} />
-        <select aria-label="Project" value={view.projects.findIndex((choice) => choice.picked)} onChange={(event) => act({ project: { name: Number(event.target.value) ? event.target.selectedOptions[0]?.text ?? null : null } })}>
-          {view.projects.map((choice, i) => <option key={choice.name} value={i}>{choice.name}</option>)}
-        </select>
-      </div>
-      <div id="shares" ref={bar} aria-hidden="true">
-        {kinds.map((kind) => (
-          <i key={kind.order} className={`kind-${kind.order}`} style={{ flexGrow: Math.max(kind.share, 0.0015) }} title={`${kind.name}: ${kind.size}`}>
-            <i className="goes" style={{ width: `${kind.marked * 100}%` }} />
-            {kind.share * width > kind.shareRoom && <span>{kind.shareText}</span>}
-          </i>
-        ))}
-      </div>
-      <div className="table" id="folder-table" role="table" aria-label="Folders">
-        <div className="cells head" role="row">
-          <div className="c-tick" role="columnheader">
-            <Tick disabled={!cleaning.canTickAll} aria-label="Tick all shown finished folders"
-              checked={cleaning.allTicked} mixed={cleaning.partlyTicked}
-              onChange={(event) => act({ tickAll: { picked: event.currentTarget.checked } })} />
-          </div>
-          <div className="c-name" role="columnheader">
-            <button type="button" id="by-time" aria-pressed={view.newestFirst} onClick={() => act({ sort: { order: "newest" } })}>{view.head}</button>
-          </div>
-          {view.columns.map((column) => <Heading key={column.order} column={column} />)}
+      <Tools view={view} />
+      <div className="table file-table">
+        <div className="head file-head">
+          <Tick disabled={!cleaning.canTickAll} aria-label="Select all listed finished files"
+            checked={cleaning.allTicked} mixed={cleaning.partlyTicked}
+            onChange={(event) => act({ tickAll: { picked: event.currentTarget.checked } })} />
+          <div>{sort("name", "Name")} <small>{view.folders}</small></div>
+          {sort("all", "Size")}
+          <span>Show in folder</span>
         </div>
-        {view.rows.map((row) => <Folder key={row.id} row={row} kinds={kinds} />)}
-        {view.unfinishedHead && <p className="part-note">{view.unfinishedHead}</p>}
-        {view.unfinished.map((row) => <Folder key={row.id} row={row} kinds={kinds} />)}
+        {view.rows.map((row) => <Folder key={row.id} row={row} />)}
+        {view.unfinishedHead && <p className="file-note"><small>{view.unfinishedHead}</small></p>}
+        {view.unfinished.map((row) => <Folder key={row.id} row={row} />)}
         {view.nothing && <p className="none">{view.nothing}</p>}
       </div>
-      <Clean view={cleaning} />
+      {cleaning.preview && <Preview key={cleaning.preview.confirmation} preview={cleaning.preview} />}
     </section>
   );
 }
 
-function Heading({ column: { order, name, about, size, sorted } }: { column: Column }) {
-  const title = [about && `${name}: ${about}.`, "Click to put the largest first."].filter(Boolean).join(" ");
-  return (
-    <div role="columnheader" className={order === "all" ? "c-all" : ""}>
-      <button type="button" title={title} aria-pressed={sorted} onClick={() => act({ sort: { order } })}>
-        <i className={`key kind-${order}`} />
-        <b>{name}</b>
-        <small>{size}</small>
-      </button>
-    </div>
-  );
-}
-
-function Folder({ row, kinds }: { row: FolderRow; kinds: Column[] }) {
-  const open = () => act({ open: { folder: row.id } });
-  return (
-    <div className={`row ${row.inside ? "opened" : ""} ${row.ticked ? "ticked" : ""}`} role="row">
-      <div className="cells" onClick={(event) => { if (!(event.target as Element).closest("button, input")) open(); }}>
-        <div className="c-tick" role="cell">
-          <Tick aria-label={`Tick ${row.id}, ${row.name}`} checked={row.ticked} disabled={!row.selectable}
-            onChange={(event) => act({ tick: { folder: row.id, picked: event.currentTarget.checked } })} />
-        </div>
-        <div className="c-name" role="cell">
-          <button type="button" className="name" aria-expanded={Boolean(row.inside)} onClick={open}>
-            <Icon shape="folder" className="folder" />
-            <b>{row.name}</b>
-            <small>{row.about}</small>
-          </button>
-        </div>
-        {row.sizes.map(({ text, part, marked }, i) => (
-          <div key={i} role="cell" className={marked ? "size goes" : text ? "size" : "size nil"}>
-            <span>{text || "–"}</span>
-            <span className="meter"><i className={`kind-${kinds[i]?.order}`} style={{ width: `${part * 100}%` }} /></span>
-          </div>
-        ))}
-        <div className="c-all" role="cell">{row.all}</div>
+function Tools({ view }: { view: FilesView }) {
+  const c = view.cleaning;
+  return <>
+    <div className="file-tools">
+      <div className="file-info">
+        <b>{c.text}</b><small title={view.free}>{c.size}</small>
+        {c.paths && <button className="plain clear" onClick={() => act({ tickAll: { picked: false } })}>Clear</button>}
       </div>
-      {row.inside && <Inside folder={row.id} inside={row.inside} kinds={kinds} />}
-    </div>
-  );
-}
-
-/** The files stand in the column of their kind. */
-function Inside({ folder, inside: { path, kinds: lists, message }, kinds }: { folder: string; inside: Contents; kinds: Column[] }) {
-  const inside = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    inside.current?.closest(".row")?.scrollIntoView({ block: "nearest" });
-  }, []);
-  return (
-    <div className="inside" ref={inside}>
-      <div className="path">
-        <code>{path}</code>
-        <button type="button" className="small" onClick={() => act({ reveal: { folder } })}>Open folder</button>
-        {message && <p role="status">{message}</p>}
+      <Search text={view.find} hint="Find jobs or files" label="Find jobs or files" find={(text) => act({ find: { text } })} />
+      <select aria-label="Project" value={view.projects.findIndex((choice) => choice.picked)}
+        onChange={(e) => act({ project: { name: Number(e.target.value) ? e.target.selectedOptions[0]?.text ?? null : null } })}>
+        {view.projects.map((choice, i) => <option key={choice.name} value={i}>{choice.name}</option>)}
+      </select>
+      <details className="file-options">
+        <summary aria-label="File options" title="Storage, sorting and file kinds">•••</summary>
+        <div>
+          <b>{view.total} in job folders</b><small>{view.free}</small>
+          <button className="plain" onClick={() => act({ sort: { order: "newest" } })}>Newest first</button>
+          {view.columns.map((column) => <button key={column.order} className="plain" title={column.about}
+            aria-pressed={column.sorted} onClick={() => act({ sort: { order: column.order } })}>
+            Sort by {column.name} · {column.size}</button>)}
+          {c.kinds.length > 0 && <b>Limit selection to</b>}
+          {c.kinds.map((k) => <label key={k.order}><Tick checked={k.picked} disabled={!k.enabled}
+            onChange={() => act({ kind: { order: k.order, picked: !k.picked } })} />{k.name} · {k.size}</label>)}
+        </div>
+      </details>
+      <div className="file-actions">
+        <Copy key={c.paths} cleaning={c} />
+        <button className="danger" disabled={!c.canPreview} onClick={() => act("preview")}><Glyph name="trash" />Remove</button>
       </div>
-      {lists.map(({ files, marked }, i) => (
-        <ul key={i} className={marked ? "goes" : ""} aria-label={kinds[i]?.name}>
-          {files.length > 0 && <li className="inside-kind">{kinds[i]?.name}</li>}
-          {files.map(({ name, times, size }) => (
-            <li key={name}><span>{name}{times && <small> {times}</small>}</span><small>{size}</small></li>
-          ))}
-        </ul>
-      ))}
     </div>
-  );
-}
-
-function Clean({ view }: { view: Cleaning }) {
-  return (
-    <footer id="cleaning" aria-label="Clean folders">
-      <p>{view.text}</p>
-      {view.kinds.length > 0 && <>
-        <div className="kinds" role="group" aria-label="Kinds of files to delete">
-          {view.kinds.map(({ order, size, name, picked, enabled }) => (
-            <button type="button" key={order} className="kind" aria-pressed={picked} disabled={!enabled}
-              onClick={() => act({ kind: { order, picked: !picked } })}>
-              <i className={`key kind-${order}`} />{name}<small>{size}</small>
-            </button>
-          ))}
-        </div>
-        {view.warning && <div>
-          <p className="warn">{view.warning}</p>
-          <label className="check">
-            <Tick checked={view.unfetched} onChange={(event) => act({ unfetched: { include: event.currentTarget.checked } })} />
-            Include uncollected results
-          </label>
-        </div>}
-        <div className="buttons">
-          <button type="button" className="plain" onClick={() => act({ tickAll: { picked: false } })}>Untick all</button>
-          <button type="button" disabled={!view.canPreview} onClick={() => act("preview")}>Preview</button>
-        </div>
+    {(c.busy || c.error || c.active || c.warning) && <div className="file-note">
+      {c.active && <small>{c.active}</small>}
+      {c.warning && <><small className="warn">{c.warning}</small>
+        <label><Tick checked={c.unfetched} onChange={(e) => act({ unfetched: { include: e.currentTarget.checked } })} /> Include uncollected results</label>
       </>}
-      {view.busy && <p role="status">{view.busy}</p>}
-      {view.error && <p className="bad" role="alert">{view.error}</p>}
-      {view.preview && <Preview key={view.preview.confirmation} preview={view.preview} />}
-    </footer>
-  );
+      {c.busy && <small role="status">{c.busy}</small>}
+      {c.error && <span role="alert" className="bad">{c.error}</span>}
+    </div>}
+  </>;
 }
 
-function Preview({ preview: { summary, notes, files, confirmation } }: { preview: CleanPreview }) {
-  const result = useRef<HTMLElement>(null);
+function Copy({ cleaning }: { cleaning: Cleaning }) {
+  const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(cleaning.paths);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      setManual(true);
+    }
+  };
+  return <>
+    {manual && <textarea autoFocus onFocus={(e) => e.currentTarget.select()} onBlur={() => setManual(false)}
+      aria-label="Press Ctrl+C to copy the selected paths" readOnly value={cleaning.paths} />}
+    <button disabled={!cleaning.paths} onClick={copy}><Glyph name="copy" />{copied ? "Copied" : "Copy path"}</button>
+  </>;
+}
+
+function Reveal({ id, path }: { id: string; path: string }) {
+  return <button className="file-reveal" title={"Show in folder · " + path} aria-label={"Show in folder · " + id}
+    onClick={() => act({ reveal: { folder: id } })}><Glyph name="reveal" /></button>;
+}
+
+function Folder({ row }: { row: FolderRow }) {
+  const line = useRef<HTMLDivElement>(null);
+  const expanded = row.inside !== null;
   useLayoutEffect(() => {
-    result.current?.focus();
+    if (expanded) line.current?.scrollIntoView({ block: "nearest" });
+  }, [expanded]);
+  return <>
+    <div ref={line} className={["file-node root", hues[row.hue], expanded && "open", row.ticked && "checked"].filter(Boolean).join(" ")}>
+      <Tick aria-label={"Select " + row.id} checked={row.ticked} mixed={row.mixed} disabled={!row.selectable}
+        onChange={(e) => tick(row.id, e.currentTarget.checked)} />
+      <button className="file-label" aria-expanded={expanded} title={row.about + "\n" + row.path} onClick={() => act({ open: { folder: row.id } })}>
+        <Icon shape="chevron" className="chevron" /><Icon shape="folder" className="file-icon" />
+        <b className="file-id">{row.id}</b><b className="filename">{row.name}</b><small className="file-count">{row.count}</small>
+      </button>
+      <span className="file-bytes">{row.all}</span><Reveal id={row.id} path={row.path} />
+    </div>
+    {row.inside?.message && <p className="file-note" role="status">{row.inside.message}</p>}
+    {row.inside?.kinds.map((kind) => kind.files.map((file) => <Entry key={file.key} file={file} />))}
+  </>;
+}
+
+function Entry({ file }: { file: File }) {
+  const { key, directory, expanded, ticked } = file;
+  return <div className={["file-node", hues[file.hue], ticked && "checked"].filter(Boolean).join(" ")}>
+    <Tick aria-label={"Select " + key} checked={ticked} mixed={file.mixed} onChange={(e) => tick(key, e.currentTarget.checked)} />
+    <button className="file-label" style={{ "--depth": file.depth } as CSSProperties} title={file.path}
+      aria-expanded={directory ? expanded : undefined} onClick={() => directory ? act({ open: { folder: key } }) : tick(key, !ticked)}>
+      <i className="twig" />
+      {directory ? <><Icon shape="chevron" className="chevron" /><Icon shape="folder" className="file-icon" /></> : <Glyph name="file" />}
+      <span className="filename">{file.label}</span><small className="file-count">{file.count}</small>
+    </button>
+    <span className="file-bytes">{file.size}</span><Reveal id={key} path={file.path} />
+  </div>;
+}
+
+/** Native modal focus containment. Cancel is the only initial action and Escape invalidates the token. */
+function Preview({ preview }: { preview: CleanPreview }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const { confirmation } = preview;
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    cancel.current?.focus();
+    return () => node.close();
   }, []);
-  return (
-    <section ref={result} tabIndex={-1} className="manifest" aria-label="Deletion preview">
-      <div>
-        <strong>{summary}</strong>
-        {notes.map((line, i) => <p key={i} className="warn">{line}</p>)}
-        {files.length > 0 && <ul tabIndex={0} aria-label="Files to delete">
-          {files.map((name, i) => <li key={i}><code>{name}</code></li>)}
-        </ul>}
-      </div>
-      {confirmation !== null && (
-        <button type="button" className="solid danger" onClick={() => act({ delete: { confirmation } })}>
-          Delete listed files
-        </button>
-      )}
-    </section>
-  );
+  return <dialog ref={dialog} className="file-review" aria-labelledby="file-question" aria-describedby="file-summary"
+    onCancel={(event) => { event.preventDefault(); act("cancel"); }}>
+    <h2 id="file-question"><Glyph name="trash" />{preview.action}{confirmation && "?"}</h2>
+    <p id="file-summary">{preview.summary}</p>
+    <details open>
+      <summary>Selected paths</summary>
+      <ul tabIndex={0}>
+        {preview.files.map((path) => <li key={path}>{path}</li>)}
+        {preview.notes.map((line, i) => <li key={i} className="warn">{line}</li>)}
+      </ul>
+    </details>
+    <div className="file-actions">
+      <button ref={cancel} onClick={() => act("cancel")}>Cancel</button>
+      {confirmation && <button className="danger" onClick={() => act({ delete: { confirmation } })}>{preview.action}</button>}
+    </div>
+  </dialog>;
 }

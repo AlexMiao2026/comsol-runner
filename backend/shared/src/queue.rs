@@ -63,6 +63,17 @@ pub struct RunRecord {
     pub replay: bool,
 }
 
+/// A possible placement for a waiting job. It reserves no resources.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub id: String,
+    pub machine: String,
+    pub cores: u32,
+    /// GB of RAM.
+    pub memory: u32,
+    pub gpu: bool,
+}
+
 /// Several runs that were handed in with one command.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Batch {

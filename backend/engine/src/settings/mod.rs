@@ -5,6 +5,7 @@ mod manage;
 mod paths;
 pub(crate) mod probe;
 mod record;
+pub mod recording;
 
 pub use manage::{Prepared, Source, commit, prepare, resolve};
 pub use paths::isolated_folder;
@@ -16,7 +17,7 @@ pub use computer::Computer;
 
 use crate::shared::history::{self, By};
 use crate::shared::{Result, now, seconds};
-use comsolq_shared::settings::{Change, GpuCard, Machine, Request, Usage};
+use comsolq_shared::settings::{Change, GpuCard, Machine, Usage};
 use comsolq_shared::{Answer, words};
 use rusqlite::types::Value as Column;
 use rusqlite::{Connection, Row, Transaction, params};
@@ -60,6 +61,9 @@ pub fn read(db: &Connection, computer: &Computer) -> Result<Vec<Machine>> {
     let mut query =
         db.prepare_cached("SELECT * FROM machine WHERE removed_at IS NULL ORDER BY address IS NOT NULL, name")?;
     let mut machines = query.query_map([], machine)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for machine in machines.iter_mut().filter(|m| m.address.is_some()) {
+        machine.helper = crate::bridge::lifecycle::state(db, &machine.id)?;
+    }
     update_usage(&mut machines, computer);
     Ok(machines)
 }
@@ -82,12 +86,15 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         name: record.name,
         // A successful one-shot SSH check is not a live helper connection.
         online: record.address.is_none(),
+        helper: None,
         address: record.address,
         system: info.system,
         chip: info.chip,
         cores: info.cores,
         core_limit: record.core_limit,
         memory: gb(info.memory_mb),
+        memory_mb: info.memory_mb,
+        ram: None,
         memory_limit: gb(record.memory_limit_mb),
         gpu: info.gpu.map(|(name, mb)| GpuCard { name, memory: gb(mb) }),
         gpu_allowed: record.gpu_allowed,
@@ -105,13 +112,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
     })
 }
 
-pub fn act(db: &mut Connection, by: By, request: Request) -> Result<Answer> {
-    match request {
-        Request::Change { machine, change } => self::change(db, by, &machine, &change),
-    }
-}
-
-fn change(db: &mut Connection, by: By, machine: &str, change: &Change) -> Result<Answer> {
+pub fn change(db: &mut Connection, by: By, machine: &str, change: &Change) -> Result<Answer> {
     let tx = db.transaction()?;
     let Some(saved) = Record::get(&tx, machine)?.filter(|row| row.removed_at.is_none()) else {
         return Ok(Answer::refused(format!("There is no computer \"{machine}\".")));
@@ -211,6 +212,9 @@ fn sentences(Record { name, .. }: &Record, change: &Change) -> Vec<String> {
 }
 
 pub fn undo(tx: &Transaction, before: &Value) -> Result<String> {
+    if let Some(saved) = before.get("recording") {
+        return recording::restore(tx, serde_json::from_value(saved.clone())?);
+    }
     if before.get("saved").is_some() {
         return manage::undo(tx, before);
     }

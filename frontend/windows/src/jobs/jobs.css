@@ -1,0 +1,108 @@
+/* ---------------------------------------------------------------- an open job */
+
+.detail { padding: 6px 0 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); grid-auto-rows: max-content; gap: 5px; max-height: 288px; overflow: auto; }
+.runs.crossed { grid-template-columns: max-content repeat(var(--columns), minmax(min-content, 150px)); justify-content: start; align-items: center; }
+.runs.crossed .head { min-width: 60px; white-space: nowrap; }
+.runs .corner, .runs .head { font-size: 12.5px; color: var(--dim); background: none; border: 0; position: static; min-height: 0; text-align: center; }
+.runs .corner { text-align: left; padding-right: 10px; }
+.runs .side { font-size: 12.5px; color: var(--dim); padding-right: 10px; }
+.tile { display: grid; gap: 0; padding: 4px 8px; min-height: 30px; text-align: left; border-color: transparent; background: #1c232e; line-height: 1.3; }
+.tile b { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.tile span { font-size: 12.5px; color: var(--dim); }
+.crossed .tile { text-align: center; overflow-wrap: normal; }
+.tile.done { background: color-mix(in oklab, var(--hue) 30%, var(--panel)); }
+.tile.done span { color: color-mix(in oklab, var(--hue) 22%, #fff); }
+.tile.running, .tile.running:hover:enabled { background: linear-gradient(to right, color-mix(in oklab, var(--hue) 68%, #000) var(--share), #2b3545 var(--share)); }
+.tile.running span { color: #fff; }
+.tile.failed { background: #5a1d25; }
+.tile.failed span { color: #ffb9b9; }
+.tile.stopped { background: #232a35; }
+.tile.paused span, .tile.warned span { color: var(--warn); }
+.tile.warned { border-color: var(--warn); }
+.tile.warned.running span { color: #ffe0a0; }
+.tile[data-lit], .tile.picked { border-color: #fff; }
+#jobs { display: grid; grid-template-columns: clamp(290px, 30%, 440px) minmax(0, 1fr); height: calc(100dvh - 46px); max-height: 100%; }
+#jobs aside { display: flex; flex-direction: column; gap: 8px; min-height: 0; background: var(--panel); border-right: 1px solid var(--edge); padding: 12px 9px; }
+.job-filters { display: flex; align-items: center; gap: 6px; }
+.job-filters select { flex: 1; }
+.job-filters button[aria-pressed="true"] { color: var(--accent); }
+.job-choices, .inspector { overflow: auto; min-width: 0; }
+.job-choice, .job-heading { display: flex; align-items: center; gap: 10px; text-align: left; }
+.job-choice { width: 100%; padding: 9px 7px; border: 1px solid transparent; background: none; }
+.job-choice[aria-pressed="true"] { background: color-mix(in oklab, var(--hue) 14%, var(--panel)); border-color: color-mix(in oklab, var(--hue) 48%, var(--panel)); }
+.job-choice:focus-visible { outline-offset: -2px; }
+.job-tile { display: grid; place-items: center; flex: none; padding: 0 5px; min-height: 32px; min-width: 40px; background: color-mix(in oklab, var(--hue) 16%, var(--panel)); border-radius: 5px; color: color-mix(in oklab, var(--hue) 58%, white); font-size: 11px; font-weight: 650; }
+.identity { min-width: 0; flex: 1; }
+.identity > span { display: flex; align-items: center; gap: 8px; }
+.identity > span > :first-child { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#jobs small { font-size: 12px; }
+#jobs small.running { color: var(--ok); }
+#jobs small.failed { color: var(--bad); }
+#jobs small.paused { color: var(--warn); }
+.inspector { --inset: clamp(10px, 1.4vw, 18px); padding: 0 var(--inset); container-type: inline-size; }
+.job-heading { padding-block: 12px; }
+.job-heading h2 { font-size: 17px; }
+.job-heading h2 small { display: inline-block; padding: 1px 7px; background: var(--raised); border-radius: 12px; font-weight: 500; }
+.job-heading button { margin-left: auto; flex-shrink: 0; }
+.metrics, .run-band { border-block: 1px solid var(--line); margin-inline: calc(-1 * var(--inset)); }
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 6px; }
+.metrics div { display: flex; flex-direction: column; gap: 7px; padding: 13px 9px; }
+.metrics div + div { border-left: 1px solid var(--line); }
+.metrics h4 { display: flex; gap: 5px; align-items: center; font-size: 12px; }
+.metrics .icon { color: var(--dim); }
+.metrics div:nth-child(2) .icon { color: var(--accent); }
+.metrics div:nth-child(3) .icon { color: var(--priority-high); }
+.metrics div:nth-child(4) .icon { color: var(--ok); }
+.metrics div:nth-child(5) .icon { color: var(--priority-mid); }
+.metrics b { font-size: clamp(15px, 2.7cqw, 21px); }
+#jobs .metrics small { font-size: 11.5px; }
+.detail .foot { gap: 6px 12px; }
+.detail .foot .buttons { margin-left: auto; }
+.facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.facts h4 { font-size: 13px; min-height: 26px; display: flex; align-items: center; gap: 8px; }
+.facts h4 small { font-weight: 400; }
+.run-overview, .run-activity { display: flex; align-items: stretch; gap: var(--inset); }
+.facts section { min-width: 0; flex: 1; }
+.facts section + section { padding-left: var(--inset); border-left: 1px solid var(--line); }
+.run-overview section:first-child, .run-activity section:last-child { flex: 1.4; }
+.facts dl { display: grid; grid-template-columns: fit-content(43%) minmax(0, 1fr); gap: 3px 14px; margin-top: 6px; }
+.facts dl div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.facts dt { color: var(--dim); }
+.facts .values div { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.facts .values dd { font-weight: 600; text-align: right; }
+.facts details summary { color: var(--dim); cursor: pointer; }
+.facts ul, .facts pre { max-height: 215px; overflow: auto; margin-top: 7px; }
+.facts pre { background: color-mix(in oklab, var(--page) 75%, black); border-radius: 7px; padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts li { white-space: pre-wrap; position: relative; padding: 5px 4px 5px 17px; }
+.facts li::before { content: ""; position: absolute; top: 10px; left: 1px; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
+.facts li:not(:last-child)::after { content: ""; position: absolute; top: 17px; bottom: -10px; left: 4px; border-left: 1px solid var(--edge); }
+.facts p.plain { color: var(--dim); }
+.run-band { padding: 7px var(--inset); }
+.detail-title, .detail-tabs { display: flex; align-items: center; }
+.detail-title { justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.detail-tabs { background: var(--panel); padding: 2px; border-radius: 7px; }
+.detail-tabs button { font-size: 11.5px; font-weight: 600; background: none; color: var(--dim); padding: 2px 8px; border: 0; border-radius: 5px; min-height: 22px; }
+.detail-tabs button[aria-pressed="true"] { color: var(--text); background: var(--hover); }
+.solver-plot { display: flex; margin: 16px 10px 22px 0; gap: 8px; font-size: 11px; color: var(--dim); }
+.solver-axis { display: flex; flex-direction: column; justify-content: space-between; margin-block: -7px; text-align: right; }
+.solver-line { position: relative; flex: 1; height: 106px; cursor: crosshair; }
+.solver-line svg { width: 100%; height: 100%; overflow: visible; }
+.solver-line svg * { vector-effect: non-scaling-stroke; }
+.solver-line line { stroke: var(--line); stroke-dasharray: 3 4; }
+.solver-line polygon { fill: var(--ok); fill-opacity: 0.06; }
+.solver-line polyline { fill: none; stroke: var(--ok); stroke-linejoin: round; stroke-width: 1.5px; }
+.solver-line span { position: absolute; transform: translateX(-50%); pointer-events: none; }
+.solver-tick { top: calc(100% + 5px); }
+.solver-cursor { top: 0; bottom: 0; width: 1px; background: var(--edge); }
+.solver-cursor i { position: absolute; width: 7px; height: 7px; transform: translate(-45%, -50%); border-radius: 50%; background: var(--ok); }
+.solver-tip { top: -9px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--edge); background: var(--panel); color: var(--text); font-weight: 600; white-space: nowrap; }
+
+@media (max-width: 810px) {
+  #jobs { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(155px, 34%) minmax(0, 1fr); }
+}
+@container (max-width: 520px) {
+  .metrics { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+  .run-overview, .run-activity { flex-direction: column; }
+  .facts section + section { padding-left: 0; border-left: 0; }
+}

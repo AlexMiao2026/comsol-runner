@@ -6,7 +6,7 @@ does is in the [design](plan/design.md), what comes next in the [roadmap](plan/r
 ```text
  design/                backend/  Rust, decides everything           frontend/  draws, one for each system
  +-----------------+    +-------------------------------------+      +-----------------------------------+
- | the three pages |    | engine   the program in the back-   |      | windows   React in a Tauri window |
+ | the four pages  |    | engine   the program in the back-   |      | windows   React in a Tauri window |
  | as HTML, with a |    |          ground, with the database  |      | mac       SwiftUI                 |
  | simulated       |    | pages    what the pages show, and   |----->|                                   |
  | engine          |    |          what can be done on them   |      | They draw what `pages` says and   |
@@ -18,21 +18,24 @@ does is in the [design](plan/design.md), what comes next in the [roadmap](plan/r
 
 ## One folder for each page
 
-Every block has the same folders. A row below is a system or a program, a column is a page. So everything
-about the page Files is in the folders called `files`.
+Queen shows the timeline and queue. Jobs has its own list, search and detail view. The window frame
+passes job rows and actions between them using the types in `backend/pages/src/shared/job.rs`.
 
-| | Queue | Files | Settings | What several need | The frame around the pages |
+| | Queen | Jobs | Files | Settings | Shared code | Frame |
+|---|---|---|---|---|---|---|
+| `design/` | `queue/` | `jobs/` | `files/` | `settings/` | `shared/` | `index.html`, `shared/window.js` |
+| `backend/pages/src/` | `queue/` | `jobs/` | `files/` | `settings/` | `shared/` | `window.rs`, `link.rs` |
+| `frontend/windows/src/` | `queue/` | `jobs/` | `files/` | `settings/` | `shared/` | `Window.tsx` |
+| `frontend/mac/` | `Queue/` | `Jobs/` | `Files/` | `Settings/` | `Shared/` | `App/` |
+
+The engine and CLI group operations by domain. Queen and Jobs use the same queue and job commands.
+The engine's other folders follow a job from submission to collection.
+
+| | Queen and Jobs | Files | Settings | Shared code | Entry point |
 |---|---|---|---|---|---|
-| `design/` | `queue/` | `files/` | `settings/` | `shared/` | `index.html`, `shared/window.js` |
-| `backend/shared/src/` | `queue.rs` | `files.rs` | `settings.rs` | `connection.rs`, `starting.rs`, `words.rs` | `lib.rs` |
+| `backend/shared/src/` | `queue.rs` | `files.rs` | `settings.rs` | `work.rs`, `connection.rs`, `starting.rs`, `words.rs` | `lib.rs` |
 | `backend/engine/src/` | `queue/` | `files/` | `settings/` | `shared/` | `engine.rs` |
-| `backend/pages/src/` | `queue/` | `files/` | `settings/` | `shared/` | `window.rs`, `link.rs` |
 | `backend/cli/src/` | `queue/` | `files/` | `settings/` | `shared/` | `main.rs` |
-| `frontend/windows/src/` | `queue/` | `files/` | `settings/` | `shared/` | `Window.tsx` |
-| `frontend/mac/` | `Queue/` | `Files/` | `Settings/` | `Shared/` | `App/` |
-
-The engine's other folders follow a job from submission to collection. The command and the pages
-share the request and report types in `backend/shared/src/work.rs`.
 
 ## Rules
 
@@ -79,7 +82,7 @@ refuses to let it see another one.
 |---|---|
 | a value on a page | `engine`: read it from the database. `shared`: a field in the state. `pages`: its words. Both windows: draw it. |
 | an action | `shared`: a request. `engine`: `act` and `undo` of the page. `pages`: an intent. A button in both windows, a command in `cli`. |
-| a page | one folder in every block, and one line in each frame. The owner wants exactly three. |
+| a page feature | use one of the four page folders in the design, Rust pages and both windows. Route navigation through the frame. |
 | something only the engine does | a folder in `backend/engine/src`, without a page |
 
 It is drawn in `design/` first. The compiler then names every place that does not know a new request or

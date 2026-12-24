@@ -3,8 +3,8 @@ use super::{KIND, choices, messages, select};
 use crate::engine;
 use crate::shared::{Result, history, now};
 use comsolq_shared::State;
-use comsolq_shared::queue::{Fixed, Gpu};
-use comsolq_shared::work::{Action, Changes, Context, Place, Report, Request};
+use comsolq_shared::queue::{Fixed, Gpu, Priority};
+use comsolq_shared::work::{Action, Changes, Context, Place, Report, Request, WaitingOrder};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -113,7 +113,9 @@ fn selected(tx: &Transaction, action: &Action, context: &Context) -> Result<Vec<
                 .query_map([&context.project], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?)
         }
-        Action::Stop { jobs, .. } => super::select_current(tx, jobs, context),
+        Action::Stop { jobs, .. } | Action::Move { jobs, expected: Some(_), .. } => {
+            super::select_current(tx, jobs, context)
+        }
         Action::Set { jobs, .. } | Action::Move { jobs, .. } | Action::Pause { jobs, .. } => {
             select(tx, jobs, context, true)
         }
@@ -121,8 +123,20 @@ fn selected(tx: &Transaction, action: &Action, context: &Context) -> Result<Vec<
     }
 }
 
+#[derive(Default)]
+struct Reorder {
+    shifted: Vec<(String, i64, i64)>,
+    position: usize,
+}
+
 /// Insert the runs as one group, in their existing queue order, at the priority of their new neighbours.
-fn reorder(tx: &Transaction, context: &Context, jobs: &mut [Row], place: &Place) -> Result<Vec<(String, i64, i64)>> {
+fn reorder(
+    tx: &Transaction,
+    context: &Context,
+    jobs: &mut [Row],
+    place: &Place,
+    priority: Option<Priority>,
+) -> Result<Reorder> {
     let ids: HashSet<_> = jobs.iter().map(|r| r.id.clone()).collect();
     let mut rest: Vec<_> = tx
         .prepare_cached(
@@ -151,14 +165,19 @@ fn reorder(tx: &Transaction, context: &Context, jobs: &mut [Row], place: &Place)
             .ok_or_else(|| format!("{anchor} is not waiting."))?
         }
     };
+    let rest_position = rest[..at].iter().filter(|r| r.3).count();
     let highest = rest[..at].iter().rfind(|r| r.3).map_or(0, |r| r.1);
     let lowest = rest[at..].iter().find(|r| r.3).map_or(3, |r| r.1);
-    if lowest == 0 && jobs.iter().any(|row| row.priority != 0) {
+    let explicit = priority.map(crate::shared::database::priority_code);
+    if explicit.is_some_and(|level| !(highest..=lowest).contains(&level)) {
+        return Err("That place belongs to a different priority.".into());
+    }
+    if explicit.is_none() && lowest == 0 && jobs.iter().any(|row| row.priority != 0) {
         return Err("Choose Cutoff explicitly to move ahead of a Cutoff job.".into());
     }
     jobs.sort_by_key(|r| (r.priority, r.place));
     for row in jobs.iter_mut() {
-        row.priority = row.priority.clamp(highest, lowest);
+        row.priority = explicit.unwrap_or_else(|| row.priority.clamp(highest, lowest));
     }
     // A running job can return after Cutoff. Keep it in order among its peers,
     // and reuse each tier's places so a move never renumbers unrelated tiers.
@@ -176,7 +195,7 @@ fn reorder(tx: &Transaction, context: &Context, jobs: &mut [Row], place: &Place)
             shifted.push((id, old, new));
         }
     }
-    Ok(shifted)
+    Ok(Reorder { shifted, position: 1 + rest_position })
 }
 
 pub fn change(
@@ -186,6 +205,13 @@ pub fn change(
     state: &State,
     inputs: &comsolq_engine::schedule::Inputs,
 ) -> Result<Report> {
+    // The queue thread refreshes state before each operation. Check again on drop,
+    // even if a newer state has not yet reached the window.
+    if let Action::Move { expected: Some(before), .. } = &request.action
+        && *before != WaitingOrder::of(state)
+    {
+        return Err("The queue changed. Move the job again.".into());
+    }
     let tx = db.transaction()?;
     let ids = selected(&tx, &request.action, &request.context)?;
     let mut jobs = Vec::new();
@@ -193,6 +219,9 @@ pub fn change(
         let row = Row::read(&tx, id)?;
         let applicable =
             match &request.action {
+                Action::Move { expected: Some(_), .. } if row.state != "waiting" => {
+                    return Err(format!("{id} is no longer waiting. No jobs were moved.").into());
+                }
                 Action::Stop { waiting_only: true, .. } if row.state != "waiting" => {
                     return Err(format!("{id} is no longer waiting. No jobs were removed.").into());
                 }
@@ -214,14 +243,14 @@ pub fn change(
     if jobs.is_empty() {
         return Err("No selected job can be changed. To change a running job use comsolq again.".into());
     }
-    let mut shifted = vec![];
+    let mut reordered = Reorder::default();
     let mut removed = vec![];
     let mut undoable = vec![];
     let mut changed = vec![];
     let time = now();
     let verb = match &request.action {
-        Action::Move { place, .. } => {
-            shifted = reorder(&tx, &request.context, &mut jobs, place)?;
+        Action::Move { place, priority, .. } => {
+            reordered = reorder(&tx, &request.context, &mut jobs, place, *priority)?;
             "Moved"
         }
         Action::Set { change, .. } if *change != Changes::default() => "Changed",
@@ -293,6 +322,10 @@ pub fn change(
         messages::reconsider(&tx, &changed)?;
     }
     let mut text = format!("{verb} {}.", changed.join(", "));
+    if let Action::Move { priority: Some(Priority::Cutoff), .. } = &request.action {
+        text.push(' ');
+        text.push_str(comsolq_shared::work::CUTOFF_WARNING);
+    }
     if let Action::Stop { keep, .. } = &request.action {
         if !removed.is_empty() {
             text.push_str(&format!(" Removed {} from the queue.", removed.join(", ")));
@@ -305,13 +338,17 @@ pub fn change(
         text.push_str(" Undo applies only to jobs that were waiting.");
     }
     let mut data = json!({"jobs":changed});
+    if let Action::Move { priority: Some(priority), .. } = &request.action {
+        data["priority"] = json!(priority);
+        data["place"] = json!(reordered.position);
+    }
     let undo = if request.context.dry_run {
         text = format!("Preview. {text} Nothing has changed.");
         engine::preview(&tx, state, inputs, &mut data, &mut text, &changed)?;
         None
     } else {
-        let before =
-            (!undoable.is_empty()).then(|| json!({"rows":undoable, "shifted":shifted, "removed":!removed.is_empty()}));
+        let before = (!undoable.is_empty())
+            .then(|| json!({"rows":undoable, "shifted":reordered.shifted, "removed":!removed.is_empty()}));
         let event = history::record(&tx, by, KIND, &text, before.as_ref())?;
         tx.execute(
             "INSERT INTO event_job (event_id,job_id) SELECT ?,value FROM json_each(?)",

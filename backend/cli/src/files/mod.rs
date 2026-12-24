@@ -1,7 +1,7 @@
 //! The commands of the page Files.
 
 use crate::shared::{Args, Failure, Runner, absolute, fields, job, table};
-use comsolq_pages::files::{Contents, FilesIntent, FilesView, FolderRow, Memory, Order};
+use comsolq_pages::files::{FilesIntent, FilesView, FolderRow, Memory, Order};
 use comsolq_pages::shared::Next;
 use comsolq_shared::files::Kind;
 use comsolq_shared::work::Action;
@@ -25,14 +25,25 @@ pub fn clean(mut args: Args) -> Result<Action, Failure> {
     let older_seconds = args.seconds("--older")?;
     let unfetched = args.flag("--unfetched");
     let preview = args.value("--preview")?;
+    let mut files = vec![];
+    while let Some(file) = args.value("--file")? {
+        comsolq_shared::files::file_folder(&file).map_err(Failure::refused)?;
+        files.push(file);
+    }
     let (jobs, kinds) = selection(args)?;
+    if !files.is_empty() {
+        if !jobs.is_empty() || !kinds.is_empty() || older_seconds.is_some() {
+            return Err(Failure::refused("Use --file alone, without jobs, kinds or --older."));
+        }
+        return Ok(Action::Clean { jobs, kinds, files: Some(files), older_seconds, unfetched, preview });
+    }
     if jobs.is_empty() != older_seconds.is_some() {
         return Err(Failure::refused("Name jobs or give their age with --older 30d."));
     }
     if kinds.is_empty() {
         return Err(Failure::refused("Name the kinds to clean, for example model or other."));
     }
-    Ok(Action::Clean { jobs, kinds, older_seconds, unfetched, preview })
+    Ok(Action::Clean { files: None, jobs, kinds, older_seconds, unfetched, preview })
 }
 
 fn selection(mut args: Args) -> Result<(Vec<String>, Vec<Kind>), Failure> {
@@ -79,7 +90,10 @@ pub fn files(runner: &Runner, mut args: Args) -> Result<String, Failure> {
     }
     let mut memory = Memory::default();
     for filter in filters {
-        memory.act(filter, &state).map_err(Failure::refused)?;
+        if let Next::Ask(request) = memory.act(filter, &state).map_err(Failure::refused)? {
+            let answer = runner.ask(request.clone())?;
+            memory.answered(&request, &answer);
+        }
     }
     let view = memory.view(&state);
     if runner.json {
@@ -94,6 +108,7 @@ pub fn files(runner: &Runner, mut args: Args) -> Result<String, Failure> {
 fn order(name: &str) -> Result<Order, Failure> {
     let all = [
         ("newest", Order::Newest),
+        ("name", Order::Name),
         ("original", Order::Original),
         ("results", Order::Results),
         ("model", Order::Model),
@@ -131,26 +146,13 @@ fn inside(runner: &Runner, state: &State, folder: String) -> Result<String, Fail
     let Answer::Inside { files, .. } = &answer else {
         return Err(Failure::refused("The engine did not name the files."));
     };
+    let path = state.folders.iter().find(|f| f.id == folder).map(|f| f.path.as_str()).unwrap_or_default();
     if runner.json {
-        let path = state.folders.iter().find(|f| f.id == folder).map(|f| &f.path);
         return Ok(serde_json::json!({ "folder": folder, "path": path, "files": files }).to_string());
     }
-    memory.answered(&request, &answer);
-    let view = memory.view(state);
-    let open = view.unfinished.iter().chain(&view.rows).find_map(|row| row.inside.as_ref());
-    Ok(open.map_or(String::new(), contents))
-}
-
-fn contents(open: &Contents) -> String {
-    let of_kind = |(kind, files): (Kind, &comsolq_pages::files::KindFiles)| {
-        files
-            .files
-            .iter()
-            .map(|file| {
-                vec![kind.id().into(), [&*file.name, &file.times].join(" ").trim_end().into(), file.size.clone()]
-            })
-            .collect::<Vec<Vec<String>>>()
-    };
-    let rows: Vec<Vec<String>> = Kind::ALL.into_iter().zip(&open.kinds).flat_map(of_kind).collect();
-    format!("{}\n{}", open.path, table(&rows, &[2])).trim_end().into()
+    let rows = files
+        .iter()
+        .map(|file| vec![file.category.id().into(), file.name.clone(), comsolq_shared::words::size(file.mb)])
+        .collect::<Vec<_>>();
+    Ok(format!("{}\n{}", path, table(&rows, &[2])).trim_end().into())
 }

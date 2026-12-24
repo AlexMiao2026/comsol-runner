@@ -105,10 +105,21 @@ fn file_actions_require_unambiguous_targets() {
     assert!(matches!(files::fetch(args("J2 J3.4 --to results/subdir --replace")).unwrap(),
         Action::Fetch { jobs, kinds, to, replace:true } if jobs == ["J2","J3.4"] && kinds == [Kind::Results] && Path::new(&to).is_absolute()));
     assert!(matches!(files::clean(args("--older 30d all --unfetched")).unwrap(),
-        Action::Clean { jobs, kinds, older_seconds: Some(2592000), unfetched: true, preview: None } if jobs.is_empty() && kinds == Kind::ALL));
+        Action::Clean { jobs, kinds, files: None, older_seconds: Some(2592000), unfetched: true, preview: None } if jobs.is_empty() && kinds == Kind::ALL));
     assert!(matches!(files::clean(args("J1 model --preview token")).unwrap(),
         Action::Clean { jobs, preview: Some(token), .. } if jobs == ["J1"] && token == "token"));
     assert!(files::clean(args("J1 model --preview")).is_err());
+    assert!(matches!(files::clean(args("--file J2/results/J2.1/a.csv --file J2/logs/J2.2/b.log")).unwrap(),
+        Action::Clean { files: Some(paths), jobs, kinds, .. } if paths.len() == 2 && jobs.is_empty() && kinds.is_empty()));
+    for bad in [
+        "--file",
+        "--file J2/results/",
+        "--file J2/results/../a",
+        "J2 all --file J2/results/a",
+        "--older 1d --file J2/results/a",
+    ] {
+        assert!(files::clean(args(bad)).is_err(), "{bad}");
+    }
     for line in ["", "J1", "all", "J1 --older 1d all", "J2.0 model", "J2 models", "--older 0s model"] {
         assert!(files::clean(args(line)).is_err(), "{line}");
     }
@@ -189,7 +200,10 @@ fn timeline_exports_all_pages_and_import_sends_the_checked_file() {
     assert_eq!(view["timeline"]["tracks"][0]["runs"].as_array().unwrap().len(), 61);
     assert!(view["counts"].as_array().unwrap().iter().any(|c| c["word"] == "done" && c["jobs"] == 61));
     let schedule = &view["schedule"];
-    assert_eq!(schedule["showNow"], false);
+    // All spans the idle time after the last run, up to the live edge.
+    assert_eq!(schedule["showNow"], true);
+    assert_eq!(schedule["live"], true);
+    assert_eq!(schedule["now"], 1.0);
     let clips = schedule["lanes"][0]["clips"].as_array().unwrap();
     assert_eq!(clips.iter().map(|c| c["rows"].as_u64().unwrap()).sum::<u64>(), 61 * 4);
     let zoom = slots("--slots --span 1 --focus 0.5 --earlier");
@@ -197,6 +211,9 @@ fn timeline_exports_all_pages_and_import_sends_the_checked_file() {
     assert!(zoom["schedule"]["range"].is_string());
     let inward = slots("--slots --zoom 1 --at 0.5");
     assert_ne!(inward["schedule"]["range"], schedule["range"]);
+    assert_eq!(inward["schedule"]["showNow"], false);
+    assert_eq!(inward["schedule"]["live"], false);
+    assert_eq!(inward["schedule"]["later"], true);
     assert_eq!(inward["schedule"]["canZoomOut"], true);
     let outward = slots("--slots --focus 0.5 --zoom -3");
     assert_eq!(outward["schedule"], *schedule);
@@ -219,13 +236,37 @@ fn timeline_exports_all_pages_and_import_sends_the_checked_file() {
 
 #[test]
 fn help_is_available_without_the_engine() {
-    for (command, option) in [("stop", "--waiting-only"), ("clean", "--preview TOKEN")] {
+    for (command, option) in [
+        ("stop", "--waiting-only"),
+        ("clean", "--preview TOKEN"),
+        ("clean", "--file PATH"),
+        ("recording", "--interval 2|5|10"),
+    ] {
         assert!(HELP.contains(option));
         assert!(help(args(command), false).unwrap().text.contains(option));
     }
     for command in [
-        "submit", "measure", "show", "set", "move", "pause", "resume", "stop", "again", "wait", "inbox", "list",
-        "files", "fetch", "clean", "machine", "engine", "agent", "undo", "timeline",
+        "submit",
+        "measure",
+        "show",
+        "set",
+        "move",
+        "pause",
+        "resume",
+        "stop",
+        "again",
+        "wait",
+        "inbox",
+        "list",
+        "files",
+        "fetch",
+        "clean",
+        "machine",
+        "recording",
+        "engine",
+        "agent",
+        "undo",
+        "timeline",
     ] {
         let answer: Value = serde_json::from_str(&help(args(command), true).unwrap().text).unwrap();
         assert!(!answer["help"].as_str().unwrap().is_empty());
@@ -327,6 +368,34 @@ fn follow_exits_at_the_last_stage() {
     let answer = watch("follow", vec![(4, "10%", json!({})), (0, "done", json!({}))], false, true);
     assert_eq!(answer.code, 0);
     assert!(answer.text.contains("done"));
+}
+
+#[test]
+fn forwarded_state_refuses_helper_controls_even_in_a_preview() {
+    let mut runner = Runner::new(&mut args("--as owner"), &[], true).unwrap();
+    runner.context.session = None;
+    runner.home = env::temp_dir().join(format!("cq-{}-forward", std::process::id()));
+    fs::create_dir(&runner.home).unwrap();
+    let listener = Listener::bind(&runner.home).unwrap();
+    let engine = thread::spawn(move || {
+        for _ in 0..2 {
+            let mut stream = listener.accept().unwrap();
+            assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::State);
+            let state = comsolq_shared::State { via_helper: true, ..Default::default() };
+            stream.send(&Answer::State(Box::new(state))).unwrap();
+        }
+    });
+    for (dry_run, line) in [(true, "Lab --reconnect"), (false, "Lab --stop-helper")] {
+        runner.context.dry_run = dry_run;
+        let failure = settings::machine(&runner, args(line)).unwrap_err();
+        assert_eq!(failure.code, 2);
+        assert!(failure.text.contains("owner on the queue computer"));
+    }
+    engine.join().unwrap();
+    for file in ["engine.sock", "engine.lock"] {
+        fs::remove_file(runner.home.join(file)).unwrap();
+    }
+    fs::remove_dir(runner.home).unwrap();
 }
 
 #[test]

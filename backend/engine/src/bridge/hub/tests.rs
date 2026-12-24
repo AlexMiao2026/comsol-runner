@@ -80,6 +80,14 @@ fn reverse_requests_wait_for_approval_and_stop_on_revocation() -> Result<()> {
     assert_eq!(watch.join().unwrap()?, json!(Answer::State(Box::default())));
     let quit = Call { who: "test".into(), command: None, request: Request::Quit };
     assert!(matches!(client.call_checked("queue.ask", json!(quit), TIMEOUT), Err(Error::Refused(_))));
+    for action in [
+        Settings::Helper { machine: "lab".into(), connect: true },
+        Settings::Helper { machine: "lab".into(), connect: false },
+        Settings::QuitHelper { token: "x".into() },
+    ] {
+        let call = Call { who: "owner".into(), command: None, request: action.into() };
+        assert!(matches!(client.call_checked("queue.ask", json!(call), TIMEOUT), Err(Error::Refused(_))));
+    }
     let import = queue::Request::ImportTimeline { source: "Other".into(), timeline: Default::default() };
     let call = Call { who: "owner".into(), command: None, request: import.into() };
     assert!(matches!(client.call_checked("queue.ask", json!(call), TIMEOUT), Err(Error::Refused(_))));

@@ -6,6 +6,10 @@ use comsolq_shared::queue::{JobState, Timeline};
 
 const BASE: i64 = 1_700_000_000_000;
 
+fn view(page: &mut Memory, state: &State) -> Schedule {
+    page.view(state).schedule
+}
+
 fn record(id: &str, start: i64, end: i64, cores: u32) -> RunRecord {
     RunRecord {
         id: id.into(),
@@ -27,7 +31,7 @@ fn record(id: &str, start: i64, end: i64, cores: u32) -> RunRecord {
 
 fn history(runs: Vec<RunRecord>) -> State {
     State {
-        now: (BASE / 1000 + 86_400) as f64,
+        now: runs.iter().map(|r| r.end_ms).max().unwrap_or(BASE) as f64 / 1000.0,
         timeline: Timeline { total: runs.len() as u64, runs },
         ..State::default()
     }
@@ -35,6 +39,42 @@ fn history(runs: Vec<RunRecord>) -> State {
 
 fn bands(schedule: &Schedule, id: &str) -> Vec<(u32, u32)> {
     schedule.lanes.iter().flat_map(|lane| &lane.clips).filter(|c| c.job == id).map(|c| (c.top, c.rows)).collect()
+}
+
+#[test]
+fn helpers_distinguish_a_manual_stop_from_an_unexpected_disconnect() {
+    use crate::shared::HelperState;
+    let mut state = Example::load().state;
+    let mut page = Memory::default();
+    let local = state.machines.iter().position(|m| m.address.is_none()).unwrap();
+    assert!(view(&mut page, &state).lanes[local].helper.is_none());
+    let remote = state.machines.iter().position(|m| m.address.is_some()).unwrap();
+    state.machines[remote].online = false;
+    let lost = view(&mut page, &state).lanes.remove(remote);
+    assert_eq!(lost.closed_tone, Tone::Warn);
+    assert!(lost.closed.starts_with("No connection"));
+    state.machines[remote].helper = Some(HelperState::Stopped);
+    let stopped = view(&mut page, &state).lanes.remove(remote);
+    assert_eq!(stopped.closed_tone, Tone::Plain);
+    assert_eq!(stopped.closed, "Helper stopped");
+    let control = stopped.helper.unwrap();
+    assert!(control.enabled && control.connect);
+    let machine = stopped.id;
+    let intent = QueueIntent::Helper { machine: machine.clone(), connect: control.connect };
+    assert_eq!(page.act(intent, &state), HelperControl::request(machine, true));
+    state.via_helper = true;
+    let forwarded = view(&mut page, &state);
+    assert!(forwarded.lanes.iter().all(|lane| lane.helper.is_none()));
+    assert_eq!(forwarded.lanes[remote].closed, stopped.closed);
+}
+
+#[test]
+fn archive_only_history_has_a_compact_time_range_and_no_helper_controls() {
+    let state = history(vec![record("J1", 0, 120_000, 2)]);
+    let schedule = view(&mut Memory::default(), &state);
+    assert!(schedule.lanes[0].helper.is_none());
+    let from = words::clock(BASE as f64 / 1000.0);
+    assert_eq!(schedule.short_range, format!("{from} – {}", words::clock(state.now)));
 }
 
 #[test]
@@ -70,7 +110,7 @@ fn zoom_keeps_the_pointer_time_and_restores_all_tracks_and_slots() {
     let mut second = record("J3", 21_000, 31_000, 3);
     second.machine = "mac".into();
     second.machine_name = "Laptop".into();
-    let state = history(vec![record("J1", 0, 92_000, 1), record("J2", 21_000, 21_000, 2), second]);
+    let state = history(vec![record("J1", 1_000, 81_000, 1), record("J2", 21_000, 21_000, 2), second]);
     let mut page = Memory::default();
     let all = page.view(&state);
     assert!(all.schedule.can_zoom_in && !all.schedule.can_zoom_out);
@@ -86,7 +126,7 @@ fn zoom_keeps_the_pointer_time_and_restores_all_tracks_and_slots() {
     assert_eq!(zoom.zoom_at, 0.5);
     assert_eq!(zoom.lanes[0].clips[1].left, at);
     assert_eq!(zoom.lanes[1].clips[0].left, at);
-    assert!((zoom.lanes[1].clips[0].width - 0.2).abs() < 1e-10);
+    assert_eq!(zoom.lanes[1].clips[0].width, 0.25);
     assert_eq!(bands(&zoom, "0:J2"), bands(&all.schedule, "0:J2"));
     page.act(QueueIntent::Zoom { at, inward: false }, &state);
     assert_eq!(page.view(&state), all);
@@ -106,7 +146,7 @@ fn zoom_buttons_follow_live_and_can_return_to_a_span_wider_than_the_history() {
     let point = page.view(&state).schedule;
     assert!(!point.can_zoom_in && !point.can_zoom_out);
     assert_eq!(point.lanes[0].clips[0].width, 0.);
-    page.act(QueueIntent::Live, &state);
+    page.act(QueueIntent::Span { minutes: 5 }, &state);
     let live = page.view(&state).schedule;
     assert!(live.can_zoom_in && !live.can_zoom_out);
     page.act(QueueIntent::Zoom { at: live.zoom_at, inward: true }, &state);
@@ -125,7 +165,7 @@ fn zoom_buttons_follow_live_and_can_return_to_a_span_wider_than_the_history() {
     }
     let smallest = page.view(&state).schedule;
     assert!(!smallest.can_zoom_in && smallest.can_zoom_out);
-    assert_eq!(smallest.lanes[0].clips[0].width, 0.9);
+    assert_eq!(smallest.lanes[0].clips[0].width, 1.0);
 }
 
 #[test]
@@ -138,7 +178,7 @@ fn milliseconds_and_archive_keys_are_shared_across_tracks() {
     other.machine_cores = Some(12);
     other.replay = false;
     let key = timeline::job_key(&other);
-    let mut no_start = record("J3", 0, 10_000, 1);
+    let mut no_start = record("J3", 0, 205, 1);
     no_start.start_ms = None;
     no_start.cores = None;
     no_start.state = JobState::Stopped;
@@ -147,7 +187,7 @@ fn milliseconds_and_archive_keys_are_shared_across_tracks() {
     let state = history(vec![first.clone(), first, other, stopped, no_start, record("J4", 208, 209, 4)]);
     let mut page = Memory::default();
     let all = page.view(&state).schedule;
-    assert!(!all.show_now && all.clock.is_empty() && !all.earlier && !all.later);
+    assert!(all.show_now && all.clock.starts_with("Now ") && !all.earlier && !all.later);
     assert_eq!(all.lanes.len(), 2);
     let desktop = &all.lanes[0];
     let laptop = &all.lanes[1];
@@ -193,7 +233,7 @@ fn split_runs_keep_every_slot_through_filtering_and_loading_an_older_page() {
 }
 
 #[test]
-fn only_recorded_starts_appear_and_the_clock_stops_at_the_actual_end() {
+fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() {
     let mut state = Example::load().state;
     state.jobs.truncate(1);
     state.timeline = Timeline::default();
@@ -246,12 +286,14 @@ fn only_recorded_starts_appear_and_the_clock_stops_at_the_actual_end() {
     state.now += 10_000.0;
     state.timeline = history(vec![record("J2", 100, 300, 3)]).timeline;
     let done = view(&mut page, &state);
-    assert!(!done.show_now);
+    assert!(done.show_now && done.live && done.now == 1.0);
+    assert!(done.lanes[0].progress.is_empty());
     assert_eq!(done.lanes[0].clips.len(), 2);
     assert_eq!(bands(&done, "J2"), [(3, 3)]);
     let a = &done.lanes[0].clips[0];
     let b = &done.lanes[0].clips[1];
     assert!(!a.archive && !b.archive);
+    assert!(b.left + b.width < 0.0001);
     assert!((a.width * 2.0 - b.width).abs() < 1e-8);
     state.jobs.remove(0);
     assert_eq!(bands(&view(&mut page, &state), "0:J2"), [(3, 3)]);
@@ -266,7 +308,7 @@ fn pan_and_focus_can_reach_a_subsecond_run_in_an_idle_multi_hour_history() {
     assert!(schedule.marks.iter().filter(|m| !m.text.is_empty()).count() > 3);
     page.axis.span(120);
     schedule = view(&mut page, &state);
-    assert!(schedule.earlier && !schedule.later && !schedule.show_now);
+    assert!(schedule.earlier && !schedule.later && schedule.show_now);
     page.axis.pan(false);
     schedule = view(&mut page, &state);
     assert!(!schedule.earlier && schedule.later);
@@ -281,5 +323,277 @@ fn pan_and_focus_can_reach_a_subsecond_run_in_an_idle_multi_hour_history() {
     page.axis.live();
     let latest = view(&mut page, &state);
     assert_eq!(latest.lanes[0].clips[0].job, "0:J2");
-    assert!(!latest.show_now && !latest.later);
+    assert!(latest.live && latest.show_now && !latest.later);
+}
+
+#[test]
+fn compress_global_idle_between_runs_and_through_now_even_when_a_machine_is_filtered_out() {
+    let mut other = record("J2", 100_000, 360_000, 2);
+    other.machine = "mac".into();
+    other.machine_name = "Laptop".into();
+    let mut state = history(vec![
+        record("J1", 0, 300_000, 1),
+        other,
+        record("J3", 582_000, 882_000, 1),
+        record("J4", 1_001_000, 1_301_000, 1),
+    ]);
+    state.now += 230.0;
+    let mut page = Memory::default();
+    let initial = page.view(&state).schedule;
+    assert!(initial.gaps.is_empty() && !initial.compress_idle);
+    page.act(QueueIntent::CompressIdle { enabled: true }, &state);
+    let all = page.view(&state).schedule;
+    assert!(all.compress_idle && all.show_now);
+    let [first, middle, last] = all.gaps.as_slice() else { panic!() };
+    assert_eq!(first.label, "// 3 min 42 s");
+    assert_eq!(middle.label, "// 1 min 59 s");
+    assert_eq!(last.label, "// 3 min 50 s");
+    // 960 busy seconds across both computers plus three 16-second bands.
+    assert_eq!(first.left, 360.0 / 1008.0);
+    assert_eq!(all.lanes[0].clips[1].left, first.left + first.width);
+    assert_eq!(last.left + last.width, 1.0);
+    for gap in &all.gaps {
+        assert!((gap.width - 16.0 / 1008.0).abs() < 1e-9);
+        assert!(all.marks.iter().all(|m| m.at < gap.left || m.at > gap.left + gap.width));
+    }
+    assert_eq!(all.range, initial.range);
+    page.act(QueueIntent::Find { text: "J3".into() }, &state);
+    let filtered = page.view(&state).schedule;
+    assert_eq!(all.gaps, filtered.gaps);
+    assert_eq!(filtered.lanes[0].clips, [all.lanes[0].clips[1].clone()]);
+    assert!(filtered.lanes[1].clips.is_empty());
+    page.act(QueueIntent::Find { text: String::new() }, &state);
+    page.act(QueueIntent::CompressIdle { enabled: false }, &state);
+    assert_eq!(page.view(&state).schedule, initial);
+}
+
+#[test]
+fn many_gaps_share_a_fifth_of_the_chart_without_expanding_short_handoffs() {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for i in 0..124 {
+        runs.push(record(&format!("J{i}"), start, start + 1000, 1));
+        start += 1000 + if i == 0 { 1 } else { 222_000 };
+    }
+    let mut state = history(runs);
+    state.now += 21_600.0;
+    let mut page = Memory::default();
+    page.axis.compress_idle = true;
+    let all = view(&mut page, &state);
+    assert!(!all.earlier && !all.later && all.show_now);
+    let clips = &all.lanes[0].clips;
+    assert_eq!(clips.len(), 124);
+    assert_eq!(all.gaps.len(), 123);
+    let short = clips[1].left - clips[0].width;
+    assert!((short - 1.0 / 155_000.0).abs() < 1e-12);
+    assert!((all.gaps.iter().map(|gap| gap.width).sum::<f64>() + short - 0.2).abs() < 1e-12);
+    assert!(clips.iter().all(|clip| (clip.width - 1.0 / 155.0).abs() < 1e-12));
+}
+
+#[test]
+fn an_instant_at_now_stays_on_the_edge_after_fractional_bands() {
+    let mut runs: Vec<_> = (0..7).map(|i| record(&format!("J{i}"), i * 1000, i * 1000 + 100, 1)).collect();
+    runs.push(record("J7", 7000, 7000, 1));
+    let state = history(runs);
+    let mut page = Memory::default();
+    page.axis.compress_idle = true;
+    let all = view(&mut page, &state);
+    let clips = &all.lanes[0].clips;
+    assert_eq!(clips.len(), 8);
+    assert_eq!((clips[7].left, clips[7].width), (1.0, 0.0));
+}
+
+#[test]
+fn detached_history_keeps_its_end_as_the_clock_moves() {
+    let mut state = history(vec![record("J1", 0, 600_000, 1)]);
+    state.now += 10_800.0;
+    let mut page = Memory::default();
+    page.axis.compress_idle = true;
+    page.axis.span(1);
+    let live = view(&mut page, &state);
+    assert!(live.show_now && live.live);
+    assert_eq!(live.range, axis::range(BASE + 541_000, BASE + 11_400_000, false));
+    page.axis.pan(false);
+    let past = view(&mut page, &state);
+    assert!(!past.show_now && !past.live);
+    assert_eq!(past.range, axis::range(BASE + 511_000, BASE + 571_000, false));
+    state.now += 10.0;
+    let later = view(&mut page, &state);
+    assert_eq!(later.range, past.range);
+    assert_eq!(later.marks, past.marks);
+    assert_eq!(later.clock, format!("Now {}", &words::stamp(state.now)[11..]));
+    page.axis.pan(true);
+    let edge = view(&mut page, &state);
+    assert!(edge.show_now && !edge.live && !edge.later);
+    assert!(edge.marks.iter().all(|mark| mark.gone));
+}
+
+#[test]
+fn instant_only_history_has_a_finite_scale_and_a_fractional_fit_needs_one_zoom_out() {
+    let mut page = Memory::default();
+    page.axis.compress_idle = true;
+    let points = history(vec![record("J1", 0, 0, 1), record("J2", 10_000, 10_000, 1)]);
+    let instants = view(&mut page, &points);
+    assert!(!instants.can_zoom_in && !instants.can_zoom_out);
+    assert_eq!(instants.lanes[0].clips.len(), 2);
+    assert!(instants.gaps[0].width > 0.0 && instants.gaps[0].width < 0.02);
+
+    let mut state = history(vec![record("J1", 0, 99, 1)]);
+    state.now += 1200.0;
+    let all = view(&mut page, &state);
+    // A fitted 100.65 ms rounds to 50 ms on zoom in.
+    page.axis.zoom(1.0, true);
+    assert!(view(&mut page, &state).can_zoom_out);
+    page.axis.zoom(1.0, false);
+    assert_eq!(view(&mut page, &state), all);
+}
+
+#[test]
+fn only_gaps_wider_than_a_band_fold_and_the_band_tracks_the_zoom() {
+    let state = history(vec![record("J1", 0, 30_000, 1), record("J2", 31_000, 70_000, 1)]);
+    let mut page = Memory::default();
+    page.axis.compress_idle = true;
+    page.axis.width(600.0);
+    let all = view(&mut page, &state);
+    assert!(all.gaps.is_empty());
+    assert_eq!(all.lanes[0].clips[1].left, 31.0 / 70.0);
+    page.axis.zoom(0.45, true);
+    let zoom = view(&mut page, &state);
+    assert!((zoom.gaps[0].width - 0.025).abs() < 1e-12);
+    page.axis.width(2000.0);
+    let wider = view(&mut page, &state);
+    assert!((wider.gaps[0].width - 0.01).abs() < 1e-12);
+    assert!((wider.lanes[0].clips[1].left - 0.45 + 500.0 / 35_000.0).abs() < 1e-12);
+}
+
+#[test]
+fn zoom_focus_and_pan_restore_real_time_inside_a_compressed_gap() {
+    let state = history(vec![record("J1", 0, 600_000, 1), record("J2", 7_800_000, 8_400_000, 1)]);
+    let mut page = Memory::default();
+    page.axis.width(1000.0);
+    page.act(QueueIntent::CompressIdle { enabled: true }, &state);
+    let all = view(&mut page, &state);
+    let at = all.gaps[0].left + all.gaps[0].width / 4.0;
+    page.axis.zoom(at, true);
+    let zoom = view(&mut page, &state);
+    let gap = &zoom.gaps[0];
+    assert!((gap.width - 0.02).abs() < 1e-9);
+    assert!((gap.left + gap.width / 4.0 - at).abs() < 1e-9);
+    page.axis.focus(at);
+    let focused = view(&mut page, &state);
+    assert!(!focused.live && !focused.show_now && focused.clock == all.clock);
+    let end = focused.marks.last().unwrap();
+    assert_eq!(end.at, 1.0);
+    assert!(!end.gone && focused.range.ends_with(&end.text));
+    assert!(focused.marks.iter().filter(|m| m.gone).all(|m| m.at < 0.84));
+    let gap = &focused.gaps[0];
+    assert!((gap.left + gap.width / 4.0 - 0.5).abs() < 1e-9);
+    page.axis.pan(false);
+    let earlier = view(&mut page, &state);
+    assert!((earlier.gaps[0].left - gap.left - 0.5).abs() < 1e-5);
+    page.axis.pan(true);
+    let back = view(&mut page, &state);
+    assert!((back.gaps[0].left - gap.left).abs() < 1e-5);
+    page.act(QueueIntent::CompressIdle { enabled: false }, &state);
+    let linear = view(&mut page, &state);
+    assert_eq!(linear.range, axis::range(BASE + 2_323_500, BASE + 2_476_500, false));
+    page.act(QueueIntent::Live, &state);
+    let live = view(&mut page, &state);
+    assert!(live.show_now && live.live);
+    assert_eq!(live.range, axis::range(BASE + 8_247_000, BASE + 8_400_000, false));
+}
+
+#[test]
+fn millisecond_zoom_skips_a_day_of_idle_ticks_and_can_zoom_back_to_all() {
+    let mut state = history(vec![record("J1", 0, 100, 1)]);
+    state.now += 86_400.0;
+    let mut page = Memory::default();
+    page.act(QueueIntent::CompressIdle { enabled: true }, &state);
+    let all = view(&mut page, &state);
+    assert!(all.lanes[0].clips[0].width > 0.98);
+    page.axis.span(60);
+    page.axis.pan(false);
+    assert_eq!(view(&mut page, &state), all);
+    page.axis.zoom(1.0, true);
+    let closer = view(&mut page, &state);
+    assert!(closer.earlier && closer.live && !closer.later);
+    page.axis.zoom(1.0, false);
+    assert_eq!(view(&mut page, &state), all);
+    let mut schedule = all.clone();
+    for _ in 0..20 {
+        page.axis.zoom(schedule.zoom_at, true);
+        schedule = view(&mut page, &state);
+    }
+    assert!(!schedule.can_zoom_in && schedule.can_zoom_out);
+    assert!(schedule.show_now && schedule.marks.len() <= 10);
+    let [gap] = schedule.gaps.as_slice() else { panic!() };
+    assert!((gap.width - 20.0 / 1200.0).abs() < 1e-9);
+    assert_eq!(gap.left + gap.width, 1.0);
+    for _ in 0..20 {
+        page.axis.zoom(schedule.zoom_at, false);
+        schedule = view(&mut page, &state);
+    }
+    assert_eq!(schedule, all);
+}
+
+#[test]
+fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filtering() {
+    let mut state = Example::load().state;
+    state.jobs.truncate(3);
+    state.machines.truncate(1);
+    state.machines[0].cores = 6;
+    state.timeline = history(vec![record("J1", 0, 100_000, 1), record("J2", 1, 720_000, 2)]).timeline;
+    state.now = BASE as f64 / 1000.0 + 900.0;
+    for (job, id) in state.jobs.iter_mut().zip(["J3", "J4", "J5"]) {
+        job.id = id.into();
+        job.batch = None;
+        job.state = JobState::Waiting;
+        job.paused = false;
+        job.start = None;
+    }
+    let machine = state.machines[0].id.clone();
+    let active = &mut state.jobs[0];
+    active.machine = Some(machine.clone());
+    active.cores = Some(4);
+    active.state = JobState::Running;
+    active.start = Some(state.now - 210.0);
+    active.end = Some(state.now + 99_999.0);
+    active.percent = 37;
+    state.next_up = vec![
+        Candidate { id: "J5".into(), machine: machine.clone(), cores: 1, memory: 3, gpu: false },
+        Candidate { id: "J4".into(), machine, cores: 5, memory: 8, gpu: true },
+    ];
+    let mut page = Memory::default();
+    page.act(QueueIntent::Open { id: "J3".into() }, &state);
+    let all = view(&mut page, &state);
+    let lane = &all.lanes[0];
+    assert_eq!(bands(&all, "J3"), [(0, 1), (3, 3)]);
+    assert_eq!(lane.usage, "4 / 6 slots in use");
+    assert_eq!(lane.min_core, 17.0);
+    let [chip] = lane.progress.as_slice() else { panic!() };
+    assert_eq!((chip.top, chip.rows, chip.percent), (3, 3, 37));
+    assert!(chip.picked && chip.about.contains("37%"));
+    for clip in lane.clips.iter().filter(|clip| clip.job == "J3") {
+        assert!(clip.picked && clip.hue == chip.hue && clip.left + clip.width == 1.0);
+        assert!(clip.more[0].contains("elapsed") && !clip.more[0].contains('%'));
+    }
+    let [first, second] = lane.next_up.as_slice() else { panic!() };
+    assert_eq!((&*first.job, first.top, first.rows), ("J5", 0, 1));
+    assert_eq!((&*second.job, second.top, second.rows), ("J4", 1, 5));
+    assert!(second.about.contains("8 GB · GPU"));
+    assert!(lane.clips.iter().all(|c| c.look != Look::Waiting));
+    page.axis.focus(0.1);
+    let earlier = view(&mut page, &state);
+    assert!(!earlier.show_now && bands(&earlier, "J3").is_empty());
+    assert_eq!(earlier.lanes[0].progress, lane.progress);
+    assert_eq!(earlier.lanes[0].next_up, lane.next_up);
+    page.act(QueueIntent::Open { id: "J4".into() }, &state);
+    page.act(QueueIntent::Find { text: "J4".into() }, &state);
+    let filtered = view(&mut page, &state);
+    let shown = &filtered.lanes[0];
+    assert_eq!(shown.usage, lane.usage);
+    assert_eq!(shown.min_core, lane.min_core);
+    assert!(shown.progress.is_empty() && shown.clips.is_empty());
+    assert_eq!(shown.next_up, [Clip { picked: true, ..second.clone() }]);
+    assert_eq!(filtered.detail, second.about);
 }

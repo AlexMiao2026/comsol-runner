@@ -1,91 +1,43 @@
 //! Group waiting jobs into rows for the window and whole submissions for the command.
 
-use super::controls::{self, Location, QueueControls};
-use super::{Detail, Look, Memory, detail, fits, job_hue, machine_name};
+pub(super) use super::Row;
+use super::controls::{self, Location};
+use super::{Look, Memory, Param, Part, Progress, QueueFieldKind, detail, fits, job_hue, machine_name};
 use crate::shared::{Remark, Tone, matches};
-use comsolq_shared::queue::{Job, JobState, Priority};
+use comsolq_shared::queue::{Candidate, Job, JobState, Priority};
 use comsolq_shared::{State, words};
-use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Ended jobs that are shown at first.
 const ENDED_FIRST: usize = 6;
 /// With more runs than this the strip puts them together by state.
 const STRIP: usize = 60;
 
+/// Index batches and candidates once per view for row labels, resource choices and bulk edits.
+pub(super) struct Data<'a> {
+    pub state: &'a State,
+    pub candidates: HashMap<&'a str, &'a Candidate>,
+    /// History reports omit GPU and notification fields, even for local jobs.
+    pub live: HashSet<&'a str>,
+    batch_names: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Data<'a> {
+    pub fn new(state: &'a State) -> Self {
+        Self {
+            state,
+            candidates: state.next_up.iter().map(|item| (item.id.as_str(), item)).collect(),
+            live: state.jobs.iter().map(|job| job.id.as_str()).collect(),
+            batch_names: state.batches.iter().map(|batch| (batch.id.as_str(), batch.name.as_str())).collect(),
+        }
+    }
+}
+
 pub(super) struct List {
     pub rows: Vec<Row>,
     pub more: String,
     pub nothing: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct Row {
-    /// The number of the job or batch.
-    pub id: String,
-    pub name: String,
-    /// Its number, project and agent.
-    pub about: String,
-    pub hue: u8,
-    pub look: Look,
-    /// Its place in the queue, while it waits.
-    pub place: Option<u32>,
-    /// None once all runs have ended.
-    pub ticked: Option<bool>,
-    pub movable: bool,
-    /// A history record with no corresponding local job.
-    pub archive: bool,
-    /// Tooltip for the Resume shortcut. Empty hides it.
-    pub resume: String,
-    pub controls: QueueControls,
-    /// Empty when the runs of a batch have different files.
-    pub file: String,
-    pub params: Vec<Param>,
-    pub machine: String,
-    pub cores: String,
-    pub memory: String,
-    pub gpu: bool,
-    pub priority: String,
-    pub priority_hue: u8,
-    pub progress: Progress,
-    /// Only of the open one.
-    pub detail: Option<Detail>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct Param {
-    pub name: String,
-    pub value: String,
-    /// The runs of the batch have different ones.
-    pub varies: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct Progress {
-    /// One part for a job, one for each run of a batch.
-    pub parts: Vec<Part>,
-    /// `63%`, or empty.
-    pub percent: String,
-    pub text: String,
-    pub more: String,
-    pub remark: Option<Remark>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct Part {
-    pub look: Look,
-    pub runs: u32,
-    pub percent: u8,
 }
 
 /// Everything that was handed in with one command.
@@ -197,7 +149,7 @@ pub(super) fn open<'a>(memory: &Memory, state: &'a State) -> Vec<Entry<'a>> {
     open
 }
 
-fn sort_open(open: &mut [Entry]) {
+pub(super) fn sort_open(open: &mut [Entry]) {
     open.sort_by(|a, b| match (a.active.first(), b.active.first()) {
         (Some(a), Some(b)) => a.start.unwrap_or(0.0).total_cmp(&b.start.unwrap_or(0.0)),
         (Some(_), None) => Ordering::Less,
@@ -206,30 +158,49 @@ fn sort_open(open: &mut [Entry]) {
     });
 }
 
-pub(super) fn waiting(memory: &Memory, state: &State) -> List {
+pub(super) fn waiting(memory: &Memory, data: &Data) -> List {
+    let state = data.state;
+    let mut previous = None;
     let rows: Vec<_> = open(memory, state)
         .iter()
         .enumerate()
-        .map(|(index, entry)| row(memory, state, entry, Some(index as u32 + 1)))
+        .map(|(index, entry)| {
+            let mut item = row(memory, data, entry, Some(index as u32 + 1));
+            let priority = entry.waiting[0].priority;
+            item.boundary = previous.replace(priority).is_some_and(|last| last != priority);
+            item
+        })
         .collect();
     let nothing = if !rows.is_empty() {
         ""
     } else if state.jobs.iter().any(|job| job.is_waiting()) {
-        "No waiting jobs match."
+        "No queued jobs match."
     } else {
-        "No jobs waiting."
+        "No jobs queued."
     };
     List { rows, more: String::new(), nothing: nothing.into() }
 }
 
-pub(super) fn selected(memory: &Memory, state: &State) -> Option<Row> {
+pub(super) fn active(memory: &Memory, data: &Data, filter: bool) -> Vec<Row> {
+    let mut jobs = data
+        .state
+        .jobs
+        .iter()
+        .filter(|job| job.is_active() && (!filter || memory.matches_job(job)))
+        .collect::<Vec<_>>();
+    jobs.sort_by(|a, b| a.start.unwrap_or_default().total_cmp(&b.start.unwrap_or_default()));
+    jobs.into_iter().map(|job| row(memory, data, &Entry::single(job), None)).collect()
+}
+
+pub(super) fn selected(memory: &Memory, data: &Data) -> Option<Row> {
     let id = memory.selected_id()?;
-    let job = state.jobs.iter().find(|job| job.id == id && job.is_active() && memory.matches_job(job))?;
-    Some(row(memory, state, &Entry::single(job), None))
+    let job = data.state.jobs.iter().find(|job| job.id == id && job.is_active() && memory.matches_job(job))?;
+    Some(row(memory, data, &Entry::single(job), None))
 }
 
 /// What runs comes first, then what waits in the order of the queue, then what has ended, newest first.
-pub(super) fn all(memory: &Memory, state: &State) -> List {
+pub(super) fn all(memory: &Memory, data: &Data) -> List {
+    let state = data.state;
     let (mut open, mut ended): (Vec<_>, Vec<_>) =
         Entry::all(state.jobs.iter()).into_iter().filter(|e| matches_jobs(memory, &e.jobs)).partition(Entry::is_open);
     sort_open(&mut open);
@@ -262,15 +233,53 @@ pub(super) fn all(memory: &Memory, state: &State) -> List {
         .map(|entry| {
             let waits = entry.active.is_empty() && !entry.waiting.is_empty();
             place += u32::from(waits);
-            row(memory, state, entry, waits.then_some(place))
+            row(memory, data, entry, waits.then_some(place))
         })
         .collect();
     List { rows, more, nothing: nothing.into() }
 }
 
-pub(super) fn row(memory: &Memory, state: &State, entry: &Entry, place: Option<u32>) -> Row {
+fn next_up(data: &Data, entry: &Entry) -> (String, String) {
+    if entry.waiting.is_empty() {
+        return ("—".into(), String::new());
+    }
+    let next: Vec<_> = entry.waiting.iter().filter_map(|job| data.candidates.get(job.id.as_str())).collect();
+    let Some(first) = next.first() else {
+        return ("—".into(), "Outside the next group of queued jobs.".into());
+    };
+    let label = if entry.is_batch() {
+        format!("{} of {}", next.len(), entry.waiting.len())
+    } else {
+        machine_name(data.state, &first.machine)
+    };
+    let lines =
+        next.iter().map(|run| format!("{} could run next on {}", run.id, machine_name(data.state, &run.machine)));
+    (label, lines.collect::<Vec<_>>().join("\n"))
+}
+
+fn description(entry: &Entry) -> (String, String) {
     let first = entry.jobs[0];
-    let batch = state.batches.iter().find(|b| b.id == entry.id);
+    let mut seen = HashSet::new();
+    let files: Vec<_> =
+        entry.jobs.iter().map(|j| j.file.as_str()).filter(|f| !f.is_empty() && seen.insert(*f)).collect();
+    let subtitle = match files.as_slice() {
+        [] => first.project.clone(),
+        [one] => one.to_string(),
+        [one, rest @ ..] => format!("{one} +{} more", rest.len()),
+    };
+    let about = [entry.id]
+        .into_iter()
+        .chain(files)
+        .chain([first.project.as_str(), first.agent.as_str()])
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (subtitle, about)
+}
+
+pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32>) -> Row {
+    let state = data.state;
+    let first = entry.jobs[0];
     let shown =
         [&entry.waiting, &entry.active, &entry.jobs].into_iter().find(|jobs| !jobs.is_empty()).unwrap_or(&entry.jobs);
     let each = if entry.jobs.len() > 1 { " each" } else { "" };
@@ -281,10 +290,41 @@ pub(super) fn row(memory: &Memory, state: &State, entry: &Entry, place: Option<u
         }
     }
     let (file, params) = params(entry);
+    let (subtitle, about) = description(entry);
+    let (next_up, next_hint) = next_up(data, entry);
+    let controls = controls::view(data, &entry.jobs, Some(entry.id), Location::Row);
+    let selected = |kind| {
+        controls
+            .fields
+            .iter()
+            .find(|field| field.kind == kind)
+            .and_then(|field| field.options.iter().find(|o| o.picked))
+            .map(|o| o.name.clone())
+    };
+    let cores = selected(QueueFieldKind::Cores)
+        .unwrap_or_else(|| shown[0].cores.map_or_else(|| "—".into(), |n| words::plural(n, "core") + each));
+    let memory_text = selected(QueueFieldKind::Memory)
+        .unwrap_or_else(|| shown[0].memory.map_or_else(|| "—".into(), |n| format!("{n} GB{each}")));
+    let current = shown[0];
+    let gpu_text = selected(QueueFieldKind::Gpu).unwrap_or_else(|| {
+        if current.is_waiting() || current.start.is_none() || !data.live.contains(current.id.as_str()) {
+            "—".into()
+        } else if current.gpu {
+            "On".into()
+        } else {
+            "Off".into()
+        }
+    });
+    let priority_text = selected(QueueFieldKind::Priority).unwrap_or_else(|| priority(current.priority).into());
+    let start = current.start.filter(|_| !current.is_waiting());
+    let end = current.ended_at.filter(|_| current.is_ended());
+    let (started, ended, elapsed, time_hint) = times(start, end, state.now, current.is_active());
     Row {
         id: entry.id.into(),
-        name: batch.map_or(&first.name, |b| &b.name).clone(),
-        about: [entry.id, &first.project, &first.agent].join(" · "),
+        display_id: entry.id.into(),
+        name: data.batch_names.get(entry.id).copied().unwrap_or(&first.name).to_owned(),
+        subtitle,
+        about,
         hue: job_hue(entry.id),
         look: entry.look(),
         place,
@@ -294,27 +334,55 @@ pub(super) fn row(memory: &Memory, state: &State, entry: &Entry, place: Option<u
         resume: if entry.look() != Look::Paused {
             String::new()
         } else if first.priority == Priority::Cutoff {
-            let host =
-                first.set.machine.as_ref().map_or_else(|| "one eligible computer".into(), |id| machine_name(state, id));
-            format!("May interrupt lower-priority jobs on {host}")
+            cutoff_notice(state, first)
         } else {
             "Allow this job to start".into()
         },
-        controls: controls::view(state, &entry.jobs, Some(entry.id), Location::Row),
+        controls,
         file,
         params,
         machine: machines.join(", "),
-        cores: shown[0].cores.map_or(String::new(), |n| words::plural(n, "core") + each),
-        memory: shown[0].memory.map_or(String::new(), |n| format!("{n} GB{each}")),
-        gpu: shown.iter().any(|j| j.gpu),
-        priority: priority(shown[0].priority).into(),
+        cores,
+        memory: memory_text,
+        gpu_text,
+        started,
+        ended,
+        elapsed,
+        time_hint,
+        status: if current.state == JobState::Stopping { "Stopping" } else { entry.look().label() }.into(),
+        next_up,
+        next_hint,
+        boundary: false,
+        priority: priority_text,
         priority_hue: priority_hue(Some(shown[0].priority)),
         progress: if entry.is_batch() { progress_of_batch(state, entry) } else { progress_of_job(state, first) },
+        preview: vec![],
         detail: (memory.selected_id() == Some(entry.id)
             || (memory.open.as_deref() == Some(entry.id)
                 && entry.jobs.iter().any(|job| Some(&job.id) == memory.run.as_ref())))
-        .then(|| detail::view(memory, state, entry)),
+        .then(|| detail::view(memory, data, entry)),
     }
+}
+
+pub(super) fn times(start: Option<f64>, end: Option<f64>, now: f64, active: bool) -> (String, String, String, String) {
+    let stamp = |time: Option<f64>| time.map_or_else(|| "—".into(), words::stamp);
+    let (from, to) = (stamp(start), stamp(end));
+    let hint = format!("{from} – {}", if active { "Now" } else { &to });
+    let elapsed = start.zip(end.or(active.then_some(now))).map_or_else(
+        || "—".into(),
+        |(a, b)| {
+            let seconds = (b.floor() - a.floor()).max(0.0) as u64;
+            let short = format!("{:02}:{:02}", seconds / 60 % 60, seconds % 60);
+            if seconds >= 3600 { format!("{}:{short}", seconds / 3600) } else { short }
+        },
+    );
+    let clock = |stamp: String| stamp.split_once(' ').map_or(stamp.clone(), |(_, time)| time.into());
+    (clock(from), clock(to), elapsed, hint)
+}
+
+pub(super) fn cutoff_notice(state: &State, job: &Job) -> String {
+    let host = job.set.machine.as_ref().map_or_else(|| "one eligible computer".into(), |id| machine_name(state, id));
+    format!("Cutoff may interrupt lower-priority jobs on {host}. Interrupted jobs restart from scratch.")
 }
 
 pub(super) fn target(state: &State, job: &Job) -> String {
@@ -327,7 +395,7 @@ pub(super) fn priority(priority: Priority) -> &'static str {
     match priority {
         Priority::Cutoff => "Cutoff",
         Priority::High => "High",
-        Priority::Medium => "Medium",
+        Priority::Medium => "Mid",
         Priority::Low => "Low",
     }
 }
@@ -414,14 +482,14 @@ fn time(state: &State, job: &Job) -> (String, String) {
     match job.state {
         JobState::Stopping => ("Stopping".into(), String::new()),
         JobState::Running => (
-            job.start.map_or("Running".into(), |start| format!("Running for {}", words::span(state.now - start))),
+            job.start.map_or("Running".into(), |start| format!("{} elapsed", words::span(state.now - start))),
             String::new(),
         ),
         JobState::Waiting => {
             let text = if job.paused {
                 "Paused"
             } else if job.why.is_empty() {
-                "Waiting"
+                "Queued"
             } else {
                 &job.why
             };
@@ -466,7 +534,9 @@ fn progress_of_batch(state: &State, entry: &Entry) -> Progress {
         parts,
         percent: String::new(),
         text: if jobs.len() == entry.waiting.len() {
-            words::listed([some(count(Look::Waiting), "waiting"), some(count(Look::Paused), "paused")])
+            let runs = words::plural(jobs.len() as i64, "run");
+            let paused = count(Look::Paused);
+            if paused == 0 { format!("{runs} queued") } else { format!("{runs}, {paused} paused") }
         } else {
             words::listed([
                 format!("{} of {} done", count(Look::Done), jobs.len()),
@@ -482,5 +552,28 @@ fn progress_of_batch(state: &State, entry: &Entry) -> Progress {
             .filter(|j| !j.is_ended())
             .find_map(|j| remark(j))
             .or_else(|| (entry.look() == Look::Failed).then(|| jobs.iter().find_map(|j| remark(j))).flatten()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::example::Example;
+
+    #[test]
+    fn missing_gpu_history_is_distinct_from_a_known_off_setting() {
+        let mut state = Example::load().state;
+        let mut job = state.jobs.remove(state.jobs.iter().position(|job| job.is_active()).unwrap());
+        job.state = JobState::Done;
+        job.ended_at = Some(state.now);
+        job.gpu = false;
+        let gpu =
+            |state: &State, job: &Job| row(&Memory::default(), &Data::new(state), &Entry::single(job), None).gpu_text;
+        assert_eq!(gpu(&state, &job), "—");
+        state.jobs.push(job);
+        let index = state.jobs.len() - 1;
+        assert_eq!(gpu(&state, &state.jobs[index]), "Off");
+        state.jobs[index].gpu = true;
+        assert_eq!(gpu(&state, &state.jobs[index]), "On");
     }
 }

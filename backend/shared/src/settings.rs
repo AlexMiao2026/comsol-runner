@@ -5,7 +5,116 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    Change { machine: String, change: Change },
+    Record {
+        recording: Recording,
+    },
+    Change {
+        machine: String,
+        change: Change,
+    },
+    Helper {
+        machine: String,
+        connect: bool,
+    },
+    /// Local bridge only. The live queue must first obtain a one-use token.
+    QuitHelper {
+        token: String,
+    },
+}
+
+/// Applies to every computer. Resource protection runs even when history is off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recording {
+    pub enabled: bool,
+    pub interval: u8,
+}
+
+impl Default for Recording {
+    fn default() -> Self {
+        Self { enabled: true, interval: 5 }
+    }
+}
+
+impl Recording {
+    pub const INTERVALS: [u8; 3] = [2, 5, 10];
+
+    pub fn validate(self) -> Result<Self, &'static str> {
+        if Self::INTERVALS.contains(&self.interval) {
+            Ok(self)
+        } else {
+            Err("Choose a sample interval of 2, 5 or 10 seconds.")
+        }
+    }
+}
+
+/// In increasing order of severity. Windows includes available commit in this decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pressure {
+    Normal,
+    Hold,
+    Freeze,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ram {
+    pub at_ms: i64,
+    pub used_mb: u32,
+    pub total_mb: u32,
+    pub pressure: Pressure,
+}
+
+/// Compact wire form for history. Timestamp (ms), physical RAM used and total (MB), pressure.
+pub type Sample = (i64, u32, u32, Pressure);
+
+impl Ram {
+    pub fn sample(self) -> Sample {
+        (self.at_ms, self.used_mb, self.total_mb, self.pressure)
+    }
+
+    pub fn fraction(self) -> f64 {
+        f64::from(self.used_mb) / f64::from(self.total_mb.max(1))
+    }
+
+    /// Always keep one real observation, including its original timestamp.
+    pub fn severity(self) -> (Pressure, u64, i64) {
+        (self.pressure, (self.fraction() * 1_000_000.).round() as u64, self.at_ms)
+    }
+}
+
+impl From<Sample> for Ram {
+    fn from((at_ms, used_mb, total_mb, pressure): Sample) -> Self {
+        Self { at_ms, used_mb, total_mb, pressure }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HelperState {
+    Draining,
+    Stopped,
+    Connecting,
+    Closing,
+    Failed,
+}
+
+/// A registered identity. Neither the address nor the display name identifies a helper.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub id: String,
+    pub folder: String,
+    pub replay: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Control {
+    pub pin: Pin,
+    /// Absent to start, present to finish a stop authorized over the attached link.
+    pub stop: Option<String>,
 }
 
 /// What the owner sets for a computer. `None` stays as it is.
@@ -44,6 +153,11 @@ pub struct Machine {
     /// The most that COMSOL may use, as the next one.
     pub core_limit: u32,
     pub memory: u32,
+    /// Actual capacity before rounding for the limits on the page.
+    #[serde(default)]
+    pub memory_mb: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram: Option<Ram>,
     pub memory_limit: u32,
     /// `None`: none that COMSOL can use.
     pub gpu: Option<GpuCard>,
@@ -59,6 +173,8 @@ pub struct Machine {
     pub folder: String,
 
     pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<HelperState>,
     pub paused: bool,
     pub last_seen: f64,
     /// What the runner's own COMSOL runs use now.
@@ -85,7 +201,16 @@ pub struct Usage {
 impl Machine {
     /// Why it gets no new jobs, or an empty text.
     pub fn closed(&self, now: f64) -> String {
-        if !self.online {
+        if let Some(state) = self.helper {
+            match state {
+                HelperState::Draining => "Finishing current jobs before stopping the helper",
+                HelperState::Stopped => "Helper stopped",
+                HelperState::Connecting => "Connecting to the helper",
+                HelperState::Closing => "Stopping the helper",
+                HelperState::Failed => "Could not confirm the helper's status. Try reconnecting.",
+            }
+            .into()
+        } else if !self.online {
             format!("No connection since {}", crate::words::moment(self.last_seen, now))
         } else if self.paused {
             "Takes no new jobs".into()

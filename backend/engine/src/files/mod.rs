@@ -28,22 +28,37 @@ const MB: f64 = 1024.0 * 1024.0;
 pub fn act(db: &Connection, request: Request) -> Result<Answer> {
     match request {
         Request::Inside { folder } => Ok(Answer::Inside { files: inside(db, &folder)?, folder }),
+        Request::Index { folders } => {
+            let mut index = HashMap::new();
+            for id in folders {
+                index.insert(id.clone(), inside(db, &id)?);
+            }
+            Ok(Answer::Report(Box::new(comsolq_shared::work::Report {
+                code: 0,
+                undo: None,
+                message: String::new(),
+                data: serde_json::to_value(index)?,
+            })))
+        }
     }
 }
 
 /// Every folder with the size of each kind of file.
 pub fn read(db: &Connection) -> Result<Vec<Folder>> {
-    let mut sizes: HashMap<i64, (Sizes, bool)> = HashMap::new();
+    let mut sizes: HashMap<i64, (Sizes, u32, u32)> = HashMap::new();
     let mut query = db.prepare_cached(
-        "SELECT submission_id, category, sum(bytes), min(fetched_at IS NOT NULL) FROM file
+        "SELECT submission_id, category, sum(bytes), sum(fetched_at IS NULL), count(*) FROM file
          WHERE state IN ('ready', 'bad') GROUP BY submission_id, category",
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let AKind(kind) = row.get(1)?;
-        let (sizes, unfetched) = sizes.entry(row.get(0)?).or_default();
+        let (sizes, unfetched, files) = sizes.entry(row.get(0)?).or_default();
         *sizes.of_mut(kind) = row.get::<_, f64>(2)? / MB;
-        *unfetched |= kind == Kind::Results && !row.get::<_, bool>(3)?;
+        *files += row.get::<_, u32>(4)?;
+        if kind == Kind::Results {
+            *unfetched = row.get(3)?;
+        }
     }
 
     let mut query = db.prepare_cached(
@@ -52,7 +67,7 @@ pub fn read(db: &Connection) -> Result<Vec<Folder>> {
     )?;
     let folders = query.query_map([], |row: &Row| {
         let id: i64 = row.get(0)?;
-        let (sizes, unfetched) = sizes.get(&id).copied().unwrap_or_default();
+        let (sizes, unfetched_count, files) = sizes.get(&id).copied().unwrap_or_default();
         Ok(Folder {
             id: format!("J{id}"),
             name: row.get(1)?,
@@ -60,26 +75,27 @@ pub fn read(db: &Connection) -> Result<Vec<Folder>> {
             agent: row.get(3)?,
             path: row.get(4)?,
             runs: row.get(5)?,
+            files,
             open: !row.get::<_, bool>(6)?,
             ended_at: row.get::<_, Option<i64>>(7)?.map_or(0.0, seconds),
             sizes,
-            unfetched,
+            unfetched: unfetched_count > 0,
+            unfetched_count,
         })
     })?;
     Ok(folders.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Files of the same name from several runs are one entry. In the table their path begins with the run.
+/// Preserve the run prefix. It is part of both the file identity and its path on disk.
 fn inside(db: &Connection, folder: &str) -> Result<Vec<Inside>> {
     let mut query = db.prepare_cached(
-        "SELECT category, CASE WHEN job_id IS NOT NULL AND substr(path, 1, length(job_id) + 1) = job_id || '/'
-                               THEN substr(path, length(job_id) + 2) ELSE path END AS name, sum(bytes), count(*)
-         FROM file WHERE submission_id = ? AND state IN ('ready', 'bad') GROUP BY category, name",
+        "SELECT category, path, bytes, category='results' AND fetched_at IS NULL
+         FROM file WHERE submission_id = ? AND state IN ('ready', 'bad') ORDER BY category, path",
     )?;
     let number: i64 = folder.trim_start_matches('J').parse()?;
     let files = query.query_map([number], |row| {
         let AKind(category) = row.get(0)?;
-        Ok(Inside { category, name: row.get(1)?, mb: row.get::<_, f64>(2)? / MB, times: row.get(3)? })
+        Ok(Inside { category, name: row.get(1)?, mb: row.get::<_, f64>(2)? / MB, unfetched: row.get(3)? })
     })?;
     Ok(files.collect::<rusqlite::Result<_>>()?)
 }
@@ -116,8 +132,9 @@ mod tests {
         assert_eq!(
             files,
             [
-                Inside { category: Kind::Original, name: "Clip.java".into(), mb: 1.0, times: 1 },
-                Inside { category: Kind::Results, name: "force.csv".into(), mb: 2.0, times: 2 },
+                Inside { category: Kind::Original, name: "Clip.java".into(), mb: 1.0, unfetched: false },
+                Inside { category: Kind::Results, name: "J2.1/force.csv".into(), mb: 1.0, unfetched: true },
+                Inside { category: Kind::Results, name: "J2.2/force.csv".into(), mb: 1.0, unfetched: true },
             ]
         );
     }

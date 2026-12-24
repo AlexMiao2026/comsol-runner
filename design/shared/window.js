@@ -12,6 +12,37 @@
   let heardAt = 0;
   let noteTimer = 0;
 
+  // The toolbar and Settings edit the same time scale.
+  const query = new URLSearchParams(location.hash.slice(1));
+  const timeline = {
+    minutes: query.get("scene") === "cutoff" ? 5 : 15,
+    compressIdle: query.get("compact") === "1",
+    showNext: true, showRam: true, focus: null,
+  };
+  timeline.preset = timeline.minutes * 60;
+
+  function timelineOptions() {
+    const spans = [[15, "15 min"], [60, "1 hour"], [240, "4 hours"], [1440, "24 hours"]]
+      .map(([minutes, name]) => ({ minutes, choice: { name, picked: timeline.minutes === minutes } }));
+    const { minutes, showRam, showNext, compressIdle } = timeline;
+    const seconds = minutes * 60;
+    const custom = !minutes ? "All history" : seconds < 1 ? Math.round(seconds * 1000) + " ms"
+      : seconds < 60 ? Number(seconds.toFixed(2)) + " s" : Number(minutes.toFixed(1)) + " min";
+    return { spans, showRam, showNext, compressIdle, customSpan: spans.some((s) => s.choice.picked) ? "" : custom };
+  }
+
+  function changeTimeline(options) {
+    Object.assign(timeline, options);
+    if ("minutes" in options) {
+      timeline.focus = null;
+      timeline.preset = timeline.minutes * 60;
+    }
+    draw();
+  }
+
+  $("zoom").addEventListener("change", () => changeTimeline({ minutes: Number($("zoom").value) }));
+  Object.assign(panel, { timeline, timelineOptions, changeTimeline });
+
   // ------------------------------------------------------------------ pages
 
   /* Add a page. The object that comes back belongs to the files of its folder, which give it `draw()`,
@@ -42,6 +73,14 @@
     const running = panel.state.jobs.filter(isActive).length;
     const waiting = panel.state.jobs.filter(isWaiting).length;
     document.title = running || waiting ? `${running} running, ${waiting} waiting` : "COMSOL runner";
+    $("zoom").hidden = shown !== "queue";
+    if (!$("zoom").hidden) {
+      const { customSpan, spans } = timelineOptions();
+      panel.redraw($("zoom"), [customSpan, spans], () => [
+        customSpan && el("option", { disabled: true, selected: true, value: "" }, customSpan),
+        ...spans.map(({ minutes, choice }) => new Option(choice.name, String(minutes), false, choice.picked)),
+      ]);
+    }
     pages.get(shown).draw();
   }
 
@@ -76,6 +115,7 @@
     addEventListener("resize", draw);
     window.sampleEngine.subscribe((state) => {
       panel.state = state;
+      panel.collectJobs();
       heardAt = performance.now();
       draw();
       drawConnection();

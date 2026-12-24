@@ -65,6 +65,38 @@ fn request() -> Start {
 }
 
 #[test]
+fn telemetry_uses_helper_capacity_and_commit_and_clears_stale_samples() -> Result<()> {
+    use comsolq_shared::settings::{Pressure, Ram};
+    let db = checked();
+    add_helper(&db)?;
+    db.execute("UPDATE machine SET memory_mb=32760 WHERE id='lab'", [])?;
+    let computer = settings::Computer::read()?;
+    let mut state = state(&db, &computer)?;
+    state.now = 21.;
+    state.machines[1].last_seen = 20.75;
+    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let mut workers = Workers::default();
+    link(&mut workers, Some(peer.clone()))?;
+    workers.samples.get_mut("lab").unwrap().commit_free_mb = Some(1024);
+    workers.account(&mut state, &mut inputs(), &computer);
+    assert_eq!(
+        state.machines[1].ram,
+        Some(Ram { at_ms: 20_750, used_mb: 12 * 1024, total_mb: 32_760, pressure: Pressure::Freeze })
+    );
+    let sample = workers.samples.get_mut("lab").unwrap();
+    sample.commit_free_mb = None;
+    sample.commit_total_mb = None;
+    state.machines[1].others.memory = 31.5;
+    workers.account(&mut state, &mut inputs(), &computer);
+    assert_eq!(state.machines[1].ram.unwrap().pressure, Pressure::Stop);
+    state.now += 16.;
+    workers.account(&mut state, &mut inputs(), &computer);
+    assert!(state.machines[1].ram.is_none());
+    peer.close();
+    Ok(())
+}
+
+#[test]
 fn unregistered_offline_stale_and_wrong_mode_cannot_reserve() -> Result<()> {
     let mut db = checked();
     add_helper(&db)?;

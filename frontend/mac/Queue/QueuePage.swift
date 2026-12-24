@@ -2,18 +2,23 @@ import Backend
 import Shared
 import SwiftUI
 
-typealias Act = (QueueIntent) -> Void
+typealias Act = JobAction
 
-/// The chart, the open running job and the two lists share the page's selection.
+/// The chart and list share a selection. The Jobs page shows the inspector.
 public struct QueuePage: View {
     let view: QueueView
+    let options: TimelineOptions
+    let jobs: (JobsIntent) -> Void
     let send: (QueueIntent) -> Void
     @State private var hovered: String?
     @State private var moving = false
+    @State private var waitingPosition = ScrollPosition(idType: String.self)
     @State private var headerHeight: CGFloat = 0
 
-    public init(view: QueueView, act: @escaping (QueueIntent) -> Void) {
+    public init(view: QueueView, options: TimelineOptions, jobs: @escaping (JobsIntent) -> Void, act: @escaping (QueueIntent) -> Void) {
         self.view = view
+        self.options = options
+        self.jobs = jobs
         self.send = act
     }
 
@@ -24,27 +29,23 @@ public struct QueuePage: View {
     public var body: some View {
         GeometryReader { area in
             ScrollView {
-                let columns = jobColumns(width: area.size.width)
+                let columns = JobColumns(width: area.size.width)
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         summary.padding(.vertical, 6)
-                        share.padding(.bottom, 8)
-                        ScheduleView(schedule: view.schedule, spans: view.spans, hovered: $hovered,
-                                     available: area.size.height * 0.32, act: act)
+                        ScheduleView(schedule: view.schedule, options: options, hovered: $hovered,
+                                     size: area.size, inspect: { jobs(.inspect(id: $0)) }, act: act)
                     }
                     .padding(.horizontal, 20)
-                    if let selected = view.selected {
-                        JobRow(row: selected, columns: columns, highlighted: $hovered, act: act)
-                    }
-                    toolbar(showHint: area.size.width > 1180).padding(.horizontal, 20).padding(.vertical, 7)
+                    toolbar(showHint: area.size.width > 1290).padding(.horizontal, 20).padding(.vertical, 7)
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
-                JobList(view: view, columns: columns, hovered: $hovered, act: act)
+                JobList(view: view, columns: columns, hovered: $hovered, position: $waitingPosition, jobs: jobs, act: act)
                     .frame(height: max(208, area.size.height - headerHeight))
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .modifier(QueueMove(preview: view.preview, act: send, moving: $moving))
+        .modifier(QueueMove(preview: view.preview, act: send, moving: $moving, position: $waitingPosition))
         .sheet(isPresented: Binding(get: { view.stop != nil }, set: { if !$0 { act(.cancelStop) } })) {
             if let prompt = view.stop { StopSheet(prompt: prompt, act: act) }
         }
@@ -56,7 +57,7 @@ public struct QueuePage: View {
                 Button { act(.look(look: count.look)) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         RoundedRectangle(cornerRadius: 2).fill(count.look.color).frame(width: 9, height: 9)
-                        Text("\(count.jobs)").font(.system(size: 21, weight: .semibold))
+                        Text("\(count.jobs)").font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(count.look == .failed ? Palette.bad : Palette.text)
                         Text(count.word).foregroundStyle(count.picked ? Palette.text : Palette.dim)
                     }
@@ -79,24 +80,6 @@ public struct QueuePage: View {
         }
     }
 
-    /// All jobs in one line, by state.
-    private var share: some View {
-        let parts = [Look.done, .failed, .stopped, .running, .waiting].map { look in
-            (look: look, jobs: view.counts.first { $0.look == look }?.jobs ?? 0)
-        }.filter { $0.jobs > 0 }
-        let all = parts.reduce(0) { $0 + $1.jobs }
-        return GeometryReader { box in
-            HStack(spacing: 2) {
-                ForEach(parts, id: \.look) { part in
-                    RoundedRectangle(cornerRadius: 2).fill(part.look.color)
-                        .frame(width: max(0, box.size.width - 2 * CGFloat(parts.count - 1)) * CGFloat(part.jobs) / CGFloat(max(all, 1)))
-                }
-            }
-        }
-        .frame(height: 6)
-        .accessibilityHidden(true)
-    }
-
     @ViewBuilder
     private func toolbar(showHint: Bool) -> some View {
         if let bulk = view.bulk {
@@ -114,6 +97,8 @@ public struct QueuePage: View {
         HStack(spacing: 4) {
             Text("Job queue").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 .padding(.trailing, 8).fixedSize()
+            Button("All jobs ↗") { jobs(.browse(finished: false)) }
+                .buttonStyle(PlainButton()).foregroundStyle(Palette.accent)
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                     ForEach(view.projects, id: \.choice.name) { project in
@@ -133,7 +118,7 @@ public struct QueuePage: View {
             }
             .frame(height: 28)
             if showHint {
-                Text("Click or scroll on the time axis to zoom.")
+                Text("Drag the dots to reorder. Right-click a job for options.")
                     .font(.small).foregroundStyle(Palette.dim).padding(.horizontal, 8).fixedSize()
             }
             SearchField(text: view.find, hint: "Find a name, file or value") { act(.find(text: $0)) }

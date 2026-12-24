@@ -66,6 +66,10 @@ fn load<T: DeserializeOwned>(dir: &Path, name: &str) -> io::Result<T> {
 }
 
 impl Server {
+    pub fn idle(&self) -> bool {
+        self.0.attempts.lock().unwrap().is_empty()
+    }
+
     /// Supply only local, owner-approved paths. A missing installation still
     /// allows recovery and collection, never a new launch.
     pub fn new(folder: PathBuf, comsol: PathBuf, transfers: Transfers) -> Result<Self, String> {

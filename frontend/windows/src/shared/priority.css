@@ -1,0 +1,12 @@
+.priority-5 { --priority: var(--priority-low); }
+.priority-0 { --priority: var(--priority-mid); }
+.priority-2 { --priority: var(--priority-high); }
+.priority-3 { --priority: var(--priority-cutoff); }
+.priority-mark { flex: none; width: 12px; height: 12px; fill: var(--priority); vertical-align: middle; }
+.priority-mark .idle { fill: var(--edge); }
+.priority-label { display: inline-flex; align-items: center; gap: 4px; color: var(--priority); font-weight: 600; }
+.priority-select { position: relative; display: flex; align-items: center; }
+.priority-select .priority-mark { position: absolute; left: 4px; pointer-events: none; }
+.priority-select select.priority { padding-left: 20px; margin-left: 0; color: var(--priority); font-weight: 600;
+  background-color: color-mix(in oklab, var(--priority) 10%, var(--panel)); width: 100%; }
+option.priority { color: var(--priority); background: var(--raised); }

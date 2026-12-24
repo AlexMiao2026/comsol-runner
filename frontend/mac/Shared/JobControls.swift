@@ -1,13 +1,14 @@
 import Backend
-import Shared
 import SwiftUI
 
-extension View {
+public typealias JobAction = (QueueIntent) -> Void
+
+public extension View {
     @ViewBuilder func priorityTint(_ number: UInt8?) -> some View {
         if let number {
-            let hue = Palette.hue(number)
+            let hue = PriorityMark.color(number)
             self.font(.strong)
-                .foregroundStyle(hue.on(.white, 0.45))
+                .foregroundStyle(hue)
                 .padding(.horizontal, 5)
                 .background(hue.on(Palette.panel, 0.18), in: .rect(cornerRadius: 6))
         } else { self }
@@ -15,49 +16,114 @@ extension View {
 }
 
 /// Use each option's own edit, even for an automatic value or a mixed selection.
-struct FieldMenu: View {
+public struct FieldMenu: View {
     let field: QueueField
     let target: String?
-    let act: Act
+    let act: JobAction
 
-    var body: some View {
-        let option = field.options.first { $0.picked }
-        let selected = option?.name ?? ""
-        Menu {
-            ForEach(Array(field.options.enumerated()), id: \.offset) { _, option in
-                if let edit = option.edit {
-                    Button { act(.edit(target: target, value: edit)) } label: {
-                        if option.picked { Label(option.name, systemImage: "checkmark") }
-                        else { Text(option.name) }
-                    }
-                } else {
-                    Text(option.name)
+    public init(field: QueueField, target: String?, act: @escaping JobAction) {
+        self.field = field
+        self.target = target
+        self.act = act
+    }
+
+    private var option: QueueOption? { field.options.first { $0.picked } }
+    private var selected: String { option?.name ?? "" }
+
+    public var submenu: some View {
+        Menu("\(field.label)  ·  \(selected)") {
+            choices
+            if !field.hint.isEmpty {
+                Divider()
+                Text(field.hint).foregroundStyle(Palette.warn)
+            }
+        }
+    }
+
+    private var choices: some View {
+        ForEach(Array(field.options.enumerated()), id: \.offset) { _, option in
+            if let edit = option.edit {
+                Button {
+                    if !option.picked { act(.edit(target: target, value: edit)) }
+                } label: {
+                    if option.picked { Label(option.name, systemImage: "checkmark") }
+                    else { Text(option.name) }
                 }
+                .accessibilityAddTraits(option.picked ? .isSelected : [])
+            } else {
+                Text(option.name)
             }
+        }
+    }
+
+    public var body: some View {
+        let caption = HStack(spacing: 3) {
+            if let hue = option?.hue { PriorityMark(hue) }
+            Text(selected).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Palette.dim)
+        }
+        .padding(.vertical, 4)
+        .priorityTint(option?.hue)
+        .contentShape(.rect)
+        Menu {
+            choices
         } label: {
-            HStack(spacing: 3) {
-                Text(selected).lineLimit(2)
-                Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Palette.dim)
-            }
-            .padding(.vertical, 4)
-            .priorityTint(option?.hue)
-            .contentShape(.rect)
+            caption.hidden()
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize(horizontal: false, vertical: true)
+        // AppKit draws menu labels in a single colour. Keep the system menu as the hit target.
+        .overlay { caption.allowsHitTesting(false).accessibilityHidden(true) }
         .accessibilityLabel(field.label)
         .accessibilityValue(selected)
-        .help("\(field.label): \(selected)")
+        .help(["\(field.label): \(selected)", field.hint].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 }
 
-struct Commands: View {
+/// The queue grip and the Jobs list offer priority directly.
+public struct PriorityActions: View {
+    let field: QueueField
+    let id: String
+    let act: JobAction
+
+    public init(field: QueueField, id: String, act: @escaping JobAction) {
+        self.field = field
+        self.id = id
+        self.act = act
+    }
+
+    public var body: some View {
+        Text("\(id) · \(field.label)").font(.strong)
+        ForEach(Array(field.options.enumerated()), id: \.offset) { _, option in
+            if let edit = option.edit {
+                Button { act(.edit(target: id, value: edit)) } label: {
+                    if let hue = option.hue { PriorityMark(hue) }
+                    if option.picked { Label("Set to \(option.name)", systemImage: "checkmark") }
+                    else { Text("Set to \(option.name)") }
+                }
+                .accessibilityAddTraits(option.picked ? .isSelected : [])
+            }
+        }
+        if !field.hint.isEmpty {
+            Divider()
+            Text(field.hint).font(.small).foregroundStyle(Palette.warn)
+        }
+    }
+}
+
+public struct Commands: View {
     let controls: QueueControls
-    let act: Act
+    let act: JobAction
     var compact = false
 
-    var body: some View {
+    public init(controls: QueueControls, act: @escaping JobAction, compact: Bool = false) {
+        self.controls = controls
+        self.act = act
+        self.compact = compact
+    }
+
+    public var body: some View {
         ForEach(controls.buttons, id: \.command) { button in
             let send = { act(.command(target: controls.target, command: button.command)) }
             if compact {
@@ -88,11 +154,16 @@ struct Commands: View {
 }
 
 /// The same strip for a job, a run or several ticked jobs.
-struct ControlStrip: View {
+public struct ControlStrip: View {
     let controls: QueueControls
-    let act: Act
+    let act: JobAction
 
-    var body: some View {
+    public init(controls: QueueControls, act: @escaping JobAction) {
+        self.controls = controls
+        self.act = act
+    }
+
+    public var body: some View {
         ForEach(controls.fields, id: \.kind) { field in
             HStack(spacing: 5) {
                 Text(field.label).foregroundStyle(Palette.dim)
@@ -115,12 +186,17 @@ struct ControlStrip: View {
     }
 }
 
-struct StopSheet: View {
+public struct StopSheet: View {
     let prompt: StopPrompt
-    let act: Act
+    let act: JobAction
     @State private var note = ""
 
-    var body: some View {
+    public init(prompt: StopPrompt, act: @escaping JobAction) {
+        self.prompt = prompt
+        self.act = act
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(prompt.title).font(.system(size: 18, weight: .semibold))
             Text(prompt.text)

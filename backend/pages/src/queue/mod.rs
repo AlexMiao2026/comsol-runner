@@ -6,24 +6,22 @@ mod detail;
 mod drag;
 mod finished;
 mod list;
+mod preferences;
+mod preview;
 mod reports;
 mod schedule;
 #[cfg(test)]
 mod tests;
 mod timeline;
 
-pub use actions::StopPrompt;
-pub use controls::{
-    QueueBulk, QueueButton, QueueCheck, QueueCommand, QueueControls, QueueEdit, QueueField, QueueFieldKind, QueueOption,
-};
-pub use detail::{Detail, Facts, Runs, Tile};
+pub use crate::shared::job::*;
 pub use drag::QueuePreview;
-pub use list::{Param, Part, Progress, Row};
-pub use schedule::{Clip, Lane, Mark, Schedule, SlotMark};
+pub use preferences::TimelineOptions;
+pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule, SlotMark};
 pub use timeline::{RunCard, RunTimeline, RunTrack};
 
 use crate::PageName;
-use crate::shared::{Choice, Next, matches};
+use crate::shared::{Choice, HelperControl, Next, matches};
 use comsolq_shared::queue::{self, Job, JobState, RunRecord};
 use comsolq_shared::{Answer, Request, State};
 use serde::{Deserialize, Serialize};
@@ -31,9 +29,8 @@ use std::collections::HashSet;
 
 /// Five task colours, followed by neutral grey.
 const HUES: usize = 5;
-/// Minutes on the time axis. Zero fits all started runs.
-pub const SPANS: [(u32, &str); 6] =
-    [(1, "1 min"), (5, "5 min"), (30, "30 min"), (120, "2 h"), (480, "8 h"), (0, "All")];
+/// The four presets in the desktop windows.
+pub const SPANS: [(u32, &str); 4] = [(15, "15 min"), (60, "1 hour"), (240, "4 hours"), (1440, "24 hours")];
 
 /// What the window remembers of this page.
 #[derive(Debug, Default)]
@@ -41,10 +38,16 @@ pub struct Memory {
     /// The job or batch whose details are shown, and the run picked in it.
     open: Option<String>,
     run: Option<String>,
+    /// Queen and Jobs share the report cache but remember different selections.
+    other_selection: Option<String>,
+    inspecting: bool,
     look: Option<Look>,
     project: Option<String>,
     find: String,
     all_ended: bool,
+    collapsed: bool,
+    hide_ram: bool,
+    hide_next: bool,
     axis: schedule::Axis,
     ticked: HashSet<String>,
     stop: Option<actions::PendingStop>,
@@ -77,6 +80,9 @@ pub enum QueueIntent {
         forward: bool,
     },
     Live,
+    CompressIdle {
+        enabled: bool,
+    },
     /// Zoom in around a fraction of the time axis.
     Focus {
         at: f64,
@@ -99,6 +105,13 @@ pub enum QueueIntent {
         run: String,
     },
     AllEnded,
+    ToggleFinished,
+    ShowRam {
+        enabled: bool,
+    },
+    ShowNext {
+        enabled: bool,
+    },
     OlderRuns,
     RefreshLog,
     Tick {
@@ -137,23 +150,13 @@ pub enum QueueIntent {
     Pause {
         paused: bool,
     },
+    Helper {
+        machine: String,
+        connect: bool,
+    },
     Files {
         job: String,
     },
-}
-
-/// How a job looks. A job that is stopping looks like a running one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
-pub enum Look {
-    Running,
-    Waiting,
-    Paused,
-    Done,
-    Failed,
-    Stopped,
 }
 
 impl Look {
@@ -168,6 +171,17 @@ impl Look {
             JobState::Done => Self::Done,
             JobState::Failed => Self::Failed,
             JobState::Stopped => Self::Stopped,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Running => "Running",
+            Self::Waiting => "Queued",
+            Self::Paused => "Paused",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
         }
     }
 
@@ -199,6 +213,8 @@ pub struct QueueView {
     pub find: String,
     /// A running job opened from the chart.
     pub selected: Option<Box<Row>>,
+    pub active: Vec<Row>,
+    pub collapsed: bool,
     pub waiting_title: String,
     pub rows: Vec<Row>,
     pub finished_title: String,
@@ -206,7 +222,7 @@ pub struct QueueView {
     pub tick_all: Option<QueueCheck>,
     pub bulk: Option<Box<QueueBulk>>,
     pub stop: Option<StopPrompt>,
-    pub preview: Option<QueuePreview>,
+    pub preview: Option<Box<QueuePreview>>,
     /// What the button for more ended jobs says. Empty: there are no more.
     pub more: String,
     /// Why the list is empty, if it is.
@@ -242,6 +258,20 @@ pub struct Project {
 }
 
 impl Memory {
+    pub(crate) fn for_window(home: Option<&std::path::Path>) -> Self {
+        let view = home.map(preferences::TimelineView::load).unwrap_or_default();
+        Self {
+            hide_ram: view.hide_ram,
+            hide_next: view.hide_next,
+            axis: schedule::Axis::restore(view),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn timeline_view(&self) -> preferences::TimelineView {
+        preferences::TimelineView { hide_ram: self.hide_ram, hide_next: self.hide_next, ..self.axis.preferences() }
+    }
+
     pub fn act(&mut self, intent: QueueIntent, state: &State) -> Next {
         use QueueIntent::*;
         if !matches!(intent, DragRow { .. } | Drop | Width { .. }) {
@@ -253,12 +283,23 @@ impl Memory {
             Find { text } => self.find = text,
             Span { minutes } => self.axis.span(minutes),
             Pan { forward } => self.axis.pan(forward),
-            Live => self.axis.span(5),
+            Live => self.axis.live(),
+            CompressIdle { enabled } => self.axis.compress_idle = enabled,
             Focus { at } => self.axis.focus(at),
             Zoom { at, inward } => self.axis.zoom(at, inward),
             Width { pixels } => self.axis.width(pixels),
             Open { id } => {
-                self.open(id, state);
+                let reveal = self.collapsed
+                    && (self.jobs(state).any(|job| job.id == id && job.is_ended())
+                        || self.timeline.records(state).iter().any(|run| timeline::job_key(run) == id));
+                if reveal {
+                    self.collapsed = false;
+                }
+                if self.selected_id() == Some(&id) && !reveal {
+                    (self.open, self.run) = (None, None);
+                } else {
+                    self.open(id, state);
+                }
                 return self.show_log(state, true);
             }
             Pick { run } => {
@@ -267,6 +308,9 @@ impl Memory {
                     return self.show_log(state, true);
                 }
             }
+            ToggleFinished => self.collapsed = !self.collapsed,
+            ShowRam { enabled } => self.hide_ram = !enabled,
+            ShowNext { enabled } => self.hide_next = !enabled,
             AllEnded => return self.history(),
             OlderRuns => return self.timeline.older(state),
             RefreshLog => return self.show_log(state, true),
@@ -281,6 +325,7 @@ impl Memory {
             Drop => return self.drop_preview(state),
             CancelDrag => {}
             Pause { paused } => return Next::Ask(queue::Request::Pause { paused }.into()),
+            Helper { machine, connect } => return HelperControl::request(machine, connect),
             Files { job } => {
                 let folder = self.jobs(state).find(|j| j.id == job).map(|j| j.submission().to_owned());
                 if queue::valid_id(&job) {
@@ -315,12 +360,10 @@ impl Memory {
 
     fn open(&mut self, id: String, state: &State) {
         let batch = self.jobs(state).find(|j| j.id == id).and_then(|j| j.batch.clone());
-        let wanted = match batch {
+        (self.open, self.run) = match batch {
             Some(batch) => (Some(batch), Some(id)),
             None => (Some(id), None),
         };
-        let same = self.open == wanted.0 && self.run == wanted.1;
-        (self.open, self.run) = if same { (None, None) } else { wanted };
     }
 
     fn selected_id(&self) -> Option<&str> {
@@ -338,6 +381,41 @@ impl Memory {
                 || matches(&self.find, &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name].join(" ")))
     }
 
+    /// Jobs has its own filters, but uses the same batch grouping and history as the timeline.
+    pub(crate) fn inspect(&mut self, state: &State) -> (Vec<Row>, String, Option<StopPrompt>) {
+        self.timeline.refresh(state);
+        self.reconcile(state);
+        let data = list::Data::new(state);
+        let mut rows = list::active(self, &data, false);
+        let mut queued = list::waiting_entries(state);
+        list::sort_open(&mut queued);
+        rows.extend(queued.iter().map(|entry| list::row(self, &data, entry, None)));
+        rows.extend(finished::rows(self, &data, false));
+        (rows, self.timeline.more(state), self.stop.as_ref().map(|stop| stop.prompt.clone()))
+    }
+
+    pub(crate) fn choose(&mut self, id: String, state: &State) -> Next {
+        if self.selected_id() == Some(&id) {
+            return Next::Draw;
+        }
+        self.open(id, state);
+        self.show_log(state, true)
+    }
+
+    pub(crate) fn switch_selection(&mut self, inspecting: bool, requested: Option<String>, state: &State) -> Next {
+        if self.inspecting == inspecting {
+            return requested.map_or(Next::Draw, |id| self.choose(id, state));
+        }
+        self.inspecting = inspecting;
+        let previous = self.other_selection.take();
+        self.other_selection = self.selected_id().map(str::to_owned);
+        match requested.or(previous) {
+            Some(id) => self.open(id, state),
+            None => (self.open, self.run) = (None, None),
+        }
+        self.show_log(state, false)
+    }
+
     pub fn view(&mut self, state: &State) -> QueueView {
         self.project_view(state, false)
     }
@@ -350,8 +428,16 @@ impl Memory {
     fn project_view(&mut self, state: &State, all_jobs: bool) -> QueueView {
         self.timeline.refresh(state);
         self.reconcile(state);
-        let list = if all_jobs { list::all(self, state) } else { list::waiting(self, state) };
-        let finished = if all_jobs { Vec::new() } else { finished::rows(self, state) };
+        let data = list::Data::new(state);
+        let mut list = if all_jobs { list::all(self, &data) } else { list::waiting(self, &data) };
+        let mut finished = if all_jobs { Vec::new() } else { finished::rows(self, &data, true) };
+        let mut active = if all_jobs { vec![] } else { list::active(self, &data, true) };
+        if !all_jobs
+            && let Some(id) = self.selected_id()
+            && let Some(row) = active.iter_mut().chain(&mut list.rows).chain(&mut finished).find(|r| r.detail.is_some())
+        {
+            row.preview = preview::facts(self, state, row, id);
+        }
         let waiting = list
             .rows
             .iter()
@@ -372,14 +458,9 @@ impl Memory {
             counts: self.counts(state, all_jobs),
             finish: if state.paused { "Paused, nothing new starts".into() } else { String::new() },
             paused: state.paused,
-            spans: SPANS
-                .map(|(minutes, name)| Span {
-                    minutes,
-                    choice: Choice { name: name.into(), picked: self.axis.picked(minutes) },
-                })
-                .into(),
+            spans: self.options().spans,
             timeline: self.timeline.view(state),
-            schedule: schedule::view(self, state),
+            schedule: schedule::view(self, &data, &list.rows),
             projects: projects
                 .iter()
                 .map(|project| Project {
@@ -389,13 +470,15 @@ impl Memory {
                 .collect(),
             find: self.find.clone(),
             tick_all: self.check_all(&list.rows),
-            bulk: self.bulk(state).map(Box::new),
+            bulk: self.bulk(&data).map(Box::new),
             stop: self.stop.as_ref().map(|stop| stop.prompt.clone()),
-            preview: self.preview(),
-            selected: if all_jobs { None } else { list::selected(self, state).map(Box::new) },
+            preview: self.preview().map(Box::new),
+            selected: if all_jobs { None } else { list::selected(self, &data).map(Box::new) },
+            active,
+            collapsed: self.collapsed,
             waiting_title: format!("Waiting · {waiting}"),
             rows: list.rows,
-            finished_title: format!("Ended · {}", finished.len()),
+            finished_title: format!("Finished · {}", finished.len()),
             finished,
             more: list.more,
             nothing: list.nothing,
@@ -418,7 +501,12 @@ impl Memory {
         ]
         .into_iter()
         .filter(|(look, jobs)| !all_jobs || *jobs > 0 || !matches!(look, Look::Failed | Look::Stopped))
-        .map(|(look, jobs)| Count { look, jobs, word: look.word().into(), picked: self.look == Some(look) })
+        .map(|(look, jobs)| Count {
+            look,
+            jobs,
+            word: if !all_jobs && look == Look::Waiting { "queued" } else { look.word() }.into(),
+            picked: self.look == Some(look),
+        })
         .collect()
     }
 }
