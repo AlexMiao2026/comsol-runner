@@ -42,7 +42,11 @@ Needs Rust 1.95 or newer, on Windows also Node 22.12 or newer and Microsoft's C+
 | Window with an example, without an engine | `npm run example` there | `zsh frontend/mac/build.sh`, then `open "frontend/mac/.generated/COMSOL runner.app" --args --example` |
 | Window | `npm run app` there, after `cargo build` | the same without `--args --example` |
 | Command | `target\debug\comsolq help` | `target/debug/comsolq help` |
-| Check everything | `py -3 tools/check.py` | `python3 tools/check.py` |
+| Project regression (T3) | `py -3 tools/check.py` | `python3 tools/check.py` |
+| Preview the 48 jobs without running them | `py -3 tools/check_scenarios.py` | `python3 tools/check_scenarios.py` |
+
+See [test commands by tier (T1–T6)](docs/testing.md#test-commands-by-tier) for focused tests,
+[48-job replay](docs/scenarios.md#choose-a-run), two-computer checks and overnight runs.
 
 Development builds run directly. Start the engine from the window or with `comsolq engine start`.
 Closing the window leaves it running. Stop it with `comsolq engine stop`. The queue database and log

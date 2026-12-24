@@ -69,8 +69,11 @@ fn caps_and_pressure_act_before_the_computer_runs_out() {
     assert_eq!(caps(100, &[20, 30, 10]), Some(vec![33, 43, 23]));
     assert_eq!(caps(100, &[60, 41]), None);
     assert_eq!(pressure(10., 100.), Pressure::Normal);
+    assert_eq!(pressure(9.99, 100.), Pressure::Hold);
     assert_eq!(pressure(5., 100.), Pressure::Hold);
+    assert_eq!(pressure(4.99, 100.), Pressure::Freeze);
     assert_eq!(pressure(3., 100.), Pressure::Freeze);
+    assert_eq!(pressure(2.99, 100.), Pressure::Stop);
     assert_eq!(pressure(2., 100.), Pressure::Stop);
     let room = Room { here: 12, largest: 52, starts_here: 1, floor: 0 };
     assert_eq!(room.watching(4, 5.5, 10., true), Decision::Book(6));

@@ -24,6 +24,14 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const COMMAND: Duration = Duration::from_secs(3600);
 
+fn isolated_only() -> bool {
+    #[cfg(feature = "test-lab")]
+    if comsolq_engine::lab::enabled() {
+        return false;
+    }
+    std::env::var_os("COMSOLQ_HOME").is_some()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Pin {

@@ -80,7 +80,7 @@ impl<T: Send + 'static> Hub<T> {
             orders,
             slots: HashMap::new(),
             replay: command::replay_home()?.is_some(),
-            isolated: std::env::var_os("COMSOLQ_HOME").is_some(),
+            isolated: super::isolated_only(),
         })
     }
 

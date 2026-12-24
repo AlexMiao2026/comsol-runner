@@ -63,6 +63,11 @@ fn main() -> ExitCode {
         _ => return ExitCode::FAILURE,
     }
     // Validate a replay before creating a socket, database or log in the owner's home.
+    #[cfg(feature = "test-lab")]
+    if let Err(error) = comsolq_engine::lab::validate() {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
     match comsolq_engine::runs::command::replay_home() {
         Err(error) => {
             eprintln!("{error}");

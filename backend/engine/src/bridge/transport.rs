@@ -31,6 +31,20 @@ pub(super) fn mapped(root: &Path, name: &str, json: &str) -> Result<PathBuf> {
 
 fn route(name: &str) -> Result<(Command, bool)> {
     probe::address(name)?;
+    #[cfg(feature = "test-lab")]
+    if comsolq_engine::lab::enabled() {
+        comsolq_engine::lab::validate()?;
+        if name != "lab" || !comsolq_shared::connection::home().ends_with("q") {
+            return Err("Only the queue may connect to the test helper.".into());
+        }
+        let python = PathBuf::from(env::var_os("COMSOLQ_LAB_PYTHON").ok_or("Missing test driver.")?);
+        if !python.is_absolute() {
+            return Err("Use an absolute path to the test driver.".into());
+        }
+        let mut cmd = Command::new(python);
+        cmd.arg("-I").arg(env::current_exe()?.with_file_name("link.py"));
+        return Ok((cmd, command::replay_home()?.is_some()));
+    }
     let mapping = env::var_os("COMSOLQ_REPLAY_HELPERS");
     if let Some(root) = command::replay_home()? {
         let map =

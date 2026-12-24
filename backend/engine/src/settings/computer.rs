@@ -46,7 +46,7 @@ impl Computer {
         let gpu = card.and_then(|c| {
             Some((c.model()?.replace("NVIDIA ", "").replace("GeForce ", ""), u32::try_from(total?).ok()?))
         });
-        Ok(Self {
+        let computer = Self {
             cores: u32::try_from(System::physical_core_count()?).unwrap_or(u32::MAX),
             memory_mb: u32::try_from(system.total_memory() / MB).unwrap_or(u32::MAX),
             chip: system.cpus().first().map_or(String::new(), |cpu| short(cpu.brand())),
@@ -59,7 +59,22 @@ impl Computer {
             comsol: comsol(),
             disks: Disks::new_with_refreshed_list()?,
             system,
-        })
+        };
+        #[cfg(feature = "test-lab")]
+        if comsolq_engine::lab::synthetic() {
+            let queue = comsolq_shared::connection::home().ends_with("q");
+            return Ok(Self {
+                cores: 16,
+                memory_mb: 32 * 1024,
+                gpu: queue.then(|| ("Replay GPU".to_owned(), 8192)),
+                cards: None,
+                gpu_used_mb: queue.then_some(0),
+                gpu_free_mb: queue.then_some(8192),
+                comsol: None,
+                ..computer
+            });
+        }
+        Ok(computer)
     }
 
     /// Looks again at what is in use.
@@ -90,6 +105,19 @@ impl Computer {
 
     /// Of all programs together.
     pub fn in_use(&self) -> Usage {
+        #[cfg(feature = "test-lab")]
+        if comsolq_engine::lab::synthetic() {
+            let path = comsolq_shared::connection::home().join("pressure");
+            let reading = fs::read_to_string(path);
+            let memory = match reading.as_deref() {
+                Ok("hold") => 30.,
+                Ok("freeze") => 30.75,
+                Ok("stop") => 31.5,
+                _ => 2.,
+            };
+            let cores = if reading.as_deref().ok() == Some("cpu") { 8. } else { 0. };
+            return Usage { cores, memory };
+        }
         Usage {
             cores: f64::from(self.system.global_cpu_usage()) / 100.0 * f64::from(self.cores),
             memory: self.system.used_memory() as f64 / MB as f64 / 1024.0,

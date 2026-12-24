@@ -164,6 +164,10 @@ impl Monitor {
             Ok(counters) => {
                 let cpu = counters.cpu;
                 self.observe(now, start, counters, progress);
+                #[cfg(feature = "test-lab")]
+                if crate::lab::synthetic() {
+                    crate::lab::reading(child.identity().pid, &mut self.sample)?;
+                }
                 if self.csv_cpu.is_none_or(|(at, _)| now - at >= Duration::from_secs(5)) {
                     self.record(now, cpu);
                 }

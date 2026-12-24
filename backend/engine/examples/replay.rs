@@ -4,6 +4,9 @@
 //! compile-error, missing, empty, blank, no-numbers, no-marker, no-size, converge, nonconverge, disk, memory or cpu.
 //! A model fixture is a text file with RunModel's [parameter], [study], [file] and [gpu] lines.
 
+#[path = "replay/scenario.rs"]
+mod scenario;
+
 use comsolq_engine::runs::command::{BATCH_LOG, SAVED_MODEL, STATUS, replay_home};
 use comsolq_engine::runs::outputs;
 use std::fs::File;
@@ -19,6 +22,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("--dependent") if env::var("COMSOLQ_LAB").as_deref() == Ok("replay") => {
+            thread::park_timeout(Duration::from_secs(2400));
+        }
         Some("--compile") => {
             let source = local(args.last().unwrap())?;
             let text = fs::read_to_string(&source)?;
@@ -115,7 +121,11 @@ fn solve(
         }
     }
     if study.is_none() && kind != "sweep" {
-        steps = if kind == "images" { files.len() as u32 } else { 1 };
+        steps = match kind {
+            "images" => files.len() as u32,
+            "load" if source.lines().any(|s| s.starts_with("//LAB 15 ")) => 6,
+            _ => 1,
+        };
     }
     if !(1..=10000).contains(&steps) {
         return Err("Use a fixture with 1 to 10000 steps.".into());
@@ -131,6 +141,7 @@ fn solve(
     if kind == "sweep" {
         writeln!(log, "<---- Stationary Solver 1 in Study 1 ---->")?;
     }
+    let scenario = if measure { None } else { scenario::Scenario::read(source, steps)? };
     for step in 1..=steps {
         match kind {
             "sweep" => writeln!(log, "Parameter freq = {} Hz.", step * 50)?,
@@ -155,6 +166,10 @@ fn solve(
                 writeln!(log, "GPU device 0:\nUsing cuDSS.")?;
             }
             match case {
+                "gpu-memory" if gpu => {
+                    writeln!(log, "GPU out of memory.")?;
+                    return Ok(());
+                }
                 "disk" => writeln!(log, "Information: PARDISO is switching to out-of-core mode.")?,
                 "converge" | "nonconverge" => writeln!(log, "Iter      SolEst    Damping\n  15      1.2e-2    1")?,
                 "memory" => {
@@ -170,6 +185,13 @@ fn solve(
         if case == "slow" {
             thread::park_timeout(Duration::from_millis(600));
         }
+        if let Some(scenario) = &scenario {
+            scenario.step(step)?;
+        }
+        if case == "late-memory" && step == 3 {
+            writeln!(log, "Out of memory.")?;
+            return Ok(());
+        }
         if fs::read_to_string(STATUS).is_ok_and(|s| s.trim() == "Stop 100") || case == "nonconverge" {
             let reason = if case == "nonconverge" { "Failed to find a solution." } else { "Stopped." };
             writeln!(log, "{reason}")?;
@@ -184,7 +206,7 @@ fn solve(
     for name in &files {
         outputs::pattern(name)?;
         if case != "missing" {
-            result(name, case)?;
+            result(name, case, scenario.as_ref().map_or(0, |s| s.tag), steps)?;
         }
     }
     if case != "no-marker" {
@@ -195,7 +217,7 @@ fn solve(
     Ok(())
 }
 
-fn result(name: &str, case: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn result(name: &str, case: &str, tag: u32, steps: u32) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = File::create_new(name)?;
     if case == "empty" {
         return Ok(());
@@ -203,11 +225,26 @@ fn result(name: &str, case: &str) -> Result<(), Box<dyn std::error::Error>> {
     if name.to_ascii_lowercase().ends_with(".png") {
         let mut encoder = png::Encoder::new(file, 2, 2);
         encoder.set_color(png::ColorType::Grayscale);
-        let data = if case == "blank" { [0; 4] } else { [0, 95, 170, 255] };
+        let data = if case == "blank" { [0; 4] } else { [tag as u8, 95, 170, 255] };
         encoder.write_header()?.write_image_data(&data)?;
     } else {
-        writeln!(file, "% Frequency (Hz), Tip displacement (m)")?;
-        if case != "no-numbers" {
+        let header = match tag {
+            1..=4 | 15 => "Load step, Displacement (m)",
+            5..=8 => "Mode, Frequency (Hz)",
+            _ => "Frequency (Hz), Tip displacement (m)",
+        };
+        writeln!(file, "% {header}")?;
+        if case == "transfer" {
+            for index in 1..=100_000 {
+                writeln!(file, "{index},1.05e-5")?;
+            }
+        } else if case == "table" {
+            let count = if (5..=8).contains(&tag) { 6 } else { steps };
+            let stride = if (1..=8).contains(&tag) || tag == 15 { 1 } else { 50 };
+            for index in 1..=count {
+                writeln!(file, "{},{}", index * stride, tag * 1000 + index * 11)?;
+            }
+        } else if case != "no-numbers" {
             writeln!(file, "50,1.05e-5\n100,1.1e-5")?;
         }
     }

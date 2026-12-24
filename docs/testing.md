@@ -4,6 +4,36 @@ Run from the repository root after [setup](../README.md#build-and-run). Times ar
 dependencies installed. Use a new empty local folder as `COMSOLQ_HOME` for each manual engine test.
 Keep that setting for every client and for `comsolq engine stop`. Never use the normal queue.
 
+## Test commands by tier
+
+To preview all 48 jobs without building, starting an engine or connecting to another computer, run
+
+```text
+py -3 tools/check_scenarios.py
+```
+
+On a Mac replace `py -3` with `python3`. Each row is a separate choice. T1–T6 are names for
+requesting a specific run. Copy the command in the table or follow the linked steps.
+The scripts have no `--tier` option.
+
+| Tier | Choose it for | Command from the repository root | Expected scope and time |
+|---|---|---|---|
+| T1 · Unit | One module, e.g. scheduling or memory | `cargo test -p comsolq-engine --lib -- schedule:: memory::` | Check that the intended tests ran. Seconds with a warm build. [Other modules](#jobs-without-comsol) |
+| T2 · Integration | Engine state, commands or storage | `cargo test -p comsolq-engine --test whole_way` | Temporary engine, watches and restart. Seconds to minutes. For jobs or transfers also use [client tests](#helper-and-page-checks). |
+| T3 · Regression | A build or a broad change | `py -3 tools/check.py` | Project checks on this platform. Budget 1–2 minutes with dependencies installed. No SSH or real solve. |
+| T4 · Local replay | Scheduling, recovery, Cutoff or memory protection | `py -3 tools/check_scenarios.py --run` | Local queue and helper, 48 jobs and separate pressure checks. Budget 15–30 minutes after a warm build. [Pick one group](scenarios.md#run-one-group) |
+| T5 · Two computers | A physical connection or solver comparison | [Prepare the helper and choose SSH replay or real solves](scenarios.md#physical-computers) | 48 replay jobs over SSH or 38 real jobs. Allow several hours for COMSOL. Ask before any remote solve. |
+| T6 · Overnight | Long runs, recovery and resource use | `py -3 tools/check_scenarios.py --run --full` | T3, T4, extra cases, eight hours of replay waves and a Windows idle measurement on Windows. Local by default. [Options](scenarios.md#overnight-runs) |
+
+**Reading the result.** For T4–T6, use the report directory printed by the driver. Check
+`status.json` for `passed`, completed phases and exclusions. Open `workload/results.json` for job IDs
+and attempts. A complete 48-job replay expects 42 successes, 4 planned failures and 2 stops across
+54 attempts. See [failure evidence](scenarios.md#evidence-and-limits) for individual cases.
+
+The four project levels below describe check scope. In particular, **T4 means local replay**.
+The [Level 4 Windows check](#windows-queue-with-local-comsol) starts real COMSOL on one computer.
+Use “T5 SSH replay” or “T5 real solves” to specify the two-computer mode.
+
 ## Which checks to run
 
 | Level | When | Run and check | Time and resources |

@@ -150,7 +150,7 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
         return Err("This computer already holds a queue.".into());
     }
     let replay = command::replay_home()?;
-    if replay.is_none() && std::env::var_os("COMSOLQ_HOME").is_some() {
+    if replay.is_none() && super::isolated_only() {
         return Err("A helper in a test home requires replay.".into());
     }
     let mut computer = Computer::read()?;

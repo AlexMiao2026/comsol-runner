@@ -73,6 +73,16 @@ pub struct Sample {
 
 /// Commit still available system-wide, before reserving space for other programs.
 pub fn commit_free_mb() -> Option<u64> {
+    #[cfg(all(windows, feature = "test-lab"))]
+    if crate::lab::synthetic() {
+        let path = comsolq_shared::connection::home().join("commit-pressure");
+        return Some(match fs::read_to_string(path).as_deref() {
+            Ok("hold") => 2048,
+            Ok("freeze") => 1280,
+            Ok("stop") => 512,
+            _ => 28 * 1024,
+        });
+    }
     #[cfg(windows)]
     {
         super::windows::commit_mb().map(|(free, _)| free)
@@ -85,6 +95,10 @@ pub fn commit_free_mb() -> Option<u64> {
 
 /// The current system commit limit, without assuming the page file will grow.
 pub fn commit_total_mb() -> Option<u64> {
+    #[cfg(all(windows, feature = "test-lab"))]
+    if crate::lab::synthetic() {
+        return Some(32 * 1024);
+    }
     #[cfg(windows)]
     {
         super::windows::commit_mb().map(|(_, total)| total)
@@ -280,6 +294,12 @@ fn monitor(
         if requests.kill && !killed {
             if let Some(child) = &process {
                 child.terminate()?;
+                #[cfg(feature = "test-lab")]
+                if crate::lab::synthetic() {
+                    let id = child.identity();
+                    let file = comsolq_shared::connection::home().join(format!("killed-{}", id.pid));
+                    fs::write(file, id.created.to_string())?;
+                }
                 killed = true;
             }
         } else if requests.stop && !killed {
