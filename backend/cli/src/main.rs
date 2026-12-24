@@ -21,6 +21,7 @@ comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|l
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
 comsolq timeline [--json]               or   timeline import FILE --source LABEL
 comsolq timeline --slots --json [--span MINUTES] [--compress-idle]
+                               [--lane-height ID=PIXELS ...]
                                [--focus FRACTION] [--zoom STEPS [--at FRACTION]]
                                [--earlier|--later]    +1 halves the duration, -1 doubles it
 comsolq show JOB ... [--log --lines 40|--follow]

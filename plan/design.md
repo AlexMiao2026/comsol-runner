@@ -734,6 +734,10 @@ the queue and timeline on Queen. This updates the original three-page limit in R
   Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
   The initial range is 15 minutes. The window saves the current range, including custom wheel zoom,
   idle compression and visibility of RAM and Next up in `timeline-view.json`. It reopens at the live edge.
+- **Timeline height** adjusts when you drag the line above Job queue. Drag between two computers to
+  give one more space and the other less. Once the lower plot reaches its minimum, the upper plot
+  can still grow. Use the up and down arrow keys on a line for small adjustments. The window saves
+  each computer's plot height in `timeline-view.json`. Double-click either line to reset all heights.
 - **CPU and GPU** show current use across the whole computer. A GPU meter appears on computers
   with a supported NVIDIA GPU. A missing or expired reading has a dash.
 - **Last seen** marks a job on a disconnected computer. Its timeline and elapsed time stop at the

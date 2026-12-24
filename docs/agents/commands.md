@@ -200,6 +200,7 @@ comsolq timeline
 comsolq timeline --json > runs.json
 comsolq timeline --slots --json
 comsolq timeline --slots --json --span 60 --compress-idle
+comsolq timeline --slots --json --lane-height win=128 --lane-height mac=96
 comsolq timeline --slots --json --span 5 --earlier
 comsolq timeline --slots --json --zoom 2 --at 0.25
 comsolq timeline --slots --json --focus 0.5 --zoom -1
@@ -218,6 +219,9 @@ Local jobs have an empty source. An interrupted run uses `Attempt N` with the sa
 recorded priority and the computer used. See `started`, `ended` and `elapsed` for the time columns.
 Each computer in `schedule.lanes` includes these fields.
 
+- `plotHeight`, `defaultHeight` and `minHeight` give the preferred, default and minimum plot heights
+  in pixels, excluding the RAM strip. Use `--lane-height ID=PIXELS` with the lane's `id`. Repeat it for other lanes.
+  This changes only the returned view. The window saves its own heights.
 - `clips` shows actual runs on the shared time axis. One slot represents one booked core. A bar
   starts when a run starts and ends at its finish or at **Now** while running or stopping.
 - `progress` shows current percentages in a fixed column.

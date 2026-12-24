@@ -7,20 +7,22 @@ struct ScheduleView: View {
     let schedule: Schedule
     let options: TimelineOptions
     @Binding var hovered: String?
-    let size: CGSize
+    let width: CGFloat
+    let available: CGFloat
     let inspect: (String) -> Void
     let act: Act
+    let scrollLanes: (CGFloat) -> Bool
     @State private var ramColumn: Int?
-    @State private var lanesHeight: CGFloat?
-    @State private var lanesPosition = ScrollPosition(edge: .top)
-    @State private var lanesOffset: CGFloat = 0
+    @State private var preview: LanePreview?
+    @State private var detailHeight: CGFloat = 0
     @State private var axisHovered = false
 
+    private let axisHeight: CGFloat = 26
     private let labelWidth: CGFloat = 124
     private let slotsWidth: CGFloat = 30
     private let progressWidth: CGFloat = 48
     private let nextGap: CGFloat = 16
-    private var plotWidth: CGFloat { max(0, size.width - 40 - labelWidth - slotsWidth) }
+    private var plotWidth: CGFloat { max(0, width - 40 - labelWidth - slotsWidth) }
     private var historyWidth: CGFloat { options.showNext ? plotWidth * 2 / 3 : max(0, plotWidth - progressWidth) }
     private var nextLeft: CGFloat { historyWidth + progressWidth + nextGap }
     private var nextWidth: CGFloat { max(0, plotWidth - nextLeft) }
@@ -31,34 +33,18 @@ struct ScheduleView: View {
     }
 
     var body: some View {
-        let short = size.height < 640
-        let limit = size.height * 0.49
+        let chrome = CGFloat(schedule.lanes.count) * (options.showRam ? 35 : 15)
+        let sizes = LaneSizes(schedule.lanes, available: available - axisHeight - detailHeight - chrome - 5)
+        let heights = sizes.displayed(preview)
         VStack(alignment: .leading, spacing: 0) {
             axis
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(schedule.lanes, id: \.id) { lane in
-                        let step = CGFloat(lane.minCore)
-                        VStack(spacing: short ? 3 : 5) {
-                            HStack(spacing: 0) {
-                                title(lane).frame(width: labelWidth, alignment: .leading)
-                                HStack(alignment: .top, spacing: 0) {
-                                    slots(lane, step: step).frame(width: slotsWidth)
-                                    track(lane, step: step)
-                                }
-                            }
-                            if options.showRam { ram(lane) }
-                        }
-                        .padding(.vertical, short ? 3 : 6)
-                        .overlay(alignment: .top) { Palette.line.frame(height: 1) }
-                    }
+            VStack(spacing: 0) {
+                if !schedule.lanes.isEmpty { Palette.line.frame(height: 1).padding(.bottom, 4) }
+                ForEach(Array(schedule.lanes.enumerated()), id: \.element.id) { index, lane in
+                    computer(lane, step: CGFloat(heights[index]) / CGFloat(lane.rows))
+                    LaneDivider(index: index, name: lane.name, sizes: sizes, preview: $preview, act: act)
                 }
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { lanesHeight = $0 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollPosition($lanesPosition)
-            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in lanesOffset = y }
-            .frame(height: schedule.lanes.isEmpty ? 0 : min(limit, lanesHeight ?? limit))
             .overlay {
                 Canvas { context, size in
                     let x = labelWidth + slotsWidth + historyWidth
@@ -70,10 +56,13 @@ struct ScheduleView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if !schedule.detail.isEmpty {
-                Text(schedule.detail).lineLimit(1).truncationMode(.middle)
-                    .help(schedule.detail).textSelection(.enabled).padding(.vertical, 6)
+            VStack(spacing: 0) {
+                if !schedule.detail.isEmpty {
+                    Text(schedule.detail).lineLimit(1).truncationMode(.middle)
+                        .help(schedule.detail).textSelection(.enabled).padding(.vertical, 6)
+                }
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { detailHeight = $0 }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -81,13 +70,23 @@ struct ScheduleView: View {
                 if inward ? schedule.canZoomIn : schedule.canZoomOut {
                     act(.zoom(at: fraction(x - labelWidth - slotsWidth), inward: inward))
                 }
-            }, scrollLanes: { delta in
-                guard let lanesHeight, lanesHeight > limit else { return false }
-                lanesPosition.scrollTo(y: min(lanesHeight - limit, max(0, lanesOffset - delta)))
-                return true
-            })
+            }, scrollLanes: scrollLanes)
             .allowsHitTesting(false)
         }
+    }
+
+    private func computer(_ lane: Lane, step: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                title(lane).frame(width: labelWidth, alignment: .leading)
+                HStack(alignment: .top, spacing: 0) {
+                    slots(lane, step: step).frame(width: slotsWidth)
+                    track(lane, step: step)
+                }
+            }
+            if options.showRam { ram(lane) }
+        }
+        .padding(.top, 2).padding(.bottom, 3)
     }
 
     private var axis: some View {
@@ -100,7 +99,7 @@ struct ScheduleView: View {
                     .padding(.leading, progressWidth + nextGap)
             }
         }
-        .frame(height: 26)
+        .frame(height: axisHeight)
     }
 
     private var ruler: some View {
@@ -120,7 +119,7 @@ struct ScheduleView: View {
                 .background(Palette.text, in: .rect(cornerRadius: 4))
                 .position(x: historyWidth, y: 12)
         }
-        .frame(width: historyWidth, height: 26)
+        .frame(width: historyWidth, height: axisHeight)
         .contentShape(.rect)
         .onTapGesture { point in act(.focus(at: fraction(point.x))) }
         .onHover { axisHovered = $0 }
@@ -229,10 +228,10 @@ struct ScheduleView: View {
                 let last = slot.row + 1 == lane.rows
                 let top = CGFloat(slot.row) * step
                 // Keep the last number legible when the final group contains fewer than four slots.
-                if last || top + 24 <= height || slot.row == 0 {
+                if last || CGFloat(lane.rows - slot.row) * step >= 24 {
                     Text(slot.text).font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.dim)
                         .fixedSize().frame(height: 12).padding(.trailing, 6)
-                        .offset(y: last && slot.row > 0 ? max(12, height - 12) : top)
+                        .offset(y: last ? height - 12 : top)
                 }
             }
         }
@@ -242,7 +241,7 @@ struct ScheduleView: View {
 
     private func track(_ lane: Lane, step: CGFloat) -> some View {
         let height = CGFloat(lane.rows) * step
-        let layout = ClipLayout(lane, gaps: schedule.gaps, history: historyWidth, progress: progressWidth,
+        let layout = ClipLayout(lane, step: step, gaps: schedule.gaps, history: historyWidth, progress: progressWidth,
                                 next: nextWidth, nextLeft: nextLeft)
         return ZStack(alignment: .topLeading) {
             grid(lane, step: step).frame(height: height).help(zoomHelp)

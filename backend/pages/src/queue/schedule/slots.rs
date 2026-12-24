@@ -124,5 +124,6 @@ pub(super) fn label(bands: &Bands) -> String {
 pub(super) fn marks(rows: u32) -> Vec<SlotMark> {
     let last = rows - 1;
     let mark = |row| SlotMark { row, text: (row + 1).to_string() };
-    (0..last).step_by(4).filter(|&row| row == 0 || last - row >= 2).chain([last]).map(mark).collect()
+    // The window checks room above the last number at the current drag height.
+    (0..last).step_by(4).chain([last]).map(mark).collect()
 }

@@ -17,7 +17,7 @@ export function Queue({ view, options }: { view: QueueView; options: TimelineOpt
     <section className="page" id="queue" aria-label="Queen"
       onPointerOver={(event) => highlight(event.target)} onPointerLeave={() => highlight(null)}
       onFocus={(event) => highlight(event.target)} onBlur={() => highlight(null)}>
-      <Schedule schedule={view.schedule} options={options} />
+      <Schedule schedule={view.schedule} options={options} hasBulk={!!view.bulk} />
       <div className="tools">
         <h2>Job queue</h2>
         <div id="counts" role="group" aria-label="Jobs by state">

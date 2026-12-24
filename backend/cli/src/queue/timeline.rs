@@ -1,7 +1,7 @@
 //! Read history a page at a time. Import file paths belong to the caller, never to the engine.
 
 use crate::shared::{Args, Failure, Output, Runner};
-use comsolq_pages::queue::{Memory, QueueIntent, SPANS};
+use comsolq_pages::queue::{LaneHeight, Memory, QueueIntent, SPANS};
 use comsolq_shared::queue::{Request, Timeline};
 use comsolq_shared::{Answer, State};
 use std::fs;
@@ -75,6 +75,13 @@ fn slots(mut args: Args, load: impl FnOnce() -> Result<State, Failure>) -> Resul
     while let Some(at) = fraction(&mut args, "--focus")? {
         focus.push(at);
     }
+    let mut heights = Vec::new();
+    while let Some(value) = args.value("--lane-height")? {
+        let invalid = || Failure::refused("Use --lane-height ID=PIXELS with a positive whole number.");
+        let (machine, height) = value.rsplit_once('=').filter(|(id, _)| !id.trim().is_empty()).ok_or_else(invalid)?;
+        let pixels = height.parse::<u32>().ok().filter(|pixels| *pixels > 0).ok_or_else(invalid)?;
+        heights.push(LaneHeight { machine: machine.into(), pixels });
+    }
     let steps = args.number::<i32>("--zoom")?.unwrap_or(0);
     let anchor = fraction(&mut args, "--at")?;
     if anchor.is_some() && steps == 0 {
@@ -91,7 +98,13 @@ fn slots(mut args: Args, load: impl FnOnce() -> Result<State, Failure>) -> Resul
     let mut memory = Memory::default();
     memory.act(QueueIntent::Span { minutes }, &state);
     memory.act(QueueIntent::CompressIdle { enabled: compress_idle }, &state);
+    memory.act(QueueIntent::ResizeLanes { heights: heights.clone() }, &state);
     let mut view = memory.view(&state);
+    for height in heights {
+        if !view.schedule.lanes.iter().any(|lane| lane.id == height.machine) {
+            return Err(Failure::refused(format!("No timeline lane has the ID \"{}\".", height.machine)));
+        }
+    }
     // Each action operates on the range drawn by the previous view.
     for at in focus {
         memory.act(QueueIntent::Focus { at }, &state);
@@ -163,7 +176,7 @@ mod tests {
             .unwrap();
             Ok(State { now: 1200.0, timeline, ..State::default() })
         };
-        let read = |options| {
+        let read = |options: &str| {
             let output = slots(args(options), history).unwrap();
             serde_json::from_str::<Value>(&output.text).unwrap()
         };
@@ -178,6 +191,14 @@ mod tests {
         assert_eq!(compact["schedule"], read("--compress-idle")["schedule"]);
         assert_eq!(compact["schedule"], read("--compress-idle --span 60 --earlier")["schedule"]);
         let lane = &compact["schedule"]["lanes"][0];
+        assert_eq!(lane["minHeight"], 64);
+        assert_eq!(lane["plotHeight"], 80);
+        let id = lane["id"].as_str().unwrap();
+        let resized = read(&format!("--compress-idle --span 60 --lane-height {id}=145"));
+        let mut expected = compact.clone();
+        expected["schedule"]["lanes"][0]["plotHeight"] = json!(145);
+        assert_eq!(resized, expected);
+        assert!(slots(args("--lane-height missing=100"), history).is_err());
         assert_eq!(lane["nextUp"], json!([]));
         assert_eq!(lane["progress"], json!([]));
         assert!((lane["clips"][0]["width"].as_f64().unwrap() - 60.0 / 61.0).abs() < 1e-9);
@@ -194,7 +215,16 @@ mod tests {
 
     #[test]
     fn invalid_slot_options_fail_before_loading_history() {
-        for options in ["--span 61", "--compress-idle --compress-idle", "--focus 1.1", "--earlier --later"] {
+        for options in [
+            "--span 61",
+            "--compress-idle --compress-idle",
+            "--focus 1.1",
+            "--earlier --later",
+            "--lane-height win",
+            "--lane-height win=0",
+            "--lane-height =123",
+            "--lane-height win=1.5",
+        ] {
             assert!(slots(args(options), || panic!("should not contact the queue")).is_err());
         }
     }

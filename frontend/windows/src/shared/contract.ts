@@ -181,13 +181,21 @@ settings: string | null, resources: ResourceUsage, ram: RamReading, bars: Array<
  */
 rows: number,
 /**
- * Minimum height of a slot in pixels, independent of which jobs are visible.
+ * Plot heights in pixels, excluding the RAM strip and separator.
  */
-minCore: number, slots: Array<SlotMark>,
+plotHeight: number, defaultHeight: number, minHeight: number, slots: Array<SlotMark>,
 /**
  * Actual history, followed by two independent columns without a time scale.
  */
 clips: Array<Clip>, progress: Array<Clip>, nextUp: Array<Clip>, };
+/**
+ * Plot height in pixels, excluding the RAM strip and separator.
+ */
+export type LaneHeight = {
+/**
+ * The lane ID, including for computers found only in history.
+ */
+machine: string, pixels: number, };
 export type Limit = "cores" | "memory";
 /**
  * How a job looks. A job that is stopping looks like a running one.
@@ -259,7 +267,7 @@ export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu"
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
 export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.

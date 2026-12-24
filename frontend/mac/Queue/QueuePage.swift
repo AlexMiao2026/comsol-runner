@@ -14,6 +14,10 @@ public struct QueuePage: View {
     @State private var moving = false
     @State private var waitingPosition = ScrollPosition(idType: String.self)
     @State private var headerHeight: CGFloat = 0
+    @State private var toolbarHeight: CGFloat = 0
+    @State private var pagePosition = ScrollPosition(edge: .top)
+    @State private var pageOffset: CGFloat = 0
+    private let minimumListHeight: CGFloat = 170
 
     public init(view: QueueView, options: TimelineOptions, jobs: @escaping (JobsIntent) -> Void, act: @escaping (QueueIntent) -> Void) {
         self.view = view
@@ -31,19 +35,27 @@ public struct QueuePage: View {
             ScrollView {
                 let columns = JobColumns(width: area.size.width)
                 VStack(alignment: .leading, spacing: 0) {
-                    ScheduleView(schedule: view.schedule, options: options, hovered: $hovered,
-                                 size: area.size, inspect: { jobs(.inspect(id: $0)) }, act: act)
-                        .padding(.horizontal, 20)
+                    ScheduleView(schedule: view.schedule, options: options, hovered: $hovered, width: area.size.width,
+                                 available: area.size.height - toolbarHeight - minimumListHeight,
+                                 inspect: { jobs(.inspect(id: $0)) }, act: act) { delta in
+                        let overflow = headerHeight + minimumListHeight - area.size.height
+                        guard overflow > 0 else { return false }
+                        pagePosition.scrollTo(y: min(overflow, max(0, pageOffset - delta)))
+                        return true
+                    }
+                    .padding(.horizontal, 20)
                     toolbar(compact: area.size.width < 1100)
                         .padding(.horizontal, 16).padding(.vertical, 7)
                         .background(Palette.panel)
-                        .overlay(alignment: .top) { Palette.line.frame(height: 1) }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { toolbarHeight = $0 }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
                 JobList(view: view, columns: columns, hovered: $hovered, position: $waitingPosition, jobs: jobs, act: act)
-                    .frame(height: max(208, area.size.height - headerHeight))
+                    .frame(height: max(minimumListHeight, area.size.height - headerHeight))
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollPosition($pagePosition)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in pageOffset = y }
         }
         .modifier(QueueMove(preview: view.preview, act: send, moving: $moving, position: $waitingPosition))
         .sheet(isPresented: Binding(get: { view.stop != nil }, set: { if !$0 { act(.cancelStop) } })) {

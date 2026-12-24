@@ -1,6 +1,6 @@
 use super::*;
 use crate::example::Example;
-use crate::queue::QueueIntent;
+use crate::queue::{LaneHeight, QueueIntent};
 use crate::shared::Next;
 use comsolq_shared::queue::{JobState, Timeline};
 
@@ -75,6 +75,33 @@ fn archive_only_history_has_a_compact_time_range_and_no_helper_controls() {
     assert!(schedule.lanes[0].settings.is_none());
     let from = words::clock(BASE as f64 / 1000.0);
     assert_eq!(schedule.short_range, format!("{from} – {}", words::clock(state.now)));
+}
+
+#[test]
+fn resizing_follows_computer_ids_without_moving_jobs_or_changing_time() {
+    let mut state = Example::load().state;
+    state.machines[0].core_limit = 16;
+    let mut page = Memory::default();
+    let mut expected = page.view(&state);
+    let lanes = &mut expected.schedule.lanes;
+    assert_eq!((lanes[0].plot_height, lanes[1].plot_height), (96, 80));
+    let resize = |machine: &str, pixels| QueueIntent::ResizeLanes {
+        heights: vec![LaneHeight { machine: machine.into(), pixels }],
+    };
+    assert_eq!(page.act(resize(&lanes[0].id, 74), &state), Next::Draw);
+    assert_eq!(page.act(resize(&lanes[1].id, 132), &state), Next::Draw);
+    lanes[0].plot_height = 74;
+    lanes[1].plot_height = 132;
+    assert_eq!(page.view(&state), expected);
+    state.machines[0].core_limit = 24;
+    state.machines.swap(0, 1);
+    let changed = view(&mut page, &state);
+    assert_eq!((changed.lanes[0].plot_height, changed.lanes[1].plot_height), (132, 96));
+    state.machines[1].core_limit = 16;
+    assert_eq!(view(&mut page, &state).lanes[1].plot_height, 74);
+    page.act(QueueIntent::ResizeLanes { heights: vec![] }, &state);
+    let reset = view(&mut page, &state);
+    assert_eq!((reset.lanes[0].plot_height, reset.lanes[1].plot_height), (80, 96));
 }
 
 #[test]
@@ -251,7 +278,8 @@ fn only_the_display_is_cropped_when_a_limit_changes() {
     let lane = &limited.schedule.lanes[0];
     assert_eq!(lane.rows, 16);
     assert_eq!(lane.slots.last().unwrap().text, "16");
-    assert_eq!(lane.min_core, full.schedule.lanes[0].min_core);
+    assert_eq!((lane.plot_height, lane.min_height), (96, 64));
+    assert_eq!((full.schedule.lanes[0].plot_height, full.schedule.lanes[0].min_height), (144, 96));
     assert_eq!(bands(&limited.schedule, "0:J2"), [(15, 1)]);
     assert!(bands(&limited.schedule, "0:J3").is_empty());
     assert_eq!(lane.clips[1].names.last().unwrap(), "J2");
@@ -653,7 +681,7 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     let lane = &all.lanes[0];
     assert_eq!(bands(&all, "J3"), [(0, 1), (3, 3)]);
     assert_eq!(lane.rows, 6);
-    assert_eq!(lane.min_core, 6.0);
+    assert_eq!((lane.plot_height, lane.min_height), (80, 64));
     let [chip] = lane.progress.as_slice() else { panic!() };
     assert_eq!((chip.top, chip.rows, chip.percent), (3, 3, 37));
     assert!(chip.picked && chip.about.contains("37%"));
@@ -690,7 +718,7 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     let filtered = view(&mut page, &state);
     let shown = &filtered.lanes[0];
     assert_eq!(shown.resources, lane.resources);
-    assert_eq!(shown.min_core, lane.min_core);
+    assert_eq!(shown.plot_height, lane.plot_height);
     assert!(shown.progress.is_empty() && shown.clips.is_empty());
     assert_eq!(shown.next_up, [Clip { picked: true, ..second.clone() }]);
     assert_eq!(filtered.detail, second.about);

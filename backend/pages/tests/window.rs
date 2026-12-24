@@ -1,7 +1,7 @@
 //! A window used the way the front ends use it, with the example or a local test socket.
 
 use comsolq_pages::files::{FilesIntent, FilesView, Order};
-use comsolq_pages::queue::{Look, QueueIntent, QueueView};
+use comsolq_pages::queue::{LaneHeight, Look, QueueIntent, QueueView};
 use comsolq_pages::settings::{Limit, SettingsIntent, SettingsView};
 use comsolq_pages::{Intent, Page, PageName, Source, View, Window};
 use comsolq_shared::connection::Listener;
@@ -270,12 +270,15 @@ fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
     let file = home.join("timeline-view.json");
     let listener = Listener::bind(&home).unwrap();
     let mut watches = Vec::new();
+    let example: serde_json::Value = serde_json::from_str(include_str!("../example/afternoon.json")).unwrap();
+    let machines = &example["state"]["machines"];
     let mut open = |now| {
         let seen = Seen::open(Source::Engine { home: home.clone() });
         let mut watch = listener.accept().unwrap();
         watch.wait_at_most(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(watch.receive::<Call>().unwrap().unwrap().request, Request::Watch);
-        watch.send(&Answer::State(Box::new(State { now, ..State::default() }))).unwrap();
+        let machines = serde_json::from_value(machines.clone()).unwrap();
+        watch.send(&Answer::State(Box::new(State { now, machines, ..State::default() }))).unwrap();
         watches.push(watch);
         let Some(Page::Queue(queue)) = seen.until(|v| v.page.is_some()).page else { panic!() };
         (seen, queue)
@@ -291,9 +294,13 @@ fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
     seen.queue(QueueIntent::ShowNext { enabled: false });
     seen.queue(QueueIntent::Span { minutes: 60 });
     seen.queue(QueueIntent::CompressIdle { enabled: true });
+    seen.queue(QueueIntent::ResizeLanes { heights: vec![LaneHeight { machine: "win".into(), pixels: 183 }] });
     drop(seen);
 
     let (seen, preset) = open(now);
+    assert_eq!(preset.schedule.lanes[0].plot_height, 183);
+    let reset = seen.queue(QueueIntent::ResizeLanes { heights: vec![] });
+    assert!(reset.schedule.lanes.iter().all(|lane| lane.plot_height == lane.default_height && lane.bars.is_empty()));
     seen.window.redraw();
     let restored_options = seen.until(|_| true).timeline_options;
     assert!(!restored_options.show_ram && !restored_options.show_next);
@@ -304,6 +311,7 @@ fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
     drop(seen);
 
     let (seen, restored) = open(now + 600.0);
+    assert_eq!(restored.schedule.lanes[0].plot_height, initial.schedule.lanes[0].plot_height);
     assert!(restored.schedule.live && restored.schedule.compress_idle && restored.schedule.can_zoom_out);
     let clock = comsolq_shared::words::clock;
     assert_eq!(restored.schedule.short_range, format!("{} – {}", clock(now + 600.0 - 43_200.0), clock(now + 600.0)));

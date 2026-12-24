@@ -20,8 +20,7 @@ struct ClipLayout {
     var boxes: [ClipBox] = []
     var height: CGFloat
 
-    init(_ lane: Lane, gaps: [Gap], history: CGFloat, progress: CGFloat, next: CGFloat, nextLeft: CGFloat) {
-        let step = CGFloat(lane.minCore)
+    init(_ lane: Lane, step: CGFloat, gaps: [Gap], history: CGFloat, progress: CGFloat, next: CGFloat, nextLeft: CGFloat) {
         let track = CGFloat(lane.rows) * step
         height = track
         let bands = gaps.map {

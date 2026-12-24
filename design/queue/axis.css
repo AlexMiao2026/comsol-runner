@@ -57,7 +57,14 @@
   position: absolute; inset: 0 0 0 auto; width: 9px; pointer-events: none;
   background: repeating-linear-gradient(120deg, transparent 0 4px, var(--dim) 4px 5px), var(--page);
 }
-.lane { display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); padding-block: 7px; border-top: 1px solid var(--line); }
+.lane { position: relative; display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); padding-block: 7px; border-top: 1px solid var(--line); }
+.lane-divider {
+  position: absolute; inset: auto 0 -5px; height: 10px; z-index: 4; display: grid; place-items: center;
+  cursor: ns-resize; touch-action: none; user-select: none; color: var(--edge);
+}
+.lane-divider::before { content: ""; width: 32px; height: 3px; border-radius: 2px; background: currentColor; }
+.lane-divider:is(:hover, :focus-visible, .resizing) { color: var(--accent); }
+.lane-divider:focus-visible { outline-offset: -1px; }
 .lane-name { min-width: 0; align-self: center; display: grid; gap: 5px; padding-right: 7px; }
 .lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; min-width: 0; }
 .lane-name h3 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

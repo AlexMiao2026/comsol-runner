@@ -51,8 +51,15 @@
   position: absolute; inset: 0 0 0 auto; width: 9px; pointer-events: none;
   background: repeating-linear-gradient(120deg, transparent 0 4px, var(--dim) 4px 5px), var(--page);
 }
-.lane { display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr);
+.lane { position: relative; display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr);
   border-top: 1px solid var(--line); padding: 6px 0 8px; align-items: center; }
+.lane-divider {
+  position: absolute; inset: auto 0 -5px; height: 10px; z-index: 4; display: grid; place-items: center;
+  cursor: ns-resize; touch-action: none; user-select: none; color: var(--edge);
+}
+.lane-divider::before { content: ""; width: 32px; height: 3px; border-radius: 2px; background: currentColor; }
+.lane-divider:is(:hover, :focus-visible, .resizing) { color: var(--accent); }
+.lane-divider:focus-visible { outline-offset: -1px; }
 .lane-name { display: grid; gap: 6px; min-width: 0; }
 .lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; }
 .lane-name h3 span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -68,9 +75,8 @@
 .resource i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .resource + .resource i { background: var(--ok); }
 .slots, .plot { position: relative; height: calc(var(--count) * var(--core)); }
-.slots span { position: absolute; right: 7px; top: calc(var(--row) * var(--core) - 6px);
+.slots span { position: absolute; right: 7px; top: calc(var(--row) * var(--core));
   line-height: 12px; font-size: 11px; color: var(--dim); }
-.slots span:first-child { top: 0; }
 .slots span:last-child { top: auto; bottom: 0; }
 .plot { overflow: hidden; }
 .history-grid { position: absolute; inset: 0 auto 0 0; width: var(--now); overflow: hidden;

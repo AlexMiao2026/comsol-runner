@@ -16,7 +16,7 @@ mod timeline;
 
 pub use crate::shared::job::*;
 pub use drag::QueuePreview;
-pub use preferences::TimelineOptions;
+pub use preferences::{LaneHeight, TimelineOptions};
 pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule, SlotMark};
 pub use timeline::{RunCard, RunTimeline, RunTrack};
 
@@ -48,6 +48,7 @@ pub struct Memory {
     collapsed: bool,
     hide_ram: bool,
     hide_next: bool,
+    lane_heights: preferences::LaneHeights,
     axis: schedule::Axis,
     ticked: HashSet<String>,
     stop: Option<actions::PendingStop>,
@@ -96,6 +97,10 @@ pub enum QueueIntent {
     /// The schedule has got this many pixels for its time axis.
     Width {
         pixels: f64,
+    },
+    /// Save the resized plots by lane ID. An empty list restores all default heights.
+    ResizeLanes {
+        heights: Vec<LaneHeight>,
     },
     /// Open a job, a batch or one run of a batch. The same one again closes it.
     Open {
@@ -259,17 +264,23 @@ pub struct Project {
 
 impl Memory {
     pub(crate) fn for_window(home: Option<&std::path::Path>) -> Self {
-        let view = home.map(preferences::TimelineView::load).unwrap_or_default();
+        let mut view = home.map(preferences::TimelineView::load).unwrap_or_default();
         Self {
             hide_ram: view.hide_ram,
             hide_next: view.hide_next,
+            lane_heights: std::mem::take(&mut view.lane_heights),
             axis: schedule::Axis::restore(view),
             ..Self::default()
         }
     }
 
     pub(crate) fn timeline_view(&self) -> preferences::TimelineView {
-        preferences::TimelineView { hide_ram: self.hide_ram, hide_next: self.hide_next, ..self.axis.preferences() }
+        preferences::TimelineView {
+            hide_ram: self.hide_ram,
+            hide_next: self.hide_next,
+            lane_heights: self.lane_heights.clone(),
+            ..self.axis.preferences()
+        }
     }
 
     pub fn act(&mut self, intent: QueueIntent, state: &State) -> Next {
@@ -289,6 +300,7 @@ impl Memory {
             Focus { at } => self.axis.focus(at),
             Zoom { at, inward } => self.axis.zoom(at, inward),
             Width { pixels } => self.axis.width(pixels),
+            ResizeLanes { heights } => self.lane_heights.resize(heights),
             Open { id } => {
                 let reveal = self.collapsed
                     && (self.jobs(state).any(|job| job.id == id && job.is_ended())

@@ -16,8 +16,6 @@ pub use memory::RamBar;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-const SLOT_HEIGHT: f64 = 6.0;
-
 /// Places on the time axis are parts of its width, from 0 to 1.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,8 +78,10 @@ pub struct Lane {
     pub bars: Vec<RamBar>,
     /// One visible row per configured core. Unregistered computers use their recorded capacity.
     pub rows: u32,
-    /// Minimum height of a slot in pixels, independent of which jobs are visible.
-    pub min_core: f64,
+    /// Plot heights in pixels, excluding the RAM strip and separator.
+    pub plot_height: u32,
+    pub default_height: u32,
+    pub min_height: u32,
     pub slots: Vec<SlotMark>,
     /// Actual history, followed by two independent columns without a time scale.
     pub clips: Vec<Clip>,
@@ -162,6 +162,7 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
         if lane.rows == 0 {
             continue;
         }
+        memory.lane_heights.apply(&mut lane);
         // The engine orders candidates by priority. Hidden jobs still keep their place.
         let mut top = 0;
         for (item, job) in next {
@@ -292,7 +293,9 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                 ram: ram(state, &machine.id),
                 bars: vec![],
                 rows: machine.cores,
-                min_core: SLOT_HEIGHT,
+                plot_height: 0,
+                default_height: 0,
+                min_height: 0,
                 slots: vec![],
                 clips: vec![],
                 progress: vec![],
@@ -328,7 +331,9 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                     ram: RamReading::new("RAM".into(), None),
                     bars: vec![],
                     rows: 0,
-                    min_core: SLOT_HEIGHT,
+                    plot_height: 0,
+                    default_height: 0,
+                    min_height: 0,
                     slots: vec![],
                     clips: vec![],
                     progress: vec![],

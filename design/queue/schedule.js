@@ -100,8 +100,8 @@
     scale = range(runs, now);
     drawAxis();
     const lanes = allocate(runs, items);
-    for (const lane of lanes) lane.core = Math.max(6, 30 / lane.rows);
     keyed($("lanes"), lanes, (lane) => lane.id, makeLane);
+    queue.sizeLanes(lanes);
   }
 
   function idleBand({ left, right, start, end, length }) {
@@ -142,9 +142,12 @@
     const next = el("div", { class: "next-grid" });
     const bars = el("div");
     const memory = queue.memoryStrip();
+    const divider = el("div", { class: "lane-divider", role: "separator", tabIndex: 0,
+      "aria-orientation": "horizontal", title: "Drag to resize. Double-click to reset." });
     const plot = el("div", { class: "plot", role: "group" }, grid, progress, next, bars);
     return {
-      node: el("div", { class: "lane" }, label, slots, plot, memory.label, memory.strip),
+      node: el("div", { class: "lane" }, label, slots, plot, memory.label, memory.strip, divider),
+      divider,
       highlightMemory: memory.highlight,
       update(lane) {
         memory.update(lane, scale);
@@ -154,22 +157,25 @@
         lane.gpuLoad = panel.liveSample(lane.gpuLoad);
         redraw(label, [lane.name, closed, lane.online, lane.cpuLoad?.percent, lane.gpuLoad?.percent],
           () => machineLabel(lane, closed));
-        plot.style.setProperty("--core", lane.core + "px");
-        slots.style.setProperty("--core", lane.core + "px");
         plot.style.setProperty("--count", lane.rows);
         slots.style.setProperty("--count", lane.rows);
         plot.setAttribute("aria-label", "Runs on " + lane.name);
-        redraw(slots, [lane.rows, lane.core], () => {
-          const marks = [];
-          for (let i = 0; (lane.rows - i) * lane.core >= 24; i += 4) marks.push(el("span", { style: `--row:${i}` }, String(i + 1)));
-          marks.push(el("span", { class: "last" }, String(lane.rows)));
-          return marks;
-        });
         redraw(grid, [scale.ticks, scale.bands, scale.later], () => [
           ...scale.ticks.filter((tick) => !tick.end).map(({ left }) => el("i", { class: "tick", style: `left:${left}px` })),
           ...scale.bands.map(idleBand),
           scale.later && el("i", { class: "history-break" }),
         ]);
+      },
+      resize(data, height) {
+        const lane = { ...data, core: height / Math.max(1, data.rows), clips: [...data.clips] };
+        plot.style.setProperty("--core", lane.core + "px");
+        slots.style.setProperty("--core", lane.core + "px");
+        redraw(slots, [lane.rows, lane.core], () => {
+          const marks = [];
+          for (let i = 0; i + 1 < lane.rows && (lane.rows - i) * lane.core >= 24; i += 4) marks.push(el("span", { style: `--row:${i}` }, String(i + 1)));
+          marks.push(el("span", { class: "last" }, String(lane.rows)));
+          return marks;
+        });
         for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;
         addCallouts(lane);
         keyed(bars, lane.clips, (clip) => clip.job.id + "/" + clip.top + "/" + clip.kind, makeClip);

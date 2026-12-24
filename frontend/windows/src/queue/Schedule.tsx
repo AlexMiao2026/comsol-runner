@@ -1,10 +1,11 @@
-import { type CSSProperties, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Lane, Mark, TimelineOptions, Schedule as View } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { useWidth } from "../shared/useWidth";
 import { act } from "../shared/jobAction";
 import { TimelineMenu } from "../shared/TimelineMenu";
 import { ClipButton, HistoryClips } from "./Clip";
+import { useLaneSizes } from "./useLaneSizes";
 import "./axis.css";
 
 const percent = (part: number) => `${part * 100}%`;
@@ -39,7 +40,7 @@ export function TimelineControls({ schedule, options }: Props) {
 }
 
 /** Only the history column has a time scale. Measure it directly for pointer and wheel events. */
-export function Schedule({ schedule, options }: Props) {
+export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: boolean }) {
   const { showNow, clock, marks, lanes, canZoomIn, canZoomOut } = schedule;
   const tracks = useRef<HTMLDivElement>(null);
   const [axis, width] = useWidth<HTMLButtonElement>();
@@ -83,7 +84,8 @@ export function Schedule({ schedule, options }: Props) {
     };
   }, [axis]);
 
-  const [column, setColumn] = useState<number>();
+  // A change to the slot layout invalidates a gesture, but a new engine reading does not.
+  const layout = JSON.stringify(lanes.map(({ id, rows }) => [id, rows]));
   return (
     <div id="tracks" data-next={options.showNext} ref={tracks} role="group" aria-label="Run timeline" className={showNow ? "show-now" : ""}
       title="Scroll anywhere on the timeline to zoom. Hold Shift to scroll instead.">
@@ -98,21 +100,28 @@ export function Schedule({ schedule, options }: Props) {
         <b title={clock}>{clock}</b>
         {options.showNext && <span className="next-heading">Next up</span>}
       </div>
-      <div id="lanes">
-        {lanes.map((lane) => (
-          <Track key={lane.id} lane={lane} schedule={schedule} options={options} column={column} hover={setColumn}
-            width={width} core={Math.max(lane.minCore, 30 / lane.rows)} />
-        ))}
-      </div>
+      <Lanes key={layout} schedule={schedule} options={options} width={width} hasBulk={hasBulk} />
     </div>
   );
 }
 
-function Track({ lane, schedule, core, width, options, column, hover }: {
-  lane: Lane; schedule: View; core: number; width: number; options: TimelineOptions;
+function Lanes({ schedule, options, width, hasBulk }: Props & { width: number; hasBulk: boolean }) {
+  const [column, setColumn] = useState<number>();
+  const { ref, heights, divider } = useLaneSizes(schedule.lanes, options.showRam, hasBulk);
+  return <div id="lanes" ref={ref}>
+    {schedule.lanes.map((lane, index) => (
+      <Track key={lane.id} lane={lane} schedule={schedule} options={options} column={column} hover={setColumn}
+        width={width} height={heights[index]!}>{divider(index)}</Track>
+    ))}
+  </div>;
+}
+
+function Track({ lane, schedule, height, width, options, column, hover, children }: {
+  lane: Lane; schedule: View; height: number; width: number; options: TimelineOptions; children: ReactNode;
   column: number | undefined; hover: (column?: number) => void;
 }) {
   const { settings, resources } = lane;
+  const core = height / lane.rows;
   const sample = (column === undefined ? undefined : lane.bars[column]?.reading) ?? lane.ram;
   return (
     <div className="lane" style={{ "--core": `${core}px`, "--count": lane.rows } as CSSProperties}>
@@ -129,7 +138,7 @@ function Track({ lane, schedule, core, width, options, column, hover }: {
         </>}
       </div>
       <div className="slots">
-        {lane.slots.map(({ row, text }) => (
+        {lane.slots.map(({ row, text }) => (row === lane.rows - 1 || (lane.rows - row) * core >= 24) && (
           <span key={row} style={{ "--row": row } as CSSProperties}>{text}</span>
         ))}
       </div>
@@ -142,7 +151,7 @@ function Track({ lane, schedule, core, width, options, column, hover }: {
             </div>
           ))}
           {!schedule.showNow && <i className="history-break" />}
-          <HistoryClips clips={lane.clips} width={width} height={lane.rows * core} core={core} />
+          <HistoryClips clips={lane.clips} width={width} height={height} core={core} />
         </div>
         {options.showNext && <div className="next-grid" />}
         {lane.progress.map((clip) => <ClipButton key={clip.key} clip={clip} kind="progress" />)}
@@ -163,6 +172,7 @@ function Track({ lane, schedule, core, width, options, column, hover }: {
           {options.showNext && sample.pressure && <span>Pressure <strong className={sample.tone}>● {sample.pressure}</strong></span>}
         </div>
       </>}
+      {children}
     </div>
   );
 }
