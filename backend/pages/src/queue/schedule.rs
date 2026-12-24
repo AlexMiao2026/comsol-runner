@@ -7,14 +7,16 @@ mod slots;
 #[cfg(test)]
 mod tests;
 
-use super::{Look, Memory, QueueControls, controls, job_hue, list, timeline};
-use crate::shared::{HelperControl, RamReading, System, Tone, closed_tone, ram};
+use super::{Look, Memory, QueueControls, controls, job_hue, last_seen, list, timeline};
+use crate::shared::{HelperControl, RamReading, ResourceUsage, System, Tone, closed_tone, ram, resources};
 pub(super) use axis::Axis;
 use comsolq_shared::queue::{Candidate, Job, Priority, RunRecord};
 use comsolq_shared::{State, words};
 pub use memory::RamBar;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+
+const SLOT_HEIGHT: f64 = 6.0;
 
 /// Places on the time axis are parts of its width, from 0 to 1.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -71,13 +73,14 @@ pub struct Lane {
     pub system: System,
     pub closed: String,
     pub closed_tone: Tone,
-    pub helper: Option<HelperControl>,
-    pub usage: String,
+    /// The offline helper's Settings card, when this window can manage it.
+    pub settings: Option<String>,
+    pub resources: ResourceUsage,
     pub ram: RamReading,
     pub bars: Vec<RamBar>,
-    /// One row per logical slot. A later change to the limit cannot hide a run.
+    /// One visible row per configured core. Unregistered computers use their recorded capacity.
     pub rows: u32,
-    /// Minimum height of a slot in pixels, including room for progress and waiting labels.
+    /// Minimum height of a slot in pixels, independent of which jobs are visible.
     pub min_core: f64,
     pub slots: Vec<SlotMark>,
     /// Actual history, followed by two independent columns without a time scale.
@@ -115,7 +118,7 @@ pub struct Clip {
     pub top: u32,
     pub rows: u32,
     pub percent: u8,
-    /// Names from long to short. The first one with enough room is shown, one line for each part.
+    /// Names from long to short. The last is the job number, even for an imported run.
     pub names: Vec<String>,
     pub more: Vec<String>,
     pub warned: bool,
@@ -131,12 +134,15 @@ struct Run<'a> {
     end: i64,
     cores: u32,
     look: Look,
+    offline: bool,
     matches: bool,
     slots: slots::Bands,
 }
 
 struct Track<'a> {
     lane: Lane,
+    /// The display limit never participates in slot assignment.
+    limit: Option<u32>,
     runs: Vec<Run<'a>>,
     next: Vec<(&'a Candidate, &'a Job)>,
 }
@@ -152,40 +158,42 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
     let (window, mut schedule) = axis.layout(runs, now);
     let selected = memory.selected_id();
     let entries: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
-    for Track { mut lane, runs, next } in tracks {
+    for Track { mut lane, runs, next, .. } in tracks {
+        if lane.rows == 0 {
+            continue;
+        }
         // The engine orders candidates by priority. Hidden jobs still keep their place.
         let mut top = 0;
         for (item, job) in next {
+            if top >= lane.rows {
+                break;
+            }
             let start = top;
-            top += item.cores;
-            lane.fit_label(item.cores);
+            top += item.cores.min(lane.rows - top);
             // A held retry can have its own row alongside a group from the same batch.
             let entry = entries.get(job.id.as_str()).or_else(|| entries.get(job.submission()));
             if let Some(entry) = entry
-                && memory.matches_job(job)
+                && memory.matches_job(state, job)
             {
-                let clip = candidate(data, item, job, entry, &lane.name, start, selected == Some(&job.id));
+                let clip = candidate(data, item, job, entry, &lane.name, start..top, selected == Some(&job.id));
                 if clip.picked {
                     schedule.detail.clone_from(&clip.about);
                 }
                 lane.next_up.push(clip);
             }
         }
-        lane.rows = lane.rows.max(top);
-        if lane.rows == 0 {
-            continue;
-        }
-        let busy = runs.iter().filter(|r| r.look == Look::Running).map(|r| r.cores).sum::<u32>();
-        lane.usage = format!("{busy} / {} slots in use", lane.rows);
         lane.slots = slots::marks(lane.rows);
         if !memory.hide_ram {
             lane.bars = memory::bars(window, state.memory_history.get(&lane.id).map_or(&[], Vec::as_slice));
         }
         for run in runs {
-            let progress = run.slots.iter().filter(|_| run.look == Look::Running).rev().max_by_key(|b| b.len());
-            if let Some(band) = progress {
-                lane.fit_label(band.end - band.start);
-            }
+            let rows = lane.rows;
+            let visible = run.slots.iter().filter(|b| b.start < rows).map(|b| b.start..b.end.min(rows));
+            let progress = if run.look == Look::Running && !run.offline {
+                visible.clone().rev().max_by_key(|b| b.len())
+            } else {
+                None
+            };
             if !run.matches {
                 continue;
             }
@@ -208,7 +216,7 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
                 });
             }
             let Some((left, width)) = geometry else { continue };
-            for (piece, band) in run.slots.iter().enumerate() {
+            for (piece, band) in visible.enumerate() {
                 lane.clips.push(Clip {
                     key: format!("{}/{piece}", run.key),
                     top: band.start,
@@ -225,19 +233,13 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
     schedule
 }
 
-impl Lane {
-    fn fit_label(&mut self, rows: u32) {
-        self.min_core = self.min_core.max(17.0 / rows.max(1) as f64);
-    }
-}
-
 fn candidate(
     data: &list::Data,
     item: &Candidate,
     job: &Job,
     entry: &str,
     machine: &str,
-    top: u32,
+    band: std::ops::Range<u32>,
     picked: bool,
 ) -> Clip {
     let priority = list::priority(job.priority);
@@ -254,8 +256,8 @@ fn candidate(
         look: Look::Waiting,
         left: 0.0,
         width: 1.0,
-        top,
-        rows: item.cores,
+        top: band.start,
+        rows: band.end - band.start,
         percent: 0,
         names: names(job),
         more: vec![format!("{priority} · {cores}"), priority.into()],
@@ -278,18 +280,19 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
     for machine in &state.machines {
         indices.insert((machine.id.as_str(), machine.name.as_str()), tracks.len());
         tracks.push(Track {
+            limit: Some(machine.core_limit),
             lane: Lane {
                 id: machine.id.clone(),
                 name: machine.name.clone(),
                 system: System::of(&machine.system),
                 closed: machine.closed(state.now),
                 closed_tone: closed_tone(machine),
-                helper: HelperControl::of(state, machine),
-                usage: String::new(),
+                settings: HelperControl::can_open_settings(state, machine).then(|| machine.id.clone()),
+                resources: resources(state, machine),
                 ram: ram(state, &machine.id),
                 bars: vec![],
                 rows: machine.cores,
-                min_core: 4.0,
+                min_core: SLOT_HEIGHT,
                 slots: vec![],
                 clips: vec![],
                 progress: vec![],
@@ -313,18 +316,19 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
         let index = *indices.entry((id, name)).or_insert_with(|| {
             let index = tracks.len();
             tracks.push(Track {
+                limit: None,
                 lane: Lane {
                     id: format!("{}:{id}{name}", id.len()),
                     name: name.into(),
                     system: System::of(run.record.and_then(|r| r.system.as_deref()).unwrap_or(name)),
                     closed: String::new(),
                     closed_tone: Tone::Plain,
-                    helper: None,
-                    usage: String::new(),
+                    settings: None,
+                    resources: ResourceUsage::default(),
                     ram: RamReading::new("RAM".into(), None),
                     bars: vec![],
                     rows: 0,
-                    min_core: 4.0,
+                    min_core: SLOT_HEIGHT,
                     slots: vec![],
                     clips: vec![],
                     progress: vec![],
@@ -365,7 +369,8 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                 end: record.end_ms,
                 cores,
                 look: Look::from_state(record.state),
-                matches: job.is_some_and(|j| memory.matches_job(j)) || memory.matches_record(record),
+                offline: false,
+                matches: job.is_some_and(|j| memory.matches_job(state, j)) || memory.matches_record(record),
                 slots: vec![],
             },
         );
@@ -376,8 +381,9 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
         }
         let (Some(machine), Some(start), Some(cores)) = (&job.machine, job.start, job.cores) else { continue };
         let start = milliseconds(start);
+        let seen = last_seen(state, job);
         let end = if job.is_active() {
-            now
+            seen.map_or(now, milliseconds)
         } else if let Some(end) = job.ended_at.or(job.end) {
             milliseconds(end)
         } else {
@@ -398,7 +404,8 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                 end,
                 cores,
                 look: Look::of(job),
-                matches: memory.matches_job(job),
+                offline: seen.is_some(),
+                matches: memory.matches_job(state, job),
                 slots: vec![],
             },
         );
@@ -430,7 +437,11 @@ impl Run<'_> {
             project.into(),
             source,
             self.priority().into(),
-            format!("{} on {machine}", self.look.word()),
+            if self.offline {
+                format!("Last seen on {machine} · {}%", self.job.map_or(0, |job| job.percent))
+            } else {
+                format!("{} on {machine}", self.look.word())
+            },
             format!("{cores} · {slots}"),
             format!("{when} · {duration}"),
         ];
@@ -461,7 +472,9 @@ impl Run<'_> {
         let cores = words::plural(self.cores, "core");
         let percent = self.job.map_or(if self.look == Look::Done { 100 } else { 0 }, |j| j.percent);
         let priority = self.priority();
-        let status = if self.look == Look::Running {
+        let status = if self.offline {
+            format!("Last seen · {percent}%")
+        } else if self.look == Look::Running {
             let seconds = (self.end - self.start) / 1000;
             let elapsed = if seconds < 60 { format!("{seconds} s") } else { words::span(seconds as f64) };
             format!("{elapsed} elapsed")

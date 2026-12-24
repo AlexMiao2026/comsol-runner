@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import solver
-from .catalog import BY_TAG, replay
+from .catalog import BY_TAG, PROJECTS, replay
 from .node import Node, atomic, require
 from .remote import Remote
 
@@ -134,21 +134,24 @@ class Lab:
                 self.sources[item.tag] = node.put(name, text)
             names.append(name)
         extra = ["--keep-model"] if self.options.mode == "solver" and job.tag == 11 else []
-        return ["submit", *names, *extra, "--name", job.work, "--machine", self.machines[job.target],
+        return ["submit", *names, *extra, "--project", PROJECTS[job.source], "--name", job.work,
+                "--machine", self.machines[job.target],
                 "--priority", job.priority, "--cores", str(job.cores), "--memory", str(job.memory),
                 "--gpu", "on" if job.gpu else "off"]
 
     def submit(self, *tags, preview=False):
-        node = self.nodes[BY_TAG[tags[0]].source]
+        source = BY_TAG[tags[0]].source
+        node = self.nodes[source]
         cmd = self.prepare(*tags)
         if preview:
             before = self.rows("SELECT id FROM job")
             plan = node.ask(*cmd, "--dry-run", timeout=240)["data"]
+            require(plan["project"] == PROJECTS[source], plan)
             require(plan["dryRun"] and self.rows("SELECT id FROM job") == before, "Preview committed a job")
             require(not self.rows("SELECT id FROM attempt WHERE cutoff_id IS NOT NULL AND ended_at IS NULL"),
                     "Preview interrupted work")
         data = node.ask(*cmd, timeout=90 + 60 * len(tags))["data"]
-        require(len(data["jobs"]) == len(tags), data)
+        require(len(data["jobs"]) == len(tags) and data["project"] == PROJECTS[source], data)
         self.ids.update(zip(tags, data["jobs"]))
         self.trace(f"Submitted {tags}", jobs=data["jobs"])
         return cmd

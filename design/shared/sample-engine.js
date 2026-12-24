@@ -370,9 +370,8 @@
 
   // ------------------------------------------------------------------ state for the panel
 
-  function logOf(job) {
+  function logOf(job, time) {
     if (!job.run) return [];
-    const time = job.endedAt || sim.now;
     const finished = Math.floor(solved(job, time) * job.steps);
     const lines = [`${job.file.replace(/\.java$/, ".class")} ${job.params.map(([name, value]) => `${name}="${value}"`).join(" ")}`];
     if (time - job.run.start < BUILD) return lines.concat("Building the geometry and the mesh");
@@ -385,7 +384,7 @@
 
   function publicJob(job) {
     const { run } = job;
-    const time = job.endedAt || sim.now;
+    const time = job.endedAt ?? (run ? machineOf(run.machine).lastSeen : sim.now);
     const at = run || {};
     const share = run ? solved(job, time) : 0;
     const building = run && time - run.start < BUILD;
@@ -400,7 +399,7 @@
       inUse: isActive(job) ? { memory: jobMemory(job, time), cores: run.cores * (building ? 0.2 : run.gpu ? 0.4 : 0.72) } : null,
       why: job.why, restartAfter: job.blocker?.id, error: job.error || "",
       warning: job.slow && isActive(job) && share > 0.2 ? `Slow: ${run.step.toFixed(0)} s per ${job.word.toLowerCase()}, usually ${run.usual.toFixed(0)} s.` : "",
-      log: logOf(job), endedAt: job.endedAt, toldAt: job.toldAt,
+      log: logOf(job, time), endedAt: job.endedAt, toldAt: job.toldAt,
     };
   }
 
@@ -441,9 +440,13 @@
     const active = activeOn(machine.id).map(publicJob);
     const sum = (key) => active.reduce((total, j) => total + j.inUse[key], 0);
     const wave = 1 + 0.15 * Math.sin(sim.now / 90 + machine.cores);
+    const load = (percent) => machine.online ? { atMs: Math.round(sim.now * 1000), percent: Math.min(100, Math.round(percent)) } : null;
+    const gpuInUse = active.some((j) => j.gpu);
     return Object.assign({}, machine, {
       use: { cores: machine.online ? sum("cores") : 0, memory: machine.online ? sum("memory") : 0 },
-      gpuInUse: active.some((j) => j.gpu),
+      gpuInUse,
+      cpuLoad: load(100 * (sum("cores") + machine.others.cores * wave) / machine.cores),
+      gpuLoad: machine.gpu ? load((gpuInUse ? 65 : 4) * wave) : null,
       others: { cores: machine.others.cores * wave, memory: otherMemory(machine, sim.now) },
       memoryMb: machine.memory * 1024,
       ram: machine.online ? reading(machine, sim.now, sum("memory")) : null,
@@ -857,11 +860,11 @@
 
     began(job(COVER, "Fan acoustics", 14, { steps: 54, priority: "high" }), "win", 15 * 60, true);
     began(job(CLIP, "Clip contact", 8, { fails: 0.36 }), "win", 15 * 60);
-    began(job(MOUNT, "Mount response", 9, { work: offline ? 58 : 108 }), "mac", 14 * 60);
-    began(job(layer, "Layer bending", 6, { work: offline ? 36 : 86 }), "mac", 11 * 60);
+    began(job(MOUNT, "Mount response", 9, { work: 108 }), "mac", 14 * 60);
+    began(job(layer, "Layer bending", 6, { work: 86 }), "mac", 11 * 60);
     began(job(MODES, "Mount modes", 8, { work: 69 }), "win", 9 * 60);
     if (offline) {
-      setConnection(mac, false);
+      mac.online = false;
       mac.lastSeen = sim.now - 90;
     }
 
@@ -943,13 +946,12 @@
     load(scene) { load(scene); publish(); },
     silence() { silent = true; },
     offline(id, away) {
-      Object.assign(machineOf(id), { online: !away, stopping: false, helperStopped: false });
+      const machine = machineOf(id);
+      if (!away) machine.lastSeen = sim.now;
+      Object.assign(machine, { online: !away, stopping: false, helperStopped: false });
       dispatch();
       publish();
     },
     pass(seconds) { for (let left = seconds; left > 0; left -= 5) step(Math.min(5, left)); publish(); },
   };
-
-  /* Everything on the page is made up as long as this file is loaded, so the page says so. */
-  document.querySelector("nav").after(Object.assign(document.createElement("p"), { className: "simulated", textContent: "Simulated data" }));
 })();

@@ -16,7 +16,7 @@ connection: Array<MachineSetting>, canRemove: boolean, busy: string,
 /**
  * Of cores and of memory.
  */
-gauges: Array<Gauge>, ram: RamReading, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */
@@ -41,7 +41,7 @@ export type Clip = { key: string, job: string, entry: string,
  */
 menu: QueueControls | null, archive: boolean, hue: number, priorityHue: number, look: Look, left: number, width: number, top: number, rows: number, percent: number,
 /**
- * Names from long to short. The first one with enough room is shown, one line for each part.
+ * Names from long to short. The last is the job number, even for an imported run.
  */
 names: Array<string>, more: Array<string>, warned: boolean, picked: boolean, about: string, };
 export type Column = {
@@ -158,7 +158,7 @@ usable: boolean,
  */
 allowed: boolean, };
 /**
- * One control for the registered helper, shared by Queue and Settings.
+ * The control for a registered helper in Settings.
  */
 export type HelperControl = { label: string, hint: string, connect: boolean, enabled: boolean, };
 /**
@@ -171,13 +171,17 @@ export type JobMetric = { title: string, value: string, context: string, priorit
 export type JobsIntent = { "inspect": { id: string, } } | { "browse": { finished: boolean, } } | { "filter": { filter: JobFilter, } } | { "find": { text: string, } } | "reverse";
 export type JobsView = { find: string, filter: JobFilter, reversed: boolean, rows: Array<JobChoice>, selected: Row | null, metrics: Array<JobMetric>, stop: StopPrompt | null, more: string, };
 export type KindFiles = { marked: boolean, files: Array<File>, };
-export type Lane = { id: string, name: string, system: System, closed: string, closedTone: Tone, helper: HelperControl | null, usage: string, ram: RamReading, bars: Array<RamBar>,
+export type Lane = { id: string, name: string, system: System, closed: string, closedTone: Tone,
 /**
- * One row per logical slot. A later change to the limit cannot hide a run.
+ * The offline helper's Settings card, when this window can manage it.
+ */
+settings: string | null, resources: ResourceUsage, ram: RamReading, bars: Array<RamBar>,
+/**
+ * One visible row per configured core. Unregistered computers use their recorded capacity.
  */
 rows: number,
 /**
- * Minimum height of a slot in pixels, including room for progress and waiting labels.
+ * Minimum height of a slot in pixels, independent of which jobs are visible.
  */
 minCore: number, slots: Array<SlotMark>,
 /**
@@ -255,7 +259,7 @@ export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu"
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "files": { job: string, } };
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
 export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.
@@ -285,6 +289,11 @@ export type RamReading = { label: string, usage: string, percent: string, pressu
  * A sentence, and how serious it is.
  */
 export type Remark = { text: string, tone: Tone, };
+export type ResourceUsage = { cpu: string, cpuFill: number,
+/**
+ * Absent on computers without a GPU that COMSOL can use.
+ */
+gpu: string | null, gpuFill: number, };
 export type Row = {
 /**
  * The number of the job or batch.
@@ -293,7 +302,7 @@ id: string,
 /**
  * Original job number, also for an imported run.
  */
-displayId: string, name: string, subtitle: string,
+displayId: string, project: string, name: string, subtitle: string,
 /**
  * Tooltip with the job number, files, project and agent.
  */
@@ -317,7 +326,15 @@ resume: string, controls: QueueControls,
 /**
  * Empty when the runs of a batch have different files.
  */
-file: string, params: Array<Param>, machine: string, cores: string, memory: string, gpuText: string, started: string, ended: string, elapsed: string, timeHint: string, status: string, nextUp: string, nextHint: string,
+file: string, params: Array<Param>, machine: string,
+/**
+ * Absent when the target is open or the platform is unknown.
+ */
+system: System | null,
+/**
+ * Progress comes from the last report of an offline computer.
+ */
+lastSeen: boolean, cores: string, memory: string, gpuText: string, started: string, ended: string, elapsed: string, timeHint: string, status: string, nextUp: string, nextHint: string,
 /**
  * The previous visible waiting row has a different priority.
  */
@@ -353,7 +370,11 @@ zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: 
  * What the owner does on this page.
  */
 export type SettingsIntent = { "record": { enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
-export type SettingsView = { cards: Array<Card>, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
+export type SettingsView = { cards: Array<Card>,
+/**
+ * The card requested from Queen. A normal visit opens the full list at the top.
+ */
+focus: string | null, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
 export type Size = { marked: boolean,
 /**
  * Empty: there is nothing of this kind.

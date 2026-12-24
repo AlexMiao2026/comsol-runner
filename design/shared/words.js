@@ -14,6 +14,7 @@
 
   const isActive = (job) => job.state === "running" || job.state === "stopping";
   const isWaiting = (job) => job.state === "waiting";
+  const liveSample = (sample) => sample && Math.abs(panel.state.now - sample.atMs / 1000) < 15 ? sample : null;
   const machineOf = (id) => panel.state.machines.find((m) => m.id === id);
 
   /* Why a computer gets no new jobs, or an empty text. */
@@ -35,5 +36,5 @@
     return button;
   }
 
-  Object.assign(panel, { plural, gb, listed, clock, day, moment, isActive, isWaiting, machineOf, closedText, helperControl });
+  Object.assign(panel, { plural, gb, listed, clock, day, moment, isActive, isWaiting, machineOf, liveSample, closedText, helperControl });
 })();

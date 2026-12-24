@@ -112,11 +112,13 @@ fn malformed_usage_cannot_add_capacity() -> Result<()> {
         "commit_free_mb":1024, "commit_total_mb":4096,
         "gpu_used_mb":null, "gpu_free_mb":null
     });
-    Sample::read(sample.clone())?;
+    assert!(Sample::read(sample.clone())?.gpu_load_at(1_000).is_none());
     for (key, invalid) in [
         ("disk", json!(101.0)),
         ("commit_free_mb", json!(5000)),
         ("gpu_free_mb", json!(u64::MAX)),
+        ("gpu_load", json!({"age_ms": 0, "percent": 100.1})),
+        ("gpu_load", json!({"age_ms": 0, "percent": -1.0})),
         ("usage", json!({"cores":0.0,"memory":-1.0})),
     ] {
         let mut value = sample.clone();

@@ -62,10 +62,11 @@ pub struct Memory {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Enum))]
 pub enum QueueIntent {
-    /// Show only what is in this state, or everything again. The next one does the same for a project.
+    /// Show only what is in this state, or everything again.
     Look {
         look: Look,
     },
+    /// Choose one project. An empty name restores All projects.
     Project {
         name: String,
     },
@@ -150,9 +151,8 @@ pub enum QueueIntent {
     Pause {
         paused: bool,
     },
-    Helper {
+    OpenSettings {
         machine: String,
-        connect: bool,
     },
     Files {
         job: String,
@@ -274,12 +274,13 @@ impl Memory {
 
     pub fn act(&mut self, intent: QueueIntent, state: &State) -> Next {
         use QueueIntent::*;
+        let selecting_project = matches!(intent, Project { .. });
         if !matches!(intent, DragRow { .. } | Drop | Width { .. }) {
             self.drag = None;
         }
         match intent {
             Look { look } => self.look = toggled(&self.look, look),
-            Project { name } => self.project = toggled(&self.project, name),
+            Project { name } => self.project = if name.is_empty() { None } else { toggled(&self.project, name) },
             Find { text } => self.find = text,
             Span { minutes } => self.axis.span(minutes),
             Pan { forward } => self.axis.pan(forward),
@@ -325,7 +326,11 @@ impl Memory {
             Drop => return self.drop_preview(state),
             CancelDrag => {}
             Pause { paused } => return Next::Ask(queue::Request::Pause { paused }.into()),
-            Helper { machine, connect } => return HelperControl::request(machine, connect),
+            OpenSettings { machine } => {
+                if state.machine(&machine).is_some_and(|m| HelperControl::can_open_settings(state, m)) {
+                    return Next::Show(PageName::Settings, machine);
+                }
+            }
             Files { job } => {
                 let folder = self.jobs(state).find(|j| j.id == job).map(|j| j.submission().to_owned());
                 if queue::valid_id(&job) {
@@ -336,7 +341,20 @@ impl Memory {
         if self.reports.filters_changed(self) {
             self.reports.clear_history();
         }
-        Next::Draw
+        if selecting_project { self.first_project_run(state) } else { Next::Draw }
+    }
+
+    /// The chart shares one time scale and slot assignment across projects. Keep loading its
+    /// chronological pages until a project that only has older history gets its first match.
+    pub(crate) fn first_project_run(&mut self, state: &State) -> Next {
+        if let Some(project) = &self.project
+            && state.project_counts.contains_key(project)
+            && !self.timeline.records(state).iter().any(|run| &run.project == project)
+        {
+            self.timeline.older(state)
+        } else {
+            Next::Draw
+        }
     }
 
     pub(crate) fn answered(&mut self, request: &Request, answer: &Answer) -> bool {
@@ -370,8 +388,8 @@ impl Memory {
         self.run.as_deref().or(self.open.as_deref())
     }
 
-    fn matches_job(&self, job: &Job) -> bool {
-        list::matches_jobs(self, &[job])
+    fn matches_job(&self, state: &State, job: &Job) -> bool {
+        list::matches_jobs(self, &[job]) && (self.look != Some(Look::Running) || last_seen(state, job).is_none())
     }
 
     fn matches_record(&self, run: &RunRecord) -> bool {
@@ -427,6 +445,25 @@ impl Memory {
 
     fn project_view(&mut self, state: &State, all_jobs: bool) -> QueueView {
         self.timeline.refresh(state);
+        let mut projects = state.projects.clone();
+        if !all_jobs {
+            let mut seen: HashSet<_> = state.projects.iter().collect();
+            for name in state
+                .jobs
+                .iter()
+                .map(|j| &j.project)
+                .chain(state.project_counts.keys())
+                .chain(self.timeline.records(state).iter().map(|r| &r.project))
+            {
+                if seen.insert(name) {
+                    projects.push(name.clone());
+                }
+            }
+            // A cleared history or a new queue can remove the selected option entirely.
+            if self.project.as_ref().is_some_and(|name| !seen.contains(name)) {
+                self.project = None;
+            }
+        }
         self.reconcile(state);
         let data = list::Data::new(state);
         let mut list = if all_jobs { list::all(self, &data) } else { list::waiting(self, &data) };
@@ -445,21 +482,12 @@ impl Memory {
             .filter(|part| matches!(part.look, Look::Waiting | Look::Paused))
             .map(|part| part.runs)
             .sum::<u32>();
-        let mut projects = state.projects.clone();
-        if !all_jobs {
-            let mut seen: HashSet<_> = state.projects.iter().collect();
-            for run in self.timeline.records(state) {
-                if seen.insert(&run.project) {
-                    projects.push(run.project.clone());
-                }
-            }
-        }
         QueueView {
             counts: self.counts(state, all_jobs),
             finish: if state.paused { "Paused, nothing new starts".into() } else { String::new() },
             paused: state.paused,
             spans: self.options().spans,
-            timeline: self.timeline.view(state),
+            timeline: self.timeline.view(state, self.project.as_deref()),
             schedule: schedule::view(self, &data, &list.rows),
             projects: projects
                 .iter()
@@ -486,11 +514,21 @@ impl Memory {
     }
 
     fn counts(&self, state: &State, all_jobs: bool) -> Vec<Count> {
-        let total = |look| state.jobs.iter().filter(|job| fits(look, job)).count() as u64;
+        let total = |look| {
+            state
+                .jobs
+                .iter()
+                .filter(|job| {
+                    fits(look, job)
+                        && (all_jobs || self.project.as_ref().is_none_or(|p| p == &job.project))
+                        && (all_jobs || look != Look::Running || last_seen(state, job).is_none())
+                })
+                .count() as u64
+        };
         let ended = if all_jobs {
             queue::RunCounts { done: total(Look::Done), failed: total(Look::Failed), stopped: total(Look::Stopped) }
         } else {
-            state.run_counts.unwrap_or_else(|| self.timeline.counts(state))
+            self.timeline.counts(state, self.project.as_deref())
         };
         [
             (Look::Running, total(Look::Running)),
@@ -509,6 +547,15 @@ impl Memory {
         })
         .collect()
     }
+}
+
+/// An offline job is still on the queue, but only its last report is confirmed.
+pub(crate) fn last_seen(state: &State, job: &Job) -> Option<f64> {
+    if !job.is_active() {
+        return None;
+    }
+    let machine = state.machine(job.machine.as_deref()?)?;
+    (!machine.online).then(|| machine.last_seen.min(state.now))
 }
 
 /// Paused jobs count as waiting.

@@ -15,7 +15,8 @@ use shared::{Args, Failure, Output, Runner};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-comsolq submit FILE ... [name=value ...] [--each name=a,b] [--runs CSV] [--tell end|first|each]
+comsolq submit FILE ... [name=value ...] [--project NAME] [--name TITLE]
+                   [--each name=a,b] [--runs CSV] [--tell end|first|each]
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
 comsolq timeline [--json]               or   timeline import FILE --source LABEL

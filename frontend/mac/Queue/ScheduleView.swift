@@ -16,11 +16,10 @@ struct ScheduleView: View {
     @State private var lanesOffset: CGFloat = 0
     @State private var axisHovered = false
 
-    private var compact: Bool { size.width <= 1180 }
-    private var labelWidth: CGFloat { compact ? 104 : 116 }
-    private let slotsWidth: CGFloat = 26
-    private let progressWidth: CGFloat = 54
-    private let nextGap: CGFloat = 24
+    private let labelWidth: CGFloat = 124
+    private let slotsWidth: CGFloat = 30
+    private let progressWidth: CGFloat = 48
+    private let nextGap: CGFloat = 16
     private var plotWidth: CGFloat { max(0, size.width - 40 - labelWidth - slotsWidth) }
     private var historyWidth: CGFloat { options.showNext ? plotWidth * 2 / 3 : max(0, plotWidth - progressWidth) }
     private var nextLeft: CGFloat { historyWidth + progressWidth + nextGap }
@@ -31,35 +30,27 @@ struct ScheduleView: View {
         Double(min(1, max(0, x / max(1, historyWidth))))
     }
 
-    private var core: CGFloat {
-        let rows = schedule.lanes.reduce(CGFloat.zero) { $0 + CGFloat($1.rows) }
-        return min(10, size.height * 0.21 / max(1, rows))
-    }
-
     var body: some View {
+        let short = size.height < 640
+        let limit = size.height * 0.49
         VStack(alignment: .leading, spacing: 0) {
-            navigation.padding(.bottom, 4)
-            chart
-        }
-    }
-
-    private var chart: some View {
-        let base = core
-        let limit = size.height * 0.32
-        return VStack(alignment: .leading, spacing: 0) {
             axis
             ScrollView {
-                VStack(spacing: 7) {
+                VStack(spacing: 0) {
                     ForEach(schedule.lanes, id: \.id) { lane in
-                        let step = max(base, CGFloat(lane.minCore), 28 / CGFloat(lane.rows))
-                        VStack(spacing: 4) {
-                            HStack(alignment: .top, spacing: 0) {
+                        let step = CGFloat(lane.minCore)
+                        VStack(spacing: short ? 3 : 5) {
+                            HStack(spacing: 0) {
                                 title(lane).frame(width: labelWidth, alignment: .leading)
-                                slots(lane, step: step).frame(width: slotsWidth)
-                                track(lane, step: step)
+                                HStack(alignment: .top, spacing: 0) {
+                                    slots(lane, step: step).frame(width: slotsWidth)
+                                    track(lane, step: step)
+                                }
                             }
                             if options.showRam { ram(lane) }
                         }
+                        .padding(.vertical, short ? 3 : 6)
+                        .overlay(alignment: .top) { Palette.line.frame(height: 1) }
                     }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { lanesHeight = $0 }
@@ -99,48 +90,10 @@ struct ScheduleView: View {
         }
     }
 
-    private var navigation: some View {
-        HStack(spacing: compact ? 8 : 12) {
-            Text("Run timeline").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            if !compact {
-                Text(schedule.range).font(.small).foregroundStyle(Palette.dim).lineLimit(1).help(schedule.range)
-            }
-            Spacer(minLength: 0)
-            Button("Compress idle") { act(.compressIdle(enabled: !schedule.compressIdle)) }
-                .buttonStyle(PlainButton(picked: schedule.compressIdle))
-                .foregroundStyle(schedule.compressIdle ? Palette.text : Palette.dim)
-                .accessibilityAddTraits(schedule.compressIdle ? .isSelected : [])
-                .help("Shorten idle time to thin bands where no computer was running a job.")
-            HStack(spacing: 2) {
-                Button("Zoom out", systemImage: "minus") { act(.zoom(at: schedule.zoomAt, inward: false)) }
-                    .help("Zoom out").disabled(!schedule.canZoomOut)
-                Button("Zoom in", systemImage: "plus") { act(.zoom(at: schedule.zoomAt, inward: true)) }
-                    .help("Zoom in").disabled(!schedule.canZoomIn)
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(PlainButton())
-            HStack(spacing: 2) {
-                Button("Earlier", systemImage: "arrow.left") { act(.pan(forward: false)) }
-                    .labelStyle(.iconOnly).help("Earlier").disabled(!schedule.earlier)
-                Button("Later", systemImage: "arrow.right") { act(.pan(forward: true)) }
-                    .labelStyle(.iconOnly).help("Later").disabled(!schedule.later)
-                Button("Live") { act(.live) }.help("Follow the latest run")
-                    .buttonStyle(PlainButton(picked: schedule.live))
-                    .accessibilityAddTraits(schedule.live ? .isSelected : [])
-            }
-            .buttonStyle(PlainButton())
-        }
-    }
-
     private var axis: some View {
         HStack(spacing: 0) {
-            Group {
-                if compact {
-                    Text(schedule.shortRange).font(.small).foregroundStyle(Palette.dim)
-                        .lineLimit(1).help(schedule.range)
-                } else { Color.clear }
-            }
-            .frame(width: labelWidth + slotsWidth, alignment: .leading)
+            Text("Computer").font(.small).foregroundStyle(Palette.dim)
+                .frame(width: labelWidth + slotsWidth, alignment: .leading)
             ruler
             if options.showNext {
                 Text("Next up").font(.small.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -223,18 +176,49 @@ struct ScheduleView: View {
     }
 
     private func title(_ lane: Lane) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+        let usage = lane.resources
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: lane.system.symbol).foregroundStyle(Palette.dim)
-                Text(lane.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(lane.name)
+                Text(lane.name).font(.strong).lineLimit(1).help(lane.name)
+                if let id = lane.settings {
+                    Button { act(.openSettings(machine: id)) } label: {
+                        Circle().fill(Palette.warn).frame(width: 8, height: 8)
+                            .frame(width: 20, height: 20).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(lane.closed) · Open \(lane.name) in Settings")
+                    .accessibilityLabel("\(lane.name) · \(lane.closed) · Open Settings")
+                } else if !lane.closed.isEmpty {
+                    Circle().fill(lane.closedTone.color).frame(width: 8, height: 8)
+                        .help(lane.closed).accessibilityLabel(lane.closed)
+                }
             }
-            Text(lane.usage).font(.small).foregroundStyle(Palette.dim)
-            if !lane.closed.isEmpty { Text(lane.closed).font(.small).foregroundStyle(lane.closedTone.color) }
-            if let helper = lane.helper {
-                HelperButton(helper) { act(.helper(machine: lane.id, connect: $0)) }
+            if lane.settings == nil {
+                meter("CPU", usage.cpu, usage.cpuFill, Palette.accent)
+                if let gpu = usage.gpu {
+                    meter("GPU", gpu, usage.gpuFill, Palette.ok)
+                }
+            }
+            if !options.showRam {
+                Text("\(lane.ram.label) \(lane.ram.usage)").font(.system(size: 11)).help(lane.ram.about)
             }
         }
-        .padding(.top, 2)
+    }
+
+    private func meter(_ name: String, _ value: String, _ fill: Double, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(name).foregroundStyle(Palette.dim)
+            GeometryReader { box in
+                Palette.hover
+                color.frame(width: box.size.width * fill)
+            }
+            .frame(height: 4).clipShape(.capsule)
+            Text(value).bold().frame(width: 34, alignment: .trailing)
+        }
+        .font(.system(size: 11).monospacedDigit())
+        .accessibilityElement(children: .combine)
+        .help("System \(name) use")
     }
 
     private func slots(_ lane: Lane, step: CGFloat) -> some View {
@@ -258,16 +242,10 @@ struct ScheduleView: View {
 
     private func track(_ lane: Lane, step: CGFloat) -> some View {
         let height = CGFloat(lane.rows) * step
+        let layout = ClipLayout(lane, gaps: schedule.gaps, history: historyWidth, progress: progressWidth,
+                                next: nextWidth, nextLeft: nextLeft)
         return ZStack(alignment: .topLeading) {
-            grid(lane, step: step).help(zoomHelp)
-            if lane.progress.isEmpty {
-                Text("—").font(.small).foregroundStyle(Palette.dim)
-                    .frame(width: progressWidth, height: height).offset(x: historyWidth)
-            }
-            if options.showNext, lane.nextUp.isEmpty {
-                Text("No jobs to show").font(.small).foregroundStyle(Palette.dim)
-                    .frame(width: nextWidth, height: height).offset(x: nextLeft)
-            }
+            grid(lane, step: step).frame(height: height).help(zoomHelp)
             ForEach(schedule.gaps, id: \.left) { gap in
                 IdleBand(gap: gap)
                     .frame(width: gap.width * historyWidth, height: height)
@@ -278,20 +256,11 @@ struct ScheduleView: View {
                     .frame(width: 9, height: height).offset(x: historyWidth - 9)
                     .allowsHitTesting(false)
             }
-            ForEach(lane.clips, id: \.key) { clip in
-                // Keep a point event visible even at the very end of a broad time range.
-                let width = max(3, CGFloat(clip.width) * historyWidth)
-                let left = min(CGFloat(clip.left) * historyWidth, max(0, historyWidth - width))
-                button(clip, .history, x: left, width: width, step: step)
-            }
-            ForEach(lane.progress, id: \.key) { clip in
-                button(clip, .progress, x: historyWidth, width: progressWidth, step: step)
-            }
-            ForEach(options.showNext ? lane.nextUp : [], id: \.key) { clip in
-                button(clip, .next, x: nextLeft, width: nextWidth, step: step)
+            ForEach(layout.boxes) { box in
+                ClipButton(box: box, showNow: schedule.showNow, hovered: $hovered, inspect: inspect, act: act)
             }
         }
-        .frame(width: plotWidth, height: height, alignment: .topLeading)
+        .frame(width: plotWidth, height: layout.height, alignment: .topLeading)
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Runs on \(lane.name)")
@@ -313,13 +282,6 @@ struct ScheduleView: View {
                 context.fill(Path(line), with: .color(Color(hex: 0x263143)))
             }
         }
-    }
-
-    private func button(_ clip: Clip, _ kind: ClipButton.Kind, x: CGFloat, width: CGFloat, step: CGFloat) -> some View {
-        ClipButton(clip: clip, kind: kind, showNow: schedule.showNow,
-                   width: width, height: CGFloat(clip.rows) * step - 1, hovered: $hovered, inspect: inspect, act: act)
-            .offset(x: x, y: CGFloat(clip.top) * step)
-            .zIndex(clip.picked || hovered == clip.entry ? 1 : 0)
     }
 }
 

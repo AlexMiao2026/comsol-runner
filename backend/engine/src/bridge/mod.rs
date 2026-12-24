@@ -17,7 +17,7 @@ pub use hub::{Hub, Update};
 use crate::settings::probe::{self, Description};
 use crate::shared::Result;
 use comsolq_engine::relay::Peer;
-use comsolq_shared::settings::Usage;
+use comsolq_shared::settings::{Usage, Utilization};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,14 +52,28 @@ pub struct Sample {
     pub commit_total_mb: Option<u64>,
     pub gpu_used_mb: Option<u64>,
     pub gpu_free_mb: Option<u64>,
+    gpu_load: Option<GpuLoad>,
+}
+
+/// Send the age of the last GPU refresh so the computers need no shared clock.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct GpuLoad {
+    age_ms: u32,
+    percent: f64,
 }
 
 impl Sample {
+    pub fn gpu_load_at(self, received_at: i64) -> Option<Utilization> {
+        let load = self.gpu_load?;
+        Some(Utilization { at_ms: received_at.saturating_sub(i64::from(load.age_ms)), percent: load.percent })
+    }
+
     fn read(body: Value) -> Result<Self> {
         let sample: Self = serde_json::from_value(body)?;
         let sizes = [sample.commit_free_mb, sample.commit_total_mb, sample.gpu_used_mb, sample.gpu_free_mb];
         if sizes.into_iter().flatten().any(|mb| mb > u64::from(u32::MAX))
             || sample.commit_free_mb.zip(sample.commit_total_mb).is_some_and(|(free, total)| free > total)
+            || sample.gpu_load.is_some_and(|load| !(0.0..=100.).contains(&load.percent))
             || !(0.0..=sample.total).contains(&sample.disk)
             || sample.usage.cores < 0.0
             || sample.usage.memory < 0.0

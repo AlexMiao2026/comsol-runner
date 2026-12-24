@@ -84,6 +84,7 @@ mod tests {
             end,
             cores: 1,
             look: Look::Done,
+            offline: false,
             matches: true,
             slots: vec![],
         };

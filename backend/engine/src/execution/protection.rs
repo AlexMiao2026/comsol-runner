@@ -15,7 +15,7 @@ use comsolq_engine::{
 use comsolq_shared::{
     State,
     queue::{InUse, Job},
-    settings::{Machine, Ram, Usage},
+    settings::{Machine, Ram, Usage, Utilization, recent},
 };
 use rusqlite::{Connection, params};
 
@@ -51,10 +51,12 @@ impl Workers {
         inputs.replay_helpers.clear();
         for machine in &mut state.machines {
             machine.ram = None;
+            machine.cpu_load = None;
+            machine.gpu_load = None;
             let local = machine.address.is_none();
             let sample = self.samples.get(&machine.id);
             if !local {
-                machine.online &= (state.now - machine.last_seen).abs() < 15.
+                machine.online &= recent(state.now, machine.last_seen)
                     && sample.is_some()
                     && self
                         .links
@@ -107,7 +109,9 @@ impl Workers {
                     }
                 }
             }
+            let at_ms = if local { computer.measured_at } else { (machine.last_seen * 1000.).round() as i64 };
             let (ram_mb, usage, free, total_commit, gpu_free) = if local {
+                machine.gpu_load = computer.gpu_load;
                 (
                     f64::from(computer.memory_mb),
                     computer.in_use(),
@@ -120,6 +124,7 @@ impl Workers {
                 machine.others.cores = (total.cores - machine.ours.cores).max(0.);
                 machine.others.memory = (total.memory - machine.ours.memory).max(0.);
                 let Some(sample) = sample.filter(|_| machine.online) else { continue };
+                machine.gpu_load = sample.gpu_load_at(at_ms);
                 (
                     f64::from(machine.memory) * GB as f64,
                     total,
@@ -128,6 +133,12 @@ impl Workers {
                     sample.gpu_free_mb,
                 )
             };
+            // Use the whole-system sample before splitting off COMSOL's own worker estimates.
+            let cores = if local { computer.cores } else { machine.cores };
+            let percent = usage.cores / f64::from(cores) * 100.;
+            if (0.0..=100.).contains(&percent) {
+                machine.cpu_load = Some(Utilization { at_ms, percent });
+            }
             let room = free.map(|n| (n + committed).saturating_sub(4 * GB));
             let ram_free = ram_mb - usage.memory * GB as f64;
             let mut fraction = ram_free / ram_mb;
@@ -138,12 +149,7 @@ impl Workers {
             let total_mb = if local { computer.memory_mb } else { machine.memory_mb };
             let used_mb = (usage.memory * GB as f64).round() as u32;
             if total_mb > 0 && used_mb <= total_mb {
-                machine.ram = Some(Ram {
-                    at_ms: if local { computer.measured_at } else { (machine.last_seen * 1000.).round() as i64 },
-                    used_mb,
-                    total_mb,
-                    pressure,
-                });
+                machine.ram = Some(Ram { at_ms, used_mb, total_mb, pressure });
             }
             inputs.machines.insert(
                 machine.id.clone(),

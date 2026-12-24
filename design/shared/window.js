@@ -40,6 +40,7 @@
     draw();
   }
 
+  $("memory-settings").addEventListener("click", () => show("settings", { section: "recording" }));
   $("zoom").addEventListener("change", () => changeTimeline({ minutes: Number($("zoom").value) }));
   Object.assign(panel, { timeline, timelineOptions, changeTimeline });
 
@@ -70,11 +71,13 @@
       $(`page-${id}`).hidden = id !== shown;
       $(`to-${id}`).setAttribute("aria-current", id === shown ? "page" : "false");
     }
-    const running = panel.state.jobs.filter(isActive).length;
+    const running = [...panel.jobs.values()].filter((job) => isActive(job) && !job.lastSeen).length;
     const waiting = panel.state.jobs.filter(isWaiting).length;
     document.title = running || waiting ? `${running} running, ${waiting} waiting` : "COMSOL runner";
-    $("zoom").hidden = shown !== "queue";
-    if (!$("zoom").hidden) {
+    const { enabled, interval } = panel.state.recording;
+    setText($("recording-summary"), enabled ? "Memory samples every " + interval + " s" : "Memory recording paused");
+    $("history").hidden = shown !== "queue";
+    if (shown === "queue") {
       const { customSpan, spans } = timelineOptions();
       panel.redraw($("zoom"), [customSpan, spans], () => [
         customSpan && el("option", { disabled: true, selected: true, value: "" }, customSpan),
@@ -89,7 +92,7 @@
     const lost = performance.now() - heardAt > 5000;
     $("lost").hidden = !lost;
     $("live").classList.toggle("lost", lost);
-    setText($("live"), lost ? `Last state of ${clock(panel.state.now)}` : clock(panel.state.now));
+    setText($("live"), lost ? `Last state of ${clock(panel.state.now)}` : panel.state.paused ? "Queue paused" : "Preview");
   }
 
   // ------------------------------------------------------------------ commands

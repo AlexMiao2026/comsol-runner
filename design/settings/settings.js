@@ -279,6 +279,13 @@
     $("preferences").append(node);
   }
 
+  page.arrive = ({ machine, section }) => {
+    if (!form.hidden) showForm(false);
+    choose(machine ? "computer:" + machine : section);
+    window.scrollTo(0, 0);
+    if (machine) $("machines").querySelector(".helper")?.focus({ preventScroll: true });
+  };
+
   page.draw = () => {
     const { machines, recording } = panel.state;
     const sections = [...machines.map(m => [`computer:${m.id}`, m.name]), ...preferences];

@@ -1,7 +1,7 @@
 //! Only the worker copies and hashes the inputs or starts COMSOL's compiler and model reader.
 
 use super::{
-    batch::Item,
+    batch::{Item, Project},
     check::{self, Settings},
 };
 use crate::gateway::Origin;
@@ -45,7 +45,7 @@ pub struct Run {
 }
 
 pub struct Batch {
-    pub root: String,
+    pub project: Project,
     pub machine: String,
     pub folder: TempDir,
     pub originals: BTreeMap<String, Original>,
@@ -85,9 +85,9 @@ fn snapshot(batch: &mut Batch, item: &Item, input: &Path, origin: Option<&Origin
     }
     let restored;
     if let Some(saved) = saved.filter(|file| file.cleaned) {
-        if batch.root.starts_with("helper:") {
+        if batch.project.root.starts_with("helper:") {
             let origin = origin
-                .filter(|o| batch.root.starts_with(&format!("helper:{}:", o.machine)))
+                .filter(|o| batch.project.root.starts_with(&format!("helper:{}:", o.machine)))
                 .ok_or("Run again from the original computer and project to restore the cleaned inputs.")?;
             restored = origin.restore(source, name, &saved.hash)?;
             path = restored.path().join("input").join(name);
@@ -248,19 +248,18 @@ fn digest(value: impl serde::Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
 
-pub fn prepare(project: &str, machine: &Machine, items: Vec<Item>, origin: Option<&Origin>) -> Result<Batch> {
+pub fn prepare(mut project: Project, machine: &Machine, items: Vec<Item>, origin: Option<&Origin>) -> Result<Batch> {
     if machine.address.is_some() || !Path::new(&machine.folder).is_absolute() {
         return Err("Set the local job folder first.".into());
     }
     let rerun = items.first().is_some_and(|item| item.previous.is_some());
-    let root = if rerun || origin.is_some() {
-        project.to_owned()
-    } else {
-        if !Path::new(project).is_absolute() || !Path::new(project).is_dir() {
+    if !rerun && origin.is_none() {
+        let root = Path::new(&project.root);
+        if !root.is_absolute() || !root.is_dir() {
             return Err("The project must be an existing folder.".into());
         }
-        Path::new(project).canonicalize()?.to_str().ok_or("Invalid project path.")?.to_owned()
-    };
+        project.root = root.canonicalize()?.to_str().ok_or("Invalid project path.")?.to_owned();
+    }
     let comsol = Comsol::new(Path::new(&machine.comsol))?;
     ensure_folder(Path::new(&machine.folder))?;
     let folder = tempfile::Builder::new().prefix(".submit-").tempdir_in(&machine.folder)?;
@@ -276,13 +275,14 @@ pub fn prepare(project: &str, machine: &Machine, items: Vec<Item>, origin: Optio
         scripts: HashMap::new(),
     };
     let mut batch = Batch {
-        root,
+        project,
         folder,
         machine: origin.map_or_else(|| machine.id.clone(), |o| o.machine.clone()),
         originals: BTreeMap::new(),
         scripts: Vec::new(),
         runs: Vec::new(),
     };
+    let identity = batch.project.identity();
     for item in items {
         let primary = snapshot(&mut batch, &item, &item.file, origin)?;
         let index = compiler.load(&mut batch, &item, origin).map_err(|e| format!("{}: {e}", item.file.display()))?;
@@ -295,7 +295,7 @@ pub fn prepare(project: &str, machine: &Machine, items: Vec<Item>, origin: Optio
             files.insert(name, batch.originals[&name.to_lowercase()].hash.as_str());
         }
         let sorted = item.params.iter().map(|(k, v)| (k, v)).collect::<BTreeMap<_, _>>();
-        let setup = digest((&batch.root, &script.name, &script.settings.study, sorted))?;
+        let setup = digest((&identity, &script.name, &script.settings.study, sorted))?;
         let fingerprint = digest((&setup, files, &machine.version))?;
         let params = serde_json::to_string(
             &item.params.into_iter().map(|(k, v)| (k, v.into())).collect::<serde_json::Map<_, _>>(),

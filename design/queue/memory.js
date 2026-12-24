@@ -12,7 +12,7 @@
   let picked = null;
 
   function reading(label, sample) {
-    if (!sample) return { label, usage: "No data", percent: "—", about: label + " · No data", height: 0, tone: "" };
+    if (!sample) return { label, usage: "—", percent: "—", about: label + " · No data", height: 0, tone: "" };
     const { usedMb, totalMb, atMs } = sample;
     const [level, tone] = pressure[sample.pressure];
     const height = usedMb / totalMb;
@@ -72,7 +72,7 @@
       update(lane, scale) {
         label.hidden = strip.hidden = !timeline.showRam;
         if (strip.hidden) { picked = null; return; }
-        current = reading("RAM", lane.ram);
+        current = reading("RAM", lane.online && panel.liveSample(lane.ram));
         samples = columns(lane.id, scale);
         samples.forEach(({ tone, height, about }, i) => {
           const bar = bars[i];

@@ -33,13 +33,15 @@ public struct PlainButton: ButtonStyle {
 public struct SearchField: View {
     let text: String
     let hint: String
+    let width: CGFloat
     let find: (String) -> Void
     @State private var typed = ""
     @FocusState private var active: Bool
 
-    public init(text: String, hint: String, find: @escaping (String) -> Void) {
+    public init(text: String, hint: String, width: CGFloat = 210, find: @escaping (String) -> Void) {
         self.text = text
         self.hint = hint
+        self.width = width
         self.find = find
     }
 
@@ -55,7 +57,7 @@ public struct SearchField: View {
             .textFieldStyle(.plain)
             .focused($active)
             .padding(.horizontal, 9)
-            .frame(width: 210, height: 28)
+            .frame(width: width, height: 28)
             .background(Palette.page, in: .rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(active ? Palette.accent : Palette.edge))
             .onAppear { typed = text }

@@ -14,6 +14,8 @@ fn machine(id: &str) -> Machine {
         memory: 64,
         memory_mb: 64 * 1024,
         ram: None,
+        cpu_load: None,
+        gpu_load: None,
         memory_limit: 52,
         gpu: Some(GpuCard { name: "GPU".into(), memory: 24 }),
         gpu_allowed: true,

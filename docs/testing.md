@@ -219,6 +219,18 @@ changes, removal previews and saved preferences.
 | Files | Select a single file, then a folder. Check copied paths and partial ticks. Open Remove and verify the modal shows the expected paths, total and warnings. Escape must cancel. With isolated test files, confirm and undo, then compare file contents. |
 | Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Compare the recording interval, current RAM and pressure with `comsolq recording --json`. |
 
+After Queen changes, allow two more minutes with the [interactive design](../design/index.html).
+No engine or COMSOL installation is needed.
+
+1. Choose a project, then a status and a search term. Check the project counts, matching bars,
+   queue positions and finished rows. Clear all three filters. At 24 hours, check the IDs of short runs.
+2. In Settings, lower the Windows core limit from 24 to 16. Check that slots 17–24 disappear and
+   earlier slots keep their jobs. Restore 24 and check the hidden parts return.
+3. Open the [offline example](../design/index.html#scene=offline). The Mac's progress and elapsed
+   times should hold steady. Check the running count excludes these rows. Click the dot by Mac,
+   verify the Mac card opens and choose **Reconnect**. Check CPU readings on both computers
+   and a GPU reading on Windows only.
+
 ## Performance
 
 For changes to queries, updates or rendering, measure before and after on the same quiet computer.

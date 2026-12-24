@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { Files } from "./files/Files";
 import { Jobs } from "./jobs/Jobs";
 import { Queue } from "./queue/Queue";
+import { TimelineControls } from "./queue/Schedule";
 import { Settings } from "./settings/Settings";
 import type { Lost, Note, Page, View, TimelineOptions } from "./shared/contract";
-import { TimelineMenu } from "./shared/TimelineMenu";
 import { attach, send } from "./shared/runner";
 
 /** The frame around the pages: their names, the time, whether the engine answers, and the note after a change. */
@@ -12,6 +12,7 @@ export function Window() {
   const [view, setView] = useState<View>();
   useEffect(() => attach(setView), []);
   if (!view) return null;
+  const queen = view.page && "queue" in view.page ? view.page.queue : null;
   return (
     <>
       <header className="top">
@@ -34,12 +35,14 @@ export function Window() {
             </button>
           ))}
         </nav>
-        {view.page && "queue" in view.page && <TimelineMenu options={view.timelineOptions} />}
-        {view.example && <p className="example">Example</p>}
-        <p id="live" className={view.lost ? "lost" : ""}>{view.clock}</p>
+        {queen ? <TimelineControls options={view.timelineOptions} schedule={queen.schedule} /> : <>
+          {view.example && <p className="example">Example</p>}
+          <p id="live" className={view.lost ? "lost" : ""}>{view.clock}</p>
+        </>}
       </header>
       {view.lost && <LostLine lost={view.lost} />}
       <main>{view.page && <PageOf page={view.page} timelineOptions={view.timelineOptions} />}</main>
+      {queen && view.example && <footer className="sample-data"><b>Preview</b> Sample data</footer>}
       <div id="toast" role="status">{view.note && <NoteLine note={view.note} />}</div>
     </>
   );

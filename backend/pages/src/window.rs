@@ -312,6 +312,10 @@ impl Desk {
             self.queue.act(QueueIntent::CancelDrag, state);
         }
         self.page = page;
+        if page == PageName::Settings {
+            self.settings.focus = inspect;
+            return;
+        }
         if matches!(page, PageName::Jobs | PageName::Queue) {
             let nothing = State::default();
             let state = self.state.as_deref().unwrap_or(&nothing);
@@ -324,15 +328,14 @@ impl Desk {
         match next {
             Next::Draw => {}
             Next::Ask(request) => self.link.ask(origin, request),
-            Next::Show(page, job) => {
-                self.show(page, None);
-                if page == PageName::Files
-                    && let Some(state) = self.state.as_deref()
-                {
+            Next::Show(PageName::Files, job) => {
+                self.show(PageName::Files, None);
+                if let Some(state) = self.state.as_deref() {
                     let next = self.files.arrive(&job, state);
-                    self.go_on(page, next);
+                    self.go_on(PageName::Files, next);
                 }
             }
+            Next::Show(page, target) => self.show(page, Some(target)),
         }
     }
 
@@ -346,6 +349,14 @@ impl Desk {
             PageName::Files => self.files.answered(request, &answer),
             PageName::Settings => self.settings.answered(request, &answer),
         };
+        if handled
+            && self.page == PageName::Queue
+            && matches!(request, Request::Queue(comsolq_shared::queue::Request::Timeline { .. }))
+            && let Some(state) = self.state.as_deref()
+        {
+            let next = self.queue.first_project_run(state);
+            self.go_on(PageName::Queue, next);
+        }
         if handled || (question.read() && page != self.page) {
             return;
         }
@@ -441,7 +452,7 @@ impl Desk {
 }
 
 fn title(state: &State) -> String {
-    let running = state.jobs.iter().filter(|j| j.is_active()).count();
+    let running = state.jobs.iter().filter(|j| j.is_active() && queue::last_seen(state, j).is_none()).count();
     let waiting = state.jobs.iter().filter(|j| j.is_waiting()).count();
     if running + waiting == 0 {
         "COMSOL runner".into()
@@ -460,6 +471,28 @@ mod tests {
         let mut desk = Desk::new(Link::new(Source::Example, news));
         desk.take(inbox.try_recv().unwrap());
         (desk, inbox)
+    }
+
+    #[test]
+    fn an_offline_lane_opens_only_its_settings_card_without_reconnecting() {
+        let (mut desk, inbox) = example();
+        let state = desk.state.as_mut().unwrap();
+        let helper = state.machines.iter_mut().find(|machine| machine.address.is_some()).unwrap();
+        let machine = helper.id.clone();
+        let open = Intent::Queue(QueueIntent::OpenSettings { machine: machine.clone() });
+        desk.act(open.clone());
+        assert_eq!(desk.page, PageName::Queue);
+        let helper = desk.state.as_mut().unwrap().machines.iter_mut().find(|m| m.id == machine).unwrap();
+        helper.online = false;
+        desk.act(open);
+        let Some(Page::Settings(settings)) = desk.view().page else { panic!() };
+        assert_eq!(settings.focus.as_ref(), Some(&machine));
+        let card = settings.cards.iter().find(|c| c.id == machine).unwrap();
+        assert!(card.helper.as_ref().is_some_and(|control| control.connect));
+        assert!(inbox.try_recv().is_err());
+        desk.act(Intent::Show { page: PageName::Queue });
+        desk.act(Intent::Show { page: PageName::Settings });
+        assert!(matches!(desk.view().page, Some(Page::Settings(view)) if view.focus.is_none()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What this computer has, and what is in use on it.
 
-use comsolq_shared::settings::Usage;
+use comsolq_shared::settings::{Usage, Utilization};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -14,6 +14,7 @@ pub struct Computer {
     cards: Option<Gpus>,
     disk_at: Instant,
     gpu_at: Instant,
+    pub gpu_load: Option<Utilization>,
     pub gpu_used_mb: Option<u64>,
     pub gpu_free_mb: Option<u64>,
     pub cores: u32,
@@ -53,6 +54,7 @@ impl Computer {
             measured_at: crate::shared::now(),
             chip: system.cpus().first().map_or(String::new(), |cpu| short(cpu.brand())),
             gpu,
+            gpu_load: card.and_then(gpu_load),
             cards,
             gpu_used_mb: used,
             gpu_free_mb: total.zip(used).map(|(t, u)| t.saturating_sub(u)),
@@ -70,6 +72,7 @@ impl Computer {
                 memory_mb: 32 * 1024,
                 gpu: queue.then(|| ("Replay GPU".to_owned(), 8192)),
                 cards: None,
+                gpu_load: None,
                 gpu_used_mb: queue.then_some(0),
                 gpu_free_mb: queue.then_some(8192),
                 comsol: None,
@@ -97,6 +100,7 @@ impl Computer {
         if let Some(cards) = self.cards.as_mut() {
             cards.refresh(true);
             let card = gpu(cards);
+            self.gpu_load = card.and_then(gpu_load);
             self.gpu_used_mb = card.and_then(|c| c.used_memory()).map(|n| n / MB);
             self.gpu_free_mb = card
                 .and_then(|c| c.total_memory())
@@ -199,6 +203,12 @@ fn short(brand: &str) -> String {
 fn gpu(gpus: &Gpus) -> Option<&sysinfo::Gpu> {
     let usable = gpus.iter().filter(|gpu| gpu.model().is_some_and(|name| name.contains("NVIDIA")));
     usable.max_by_key(|gpu| gpu.total_memory())
+}
+
+fn gpu_load(card: &sysinfo::Gpu) -> Option<Utilization> {
+    // Windows sums simultaneous GPU engines. Keep the meter within a single device's range.
+    let usage = card.usage().filter(|n| n.is_finite() && *n >= 0.)?;
+    Some(Utilization { at_ms: crate::shared::now(), percent: f64::from(usage.min(100.)) })
 }
 
 /// The newest COMSOL in the folder where its installer puts it.

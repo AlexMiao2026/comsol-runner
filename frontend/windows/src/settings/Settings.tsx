@@ -10,7 +10,7 @@ const act = (intent: SettingsIntent) => send({ settings: intent });
 type Props = { view: SettingsView; timelineOptions: TimelineOptions };
 
 export function Settings({ view, timelineOptions }: Props) {
-  const [section, setSection] = useState("");
+  const [section, setSection] = useState(view.focus ? `computer:${view.focus}` : "");
   const card = view.cards.find(item => section === `computer:${item.id}`)
     ?? (section === "recording" || section === "timeline" ? undefined : view.cards[0]);
   const current = card ? `computer:${card.id}` : section === "timeline" ? "timeline" : "recording";
@@ -130,7 +130,7 @@ function Metric({ name, value, hint, fill }: { name: string; value: string; hint
 }
 
 function Computer({ card, summary, configure }: { card: Card; summary: string; configure: () => void }) {
-  const { id: machine, gpu, disk, helper, ram } = card;
+  const { id: machine, gpu, disk, helper, ram, resources } = card;
   return (
     <section className="card" aria-label={card.name}>
       <header>
@@ -146,8 +146,9 @@ function Computer({ card, summary, configure }: { card: Card; summary: string; c
         )}
       </header>
       <div className="machine-summary">
-        {card.gauges.filter(gauge => gauge.limit === "cores").map(cpu =>
-          <Metric key={cpu.limit} name="CPU cores" value={cpu.oursText} hint={cpu.othersText} fill={cpu.ours} />)}
+        <Metric name="CPU used" value={resources.cpu} hint="System CPU use" fill={resources.cpuFill} />
+        {resources.gpu !== null &&
+          <Metric name="GPU used" value={resources.gpu} hint="CUDA GPU use" fill={resources.gpuFill} />}
         <Metric name="RAM used" value={ram.usage} fill={card.ramFill}
           hint={<span title={ram.about} className={ram.tone}>{ram.percent}{ram.pressure && ` · ${ram.pressure} pressure`}</span>} />
         <Metric name="Disk" value={disk.text} hint="Space in use" fill={disk.used} />

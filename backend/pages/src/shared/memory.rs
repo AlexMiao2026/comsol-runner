@@ -18,7 +18,7 @@ pub struct RamReading {
 }
 
 pub fn ram(state: &State, id: &str) -> RamReading {
-    let sample = state.machine(id).filter(|m| m.online).and_then(|m| m.ram);
+    let sample = state.machine(id).and_then(|m| m.live_ram(state.now));
     RamReading::new("RAM".into(), sample)
 }
 

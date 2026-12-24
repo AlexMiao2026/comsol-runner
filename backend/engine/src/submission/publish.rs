@@ -65,7 +65,7 @@ fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Resu
          FROM job j WHERE fingerprint = ? AND latest = 1 AND state NOT IN ('failed', 'stopped')")?;
     for (index, run) in batch.runs.iter().enumerate() {
         let script = &batch.scripts[run.script];
-        let (fixed, priority) = settings(db, run, change, script.settings.gpu, &batch.root)?;
+        let (fixed, priority) = settings(db, run, change, script.settings.gpu, &batch.project.root)?;
         if !used.insert(&run.fingerprint) {
             if run.previous.is_some() {
                 return Err("These jobs repeat the same work. Run them again separately.".into());
@@ -279,11 +279,7 @@ pub fn publish(
         Tell::Each => "each",
         Tell::First => "first",
     };
-    let project = if let Some((_, path)) = batch.root.strip_prefix("helper:").and_then(|s| s.split_once(':')) {
-        path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or(path)
-    } else {
-        Path::new(&batch.root).file_name().and_then(|s| s.to_str()).unwrap_or(&batch.root)
-    };
+    let project = batch.project.display_name();
     let tx = db.transaction()?;
     let (jobs, duplicates) = choose(&tx, &batch, change, again)?;
     let repeated =
@@ -322,7 +318,7 @@ pub fn publish(
              VALUES (?,?,?,?,?,?,?,?,?)",
         params![number, name, project, by.who, request.context.session, tell, batch.machine, path, now()],
     )?;
-    tx.execute("INSERT INTO submission_source (submission_id,root) VALUES (?,?)", params![number, batch.root])?;
+    tx.execute("INSERT INTO submission_source (submission_id,root) VALUES (?,?)", params![number, batch.project.root])?;
     original_files(&tx, &batch, number, &jobs)?;
     // Active jobs keep their place if a Cutoff returns them to the queue.
     let place: i64 =

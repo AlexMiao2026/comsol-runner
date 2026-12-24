@@ -2,7 +2,7 @@
 
 use super::list::{self, Data, Entry};
 use super::{Detail, Facts, Look, Memory, Part, Progress, Row, job_hue, timeline};
-use crate::shared::Fact;
+use crate::shared::{Fact, System};
 use comsolq_shared::queue::RunRecord;
 use comsolq_shared::{State, words};
 use std::cmp::Reverse;
@@ -20,8 +20,9 @@ pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
         if run.source.is_empty()
             && let Some(job) = local.remove(&run.id)
         {
-            if !filter || page.matches_job(job) || page.matches_record(run) {
+            if !filter || page.matches_job(state, job) || page.matches_record(run) {
                 let mut row = list::row(page, data, &Entry::single(job), None);
+                row.system = recorded_system(run).or(row.system);
                 if !run.machine_name.is_empty() && state.machine(&run.machine).is_none() {
                     row.machine.clone_from(&run.machine_name);
                 }
@@ -32,12 +33,16 @@ pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
         }
     }
     // The engine keeps whole local batches, even if only their latest run fits on the first history page.
-    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && (!filter || page.matches_job(j))) {
+    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && (!filter || page.matches_job(state, j))) {
         let end = (job.ended_at.unwrap_or_default() * 1000.0).round() as i64;
         ended.push((end, list::row(page, data, &Entry::single(job), None)));
     }
     ended.sort_by_key(|(end, _)| Reverse(*end));
     ended.into_iter().map(|(_, row)| row).collect()
+}
+
+fn recorded_system(run: &RunRecord) -> Option<System> {
+    run.system.as_deref().filter(|name| !name.is_empty()).map(System::of)
 }
 
 fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
@@ -89,6 +94,7 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
     Row {
         id,
         display_id: run.id.clone(),
+        project: run.project.clone(),
         subtitle: if run.source.is_empty() { run.project.clone() } else { run.source.clone() },
         name: run.name.clone(),
         about,
@@ -103,6 +109,8 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         file: String::new(),
         params: vec![],
         machine: run.machine_name.clone(),
+        system: recorded_system(run),
+        last_seen: false,
         cores,
         memory: "—".into(),
         gpu_text: "—".into(),

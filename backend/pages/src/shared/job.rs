@@ -1,6 +1,6 @@
 //! One description of a job for the queue, the inspector and the command.
 
-use super::{Fact, Remark};
+use super::{Fact, Remark, System};
 use serde::{Deserialize, Serialize};
 
 mod solver;
@@ -183,6 +183,7 @@ pub struct Row {
     pub id: String,
     /// Original job number, also for an imported run.
     pub display_id: String,
+    pub project: String,
     pub name: String,
     pub subtitle: String,
     /// Tooltip with the job number, files, project and agent.
@@ -203,6 +204,10 @@ pub struct Row {
     pub file: String,
     pub params: Vec<Param>,
     pub machine: String,
+    /// Absent when the target is open or the platform is unknown.
+    pub system: Option<System>,
+    /// Progress comes from the last report of an offline computer.
+    pub last_seen: bool,
     pub cores: String,
     pub memory: String,
     pub gpu_text: String,

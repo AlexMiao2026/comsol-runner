@@ -29,6 +29,9 @@ after the last run. Hover over a band to see its duration.
 
 **Now** shows the current time and progress even when you look back. Choose **Live** to follow
 the clock again. Hover over the RAM bars to compare readings across computers at the same time.
+The CPU and NVIDIA GPU percentages cover the whole computer. The numbered slots follow the
+core limit in Settings. Lowering it hides higher slots while running jobs keep their cores.
+
 **Next up** shows one group of waiting jobs. Each computer gets
 its full CPU, memory and GPU limits once for this group. The remaining jobs stay in the waiting list.
 The preview gives no start or finish times and reserves no resources. When cores free up, the
@@ -37,12 +40,15 @@ before moving on to lower priorities.
 
 | Page | To try |
 |---|---|
-| Queen | Click a row or timeline bar to preview a job, then click again to close it. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
+| Queen | Choose a project to filter the counts, timeline and queue. Click a row or bar to toggle its preview. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
 | Jobs | Choose **Open in Jobs** on Queen to inspect a run. Search, filter by status, inspect parameters and logs, or change a queued job's settings. |
 | Files | Expand a job in the tree. Select a folder or individual files, copy their paths, then choose **Remove**. Review the exact paths in the confirmation dialog. Try Cancel, then remove and undo. |
 | Settings | Show or hide RAM and Next up, change the recording interval, or drag the white line to limit cores or memory. On the Mac card, try **Stop helper**, cancel the stop while jobs run or reconnect later. |
 
-[`#scene=offline`](design/index.html#scene=offline) lets you reconnect the Mac from Queen or Settings.
+In [`#scene=offline`](design/index.html#scene=offline), click the yellow dot beside Mac to open
+its card in Settings. Choose **Reconnect** there. Until it reconnects, **Last seen** shows the
+last progress the Mac reported.
+
 [`#scene=afternoon`](design/index.html#scene=afternoon) runs 12 times as fast and adds jobs as time passes.
 [`#scene=cutoff`](design/index.html#scene=cutoff) shows a Cutoff job after it interrupts another run.
 [`#scene=empty`](design/index.html#scene=empty) shows the pages before the first job.

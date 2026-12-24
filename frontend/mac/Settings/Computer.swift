@@ -77,9 +77,11 @@ struct Computer: View {
     }
 
     private var metrics: some View {
-        HStack(spacing: 0) {
-            ForEach(card.gauges.filter { $0.limit == .cores }, id: \.limit) { cpu in
-                metric("CPU cores", "cpu", Palette.accent, cpu.oursText, cpu.othersText, cpu.ours)
+        HStack(alignment: .top, spacing: 0) {
+            let usage = card.resources
+            metric("CPU", "cpu", Palette.accent, usage.cpu, "System use", usage.cpuFill)
+            if let gpu = usage.gpu {
+                metric("GPU", "display", Palette.ok, gpu, "System use", usage.gpuFill)
             }
             let ram = card.ram
             metric("RAM used", "memorychip", Palette.priorityHigh, ram.usage,
@@ -102,7 +104,7 @@ struct Computer: View {
             }
             .frame(height: 5).clipShape(.capsule).accessibilityHidden(true)
         }
-        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 106)
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 106)
         .overlay(alignment: .top) { Palette.line.frame(height: 1) }
         .overlay(alignment: .leading) { Palette.line.frame(width: 1) }
     }

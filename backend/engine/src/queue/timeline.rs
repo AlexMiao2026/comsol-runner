@@ -6,7 +6,7 @@ use comsolq_shared::queue::{JobState, RunCounts, RunRecord, Timeline, valid_id};
 use comsolq_shared::work::Report;
 use comsolq_shared::{Answer, OWNER, words};
 use rusqlite::{Connection, Row, Transaction, params};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[cfg(test)]
 mod tests;
@@ -16,23 +16,34 @@ const UNASSIGNED: &str = "Unassigned";
 // Both counts in an untrusted export can determine how many rows the windows allocate.
 const IMPORT_CORES: std::ops::RangeInclusive<u32> = 1..=4096;
 
-pub fn counts(db: &Connection) -> Result<RunCounts> {
+pub struct Counts {
+    pub all: RunCounts,
+    pub projects: BTreeMap<String, RunCounts>,
+}
+
+pub fn counts(db: &Connection) -> Result<Counts> {
     let mut query = db.prepare_cached(
-        "SELECT state, count(*) FROM (
-           SELECT state FROM job WHERE ended_at IS NOT NULL
+        "SELECT project, state, count(*) FROM (
+           SELECT s.project, j.state FROM job j JOIN submission s ON s.id = j.submission_id
+           WHERE j.ended_at IS NOT NULL
            UNION ALL
-           SELECT json_extract(imported, '$.state') FROM timeline WHERE source > ''
-         ) GROUP BY state",
+           SELECT json_extract(imported, '$.project'), json_extract(imported, '$.state')
+           FROM timeline WHERE source > ''
+         ) GROUP BY project, state",
     )?;
     let mut rows = query.query([])?;
-    let mut counts = RunCounts::default();
+    let mut counts = Counts { all: RunCounts::default(), projects: BTreeMap::new() };
     while let Some(row) = rows.next()? {
-        let count = u64::try_from(row.get::<_, i64>(1)?)?;
-        match job_state(row)? {
-            JobState::Done => counts.done = count,
-            JobState::Failed => counts.failed = count,
-            JobState::Stopped => counts.stopped = count,
-            _ => return Err("Run history contains an unfinished job.".into()),
+        let project = counts.projects.entry(row.get("project")?).or_default();
+        let count = u64::try_from(row.get::<_, i64>(2)?)?;
+        let state = job_state(row)?;
+        for totals in [project, &mut counts.all] {
+            match state {
+                JobState::Done => totals.done += count,
+                JobState::Failed => totals.failed += count,
+                JobState::Stopped => totals.stopped += count,
+                _ => return Err("Run history contains an unfinished job.".into()),
+            }
         }
     }
     Ok(counts)

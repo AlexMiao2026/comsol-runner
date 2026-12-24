@@ -14,11 +14,30 @@ fn submit(file: &Path) -> Submit {
         each: vec![],
         runs: None,
         name: None,
+        project: None,
         study: None,
         tell: Tell::First,
         again: false,
         change: Changes::default(),
     }
+}
+
+#[test]
+fn project_name_keeps_the_folder_and_its_original_identity_by_default() -> Result<()> {
+    for root in ["fan-noise", "helper:lab:/data/fan-noise/", r"helper:lab:D:\data\fan-noise"] {
+        let context = Context { project: root.into(), ..Context::owner() };
+        assert_eq!(batch::Project::new(&context, None)?.display_name(), "fan-noise");
+        assert_eq!(batch::Project::new(&context, None)?.identity(), json!(root));
+        assert_eq!(batch::Project::new(&context, Some("fan-noise"))?.identity(), json!(root));
+        let named = batch::Project::new(&context, Some("  test Sonic  "))?;
+        assert_eq!(named.display_name(), "test Sonic");
+        assert_eq!(named.root, root);
+        assert_eq!(named.identity(), json!([root, "test Sonic"]));
+    }
+    for name in ["", "  ", ".", "..", "wrong\nname", "../other", r"D:\other", "helper:lab"] {
+        assert!(batch::Project::new(&Context::owner(), Some(name)).is_err());
+    }
+    Ok(())
 }
 
 #[test]
@@ -123,6 +142,8 @@ pub(crate) fn local(folder: &Path) -> Machine {
         memory: 64,
         memory_mb: 64 * 1024,
         ram: None,
+        cpu_load: None,
+        gpu_load: None,
         memory_limit: 52,
         gpu: None,
         gpu_allowed: false,
@@ -158,6 +179,7 @@ fn replay_submission() -> Result<()> {
     let machine = local(&jobs);
     let mut db = example::database();
     let mut s = submit(&file);
+    s.project = Some("test Sonic".into());
     s.each = vec![("hmax".into(), vec!["1".into(), "2".into()])];
     s.change.priority = Some(comsolq_shared::queue::Priority::Cutoff);
     db.execute("UPDATE job SET place=40 WHERE id='J2.2'", [])?;
@@ -177,6 +199,7 @@ fn replay_submission() -> Result<()> {
     };
     let before = counts(&db);
     let preview = perform(&mut db, &machine, &request)?;
+    assert_eq!(preview.data["project"], "test Sonic");
     assert_eq!(preview.data["jobs"], json!(["J3.1", "J3.2"]));
     let first_plan = preview.data["plan"].as_array().unwrap().iter().find(|j| j["id"] == "J3.1").unwrap();
     assert_eq!(first_plan["priority"], "cutoff");
@@ -211,6 +234,7 @@ fn replay_submission() -> Result<()> {
     };
     request.context.dry_run = true;
     let replacement = perform(&mut db, &machine, &request)?;
+    assert_eq!(replacement.data["project"], "test Sonic");
     let plan = replacement.data["plan"].as_array().unwrap().iter().find(|j| j["id"] == "J4").unwrap();
     assert!(plan["start"].is_null());
     assert!(replacement.message.contains("J4 Waits for the previous run to stop."));
@@ -227,14 +251,27 @@ fn replay_submission() -> Result<()> {
     s.each[0].1.push("3".into());
     request.action = Action::Submit(s.clone());
     let partial = perform(&mut db, &machine, &request)?;
+    assert_eq!(partial.data["project"], "test Sonic");
     assert_eq!(partial.data["jobs"], json!(["J5"]));
     assert_eq!(partial.data["duplicates"], json!(["J4", "J3.2"]));
+    s.project = Some("test others".into());
+    request.action = Action::Submit(s.clone());
+    let other = perform(&mut db, &machine, &request)?;
+    assert_eq!(other.data["project"], "test others");
+    assert_eq!(other.data["jobs"], json!(["J6.1", "J6.2", "J6.3"]));
+    assert_eq!(perform(&mut db, &machine, &request)?.data["duplicates"], other.data["jobs"]);
+    let queue = crate::queue::read(&db)?;
+    let label = |id: &str| queue.jobs.iter().find(|job| job.id == id).unwrap().project.as_str();
+    assert_eq!(label("J4"), "test Sonic");
+    assert_eq!(label("J6.1"), "test others");
+    request.action = Action::Again { jobs: vec!["J4".into(), "J6.1".into()], change: Changes::default() };
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("different projects"));
     s.change.cores = Some(Choice::Fixed(25));
     request.action = Action::Submit(s);
     assert!(perform(&mut db, &machine, &request).is_err());
     fs::write(&file, format!("//REPLAY compile-error\n{script}"))?;
     assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("does not compile"));
-    assert_eq!(fs::read_dir(&jobs)?.count(), 3);
+    assert_eq!(fs::read_dir(&jobs)?.count(), 4);
     Ok(())
 }
 

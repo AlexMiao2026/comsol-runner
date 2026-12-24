@@ -13,13 +13,8 @@
   $("compress-idle").title = "Shorten idle time to thin bands where no computer was running a job.";
 
   function drawAxis() {
-    const { start, end, duration, ticks, now } = scale;
+    const { duration, ticks, now } = scale;
     const fine = duration < 60;
-    const stamp = (t) => day(t) + " " + time(t, fine);
-    const rangeText = stamp(start) + " – " + (day(start) === day(end) ? time(end, fine) : stamp(end));
-    const shortRange = panel.clock(start) + " – " + panel.clock(end);
-    redraw($("time-range"), [rangeText, shortRange], () => [el("span", null, rangeText), el("span", null, shortRange)]);
-    $("time-range").title = rangeText;
     $("earlier").disabled = !scale.earlier;
     $("later").disabled = !scale.later;
     $("zoom-in").disabled = duration <= MIN_SECONDS;
@@ -28,7 +23,8 @@
     $("live-time").setAttribute("aria-pressed", String(!view.focus));
     $("tracks").classList.toggle("show-now", !scale.later);
     $("next-heading").hidden = !view.showNext;
-    setText($("now"), "Now " + time(now, fine));
+    setText($("now"), innerWidth < 820 ? "Now" : "Now " + time(now, fine));
+    $("now").title = time(now, fine);
     redraw($("axis"), ticks, () => ticks.map(({ left, text, end }) =>
       el("span", { class: end ? "history-end" : "", style: "left:" + left + "px" }, text)));
   }
@@ -37,7 +33,7 @@
     const runs = [];
     for (const job of panel.jobs.values()) {
       if (job.start != null && job.cores && job.machine) {
-        runs.push({ job, start: rounded(job.start), end: rounded(job.endedAt ?? now) });
+        runs.push({ job, start: rounded(job.start), end: rounded(job.endedAt ?? job.lastSeen ?? now) });
       }
     }
     // The original ID preserves the order of attempts even if another job has the same start.
@@ -46,7 +42,7 @@
   }
 
   function allocate(runs, items) {
-    const laneOf = (machine) => ({ ...machine, busy: 0, slots: [], clips: [], next: 0, minCore: 4 });
+    const laneOf = (machine) => ({ ...machine, slots: [], clips: [], next: 0 });
     const lanes = new Map(panel.state.machines.map((machine) => [machine.id, laneOf(machine)]));
     const show = (job) => queue.matches({ ...job, jobs: [job] });
     for (const { job, start, end } of runs) {
@@ -54,7 +50,6 @@
       if (!lanes.has(machine)) lanes.set(machine, laneOf({ id: machine, name: job.machineName, system: job.system, cores: job.machineCores || 0 }));
       const lane = lanes.get(machine);
       const running = isActive(job);
-      if (running) lane.busy += cores;
       const pieces = [];
       for (let i = 0, used = 0; used < cores; i++) {
         if (lane.slots[i] > start) continue;
@@ -66,17 +61,20 @@
         else pieces.push({ top: i, rows: 1 });
       }
       const numbers = pieces.map(({ top, rows }) => rows > 1 ? `${top + 1}–${top + rows}` : top + 1);
-      const largest = pieces.reduce((a, b) => a.rows >= b.rows ? a : b);
-      if (running) lane.minCore = Math.max(lane.minCore, 17 / largest.rows);
-      const times = `${time(start, true)} – ${running ? "now" : time(end, true)}`;
-      const about = [job.label || job.id, job.name, job.state, PRIORITY[job.priority], lane.name,
-        "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start)].filter(Boolean).join(" · ");
+      // Crop only after assigning every slot, including those above the new limit.
+      const bands = pieces.filter((band) => band.top < (lane.coreLimit ?? Infinity));
+      for (const band of bands) if (lane.coreLimit) band.rows = Math.min(band.rows, lane.coreLimit - band.top);
+      if (!bands.length) continue;
+      const largest = bands.reduce((a, b) => a.rows >= b.rows ? a : b);
+      const times = `${time(start, true)} – ${running && !job.lastSeen ? "now" : time(end, true)}`;
+      const about = [job.label || job.id, job.name, job.project, job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
+        "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start, end)].filter(Boolean).join(" · ");
       if (!show(job)) continue;
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;
       if (visible) {
-        for (const piece of pieces) lane.clips.push({ ...piece, start, end, job, about, cores, kind: "actual" });
+        for (const piece of bands) lane.clips.push({ ...piece, start, end, job, about, kind: "actual" });
       }
-      if (running) {
+      if (running && !job.lastSeen) {
         lane.clips.push({ ...largest, job, about: about + " · " + job.percent + "%", kind: "progress" });
       }
     }
@@ -85,12 +83,13 @@
       const job = panel.jobs.get(id);
       const lane = lanes.get(machine);
       const top = lane.next;
-      lane.next += cores;
-      lane.minCore = Math.max(lane.minCore, 17 / cores);
+      const rows = Math.min(cores, lane.coreLimit - top);
+      if (rows <= 0) continue;
+      lane.next += rows;
       const about = ["Next up", id, job.name, PRIORITY[job.priority], lane.name, plural(cores, "core")].join(" · ");
-      if (show(job)) lane.clips.push({ top, rows: cores, job, about, cores, kind: "next" });
+      if (show(job)) lane.clips.push({ top, rows, job, about, kind: "next" });
     }
-    return [...lanes.values()].map((lane) => ({ ...lane, rows: Math.max(lane.cores, lane.slots.length, lane.next) }));
+    return [...lanes.values()].map((lane) => ({ ...lane, rows: lane.coreLimit ?? Math.max(lane.cores, lane.slots.length) }));
   }
 
   function drawTracks() {
@@ -101,9 +100,7 @@
     scale = range(runs, now);
     drawAxis();
     const lanes = allocate(runs, items);
-    const total = lanes.reduce((n, lane) => n + lane.rows, 0);
-    const core = Math.min(10, innerHeight * 0.21 / Math.max(1, total));
-    for (const lane of lanes) lane.core = Math.max(core, lane.minCore, 28 / Math.max(1, lane.rows));
+    for (const lane of lanes) lane.core = Math.max(6, 30 / lane.rows);
     keyed($("lanes"), lanes, (lane) => lane.id, makeLane);
   }
 
@@ -116,6 +113,25 @@
     const stamp = (t) => day(t) + " " + time(t, length < 60);
     return el("div", { class: "idle-band", style: `left:${left}px;width:${right - left}px`,
       title: `All computers idle for ${duration} · ${stamp(start)} – ${stamp(end)}` }, el("span", null, "// " + label), el("span", null, "//"));
+  }
+
+  function meter(name, sample) {
+    const value = sample ? Math.round(sample.percent) + "%" : "—";
+    return el("div", { class: "usage " + name.toLowerCase() }, name,
+      el("span", null, el("i", { style: "width:" + (sample ? value : "0%") })), el("b", null, value));
+  }
+
+  function machineLabel(lane, closed) {
+    const offline = lane.online === false;
+    const title = el("h3", null, machineIcon(lane), el("span", { title: lane.name }, lane.name));
+    if (offline && lane.address) {
+      const dot = panel.button("", "offline", () => panel.show("settings", { machine: lane.id }));
+      dot.title = lane.name + " · " + closed + ". Open Settings";
+      dot.setAttribute("aria-label", dot.title);
+      title.append(dot);
+    }
+    return [title, lane.online && meter("CPU", lane.cpuLoad), lane.online && lane.gpu && meter("GPU", lane.gpuLoad),
+      closed && !(offline && lane.address) && el("p", { class: lane.stopping ? "closed" : "closed warn" }, closed)];
   }
 
   function makeLane() {
@@ -134,12 +150,10 @@
         memory.update(lane, scale);
         next.hidden = !view.showNext;
         const closed = lane.online === undefined ? "" : closedText(lane);
-        redraw(label, [lane.name, lane.rows, lane.busy, closed, lane.online, lane.stopping], () => [
-          el("h3", null, machineIcon(lane), lane.name),
-          el("small", null, `${lane.busy} / ${lane.rows} slots in use`),
-          closed ? el("p", { class: lane.helperStopped || lane.stopping ? "closed" : "closed warn" }, closed) : "",
-          panel.helperControl(lane),
-        ]);
+        lane.cpuLoad = panel.liveSample(lane.cpuLoad);
+        lane.gpuLoad = panel.liveSample(lane.gpuLoad);
+        redraw(label, [lane.name, closed, lane.online, lane.cpuLoad?.percent, lane.gpuLoad?.percent],
+          () => machineLabel(lane, closed));
         plot.style.setProperty("--core", lane.core + "px");
         slots.style.setProperty("--core", lane.core + "px");
         plot.style.setProperty("--count", lane.rows);
@@ -156,8 +170,8 @@
           ...scale.bands.map(idleBand),
           scale.later && el("i", { class: "history-break" }),
         ]);
-        setText(progress, lane.clips.some((clip) => clip.kind === "progress") ? "" : "—");
-        setText(next, lane.clips.some((clip) => clip.kind === "next") ? "" : "No jobs to show");
+        for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;
+        addCallouts(lane);
         keyed(bars, lane.clips, (clip) => clip.job.id + "/" + clip.top + "/" + clip.kind, makeClip);
       },
     };
@@ -169,19 +183,60 @@
     return [name, id];
   }
 
-  function elapsed(start) {
-    const seconds = Math.floor(scale.now - start);
+  function elapsed(start, end) {
+    const seconds = Math.floor(end - start);
     return (seconds < 60 ? seconds + " s" : panel.span(seconds)) + " elapsed";
   }
 
-  function labels(job, kind, cores, width) {
+  // Keep the original ID on every piece. The bar itself never grows to fit its label.
+  function drawLabel(node, job, kind, width, height) {
     const [name, number] = namesOf(job);
-    const priority = PRIORITY[job.priority];
-    const count = plural(cores, "core");
-    const part = isActive(job) ? elapsed(job.start) : job.state;
-    const subtitle = kind === "next" ? priority + " · " + count
-      : [part, width >= 150 && priority, width >= 205 && count].filter(Boolean).join(" · ");
-    return [number + " · " + name, number, name, subtitle];
+    const unit = number.length * 7.5;
+    const full = width >= unit + 65 && height >= 13;
+    const rotate = !full && height > width * 1.14;
+    const length = rotate ? height : width;
+    const depth = rotate ? width : height;
+    const size = Math.min(12, depth * 0.87, (length - Math.min(length * 0.08, 6)) * 12 / unit);
+    node.classList.toggle("id-only", !full);
+    node.classList.toggle("vertical", rotate);
+    redraw(node, [name, number, size, job.priority], () => [
+      panel.svg("svg", { class: "slot-id", "aria-hidden": "true", viewBox: "0 0 " + unit + " 14",
+        width: unit * size / 12, height: size * 1.12, preserveAspectRatio: "none" },
+        panel.svg("text", { x: "50%", y: 11, "text-anchor": "middle", textLength: unit - 1,
+          lengthAdjust: "spacingAndGlyphs" }, number)),
+      el("span", null, name), kind === "next" && panel.priorityMark(job.priority),
+    ]);
+  }
+
+  // Find nearby blank space for a legible copy when even a rotated ID is too small.
+  function addCallouts(lane) {
+    const history = lane.clips.filter((clip) => clip.kind === "actual");
+    const used = [];
+    for (const clip of history) {
+      clip.left = Math.min(scale.x(clip.start), scale.width - 2);
+      clip.width = Math.max(2, scale.x(clip.end) - clip.left);
+      used.push({ left: clip.left, right: clip.left + clip.width, top: clip.top, bottom: clip.top + clip.rows });
+    }
+    for (const clip of history) {
+      if (clip.width >= 9 && clip.height >= 9) continue;
+      const width = (clip.job.originalId || clip.job.id).length * 7 + 5;
+      const rows = 14 / lane.core;
+      const top = Math.max(0, Math.min(lane.rows - rows, clip.top + (clip.rows - rows) / 2));
+      const overlaps = used.filter((box) => box.top < top + rows && box.bottom > top);
+      let before = clip.left - 3;
+      let after = clip.left + clip.width + 3;
+      for (const box of overlaps.sort((a, b) => b.right - a.right)) {
+        if (box.left < before && box.right > before - width) before = box.left - 3;
+      }
+      for (const box of overlaps.sort((a, b) => a.left - b.left)) {
+        if (box.right > after && box.left < after + width) after = box.right + 3;
+      }
+      const left = after + width > scale.width || (before >= width && clip.left - before < after - clip.left - clip.width)
+        ? before - width : after;
+      if (left < 0 || left + width > scale.width) continue;
+      lane.clips.push({ ...clip, kind: "callout", left, width, top, rows, height: 13 });
+      used.push({ left, right: left + width, top, bottom: top + rows });
+    }
   }
 
   function makeClip({ job: { id } }) {
@@ -191,30 +246,27 @@
     node.addEventListener("pointerleave", () => queue.light(null));
     return {
       node,
-      update({ job, start, end, top, rows, about, cores, kind }) {
+      update({ job, left, width = Infinity, top, rows, about, height, kind }) {
         const selected = (selection.run || selection.open) === id;
-        const state = isActive(job) ? "running" : job.state;
+        const state = job.lastSeen ? "last-seen" : isActive(job) ? "running" : job.state;
         node.className = ["clip", hueOf(job), state, kind, job.warning && "warned", selected && "picked", queue.isLit(job) && "lit"].filter(Boolean).join(" ");
         node.style.cssText = `--top:${top};--high:${rows}`;
         node.title = about;
         node.setAttribute("aria-label", about);
         node.setAttribute("aria-pressed", String(selected));
         if (kind === "progress") {
-          setText(node, job.percent + "%");
+          redraw(node, job.percent, () => el("b", null, job.percent + "%"));
           return;
         }
-        let width;
-        if (kind === "actual") {
-          const left = scale.x(start);
-          width = scale.x(end) - left;
-          node.style.left = Math.min(left, scale.width - 2) + "px";
-          node.style.width = Math.max(2, width) + "px";
+        if (kind !== "next") {
+          node.style.left = left + "px";
+          node.style.width = width + "px";
         }
-        const [title, number, short, subtitle] = labels(job, kind, cores, width);
-        redraw(node, [title, number, short, subtitle, job.priority], () => [
-          el("b", null, title), el("strong", null, number), el("em", null, short), el("small", null, subtitle),
-          kind === "next" && panel.priorityMark(job.priority),
-        ]);
+        if (kind === "callout") {
+          setText(node, job.originalId || id);
+          return;
+        }
+        drawLabel(node, job, kind, width, height);
       },
     };
   }

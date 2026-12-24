@@ -39,6 +39,18 @@ fn submit_carries_unexpanded_inputs_in_order() {
     assert_eq!(submit.change.keep_model, Some(true));
     let Action::Submit(csv) = queue::submit(args("Arm.java --runs missing.csv")).unwrap() else { panic!() };
     assert!(Path::new(&csv.runs.unwrap()).is_absolute());
+    assert_eq!(csv.project, None);
+}
+
+#[test]
+fn submit_distinguishes_project_and_job_names() {
+    let words = ["Arm.java", "--project", "test Sonic", "--name", "Arm sweep"];
+    let action = queue::submit(Args::new(words.into_iter().map(String::from).collect())).unwrap();
+    let Action::Submit(submit) = action else { panic!() };
+    assert_eq!(submit.project.as_deref(), Some("test Sonic"));
+    assert_eq!(submit.name.as_deref(), Some("Arm sweep"));
+    assert!(queue::submit(args("Arm.java --project")).is_err());
+    assert!(queue::submit(args("Arm.java --project first --project second")).is_err());
 }
 
 #[test]

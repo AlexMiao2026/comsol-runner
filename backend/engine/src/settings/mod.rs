@@ -95,6 +95,8 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         memory: gb(info.memory_mb),
         memory_mb: info.memory_mb,
         ram: None,
+        cpu_load: None,
+        gpu_load: None,
         memory_limit: gb(record.memory_limit_mb),
         gpu: info.gpu.map(|(name, mb)| GpuCard { name, memory: gb(mb) }),
         gpu_allowed: record.gpu_allowed,

@@ -47,9 +47,18 @@
       texts[key].hidden = Boolean(editable);
       if (editable) continue;
       if (key === "priority") redraw(texts[key], priority, () => panel.priorityLabel(priority));
-      else setText(texts[key], key === "gpu" && waiting.length ? "—" : values[key]);
+      else if (key === "machine") {
+        const machine = machineOf(entry.machine);
+        redraw(texts[key], [values.machine, machine?.system], () => [machine && panel.machineIcon(machine), values.machine]);
+      } else setText(texts[key], key === "cores" && entry.cores ? String(entry.cores) : key === "gpu" && waiting.length ? "—" : values[key]);
     }
-    if (waiting.length) panel.updateFields(fields, waiting);
+    if (waiting.length) {
+      panel.updateFields(fields, waiting);
+      for (const key of ["machine", "cores", "memory", "gpu"]) {
+        const field = fields[key].node;
+        field.title = field.selectedOptions[0]?.text || "";
+      }
+    }
   }
 
   function drawPreview(node, entry) {
@@ -65,7 +74,6 @@
       ["Live RAM", job.inUse && panel.gb(job.inUse.memory)],
       ["Progress", progress],
       ["Run", selected?.id],
-      ["Project", job.project],
       ["Parameters", params],
       ["Note", job.error || job.warning || job.why],
     ].filter(([, value]) => value);
@@ -78,14 +86,15 @@
     const grip = button("", "grip", () => queue.showPriority(grip));
     grip.title = "Drag or use the arrow keys to move. Click to set priority.";
     grip.setAttribute("aria-haspopup", "menu");
-    const sign = el("span", { "aria-hidden": "true" });
+    const project = el("div", { class: "c-project", role: "cell" });
     const number = el("code");
     const title = el("b");
-    const opener = el("button", { type: "button", class: "name", on: { click: () => queue.open(id) } }, icon("chevron", "chevron"), title);
+    const opener = el("button", { type: "button", class: "name", on: { click: () => queue.open(id) } }, title);
     const fields = panel.makeFields((settings) => change(id, settings));
     const texts = {};
     const times = ["start", "end", "elapsed"].map(() => el("div", { class: "c-time", role: "cell" }));
-    const status = el("div");
+    times[2].classList.add("elapsed");
+    const status = el("div", { class: "status" });
     const resume = button("Resume", "small", () => send({ action: "pause", jobs: waitingIds(id), paused: false }));
     const progress = el("div", { class: "progress", role: "cell" }, status, resume);
     const act = el("button", { type: "button", class: "act", on: { click: () => actOn(id) } });
@@ -96,10 +105,10 @@
       class: "cells",
       on: { click: (event) => { if (!event.target.closest("button, select, input")) queue.open(id); } },
     },
-    el("div", { role: "cell" }, grip, sign),
+    el("div", { role: "cell" }, grip),
     el("div", { class: "c-tick", role: "cell" }, tick),
     el("div", { class: "c-id", role: "cell" }, number),
-    el("div", { class: "c-name", role: "cell" }, opener),
+    el("div", { class: "c-name", role: "cell" }, opener), project,
     Object.entries(fields).map(([key, field]) => {
       texts[key] = el("span");
       return el("div", { class: "c-" + key, role: "cell" }, field.wrapper || field.node, texts[key]);
@@ -119,11 +128,9 @@
         node.classList.toggle("boundary", Boolean(entry.boundary));
         grip.hidden = !waiting.length;
         if (waiting.length) grip.setAttribute("aria-label", `Move ${id}, place ${entry.place}, or set priority`);
-        sign.hidden = Boolean(waiting.length);
-        if (!sign.hidden) {
-          sign.className = `sign ${state}`;
-          redraw(sign, state, () => icon(state === "stopping" ? "stopped" : state));
-        }
+        setText(project, entry.project);
+        project.title = entry.project;
+        number.title = entry.label || id;
         setText(number, entry.originalId || id);
         setText(title, entry.name);
         const files = [...new Set(jobs.map((j) => j.file).filter(Boolean))];
@@ -161,32 +168,20 @@
     else send({ action: "again", jobs: entry.jobs.filter(isEnded).map((j) => j.id) });
   }
 
-  /* A part for every run. Where that would be too fine, the runs are put together by state. */
-  function stripOf(jobs) {
-    const look = (j) => (j.paused ? "paused" : j.state);
-    const part = (state, runs) => el("i", { class: state, style: `flex-grow:${runs.length};--share:${runs.reduce((sum, j) => sum + j.percent, 0) / runs.length}%` });
-    if (jobs.length <= 60) return jobs.map((j) => part(look(j), [j]));
-    return ["done", "failed", "stopped", "stopping", "running", "waiting", "paused"].map((state) => [state, jobs.filter((j) => look(j) === state)]).filter(([, runs]) => runs.length).map(([state, runs]) => part(state, runs));
-  }
-
   function drawProgress(node, entry) {
-    const { jobs, waiting } = entry;
-    const warning = jobs.map((j) => j.warning || j.error).find(Boolean);
-    if (!entry.batch) {
-      const [job] = jobs;
-      const main = panel.STATUS[entry.state];
-      redraw(node, [job.state, job.percent, main, warning], () => [
-        isActive(job) ? el("div", { class: "bar" }, el("i", { style: `width:${job.percent}%` })) : "",
-        el("p", null, isActive(job) ? el("b", null, `${job.percent}%`) : "", main),
-        warning ? el("p", { class: job.error ? "bad" : "warn" }, warning) : "",
-      ]);
-      return;
-    }
-    const paused = waiting.filter((j) => j.paused).length;
-    const text = plural(waiting.length, "run") + (paused ? ", " + paused + " paused" : " waiting");
-    redraw(node, [waiting.map((j) => j.paused), text], () => [
-      el("div", { class: "strip" }, stripOf(jobs)),
-      el("p", null, text),
+    const { state, jobs, waiting, lastSeen } = entry;
+    const warning = jobs.map((job) => job.warning || job.error).find(Boolean);
+    const percent = isActive(entry) ? entry.percent : null;
+    const label = lastSeen ? "Last seen" : panel.STATUS[state];
+    const paused = waiting.filter((job) => job.paused).length;
+    const count = entry.batch ? " · " + plural(waiting.length, "run") + (paused && paused < waiting.length ? ", " + paused + " paused" : "") : "";
+    const shape = lastSeen ? "waiting" : state === "stopping" ? "stopped" : state;
+    const value = waiting.length ? "#" + entry.place : percent != null ? percent + "%" : "";
+    node.classList.toggle("last-seen", Boolean(lastSeen));
+    redraw(node, [shape, label, count, value, warning], () => [
+      el("p", null, icon(shape), el("span", null, label + count), el("b", null, value)),
+      percent != null && el("div", { class: "bar" }, el("i", { style: 'width:' + percent + '%' })),
+      warning && el("p", { class: entry.error ? "bad" : "warn", title: warning }, warning),
     ]);
   }
 
@@ -216,7 +211,6 @@
   function drawBulk(open) {
     const some = view.ticked.size > 0;
     $("bulk").hidden = !some;
-    $("tools").hidden = some || !panel.state.jobs.length;
     $("tick-all").checked = open.length > 0 && open.every((e) => view.ticked.has(e.id));
     $("tick-all").indeterminate = some && !$("tick-all").checked;
     $("tick-all").disabled = !open.length;

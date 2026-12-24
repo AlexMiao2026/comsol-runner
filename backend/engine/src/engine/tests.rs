@@ -145,12 +145,14 @@ fn stopping_the_last_job_closes_a_folder_and_undo_reopens_it() {
     assert!(!open());
     assert_eq!(engine.state.timeline.total, 4);
     assert_eq!(engine.state.run_counts.unwrap().stopped, 1);
+    assert_eq!(engine.state.project_counts["snap-clip"].stopped, 1);
     assert_eq!(engine.state.timeline.runs[0].id, "J2.3");
     assert_eq!(engine.state.timeline.runs[0].start_ms, None);
     ask(&mut engine, Request::Undo { number: report.undo.unwrap(), context: project() });
     assert!(open());
     assert_eq!(engine.state.timeline.total, 3);
     assert_eq!(engine.state.run_counts.unwrap().stopped, 0);
+    assert_eq!(engine.state.project_counts["snap-clip"].stopped, 0);
 }
 
 #[test]
@@ -162,11 +164,15 @@ fn timeline_import_publishes_only_history_and_pulses_use_the_cache() -> Result<(
     assert_eq!(before.run_counts, Some(RunCounts { done: 2, failed: 0, stopped: 0 }));
     let mut timeline = before.timeline.clone();
     timeline.runs[0].state = comsolq_shared::queue::JobState::Failed;
+    timeline.runs[0].project = "motor-mount".into();
     let request = Queue::ImportTimeline { source: "Other".into(), timeline };
     assert!(matches!(ask(&mut engine, request.clone()), Answer::Done { undo: None, .. }));
     let after = state(news.try_recv()?);
     assert_eq!(after.timeline.total, 4);
     assert_eq!(after.run_counts, Some(RunCounts { done: 3, failed: 1, stopped: 0 }));
+    assert_eq!(after.project_counts["motor-mount"], RunCounts { done: 0, failed: 1, stopped: 0 });
+    assert_eq!(after.project_counts["fan-noise"].done, 2);
+    assert_eq!(after.project_counts["snap-clip"].done, 1);
     assert_eq!(after.jobs, before.jobs);
     assert_eq!(after.folders, before.folders);
     assert_eq!(after.machines, before.machines);
@@ -182,6 +188,7 @@ fn timeline_import_publishes_only_history_and_pulses_use_the_cache() -> Result<(
     let pulse = state(news.try_recv()?);
     assert_eq!(pulse.timeline, after.timeline);
     assert_eq!(pulse.run_counts, after.run_counts);
+    assert_eq!(pulse.project_counts, after.project_counts);
     Ok(())
 }
 

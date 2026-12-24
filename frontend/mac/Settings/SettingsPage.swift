@@ -19,6 +19,7 @@ public struct SettingsPage: View {
         self.timelineOptions = timelineOptions
         self.timeline = timeline
         self.act = act
+        _selection = State(initialValue: view.focus.map(Selection.computer))
     }
 
     private var selected: Selection {

@@ -28,10 +28,11 @@
 .card .state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 #page-settings .good { color: var(--ok); }
 #page-settings .plain:not(button) { color: var(--dim); }
-.machine-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.machine-summary { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-top: 1px solid var(--line); }
 .machine-summary .metric { --tint: var(--accent); display: flex; flex-direction: column; gap: 6px; min-height: 106px; padding: 14px var(--side); }
 .machine-summary .metric + .metric { border-left: 1px solid var(--line); --tint: var(--priority-high); }
 .machine-summary .metric:last-child { --tint: var(--ok); }
+.machine-summary .metric:nth-last-child(3):not(:first-child) { --tint: var(--ok); }
 .machine-summary .metric > span { color: var(--tint); font-weight: 600; }
 .machine-summary b { font-size: clamp(14px, 1.4vw, 18px); font-weight: 600; }
 .machine-summary .meter { background: var(--hover); height: 5px; border-radius: 3px; overflow: hidden; margin-top: auto; }
@@ -90,6 +91,8 @@
   #add-machine { width: auto; padding: 0; border-bottom: none; min-height: 28px; gap: 3px; }
 }
 @media (max-width: 560px) {
+  .machine-summary:has(:nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .machine-summary .metric:nth-child(3):not(:last-child) { border-left: none; }
   .machine-summary .metric { padding: 10px 7px; }
   .machine-summary .metric small { font-size: 11px; }
   .card header { flex-wrap: wrap; }

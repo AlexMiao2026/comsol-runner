@@ -3,8 +3,9 @@ import type { Lane, Mark, TimelineOptions, Schedule as View } from "../shared/co
 import { Icon } from "../shared/Icon";
 import { useWidth } from "../shared/useWidth";
 import { act } from "../shared/jobAction";
+import { TimelineMenu } from "../shared/TimelineMenu";
+import { ClipButton, HistoryClips } from "./Clip";
 import "./axis.css";
-import { ClipButton } from "./Clip";
 
 const percent = (part: number) => `${part * 100}%`;
 const historyEnd = (mark: Mark) => mark.at === 1 && !mark.gone;
@@ -14,9 +15,32 @@ function position(axis: HTMLButtonElement, clientX: number) {
   return Math.max(0, Math.min(1, (clientX - box.left) / box.width));
 }
 
+type Props = { schedule: View; options: TimelineOptions };
+
+export function TimelineControls({ schedule, options }: Props) {
+  const { compressIdle, zoomAt, canZoomIn, canZoomOut } = schedule;
+  return (
+    <div id="history">
+      <button id="compress-idle" type="button" aria-pressed={compressIdle}
+        title="Shorten idle time to thin bands where no computer was running a job."
+        onClick={() => act({ compressIdle: { enabled: !compressIdle } })}><Icon shape="compress" />Compress idle</button>
+      <div className="segments" role="group" aria-label="Zoom">
+        <button type="button" title="Zoom out" aria-label="Zoom out" disabled={!canZoomOut} onClick={() => act({ zoom: { at: zoomAt, inward: false } })}>−</button>
+        <TimelineMenu options={options} />
+        <button type="button" title="Zoom in" aria-label="Zoom in" disabled={!canZoomIn} onClick={() => act({ zoom: { at: zoomAt, inward: true } })}>+</button>
+      </div>
+      <div className="segments" role="group" aria-label="Move along the time axis">
+        <button type="button" title="Earlier" aria-label="Earlier" disabled={!schedule.earlier} onClick={() => act({ pan: { forward: false } })}>←</button>
+        <button type="button" title="Later" aria-label="Later" disabled={!schedule.later} onClick={() => act({ pan: { forward: true } })}>→</button>
+        <button id="live-time" type="button" aria-pressed={schedule.live} onClick={() => act("live")}>Live</button>
+      </div>
+    </div>
+  );
+}
+
 /** Only the history column has a time scale. Measure it directly for pointer and wheel events. */
-export function Schedule({ schedule, options }: { schedule: View; options: TimelineOptions }) {
-  const { compressIdle, showNow, clock, marks, lanes, zoomAt, canZoomIn, canZoomOut } = schedule;
+export function Schedule({ schedule, options }: Props) {
+  const { showNow, clock, marks, lanes, canZoomIn, canZoomOut } = schedule;
   const tracks = useRef<HTMLDivElement>(null);
   const [axis, width] = useWidth<HTMLButtonElement>();
   useEffect(() => { if (width) act({ width: { pixels: width } }); }, [width]);
@@ -59,82 +83,55 @@ export function Schedule({ schedule, options }: { schedule: View; options: Timel
     };
   }, [axis]);
 
-  const [height, setHeight] = useState(() => window.innerHeight);
-  useEffect(() => {
-    const resize = () => setHeight(window.innerHeight);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-
   const [column, setColumn] = useState<number>();
-  const rows = lanes.reduce((sum, lane) => sum + lane.rows, 0);
-  const core = Math.min(10, height * 0.21 / Math.max(1, rows));
   return (
-    <>
-      <div id="history">
-        <h2>Run timeline</h2>
-        <p id="time-range" title={schedule.range}><span>{schedule.range}</span><span>{schedule.shortRange}</span></p>
-        <button id="compress-idle" type="button" aria-pressed={compressIdle}
-          title="Shorten idle time to thin bands where no computer was running a job."
-          onClick={() => act({ compressIdle: { enabled: !compressIdle } })}>Compress idle</button>
-        <div className="segments" role="group" aria-label="Zoom">
-          <button type="button" title="Zoom out" aria-label="Zoom out" disabled={!canZoomOut} onClick={() => act({ zoom: { at: zoomAt, inward: false } })}>−</button>
-          <button type="button" title="Zoom in" aria-label="Zoom in" disabled={!canZoomIn} onClick={() => act({ zoom: { at: zoomAt, inward: true } })}>+</button>
-        </div>
-        <div className="segments" role="group" aria-label="Move along the time axis">
-          <button type="button" title="Earlier" aria-label="Earlier" disabled={!schedule.earlier} onClick={() => act({ pan: { forward: false } })}>←</button>
-          <button type="button" title="Later" aria-label="Later" disabled={!schedule.later} onClick={() => act({ pan: { forward: true } })}>→</button>
-          <button id="live-time" type="button" aria-pressed={schedule.live} onClick={() => act("live")}>Live</button>
-        </div>
+    <div id="tracks" data-next={options.showNext} ref={tracks} role="group" aria-label="Run timeline" className={showNow ? "show-now" : ""}
+      title="Scroll anywhere on the timeline to zoom. Hold Shift to scroll instead.">
+      <div className="scale">
+        <span className="computer-heading">Computer</span>
+        <button type="button" id="axis" ref={axis} title="Click to focus on a time. Scroll to zoom in or out." aria-label="Zoom in on the time axis"
+          onClick={(event) => act({ focus: { at: event.detail ? position(event.currentTarget, event.clientX) : 0.5 } })}>
+          {marks.map((mark) => historyEnd(mark)
+            ? <span key={mark.at} className="history-end">{mark.text}</span>
+            : <span key={mark.at} style={{ left: percent(mark.at) }}>{mark.text}</span>)}
+        </button>
+        <b title={clock}>{clock}</b>
+        {options.showNext && <span className="next-heading">Next up</span>}
       </div>
-      <div id="tracks" data-next={options.showNext} ref={tracks} role="group" aria-label="Run timeline" className={showNow ? "show-now" : ""}
-        title="Scroll anywhere on the timeline to zoom. Hold Shift to scroll instead.">
-        <div className="scale">
-          <button type="button" id="axis" ref={axis} title="Click to focus on a time. Scroll to zoom in or out." aria-label="Zoom in on the time axis"
-            onClick={(event) => act({ focus: { at: event.detail ? position(event.currentTarget, event.clientX) : 0.5 } })}>
-            {marks.map((mark) => historyEnd(mark)
-              ? <span key={mark.at} className="history-end">{mark.text}</span>
-              : <span key={mark.at} style={{ left: percent(mark.at) }}>{mark.text}</span>)}
-          </button>
-          <b>{clock}</b>
-          {options.showNext && <span className="next-heading">Next up</span>}
-        </div>
-        <div id="lanes">
-          {lanes.map((lane) => (
-            <Track key={lane.id} lane={lane} schedule={schedule} options={options} column={column} hover={setColumn}
-              core={Math.max(core, lane.minCore, 28 / lane.rows)} />
-          ))}
-        </div>
+      <div id="lanes">
+        {lanes.map((lane) => (
+          <Track key={lane.id} lane={lane} schedule={schedule} options={options} column={column} hover={setColumn}
+            width={width} core={Math.max(lane.minCore, 30 / lane.rows)} />
+        ))}
       </div>
-    </>
+    </div>
   );
 }
 
-function Track({ lane, schedule, core, options, column, hover }: {
-  lane: Lane; schedule: View; core: number; options: TimelineOptions;
+function Track({ lane, schedule, core, width, options, column, hover }: {
+  lane: Lane; schedule: View; core: number; width: number; options: TimelineOptions;
   column: number | undefined; hover: (column?: number) => void;
 }) {
-  const { helper } = lane;
+  const { settings, resources } = lane;
   const sample = (column === undefined ? undefined : lane.bars[column]?.reading) ?? lane.ram;
   return (
     <div className="lane" style={{ "--core": `${core}px`, "--count": lane.rows } as CSSProperties}>
       <div className="lane-name">
-        <h3><Icon shape={lane.system} />{lane.name}</h3>
-        <small>{lane.usage}</small>
-        {lane.closed && <p className={`closed ${lane.closedTone}`}>{lane.closed}</p>}
-        {helper && (
-          <button type="button" className="helper" title={helper.hint} disabled={!helper.enabled}
-            aria-label={`${helper.label} on ${lane.name}`}
-            onClick={() => act({ helper: { machine: lane.id, connect: helper.connect } })}>{helper.label}</button>
-        )}
+        <h3 title={lane.closed}>
+          <Icon shape={lane.system} /><span>{lane.name}</span>
+          {settings && <button type="button" className="offline" title={`Open ${lane.name} settings`}
+            aria-label={`Connect ${lane.name} in Settings`}
+            onClick={() => act({ openSettings: { machine: settings } })} />}
+        </h3>
+        {!settings && <>
+          <Resource name="CPU" value={resources.cpu} fill={resources.cpuFill} />
+          {resources.gpu !== null && <Resource name="GPU" value={resources.gpu} fill={resources.gpuFill} />}
+        </>}
       </div>
       <div className="slots">
-        {lane.slots.map(({ row, text }) => {
-          const last = row === lane.rows - 1;
-          // Keep the final label inside the plot, with a full line clear of its neighbour.
-          if (!last && (lane.rows - row) * core < 24) return null;
-          return <span key={row} className={last ? "last" : ""} style={{ "--row": row } as CSSProperties}>{text}</span>;
-        })}
+        {lane.slots.map(({ row, text }) => (
+          <span key={row} style={{ "--row": row } as CSSProperties}>{text}</span>
+        ))}
       </div>
       <div className="plot" role="group" aria-label={`Runs on ${lane.name}`}>
         <div className="history-grid">
@@ -145,10 +142,9 @@ function Track({ lane, schedule, core, options, column, hover }: {
             </div>
           ))}
           {!schedule.showNow && <i className="history-break" />}
-          {lane.clips.map((clip) => <ClipButton key={clip.key} clip={clip} kind="actual" />)}
+          <HistoryClips clips={lane.clips} width={width} height={lane.rows * core} core={core} />
         </div>
-        <div className="progress-grid">{lane.progress.length === 0 && "—"}</div>
-        {options.showNext && <div className="next-grid">{lane.nextUp.length === 0 && "No jobs to show"}</div>}
+        {options.showNext && <div className="next-grid" />}
         {lane.progress.map((clip) => <ClipButton key={clip.key} clip={clip} kind="progress" />)}
         {options.showNext && lane.nextUp.map((clip) => <ClipButton key={clip.key} clip={clip} kind="next" />)}
       </div>
@@ -169,4 +165,10 @@ function Track({ lane, schedule, core, options, column, hover }: {
       </>}
     </div>
   );
+}
+
+function Resource({ name, value, fill }: { name: string; value: string; fill: number }) {
+  return <div className="resource" title={name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization"}>
+    {name}<span><i style={{ width: percent(fill) }} /></span><b>{value}</b>
+  </div>;
 }

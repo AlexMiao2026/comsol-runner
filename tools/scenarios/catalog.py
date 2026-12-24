@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+PROJECTS = {"q": "test Sonic", "h": "test others"}
 PRIORITY = ("cutoff", "high", "medium", "low")
 GROUPS = {"mix": range(1, 21), "link": range(21, 29), "cutoff": range(29, 39),
           "memory": range(39, 45), "errors": range(45, 49)}

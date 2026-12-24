@@ -130,6 +130,9 @@ pub struct State {
     pub timeline: queue::Timeline,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_counts: Option<queue::RunCounts>,
+    /// All saved runs by project, including imports outside the first page.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_counts: std::collections::BTreeMap<String, queue::RunCounts>,
     pub folders: Vec<files::Folder>,
     pub machines: Vec<settings::Machine>,
     #[serde(default)]

@@ -1,6 +1,6 @@
 //! The two listeners have different protocols. The public one keeps answering even without a queue.
 
-use super::{COMMAND, Helper, Pin, Sample, TIMEOUT};
+use super::{COMMAND, GpuLoad, Helper, Pin, Sample, TIMEOUT};
 use crate::settings::{Computer, probe};
 use crate::shared::doors::{self, Order};
 use crate::shared::{Result, job_folder, log::Log};
@@ -161,6 +161,10 @@ impl Service {
             commit_total_mb: worker::commit_total_mb(),
             gpu_used_mb: computer.gpu_used_mb,
             gpu_free_mb: computer.gpu_free_mb,
+            gpu_load: computer.gpu_load.and_then(|load| {
+                let age_ms = u32::try_from(crate::shared::now() - load.at_ms).ok()?;
+                Some(GpuLoad { age_ms, percent: load.percent })
+            }),
         }
     }
 

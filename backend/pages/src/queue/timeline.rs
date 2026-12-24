@@ -88,11 +88,27 @@ impl Pages {
         if self.loaded.is_none() { self.older(state) } else { Next::Draw }
     }
 
-    pub fn counts(&self, state: &State) -> RunCounts {
+    pub fn counts(&self, state: &State, project: Option<&str>) -> RunCounts {
+        let saved = match project {
+            Some(name) => state.project_counts.get(name).copied(),
+            None => state.run_counts,
+        };
+        if let Some(counts) = saved {
+            return counts;
+        }
+        // A standalone timeline or example may carry only the records themselves.
         let mut totals = RunCounts::default();
         let mut seen = HashSet::new();
-        let jobs = state.jobs.iter().map(|job| (("", job.id.as_str()), job.state));
-        let history = self.records(state).iter().map(|run| (identity(run), run.state));
+        let jobs = state
+            .jobs
+            .iter()
+            .filter(|job| project.is_none_or(|name| job.project == name))
+            .map(|job| (("", job.id.as_str()), job.state));
+        let history = self
+            .records(state)
+            .iter()
+            .filter(|run| project.is_none_or(|name| run.project == name))
+            .map(|run| (identity(run), run.state));
         for (key, status) in jobs.chain(history) {
             if !seen.insert(key) {
                 continue;
@@ -134,6 +150,9 @@ impl Pages {
             // Either the watch or this reply can arrive first. Their pages can overlap.
             let known: HashSet<_> = loaded.runs.iter().map(identity).collect();
             let older: Vec<_> = page.runs.into_iter().filter(|run| !known.contains(&identity(run))).collect();
+            if older.is_empty() {
+                return false;
+            }
             loaded.runs.extend(older);
         }
         true
@@ -148,11 +167,11 @@ impl Pages {
         }
     }
 
-    pub fn view(&self, state: &State) -> RunTimeline {
+    pub fn view(&self, state: &State, project: Option<&str>) -> RunTimeline {
         let history = self.loaded.as_ref().unwrap_or(&state.timeline);
         let mut tracks = Vec::new();
         let mut positions = HashMap::new();
-        for run in &history.runs {
+        for run in history.runs.iter().filter(|run| project.is_none_or(|name| run.project == name)) {
             let index = *positions.entry((&run.machine, &run.machine_name)).or_insert_with(|| {
                 tracks.push(RunTrack {
                     id: key(&run.machine, &run.machine_name),
@@ -163,11 +182,14 @@ impl Pages {
             });
             tracks[index].runs.push(card(run));
         }
-        RunTimeline {
-            title: format!("Run history · {}", words::grouped(history.total as i64)),
-            tracks,
-            more: self.more(state),
-        }
+        let loaded = tracks.iter().map(|track| track.runs.len() as u64).sum();
+        let total = project.map_or(history.total, |name| state.project_counts.get(name).map_or(loaded, |c| c.total()));
+        let more = if project.is_some() && loaded >= total && !state.project_counts.is_empty() {
+            String::new()
+        } else {
+            self.more(state)
+        };
+        RunTimeline { title: format!("Run history · {}", words::grouped(total as i64)), tracks, more }
     }
 }
 

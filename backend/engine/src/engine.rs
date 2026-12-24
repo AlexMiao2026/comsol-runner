@@ -14,7 +14,7 @@ use crate::{bridge, execution, files, operations, queue, settings, submission};
 use comsolq_engine::runs::command;
 use comsolq_engine::schedule::{Decisions, Inputs};
 use comsolq_shared::connection::{Listener, PULSE};
-use comsolq_shared::queue::Request as Queue;
+use comsolq_shared::queue::{Request as Queue, Timeline};
 use comsolq_shared::settings::Request as Settings;
 use comsolq_shared::work::Action;
 use comsolq_shared::{Answer, Call, Request, State, work};
@@ -312,8 +312,7 @@ impl Engine {
             Request::Queue(Queue::ImportTimeline { source, timeline }) => {
                 let (answer, page) = queue::timeline::import(&mut self.db, by, source, timeline)?;
                 if let Some(page) = page {
-                    self.state.run_counts = Some(queue::timeline::counts(&self.db)?);
-                    self.state.timeline = page;
+                    self.update_history(page)?;
                     self.tell()?;
                 }
                 return Ok(answer);
@@ -379,6 +378,17 @@ impl Engine {
         Ok(answer)
     }
 
+    fn update_history(&mut self, timeline: Timeline) -> Result<()> {
+        // Runs enter history once and leave only on undo. Stage updates keep both totals cached.
+        if self.state.run_counts.is_none() || self.state.timeline.total != timeline.total {
+            let counts = queue::timeline::counts(&self.db)?;
+            self.state.run_counts = Some(counts.all);
+            self.state.project_counts = counts.projects;
+        }
+        self.state.timeline = timeline;
+        Ok(())
+    }
+
     /// A failed read stays pending. No watcher or command gets an old value.
     fn refresh(&mut self) -> Result<()> {
         if self.changed.jobs {
@@ -391,12 +401,7 @@ impl Engine {
             self.state.projects = queue.projects;
             self.state.batches = queue.batches;
             self.state.jobs = queue.jobs;
-            let timeline = queue::timeline::page(&self.db, 0)?;
-            // A run enters history once and can only leave on undo. Stage updates keep the cached totals.
-            if self.state.run_counts.is_none() || self.state.timeline.total != timeline.total {
-                self.state.run_counts = Some(queue::timeline::counts(&self.db)?);
-            }
-            self.state.timeline = timeline;
+            self.update_history(queue::timeline::page(&self.db, 0)?)?;
         } else if self.changed.pause {
             self.state.paused = queue::paused_by(&self.db)?.is_some();
         }

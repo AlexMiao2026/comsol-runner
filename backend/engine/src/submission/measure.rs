@@ -66,7 +66,8 @@ impl Probe {
             return Err("Give a model to measure.".into());
         };
         let item = batch::single(file, params, study.clone())?;
-        let batch = stage::prepare(&request.context.project, machine, vec![item], origin)?;
+        let project = batch::Project::new(&request.context, None)?;
+        let batch = stage::prepare(project, machine, vec![item], origin)?;
         let script = &batch.scripts[0];
         let folder = batch.folder.path().to_owned();
         Ok(Self {

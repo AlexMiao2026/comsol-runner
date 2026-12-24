@@ -121,6 +121,8 @@ pub struct Submit {
     /// Absolute path of the CSV file, read by the engine.
     pub runs: Option<String>,
     pub name: Option<String>,
+    /// Names the project within Context.project, which still determines ownership.
+    pub project: Option<String>,
     pub study: Option<String>,
     pub tell: Tell,
     pub again: bool,

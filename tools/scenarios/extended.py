@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from .audit import outputs, settled
-from .catalog import BY_TAG, ROOT
+from .catalog import BY_TAG, PROJECTS, ROOT
 from .node import atomic, require
 
 
@@ -17,7 +17,7 @@ def boundaries(lab):
         name = f"Variant{n}"
         file = name + ".java"
         lab.q.put(file, f"//REPLAY {case}\n" + source.replace("TipSweep", name))
-        return ["submit", file, "--machine", queue, "--memory", "4", "--cores", "2"]
+        return ["submit", file, "--project", PROJECTS["q"], "--machine", queue, "--memory", "4", "--cores", "2"]
 
     lab.q.ask(*script(0, "compile-error"), code=2)
     lab.q.ask(*script(1, "table"), "invalid=7", code=2)

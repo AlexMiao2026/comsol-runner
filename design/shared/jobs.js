@@ -34,6 +34,8 @@
     // Match the simulator's live timestamps to the millisecond precision of saved attempts.
     for (const item of jobs) {
       const job = { ...item };
+      const machine = machineOf(job.machine);
+      if (isActive(job) && machine?.online === false) job.lastSeen = Math.min(machine.lastSeen, panel.state.now);
       all.set(job.id, job);
       if (job.start != null) job.start = Math.round(job.start * 1000) / 1000;
       if (job.endedAt != null) job.endedAt = Math.round(job.endedAt * 1000) / 1000;
@@ -136,11 +138,11 @@
     const { start, endedAt } = entry;
     const format = (t) => t == null ? "—" : timestamp.format(t * 1000);
     const full = (t) => t == null ? "—" : panel.day(t) + " " + format(t);
-    const seconds = start == null ? null : Math.max(0, Math.floor((endedAt ?? panel.state.now) - start));
+    const seconds = start == null ? null : Math.max(0, Math.floor((endedAt ?? entry.lastSeen ?? panel.state.now) - start));
     const two = (n) => String(n).padStart(2, "0");
     const hours = seconds >= 3600 ? Math.floor(seconds / 3600) + ":" : "";
     const elapsed = seconds == null ? "—" : hours + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60);
-    return { start: format(start), end: format(endedAt), elapsed, hint: full(start) + " – " + full(endedAt) };
+    return { start: format(start), end: format(endedAt), elapsed, hint: full(start) + " – " + (entry.lastSeen ? "Last seen " + full(entry.lastSeen) : full(endedAt)) };
   }
 
   Object.assign(panel, { PRIORITY, STATUS, makeSelection, jobOf, isEnded, hueOf, span, matchesText, resources, times });

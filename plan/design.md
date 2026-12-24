@@ -528,7 +528,7 @@ there the engine [acts by itself](#a-run-that-needs-more-than-expected).
 | Activity | no new log line and under 0.2 cores for 5 minutes | COMSOL was never idle for even one sample of 15 s in 49 recordings |
 | Convergence | one solve reaches iteration 15 of COMSOL's 25 | rang in all 3 failed runs at half to two thirds of the log, and in 6 of 181 good ones |
 | GPU | the GPU is booked, but the log does not say `Using cuDSS.` before the first step ends | not testable on old logs |
-| Memory | after the first solve more is used than was booked | 1.3 times the earlier peak was enough in 147 of 148 |
+| Memory | after the first solve usage exceeds the current booking by more than 1 GB | 1.3 times the earlier peak was enough in 147 of 148 |
 | Disk | the log says that the solver switches to the disk | 1 of 243 runs. It ended well after 27 minutes. In a test the solve took 5 times as long |
 | Speed | a step takes 1.5 times as long as usual | 2 of 142 runs, which really took 3.1 and 3.5 times as long |
 
@@ -607,7 +607,7 @@ connection is delivered when it is back.
   engine tries again by itself.
 - **Runs there go on without it.** The helper writes every step into the job's `runner.log`. After a gap the
   engine asks for the lines it does not have yet, so nothing is missing and nothing counts twice.
-- **Stop helper** on Queen or Settings closes the computer to new work immediately. The helper stops
+- **Stop helper** in Settings closes the computer to new work immediately. The helper stops
   after current jobs and transfers finish. Only the owner on the queue computer can request this,
   cancel a pending stop or reconnect a stopped helper. A deliberate stop lasts across engine restarts.
 - **Agents and the window there** send the same requests to the helper, and it passes them on. Without a
@@ -721,12 +721,24 @@ the queue and timeline on Queen. This updates the original three-page limit in R
 | Files | A tree of jobs, folders and files with their sizes. | search, sort, copy paths, show in folder, [remove and undo](#cleaning) |
 | Settings | Timeline options, memory recording and a card for each computer with connection details, usage and limits. | choose a range and sample interval, change limits or folders, control the GPU and new jobs, connect or remove a helper |
 
-- **History** uses one numbered slot per core on each computer, top to bottom.
+- **Project** shows the name given at submission with `--project`, or the project folder name by
+  default. Choosing a project filters the counts, timeline and rows together. Ownership still
+  follows the original project folder and computer.
+- **Job queue** groups status counts, project selection, search and pause. The Status column shows
+  progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
+- **History** uses one numbered slot per core on each computer, top to bottom. The configured core
+  limit crops the visible slots after assignment. Raising it reveals the hidden slots in place.
+  Narrow bars keep the job ID even when the name no longer fits.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
   Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
   The initial range is 15 minutes. The window saves the current range, including custom wheel zoom,
   idle compression and visibility of RAM and Next up in `timeline-view.json`. It reopens at the live edge.
+- **CPU and GPU** show current use across the whole computer. A GPU meter appears on computers
+  with a supported NVIDIA GPU. A missing or expired reading has a dash.
+- **Last seen** marks a job on a disconnected computer. Its timeline and elapsed time stop at the
+  last report. The running count excludes it. The yellow dot opens that computer in Settings,
+  where the owner can reconnect the helper.
 - **RAM** uses the same time axis as runs. Hover to compare computers at one position.
   Times without readings stay empty.
 - **Compress idle** combines the busy intervals of all computers before filtering. It shortens only
@@ -745,7 +757,7 @@ the queue and timeline on Queen. This updates the original three-page limit in R
   target row's priority. At a boundary, dropping after the last High row puts the job in High,
   while dropping before the first Medium row puts it in Medium. Click the handle to choose priority.
 - **Without a mouse**, use the arrow keys on a handle to move a job or on a limit to change it.
-- **A failed job** is counted on top in red, and a click there shows only those. A warning stands beside the
+- **A failed job** is counted in the queue header in red, and a click there shows only those. A warning stands beside the
   progress. Nothing else asks for attention.
 - **Size:** on Windows it works down to a width of 400 pixels. Below 860 the page scrolls as a whole and a job
   takes several lines. The window on the Mac is at least 960 wide.

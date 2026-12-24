@@ -39,7 +39,8 @@ fn link(workers: &mut Workers, peer: Option<Peer>) -> Result<Link> {
     workers.set_links(HashMap::from([("lab".into(), link.clone())]));
     let sample = serde_json::from_value(json!({
         "usage":{"cores":7., "memory":12.},"disk":100.,"total":200.,
-        "commit_free_mb":20480,"commit_total_mb":32768,"gpu_used_mb":3000,"gpu_free_mb":4096
+        "commit_free_mb":20480,"commit_total_mb":32768,"gpu_used_mb":3000,"gpu_free_mb":4096,
+        "gpu_load":{"percent":27.5,"age_ms":1250}
     }))?;
     workers.set_samples(HashMap::from([("lab".into(), sample)]));
     Ok(link)
@@ -66,10 +67,10 @@ fn request() -> Start {
 
 #[test]
 fn telemetry_uses_helper_capacity_and_commit_and_clears_stale_samples() -> Result<()> {
-    use comsolq_shared::settings::{Pressure, Ram};
+    use comsolq_shared::settings::{Pressure, Ram, Utilization};
     let db = checked();
     add_helper(&db)?;
-    db.execute("UPDATE machine SET memory_mb=32760 WHERE id='lab'", [])?;
+    db.execute("UPDATE machine SET memory_mb=32760,core_limit=8,gpu_name='GPU',gpu_memory_mb=8192 WHERE id='lab'", [])?;
     let computer = settings::Computer::read()?;
     let mut state = state(&db, &computer)?;
     state.now = 21.;
@@ -79,6 +80,8 @@ fn telemetry_uses_helper_capacity_and_commit_and_clears_stale_samples() -> Resul
     link(&mut workers, Some(peer.clone()))?;
     workers.samples.get_mut("lab").unwrap().commit_free_mb = Some(1024);
     workers.account(&mut state, &mut inputs(), &computer);
+    assert_eq!(state.machines[1].cpu_load, Some(Utilization { at_ms: 20_750, percent: 43.75 }));
+    assert_eq!(state.machines[1].gpu_load, Some(Utilization { at_ms: 19_500, percent: 27.5 }));
     assert_eq!(
         state.machines[1].ram,
         Some(Ram { at_ms: 20_750, used_mb: 12 * 1024, total_mb: 32_760, pressure: Pressure::Freeze })
@@ -92,6 +95,8 @@ fn telemetry_uses_helper_capacity_and_commit_and_clears_stale_samples() -> Resul
     state.now += 16.;
     workers.account(&mut state, &mut inputs(), &computer);
     assert!(state.machines[1].ram.is_none());
+    assert!(state.machines[1].cpu_load.is_none());
+    assert!(state.machines[1].gpu_load.is_none());
     peer.close();
     Ok(())
 }

@@ -69,7 +69,10 @@ fn pages_cover_old_and_replaced_runs_with_tied_ends_on_different_sources() -> Re
     let combined = Timeline { total: 127, runs: all };
     let (_, recent) = import(&mut db, OWNER_CALL, "C".into(), combined)?;
     assert_eq!(recent.unwrap().total, 130, "only the three original local jobs are copied");
-    assert_eq!(counts(&db)?, RunCounts { done: 128, failed: 0, stopped: 2 });
+    let totals = counts(&db)?;
+    assert_eq!(totals.all, RunCounts { done: 128, failed: 0, stopped: 2 });
+    assert_eq!(totals.projects["fan-noise"].done, 126);
+    assert_eq!(totals.projects["snap-clip"], RunCounts { done: 2, failed: 0, stopped: 2 });
     Ok(())
 }
 

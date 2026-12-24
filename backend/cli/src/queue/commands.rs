@@ -145,6 +145,7 @@ fn machine(args: &mut Args) -> Result<Option<Choice<String>>, Failure> {
 pub fn submit(mut args: Args) -> Result<Action, Failure> {
     let change = changes(&mut args)?;
     let name = args.value("--name")?;
+    let project = args.value("--project")?;
     let study = args.value("--study")?;
     let again = args.flag("--again");
     let tell = match args.value("--tell")?.as_deref() {
@@ -164,7 +165,7 @@ pub fn submit(mut args: Args) -> Result<Action, Failure> {
         each.push((key, values));
     }
     let (files, params) = inputs(args)?;
-    Ok(Action::Submit(Submit { files, params, each, runs, name, study, tell, again, change }))
+    Ok(Action::Submit(Submit { files, params, each, runs, name, project, study, tell, again, change }))
 }
 
 pub fn measure(mut args: Args) -> Result<Action, Failure> {

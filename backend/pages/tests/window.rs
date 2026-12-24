@@ -87,9 +87,11 @@ fn the_queue_counts_filters_and_opens() {
     assert_eq!(all.rows[0].priority, "Cutoff");
     assert!(all.rows[0].resume.contains("Windows"));
     assert_eq!(all.rows[4].machine, "Mac");
+    assert_eq!(all.rows[4].system, Some(comsolq_pages::shared::System::Mac));
     assert_eq!(all.rows[5].machine, "Any computer");
-    assert_eq!(all.schedule.lanes[0].usage, "22 / 24 slots in use");
-    assert_eq!(all.schedule.lanes[1].usage, "12 / 18 slots in use");
+    assert_eq!(all.rows[5].system, None);
+    assert_eq!(all.schedule.lanes[0].rows, 24);
+    assert_eq!(all.schedule.lanes[1].rows, 12);
     assert_eq!(
         all.rows.iter().filter_map(|row| row.place).collect::<Vec<_>>(),
         (1..=15).collect::<Vec<_>>(),

@@ -2,7 +2,9 @@
 
 pub mod job;
 mod memory;
+mod resources;
 pub use memory::{RamReading, ram};
+pub use resources::{ResourceUsage, resources};
 
 use crate::PageName;
 #[cfg(test)]
@@ -24,7 +26,7 @@ pub enum Next {
     Draw,
     /// The engine has to do it.
     Ask(Request),
-    /// Another page shows this job.
+    /// Another page shows this job or computer.
     Show(PageName, String),
 }
 
@@ -66,7 +68,7 @@ pub enum Tone {
     Bad,
 }
 
-/// One control for the registered helper, shared by Queue and Settings.
+/// The control for a registered helper in Settings.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
@@ -78,9 +80,17 @@ pub struct HelperControl {
 }
 
 impl HelperControl {
+    fn managed_here(state: &State, machine: &Machine) -> bool {
+        !state.via_helper && machine.address.is_some()
+    }
+
+    pub(crate) fn can_open_settings(state: &State, machine: &Machine) -> bool {
+        !machine.online && Self::managed_here(state, machine)
+    }
+
     pub(crate) fn of(state: &State, machine: &Machine) -> Option<Self> {
         use HelperState::*;
-        if state.via_helper || machine.address.is_none() {
+        if !Self::managed_here(state, machine) {
             return None;
         }
         let (label, hint, connect, enabled) = match machine.helper {

@@ -17,10 +17,44 @@ fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty(
     assert!(!view.recording);
     assert_eq!(view.cards[0].ram.usage, "No data");
     assert_eq!(view.cards[0].ram_fill, 0.);
+    assert_eq!(view.cards[0].resources.cpu, "—");
+    assert!(view.cards[0].gauges.iter().all(|g| g.ours_text == "COMSOL —" && g.others == 0.));
     assert_eq!(
         page.act(Record { enabled: true, interval: 2 }),
         Next::Ask(settings::Request::Record { recording: settings::Recording { enabled: true, interval: 2 } }.into())
     );
+}
+
+#[test]
+fn live_readings_expire_independently_and_zero_is_a_measurement() {
+    use settings::{GpuCard, Pressure, Ram, Utilization};
+    let mut state = Example::load().state;
+    state.now = 100.;
+    let machine = &mut state.machines[0];
+    machine.online = true;
+    machine.gpu = Some(GpuCard { name: "GPU".into(), memory: 8 });
+    machine.cpu_load = Some(Utilization { at_ms: 100_000, percent: 37.5 });
+    machine.gpu_load = Some(Utilization { at_ms: 96_000, percent: 0. });
+    machine.ram = Some(Ram { at_ms: 100_000, used_mb: 768, total_mb: 1024, pressure: Pressure::Hold });
+    let card = |state: &State| Memory::default().view(state).cards.remove(0);
+    let fresh = card(&state);
+    assert_eq!(fresh.resources.cpu, "38%");
+    assert_eq!(fresh.resources.cpu_fill, 0.375);
+    assert_eq!(fresh.resources.gpu.as_deref(), Some("0%"));
+    assert_eq!(fresh.ram.pressure, "High");
+    assert_eq!(fresh.ram_fill, 0.75);
+    state.now += 11.;
+    assert_eq!(card(&state).resources.gpu.as_deref(), Some("—"));
+    assert_eq!(card(&state).resources.cpu, "38%");
+    state.now += 4.;
+    let stale = card(&state);
+    assert_eq!(stale.resources.cpu, "—");
+    assert_eq!(stale.resources.cpu_fill, 0.);
+    assert_eq!(stale.ram.usage, "No data");
+    assert_eq!(stale.ram_fill, 0.);
+    assert!(stale.gauges.iter().all(|g| g.ours == 0. && g.others == 0.));
+    state.machines[0].gpu = None;
+    assert!(card(&state).resources.gpu.is_none());
 }
 
 #[test]

@@ -267,6 +267,10 @@ fn accounting_and_pressure_use_only_this_workers_observations() -> Result<()> {
     assert_eq!((pc.ours.cores, pc.ours.memory), (1.5, 2.));
     assert_eq!(pc.others.memory, (computer.in_use().memory - 2.).max(0.));
     assert_eq!(pc.others.cores, (computer.in_use().cores - 1.5).max(0.));
+    let cpu = pc.cpu_load.unwrap();
+    assert_eq!(cpu.at_ms, computer.measured_at);
+    assert_eq!(cpu.percent, computer.in_use().cores / f64::from(computer.cores) * 100.);
+    assert_eq!(pc.gpu_load, computer.gpu_load);
     workers.budgets.get_mut("win").unwrap().commit = Some(30 * 1024);
     workers.budgets.get_mut("win").unwrap().available = 20 * 1024;
     workers.caps(&state, &[]);

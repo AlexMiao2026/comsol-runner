@@ -66,6 +66,19 @@ pub struct Ram {
     pub pressure: Pressure,
 }
 
+/// A whole-device reading. Both CPU and GPU use the queue clock in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Utilization {
+    pub at_ms: i64,
+    pub percent: f64,
+}
+
+/// Live readings expire on the same schedule as a helper heartbeat.
+pub fn recent(now: f64, seen_at: f64) -> bool {
+    (now - seen_at).abs() < 15.
+}
+
 /// Compact wire form for history. Timestamp (ms), physical RAM used and total (MB), pressure.
 pub type Sample = (i64, u32, u32, Pressure);
 
@@ -158,6 +171,10 @@ pub struct Machine {
     pub memory_mb: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<Ram>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_load: Option<Utilization>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_load: Option<Utilization>,
     pub memory_limit: u32,
     /// `None`: none that COMSOL can use.
     pub gpu: Option<GpuCard>,
@@ -199,6 +216,16 @@ pub struct Usage {
 }
 
 impl Machine {
+    pub fn live_percent(&self, now: f64, sample: Option<Utilization>) -> Option<f64> {
+        let sample = sample?;
+        (self.online && recent(now, sample.at_ms as f64 / 1000.) && (0.0..=100.).contains(&sample.percent))
+            .then_some(sample.percent)
+    }
+
+    pub fn live_ram(&self, now: f64) -> Option<Ram> {
+        self.ram.filter(|sample| self.online && recent(now, sample.at_ms as f64 / 1000.))
+    }
+
     /// Why it gets no new jobs, or an empty text.
     pub fn closed(&self, now: f64) -> String {
         if let Some(state) = self.helper {

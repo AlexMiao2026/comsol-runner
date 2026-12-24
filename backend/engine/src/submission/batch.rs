@@ -14,6 +14,45 @@ use std::sync::Arc;
 // A tiny command can otherwise allocate an unbounded cartesian product.
 const MAX_RUNS: usize = 10_000;
 
+#[derive(PartialEq)]
+pub struct Project {
+    pub root: String,
+    name: Option<String>,
+}
+
+impl Project {
+    pub fn new(context: &Context, name: Option<&str>) -> Result<Self> {
+        if let Some(name) = name
+            && (matches!(name.trim(), "" | "." | "..")
+                || name.contains(['/', '\\', ':'])
+                || name.chars().any(char::is_control))
+        {
+            return Err("Give --project a single-line name without a path.".into());
+        }
+        Ok(Self { root: context.project.clone(), name: name.map(|s| s.trim().to_owned()) })
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or_else(|| self.folder_name())
+    }
+
+    pub fn identity(&self) -> serde_json::Value {
+        // Keep existing setup fingerprints when the folder is the project name, including on reruns.
+        match &self.name {
+            Some(name) if name != self.folder_name() => serde_json::json!([self.root, name]),
+            _ => serde_json::json!(self.root),
+        }
+    }
+
+    fn folder_name(&self) -> &str {
+        if let Some((_, path)) = self.root.strip_prefix("helper:").and_then(|s| s.split_once(':')) {
+            path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or(path)
+        } else {
+            Path::new(&self.root).file_name().and_then(|s| s.to_str()).unwrap_or(&self.root)
+        }
+    }
+}
+
 pub struct Saved {
     pub source: PathBuf,
     pub path: PathBuf,
@@ -30,13 +69,13 @@ pub struct Item {
     pub keep: bool,
 }
 
-pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(String, Vec<Item>)> {
+pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(Project, Vec<Item>)> {
     let mut folders = BTreeMap::new();
     let mut items = Vec::new();
     let mut project = None;
     for job in operations::select_current(db, jobs, context)? {
-        let (number, folder, script, study, values, keep, root) = db.query_row(
-            "SELECT j.submission_id, folder, script, study, params, keep_model, x.root
+        let (number, folder, script, study, values, keep, root, name) = db.query_row(
+            "SELECT j.submission_id, folder, script, study, params, keep_model, x.root, s.project
              FROM job j JOIN submission s ON s.id = j.submission_id
              LEFT JOIN submission_source x ON x.submission_id=s.id WHERE j.id = ?",
             [&job],
@@ -49,14 +88,16 @@ pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(
                     row.get::<_, String>(4)?,
                     row.get(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get(7)?,
                 ))
             },
         )?;
         let root = root.ok_or_else(|| format!("{job} has no saved project folder."))?;
-        if project.as_ref().is_some_and(|path| path != &root) {
+        let saved = Project { root, name: Some(name) };
+        if project.as_ref().is_some_and(|first| first != &saved) {
             return Err("Run jobs from different projects again separately.".into());
         }
-        project = Some(root);
+        project = Some(saved);
         let originals = match folders.entry(number) {
             std::collections::btree_map::Entry::Occupied(entry) => Arc::clone(entry.get()),
             std::collections::btree_map::Entry::Vacant(entry) => {

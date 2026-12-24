@@ -1,20 +1,36 @@
 /* Timeline controls */
-#history { margin: 0 var(--side) 3px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-#history button { font-size: 13px; padding: 2px 9px; min-height: 28px; }
-#time-range { font-size: 12px; color: var(--dim); margin-right: auto; white-space: nowrap; }
-#time-range span:last-child { display: none; }
-#history #compress-idle { color: var(--dim); background: none; }
+#history { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+#history button { color: var(--dim); font-size: 12px; padding: 2px 9px; min-height: 29px; }
+#history #compress-idle { display: flex; align-items: center; gap: 6px; border-color: transparent; background: none; }
+#history #compress-idle:hover { background: var(--hover); }
+#history .icon { width: 13px; }
+.segments { display: flex; }
+.segments button { border-radius: 0; margin-left: -1px; }
+.segments button:first-child { border-radius: 7px 0 0 7px; }
+.segments button:last-child { border-radius: 0 7px 7px 0; }
+#zoom { border: 1px solid var(--line); border-radius: 0; margin-left: -1px; background: var(--raised);
+  font-size: 12px; font-weight: 600; min-width: 84px; cursor: pointer; }
 #history :is(#compress-idle, #live-time)[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--accent) 15%, var(--panel)); color: var(--text); border-color: var(--accent);
+  background: color-mix(in oklab, var(--ok) 12%, var(--panel)); color: var(--ok);
+}
+#live-time::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; }
+@media (max-width: 910px) {
+  .top { flex-wrap: wrap; gap: 6px; }
+  #history { width: 100%; justify-content: space-between; }
+}
+@media (max-width: 470px) {
+  #history { gap: 4px; }
+  #history button { padding-inline: 6px; }
+  #compress-idle .icon { display: none; }
 }
 
 /* All lanes and the scale above them share the same left inset. */
 #tracks {
   --history: 2 / 3; --now: calc(100% * var(--history));
-  --label: 116px; --slots: 26px; --inset: calc(var(--label) + var(--slots));
-  --progress: 54px; --gap: 24px; --next: calc(var(--now) + var(--progress) + var(--gap));
+  --label: 130px; --slots: 26px; --inset: calc(var(--label) + var(--slots));
+  --progress: 46px; --gap: 16px; --next: calc(var(--now) + var(--progress) + var(--gap));
   --divider: repeating-linear-gradient(to bottom, var(--dim) 0 5px, transparent 5px 8px);
-  position: relative; margin: 0 var(--side);
+  position: relative; margin: 8px var(--side) 0;
 }
 #tracks.show-now { --divider: var(--text); }
 .scale { position: relative; margin-left: var(--inset); }
@@ -30,24 +46,31 @@
 }
 #axis .history-end { left: calc(100% - 110px); color: var(--text); }
 .next-heading { position: absolute; top: 4px; left: var(--next); font-size: 12px; font-weight: 650; }
-#lanes { position: relative; display: flex; flex-direction: column; gap: 7px; }
-#lanes::after {
-  content: ""; position: absolute; top: -5px; bottom: 0; left: calc(var(--inset) + (100% - var(--inset)) * var(--history) - 1px);
-  width: 2px; z-index: 3; background: var(--divider); box-shadow: 0 0 0 1px #0b0e1359; pointer-events: none;
+.computer-heading { position: absolute; left: calc(-1 * var(--inset)); top: 4px; font-size: 12px; color: var(--dim); }
+#lanes { position: relative; }
+.plot::after, .ram-history::after {
+  content: ""; position: absolute; inset: 0 auto 0 calc(var(--now) - 1px); width: 1px; z-index: 3;
+  background: var(--divider); pointer-events: none;
 }
+.ram-history::after { left: auto; right: 0; }
 .history-break {
   position: absolute; inset: 0 0 0 auto; width: 9px; pointer-events: none;
   background: repeating-linear-gradient(120deg, transparent 0 4px, var(--dim) 4px 5px), var(--page);
 }
-.lane { display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); }
-.lane-name { padding-top: 2px; min-width: 0; }
-.lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; overflow-wrap: anywhere; }
+.lane { display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); padding-block: 7px; border-top: 1px solid var(--line); }
+.lane-name { min-width: 0; align-self: center; display: grid; gap: 5px; padding-right: 7px; }
+.lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; min-width: 0; }
+.lane-name h3 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lane-name h3 .icon { color: var(--dim); }
-.lane-name small { display: block; font-size: 12px; }
-.lane-name .closed { color: var(--dim); font-size: 12px; line-height: 1.3; margin-top: 3px; }
-.lane-name .closed.bad { color: var(--bad); }
+.lane-name .closed { color: var(--dim); font-size: 12px; line-height: 1.3; }
 .lane-name .closed.warn { color: var(--warn); }
-.lane-name button.helper { font-size: 12px; padding: 2px 8px; min-height: 24px; margin-top: 6px; }
+.lane-name .offline { flex: none; display: grid; place-items: center; min-height: 22px; width: 22px; padding: 0; border: 0; background: none; }
+.offline::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.usage { display: grid; grid-template-columns: 23px minmax(0,1fr) 33px; align-items: center; gap: 5px; font-size: 11px; color: var(--dim); }
+.usage b { text-align: right; color: var(--text); }
+.usage span, .usage i { display: block; height: 4px; border-radius: 2px; background: var(--hover); }
+.usage i { background: var(--accent); }
+.usage.gpu i { background: var(--ok); }
 .slots { position: relative; align-self: start; height: calc(var(--count) * var(--core)); }
 .slots span { position: absolute; right: 7px; top: calc(var(--row) * var(--core)); line-height: 12px; font-size: 11px; color: var(--dim); }
 .slots span.last { top: auto; bottom: 0; }
@@ -62,7 +85,7 @@
   font-size: 12px; line-height: 14px; text-align: center;
 }
 .progress-grid { left: var(--now); width: var(--progress); }
-.next-grid { left: var(--next); right: 0; }
+.next-grid { left: var(--next); right: 0; background: none; border-left: 1px dashed var(--edge); }
 .plot .tick, .idle-band { position: absolute; top: 0; bottom: 0; }
 .plot .tick { width: 1px; background: #263143; }
 .idle-band {
@@ -82,75 +105,48 @@
 
 /* The parts on either side of Now keep the same slot, colour and hover state. */
 .clip {
+  --tint: color-mix(in oklab, var(--hue) 49%, white);
   position: absolute; top: calc(var(--top) * var(--core)); height: calc(var(--high) * var(--core) - 1px); min-height: 0;
-  padding: 0; border-radius: 3px; overflow: hidden; text-align: left; container-type: size;
-  display: flex; flex-direction: column; justify-content: center; color: #fff; border: 1px solid var(--hue);
+  padding: 0 6px; border: 0; border-radius: 3px; overflow: hidden; text-align: left; color: var(--text);
+  display: flex; align-items: center; gap: 5px; font-size: 11.5px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tint) 45%, var(--panel)), inset 2px 0 var(--tint);
 }
-.clip b, .clip strong, .clip em, .clip small {
-  display: none; font-size: 12px; line-height: 14px; white-space: nowrap; padding: 0 5px; width: 100%;
-  overflow: hidden; text-overflow: ellipsis; color: inherit; font-style: normal;
-}
-.clip b, .clip strong { font-weight: 600; }
-@container (min-height: 14px) and (min-width: 40px) { .clip strong { display: block; } }
-@container (min-height: 29px) and (min-width: 48px) { .clip em { display: block; } }
-@container (min-height: 14px) and (min-width: 97px) {
-  .clip strong, .clip em { display: none; }
-  .clip b { display: block; }
-}
-@container (min-height: 29px) and (min-width: 97px) { .clip small { display: block; } }
-.clip.actual, .clip.actual:hover:enabled { background: color-mix(in oklab, var(--hue) 35%, var(--panel)); }
+.clip .slot-id { flex: none; fill: var(--tint); font-weight: 700; font-size: 12px; }
+.clip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip.id-only { justify-content: center; padding: 0; }
+.clip.id-only span { display: none; }
+.clip.vertical .slot-id { transform: rotate(-90deg); }
+.clip.actual, .clip.actual:hover:enabled { background: color-mix(in oklab, var(--hue) 14%, var(--panel)); }
+.clip.running.actual { background: color-mix(in oklab, var(--hue) 24%, var(--panel)); }
 .show-now .clip.running.actual { border-radius: 3px 0 0 3px; }
 .clip.progress, .clip.progress:hover:enabled {
-  left: var(--now); width: var(--progress); align-items: center; font-size: 13px; font-weight: 700; line-height: 14px;
-  background: color-mix(in oklab, var(--hue) 47%, var(--panel));
+  container-type: size; left: calc(var(--now) + 2px); width: calc(var(--progress) - 2px); justify-content: center; font-weight: 700;
+  background: color-mix(in oklab, var(--hue) 12%, var(--panel)); color: var(--tint); box-shadow: none;
 }
-.show-now .clip.progress { border-radius: 0 3px 3px 0; }
+@container (max-height: 12px) { .clip.progress b { transform: scaleY(.65); } }
 .clip.next, .clip.next:hover:enabled {
-  left: var(--next); right: 0; width: auto; background: color-mix(in oklab, var(--hue) 14%, var(--panel));
-  border-style: dashed; border-color: color-mix(in oklab, var(--hue) 77%, white);
+  left: calc(var(--next) + 4px); right: 0; width: auto; background: color-mix(in oklab, var(--hue) 7%, var(--page));
+  border: 1px dashed color-mix(in oklab, var(--tint) 60%, var(--page)); box-shadow: none;
 }
-.clip.stopped, .clip.stopped:hover:enabled { background: #232a35; border-color: #6b7789; color: var(--dim); }
-.clip.failed, .clip.failed:hover:enabled { background: #5a1d25; color: #ffd0d0; border-color: #b8464f; }
-.clip.warned:enabled { border-color: var(--warn); }
-.clip:is(.lit, .picked, :focus-visible, :hover):enabled { border-color: #fff; box-shadow: 0 0 0 1px #fff; z-index: 1; }
+.clip.next .priority-mark { margin-left: auto; }
+.clip.callout { background: var(--panel); color: var(--tint); padding: 0; justify-content: center; font-size: 11px; font-weight: 600; box-shadow: none; }
+.clip.failed { box-shadow: inset 0 0 0 1px var(--bad); }
+.clip.warned { box-shadow: inset 0 0 0 1px var(--warn); }
+.clip:is(.lit, .picked, :focus-visible, :hover):enabled { box-shadow: inset 0 0 0 1px var(--text); z-index: 1; }
 
-@media (max-width: 1270px) {
-  #history { column-gap: 9px; }
-  #history button { padding-inline: 7px; }
-}
-@media (max-width: 1180px) {
-  #tracks { --label: 104px; }
-  #time-range { position: absolute; left: var(--side); transform: translateY(27px); }
-  #time-range span:first-child { display: none; }
-  #time-range span:last-child { display: block; }
-  #compress-idle { margin-left: auto; }
-}
 @media (max-width: 920px) {
-  #time-range { position: static; transform: none; width: auto; margin-right: 0; }
-  #history { gap: 5px 9px; }
-}
-@media (max-height: 740px) {
-  .lane-name { padding-top: 0; }
-  .lane-name h3 { line-height: 17px; }
-  .lane-name small, .lane-name .closed { line-height: 14px; margin-top: 1px; }
-  .lane-name button.helper { min-height: 22px; margin-top: 3px; padding-block: 1px; }
+  #tracks { --label: 114px; --progress: 40px; --gap: 12px; }
 }
 @media (max-width: 560px) {
-  #tracks { --label: 0px; --progress: 44px; --gap: 12px; }
+  #tracks { --label: 0px; --gap: 6px; }
   .next-heading { font-size: 11px; }
   .scale b { font-size: 11px; padding-inline: 4px; }
   .lane { grid-template-columns: var(--slots) minmax(0, 1fr); }
   .lane-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 4px 0; flex-wrap: wrap; }
-  .lane-name button.helper { margin-top: 0; }
-  #lanes { gap: 4px; }
-  #lanes::after { display: none; }
-  .plot::after { content: ""; position: absolute; inset: 0 auto 0 calc(var(--now) - 1px); width: 2px; z-index: 3; background: var(--divider); pointer-events: none; }
+  .usage { width: 104px; }
+  .computer-heading, .clip.next span, .clip.next .priority-mark { display: none; }
 }
-
 #tracks[data-next="false"] { --now: calc(100% - var(--progress)); }
-#tracks[data-next="false"] #lanes::after { left: calc(100% - var(--progress) - 1px); }
-#tracks .clip.next { padding-right: 22px; }
-.clip.next svg { position: absolute; right: 6px; top: calc(50% - 6px); }
 .ram-label, .ram-strip { margin-top: 4px; color: var(--dim); font-size: 11px; white-space: nowrap; }
 .ram-label { grid-column: 1 / 3; text-overflow: ellipsis; overflow: hidden; padding-right: 3px; }
 .ram-label b { color: var(--text); font-weight: 600; }

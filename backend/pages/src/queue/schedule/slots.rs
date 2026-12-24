@@ -34,7 +34,7 @@ impl Assignments {
                 }
                 self.runs.insert(run.identity(), run.slots.clone());
             }
-            track.lane.rows = track.lane.rows.max(slots.rows.len() as u32);
+            track.lane.rows = track.limit.unwrap_or_else(|| track.lane.rows.max(slots.rows.len() as u32));
         }
     }
 }

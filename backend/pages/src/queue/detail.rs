@@ -90,9 +90,10 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
     let archived = !data.live.contains(job.id.as_str());
     let fact = |name: &str, value: String| Fact { name: name.into(), value };
     let ran = !job.is_waiting() && job.start.is_some();
+    let last_seen = super::last_seen(state, job);
     let memory = |gb: u32| match &job.in_use {
-        Some(now) => format!("{} in use, {gb} GB booked", words::gb(now.memory)),
-        None => format!("{gb} GB booked"),
+        Some(now) if last_seen.is_none() => format!("{} in use, {gb} GB booked", words::gb(now.memory)),
+        _ => format!("{gb} GB booked"),
     };
     let mut run = vec![
         fact("File", job.file.clone()),
@@ -120,6 +121,9 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
             fact("Memory", job.memory.map_or("—".into(), memory))
         },
     ];
+    if let Some(seen) = last_seen {
+        run.push(fact("Last seen", words::stamp(seen)));
+    }
     if ran {
         run.push(if archived { fact("Status", Look::of(job).word().into()) } else { fact("Progress", progress(job)) });
     }

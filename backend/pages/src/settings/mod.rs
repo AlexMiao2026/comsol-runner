@@ -3,7 +3,9 @@
 #[cfg(test)]
 mod tests;
 
-use crate::shared::{HelperControl, Next, RamReading, Remark, System, Tone, closed_tone, owner_work, ram};
+use crate::shared::{
+    HelperControl, Next, RamReading, Remark, ResourceUsage, System, Tone, closed_tone, owner_work, ram, resources,
+};
 use comsolq_shared::settings::{self, Change, Machine, Recording};
 use comsolq_shared::work::{Action, Machine as Command};
 use comsolq_shared::{Answer, Request, State, words};
@@ -12,6 +14,7 @@ use serde::{Deserialize, Serialize};
 /// What the window remembers of this page.
 #[derive(Debug, Default)]
 pub struct Memory {
+    pub(crate) focus: Option<String>,
     /// The limit under the mouse. It counts when the mouse lets go.
     dragged: Option<Dragged>,
     adding: bool,
@@ -120,6 +123,8 @@ pub enum Limit {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct SettingsView {
     pub cards: Vec<Card>,
+    /// The card requested from Queen. A normal visit opens the full list at the top.
+    pub focus: Option<String>,
     pub add: Option<NewComputer>,
     pub recording: bool,
     pub interval: u8,
@@ -164,6 +169,7 @@ pub struct Card {
     pub busy: String,
     /// Of cores and of memory.
     pub gauges: Vec<Gauge>,
+    pub resources: ResourceUsage,
     pub ram: RamReading,
     pub ram_fill: f64,
     pub gpu: Gpu,
@@ -306,6 +312,7 @@ impl Memory {
     pub fn view(&self, state: &State) -> SettingsView {
         let Recording { enabled, interval } = state.recording;
         SettingsView {
+            focus: self.focus.as_ref().filter(|id| state.machine(id).is_some()).cloned(),
             recording: enabled,
             interval,
             intervals: Recording::INTERVALS.to_vec(),
@@ -346,7 +353,8 @@ impl Memory {
             ]),
             status: status(machine, state.now),
             ram: ram(state, &machine.id),
-            ram_fill: machine.ram.filter(|_| machine.online).map_or(0., settings::Ram::fraction),
+            ram_fill: machine.live_ram(state.now).map_or(0., settings::Ram::fraction),
+            resources: resources(state, machine),
             helper: HelperControl::of(state, machine),
             connection: connection(machine),
             can_remove: machine.address.is_some(),
@@ -357,28 +365,7 @@ impl Memory {
                 _ => "",
             }
             .into(),
-            gauges: vec![
-                self.gauge(
-                    machine,
-                    Limit::Cores,
-                    "Cores",
-                    "",
-                    machine.core_limit,
-                    machine.cores,
-                    machine.ours.cores,
-                    machine.others.cores,
-                ),
-                self.gauge(
-                    machine,
-                    Limit::Memory,
-                    "Memory",
-                    " GB",
-                    machine.memory_limit,
-                    machine.memory,
-                    machine.ours.memory,
-                    machine.others.memory,
-                ),
-            ],
+            gauges: vec![self.gauge(machine, Limit::Cores, state.now), self.gauge(machine, Limit::Memory, state.now)],
             gpu: Gpu {
                 text: gpu.map_or("None that COMSOL can use".into(), |gpu| {
                     words::listed([
@@ -400,18 +387,23 @@ impl Memory {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "two calls that stand below each other like a table")]
-    fn gauge(
-        &self,
-        machine: &Machine,
-        limit: Limit,
-        name: &str,
-        unit: &str,
-        value: u32,
-        most: u32,
-        ours: f64,
-        others: f64,
-    ) -> Gauge {
+    fn gauge(&self, machine: &Machine, limit: Limit, now: f64) -> Gauge {
+        let (name, unit, value, most, usage) = match limit {
+            Limit::Cores => (
+                "Cores",
+                "",
+                machine.core_limit,
+                machine.cores,
+                machine.live_percent(now, machine.cpu_load).map(|_| (machine.ours.cores, machine.others.cores)),
+            ),
+            Limit::Memory => (
+                "Memory",
+                " GB",
+                machine.memory_limit,
+                machine.memory,
+                machine.live_ram(now).map(|_| (machine.ours.memory, machine.others.memory)),
+            ),
+        };
         let dragged = self.dragged.as_ref().filter(|d| d.machine == machine.id && d.limit == limit);
         let value = dragged.map_or(value, |d| d.value);
         let part = |used: f64| (used / f64::from(most)).clamp(0.0, 1.0);
@@ -421,10 +413,10 @@ impl Memory {
             text: format!("{value} of {most}{unit}"),
             value,
             most,
-            ours: part(ours),
-            others: part(others),
-            ours_text: format!("COMSOL {}", ours.round()),
-            others_text: format!("others {}", others.round()),
+            ours: usage.map_or(0., |(ours, _)| part(ours)),
+            others: usage.map_or(0., |(_, others)| part(others)),
+            ours_text: usage.map_or_else(|| "COMSOL —".into(), |(ours, _)| format!("COMSOL {}", ours.round())),
+            others_text: usage.map_or_else(|| "others —".into(), |(_, others)| format!("others {}", others.round())),
         }
     }
 }

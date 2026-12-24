@@ -58,7 +58,9 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         let peak = details.and_then(|f| f.peak.as_deref()).unwrap_or("—");
         facts.push(fact("Peak RAM", peak));
         if job.is_active() {
-            if let Some(usage) = &job.in_use {
+            if let Some(seen) = super::last_seen(state, job) {
+                facts.push(fact("Last seen", words::stamp(seen)));
+            } else if let Some(usage) = &job.in_use {
                 facts.push(fact("Live RAM", words::gb(usage.memory)));
             }
             facts.push(fact("Progress", detail::progress(job)));

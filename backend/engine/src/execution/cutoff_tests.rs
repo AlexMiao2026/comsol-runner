@@ -84,7 +84,9 @@ fn only_confirmed_stops_retry_at_the_same_position_and_keep_the_original_attempt
     let first = timeline::page(&db, 0)?.runs.remove(0);
     assert_eq!((&*first.source, &*first.id, first.state), ("Attempt 1", VICTIM, JobState::Stopped));
     assert_eq!((first.start_ms, first.cores, first.priority), (Some(50000), Some(8), Some(Priority::Low)));
-    assert_eq!(timeline::counts(&db)?.stopped, 1);
+    let counts = timeline::counts(&db)?;
+    assert_eq!(counts.all.stopped, 1);
+    assert_eq!(counts.projects[&first.project].stopped, 1);
     let victim = Start { id: VICTIM.into(), ..start() };
     let reserve = |db: &mut Connection| launch::reserve(db, &victim, "Free.", None, None, None);
     assert!(reserve(&mut db)?.is_none());

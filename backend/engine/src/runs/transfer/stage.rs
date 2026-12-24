@@ -154,10 +154,7 @@ impl Stage {
         Ok(())
     }
 
-    pub fn commit(&mut self, files: &Manifest) -> io::Result<()> {
-        if self.published {
-            return Ok(());
-        }
+    fn check_ready(&self, files: &Manifest) -> io::Result<()> {
         if self.completed.len() != files.len() || self.files.len() != files.len() {
             return Err(io::Error::other("The transfer is incomplete."));
         }
@@ -180,7 +177,28 @@ impl Stage {
         if folder_id(self.root.parent().unwrap())? != self.parent {
             return Err(io::Error::other("The destination folder changed."));
         }
-        publish(&self.root, &self.destination)?;
+        Ok(())
+    }
+
+    pub fn commit(&mut self, files: &Manifest) -> io::Result<()> {
+        if self.published {
+            return Ok(());
+        }
+        let mut delays = [5, 10, 20, 40, 80].into_iter();
+        loop {
+            self.check_ready(files)?;
+            let Err(error) = publish(&self.root, &self.destination) else { break };
+            // Windows denies a directory rename while a reader has a child open.
+            // Recheck the entire stage after each wait before trying the same no-replace move.
+            if cfg!(windows)
+                && error.kind() == io::ErrorKind::PermissionDenied
+                && let Some(ms) = delays.next()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                continue;
+            }
+            return Err(io::Error::new(error.kind(), format!("Cannot publish the transferred files. {error}")));
+        }
         self.published = true;
         Ok(())
     }

@@ -37,6 +37,12 @@ pub struct RunCounts {
     pub stopped: u64,
 }
 
+impl RunCounts {
+    pub fn total(self) -> u64 {
+        self.done + self.failed + self.stopped
+    }
+}
+
 /// An ended job. Both times are milliseconds since 1970.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

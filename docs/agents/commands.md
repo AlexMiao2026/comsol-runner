@@ -57,6 +57,7 @@ have is refused. `comsolq show J142` says which run is which.
 | `name=value` | A parameter of the script or model. Put it in quotes when it has brackets: `"length=60[mm]"`. The Mac's shell refuses it otherwise. |
 | `--each "gap=0.4[mm],0.5[mm]"` | One run per value, numbered in this order. With several `--each`, every combination; the last one changes fastest. |
 | `--runs plan.csv` | One run per line of a table. The first line holds the parameter names. |
+| `--project "test Sonic"` | Project name shown for this batch. Defaults to the project folder name. Use one line without a path. |
 | `--name "Tip sweep"` | A name to recognise it by. Default: script and parameters, or the first of several files and how many more. |
 | `--priority high` | From first to last, [`cutoff`, `high`, `medium` (default), `low`](#priorities). |
 | `--cores 8`, `--memory 24`, `--machine win`, `--gpu off` | Fixes a choice. Default: the runner decides, also written `auto`. Memory is in GB; the runner [finds out](memory.md) what a model needs, and books more than you fixed only if the solver asks for it. `--gpu on` means only with the GPU. |
@@ -70,10 +71,14 @@ Use the number returned by submit in [wait](#wait). See [Being told](README.md#b
 for optional notices.
 
 ```text
-comsolq submit TipSweep.java "hmax=2[mm]" --each "length=40[mm],50[mm],60[mm]"
+comsolq submit TipSweep.java "hmax=2[mm]" --each "length=40[mm],50[mm],60[mm]" --project "test Sonic"
 comsolq wait J147
 ```
 
+- Use the same name on each submission to group jobs in Queen, `list` and `files`. For example,
+  `comsolq list --project "test Sonic"` finds that name across folders. Ownership and `--mine`
+  still use the original folder on the submitting computer. Duplicate checks use both that folder
+  and the project name. Identical inputs in two named projects run separately.
 - The script or model and its input files are copied at this moment. Changing them later does not
   change the job.
 - Work that is already waiting, running or done is not done twice. The answer names the job that has it,
@@ -368,7 +373,8 @@ Keep the new number from the answer. Suppose `again J142.4` creates `J151`.
 | `stop J142.4`, `again J142.4` | Refused. Use J151 explicitly. |
 | `clean J142 model --dry-run` | Only the original J142 folder. J151 has its own folder. |
 
-Each rerun keeps its original project, even with `--any`. Run jobs from different projects separately.
+Each rerun keeps its original project name and folder, even with `--any`. Run jobs with different
+project names or folders separately.
 
 ### undo
 

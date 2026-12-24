@@ -62,6 +62,7 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
             each: vec![("length".into(), vec!["10[mm]".into(), "20[mm]".into(), "30[mm]".into()])],
             runs: None,
             name: None,
+            project: None,
             study: None,
             tell: Tell::End,
             again: false,

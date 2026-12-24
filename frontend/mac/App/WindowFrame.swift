@@ -49,17 +49,18 @@ struct WindowFrame: View {
                 .accessibilityAddTraits(tab.choice.picked ? .isSelected : [])
             }
             Spacer()
-            if case .queue = view.page {
-                TimelineMenu(options: view.timelineOptions) { send(.queue($0)) }.padding(.trailing, 12)
-            }
             if view.example {
                 Text("Example").font(.small).foregroundStyle(Palette.dim).padding(.horizontal, 8).padding(.vertical, 2)
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.edge, style: .init(dash: [3])))
                     .padding(.trailing, 12)
             }
-            let color = view.lost == nil ? Palette.ok : Palette.bad
-            Circle().fill(color).frame(width: 8, height: 8).padding(.trailing, 8)
-            Text(view.clock).foregroundStyle(view.lost == nil ? Palette.dim : color)
+            if case .queue(let queue) = view.page {
+                TimelineControls(schedule: queue.schedule, options: view.timelineOptions) { send(.queue($0)) }
+            } else {
+                let color = view.lost == nil ? Palette.ok : Palette.bad
+                Circle().fill(color).frame(width: 8, height: 8).padding(.trailing, 8)
+                Text(view.clock).foregroundStyle(view.lost == nil ? Palette.dim : color)
+            }
         }
         .padding(.horizontal, 18)
         .frame(height: 48)

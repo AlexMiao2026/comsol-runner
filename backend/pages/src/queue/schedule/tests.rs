@@ -46,25 +46,25 @@ fn helpers_distinguish_a_manual_stop_from_an_unexpected_disconnect() {
     use crate::shared::HelperState;
     let mut state = Example::load().state;
     let mut page = Memory::default();
-    let local = state.machines.iter().position(|m| m.address.is_none()).unwrap();
-    assert!(view(&mut page, &state).lanes[local].helper.is_none());
+    assert!(view(&mut page, &state).lanes.iter().all(|lane| lane.settings.is_none()));
     let remote = state.machines.iter().position(|m| m.address.is_some()).unwrap();
     state.machines[remote].online = false;
     let lost = view(&mut page, &state).lanes.remove(remote);
+    assert_eq!(lost.settings.as_ref(), Some(&lost.id));
+    assert_eq!(lost.ram.percent, "—");
     assert_eq!(lost.closed_tone, Tone::Warn);
     assert!(lost.closed.starts_with("No connection"));
     state.machines[remote].helper = Some(HelperState::Stopped);
     let stopped = view(&mut page, &state).lanes.remove(remote);
     assert_eq!(stopped.closed_tone, Tone::Plain);
     assert_eq!(stopped.closed, "Helper stopped");
-    let control = stopped.helper.unwrap();
-    assert!(control.enabled && control.connect);
-    let machine = stopped.id;
-    let intent = QueueIntent::Helper { machine: machine.clone(), connect: control.connect };
-    assert_eq!(page.act(intent, &state), HelperControl::request(machine, true));
+    let machine = stopped.settings.unwrap();
+    let intent = QueueIntent::OpenSettings { machine: machine.clone() };
+    assert_eq!(page.act(intent.clone(), &state), Next::Show(crate::PageName::Settings, machine));
     state.via_helper = true;
     let forwarded = view(&mut page, &state);
-    assert!(forwarded.lanes.iter().all(|lane| lane.helper.is_none()));
+    assert!(forwarded.lanes.iter().all(|lane| lane.settings.is_none()));
+    assert_eq!(page.act(intent, &state), Next::Draw);
     assert_eq!(forwarded.lanes[remote].closed, stopped.closed);
 }
 
@@ -72,7 +72,7 @@ fn helpers_distinguish_a_manual_stop_from_an_unexpected_disconnect() {
 fn archive_only_history_has_a_compact_time_range_and_no_helper_controls() {
     let state = history(vec![record("J1", 0, 120_000, 2)]);
     let schedule = view(&mut Memory::default(), &state);
-    assert!(schedule.lanes[0].helper.is_none());
+    assert!(schedule.lanes[0].settings.is_none());
     let from = words::clock(BASE as f64 / 1000.0);
     assert_eq!(schedule.short_range, format!("{from} – {}", words::clock(state.now)));
 }
@@ -233,6 +233,85 @@ fn split_runs_keep_every_slot_through_filtering_and_loading_an_older_page() {
 }
 
 #[test]
+fn only_the_display_is_cropped_when_a_limit_changes() {
+    let mut state = Example::load().state;
+    state.jobs.clear();
+    state.machines.truncate(1);
+    let mut first = record("J1", 0, 50, 15);
+    first.machine_cores = Some(64);
+    let past = history(vec![first, record("J2", 1, 80, 4), record("J3", 2, 100, 15)]);
+    state.timeline = past.timeline;
+    state.now = past.now;
+    let mut page = Memory::default();
+    let full = page.view(&state);
+    assert_eq!(full.schedule.lanes[0].rows, 24);
+    assert_eq!(bands(&full.schedule, "0:J3"), [(19, 5)]);
+    state.machines[0].core_limit = 16;
+    let limited = page.view(&state);
+    let lane = &limited.schedule.lanes[0];
+    assert_eq!(lane.rows, 16);
+    assert_eq!(lane.slots.last().unwrap().text, "16");
+    assert_eq!(lane.min_core, full.schedule.lanes[0].min_core);
+    assert_eq!(bands(&limited.schedule, "0:J2"), [(15, 1)]);
+    assert!(bands(&limited.schedule, "0:J3").is_empty());
+    assert_eq!(lane.clips[1].names.last().unwrap(), "J2");
+    assert!(lane.clips[1].about.contains("Slots 16–19"));
+    assert_eq!(limited.schedule.range, full.schedule.range);
+    assert_eq!(limited.timeline, full.timeline);
+    assert_eq!(limited.finished, full.finished);
+    state.machines[0].core_limit = 24;
+    assert_eq!(page.view(&state), full);
+}
+
+#[test]
+fn an_offline_job_stops_at_its_last_report_and_becomes_live_again_in_place() {
+    let mut state = Example::load().state;
+    let remote = state.machines.iter().position(|m| m.address.is_some()).unwrap();
+    let machine = state.machines[remote].id.clone();
+    state.jobs.retain(|job| job.machine.as_ref() == Some(&machine) && job.is_active());
+    state.jobs.truncate(1);
+    state.timeline = Timeline::default();
+    let job = &mut state.jobs[0];
+    job.start = Some(state.now - 120.);
+    job.percent = 61;
+    let id = job.id.clone();
+    let mut page = Memory::default();
+    page.act(QueueIntent::Open { id: id.clone() }, &state);
+    let connected = page.view(&state);
+    assert_eq!(connected.counts[0].jobs, 1);
+    assert_eq!(connected.schedule.lanes[remote].progress.len(), 1);
+    state.machines[remote].online = false;
+    state.machines[remote].last_seen = state.now;
+    state.now += 60.;
+    let offline = page.view(&state);
+    assert_eq!(offline.counts[0].jobs, 0);
+    let row = &offline.active[0];
+    assert_eq!(row.status, "Last seen");
+    assert!(row.last_seen);
+    assert_eq!(row.system, Some(System::Mac));
+    assert_eq!(row.progress.percent, "61%");
+    assert_eq!(row.elapsed, connected.active[0].elapsed);
+    assert!(row.preview.iter().any(|fact| fact.name == "Last seen"));
+    let lane = &offline.schedule.lanes[remote];
+    assert_eq!(lane.resources.cpu, "—");
+    assert!(lane.progress.is_empty());
+    let clip = &lane.clips[0];
+    assert!((clip.left + clip.width - 2. / 3.).abs() < 1e-8);
+    assert!(clip.about.contains("Last seen") && clip.about.contains("61%"));
+    page.act(QueueIntent::Look { look: Look::Running }, &state);
+    let filtered = page.view(&state);
+    assert!(filtered.active.is_empty() && filtered.schedule.lanes[remote].clips.is_empty());
+    state.machines[remote].online = true;
+    let restored = page.view(&state);
+    assert_eq!(restored.active[0].status, "Running");
+    assert!(!restored.active[0].last_seen);
+    assert_eq!(restored.counts[0].jobs, 1);
+    assert_eq!(bands(&restored.schedule, &id), bands(&connected.schedule, &id));
+    assert_eq!(restored.schedule.lanes[remote].progress.len(), 1);
+    assert!(restored.schedule.lanes[remote].settings.is_none());
+}
+
+#[test]
 fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() {
     let mut state = Example::load().state;
     state.jobs.truncate(1);
@@ -270,7 +349,11 @@ fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() 
     state.jobs[1].ended_at = Some(state.now);
     state.now += 0.2;
     let partly_done = view(&mut page, &state);
-    assert_eq!(bands(&partly_done, "J2"), [(3, 3)]);
+    assert_eq!(partly_done.lanes[0].rows, 1);
+    assert_eq!(bands(&partly_done, "J1"), [(0, 1)]);
+    assert!(bands(&partly_done, "J2").is_empty());
+    assert!(partly_done.lanes[0].progress.is_empty());
+    state.machines[0].core_limit = 6;
     let mut interrupted = state.clone();
     interrupted.jobs[0].state = JobState::Waiting;
     let mut attempt = record("J2", 100, 300, 3);
@@ -542,6 +625,7 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     state.jobs.truncate(3);
     state.machines.truncate(1);
     state.machines[0].cores = 6;
+    state.machines[0].core_limit = 6;
     state.timeline = history(vec![record("J1", 0, 100_000, 1), record("J2", 1, 720_000, 2)]).timeline;
     state.now = BASE as f64 / 1000.0 + 900.0;
     for (job, id) in state.jobs.iter_mut().zip(["J3", "J4", "J5"]) {
@@ -568,8 +652,8 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     let all = view(&mut page, &state);
     let lane = &all.lanes[0];
     assert_eq!(bands(&all, "J3"), [(0, 1), (3, 3)]);
-    assert_eq!(lane.usage, "4 / 6 slots in use");
-    assert_eq!(lane.min_core, 17.0);
+    assert_eq!(lane.rows, 6);
+    assert_eq!(lane.min_core, 6.0);
     let [chip] = lane.progress.as_slice() else { panic!() };
     assert_eq!((chip.top, chip.rows, chip.percent), (3, 3, 37));
     assert!(chip.picked && chip.about.contains("37%"));
@@ -582,6 +666,20 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     assert_eq!((&*second.job, second.top, second.rows), ("J4", 1, 5));
     assert!(second.about.contains("8 GB · GPU"));
     assert!(lane.clips.iter().all(|c| c.look != Look::Waiting));
+    state.machines[0].core_limit = 5;
+    let trimmed = view(&mut page, &state);
+    assert_eq!(bands(&trimmed, "J3"), [(0, 1), (3, 2)]);
+    let chip = &trimmed.lanes[0].progress[0];
+    assert_eq!((chip.top, chip.rows), (3, 2));
+    assert_eq!(trimmed.lanes[0].next_up[1].rows, 4);
+    state.machines[0].core_limit = 1;
+    let single = view(&mut page, &state);
+    let chip = &single.lanes[0].progress[0];
+    assert_eq!((chip.top, chip.rows), (0, 1));
+    let [next] = single.lanes[0].next_up.as_slice() else { panic!() };
+    assert_eq!((&next.job, next.top, next.rows), (&first.job, 0, 1));
+    state.machines[0].core_limit = 6;
+    assert_eq!(view(&mut page, &state), all);
     page.axis.focus(0.1);
     let earlier = view(&mut page, &state);
     assert!(!earlier.show_now && bands(&earlier, "J3").is_empty());
@@ -591,7 +689,7 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     page.act(QueueIntent::Find { text: "J4".into() }, &state);
     let filtered = view(&mut page, &state);
     let shown = &filtered.lanes[0];
-    assert_eq!(shown.usage, lane.usage);
+    assert_eq!(shown.resources, lane.resources);
     assert_eq!(shown.min_core, lane.min_core);
     assert!(shown.progress.is_empty() && shown.clips.is_empty());
     assert_eq!(shown.next_up, [Clip { picked: true, ..second.clone() }]);

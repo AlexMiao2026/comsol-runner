@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Count, QueueView, TimelineOptions } from "../shared/contract";
-import { send } from "../shared/runner";
+import { Icon } from "../shared/Icon";
 import { Search } from "../shared/Search";
 import { act } from "../shared/jobAction";
 import { Actions, Stop } from "../shared/JobControls";
@@ -12,40 +12,42 @@ import { Schedule } from "./Schedule";
 /** Queue status and actual runs above the waiting and ended jobs. */
 export function Queue({ view, options }: { view: QueueView; options: TimelineOptions }) {
   useEffect(() => cancelGesture, []);
+  const project = view.projects.find(item => item.choice.picked)?.choice.name ?? "";
   return (
     <section className="page" id="queue" aria-label="Queen"
       onPointerOver={(event) => highlight(event.target)} onPointerLeave={() => highlight(null)}
       onFocus={(event) => highlight(event.target)} onBlur={() => highlight(null)}>
-      <div className="summary">
+      <Schedule schedule={view.schedule} options={options} />
+      <div className="tools">
+        <h2>Job queue</h2>
         <div id="counts" role="group" aria-label="Jobs by state">
           {view.counts.map((count) => <CountButton key={count.look} count={count} />)}
         </div>
-        <p id="finish" className={view.paused ? "warn" : ""}>{view.finish}</p>
-        <button type="button" title={view.paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."} onClick={() => act({ pause: { paused: !view.paused } })}>
+        <label className="projects">
+          <Icon shape="folder" />
+          <select aria-label="Project" title={project || "All projects"} value={project}
+            onChange={event => act({ project: { name: event.currentTarget.value } })}>
+            <option value="">All projects</option>
+            {view.projects.map(({ choice }) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
+          </select>
+        </label>
+        <label className="find">
+          <Icon shape="search" />
+          <Search text={view.find} hint="Find jobs" label="Find jobs by name, file or value" find={text => act({ find: { text } })} />
+        </label>
+        <button type="button" className="pause" aria-pressed={view.paused}
+          title={[view.finish, view.paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
+          onClick={() => act({ pause: { paused: !view.paused } })}>
+          <Icon shape={view.paused ? "running" : "paused"} />
           {view.paused ? "Resume queue" : "Pause queue"}
         </button>
       </div>
-      <Schedule schedule={view.schedule} options={options} />
-      {view.bulk ? (
+      {view.bulk && (
         <div id="bulk" className="foot" role="group" aria-label="Ticked jobs">
           <b>{view.bulk.text}</b>
           <Actions controls={view.bulk.controls}>
             <button className="plain small" type="button" onClick={() => act({ tickAll: { ticked: false } })}>Untick all</button>
           </Actions>
-        </div>
-      ) : (
-        <div className="tools">
-          <h2>Job queue</h2>
-          <button className="small plain" type="button" onClick={() => send({ jobs: { browse: { finished: false } } })}>All jobs ↗</button>
-          <div id="projects" role="group" aria-label="Projects">
-            {view.projects.map(({ choice }) => (
-              <button key={choice.name} type="button" className="project" aria-pressed={choice.picked} title={`Show only ${choice.name}`} onClick={() => act({ project: { name: choice.name } })}>
-                {choice.name}
-              </button>
-            ))}
-          </div>
-          <p className="hint">Drag the dots to reorder. Right-click a job for options.</p>
-          <Search text={view.find} hint="Find a name, file or value" label="Find jobs by name, file or value" find={(text) => act({ find: { text } })} />
         </div>
       )}
       <List view={view} />
@@ -66,7 +68,8 @@ export function Queue({ view, options }: { view: QueueView; options: TimelineOpt
 
 function CountButton({ count: { look, jobs, word, picked } }: { count: Count }) {
   return (
-    <button type="button" className={`count ${look}`} aria-pressed={picked} title={`Show only what is ${word}`} onClick={() => act({ look: { look } })}>
+    <button type="button" className={`count ${look}`} aria-pressed={picked} title={picked ? "Clear filter" : `Show ${word} jobs`} onClick={() => act({ look: { look } })}>
+      <Icon shape={look} />
       <b>{jobs}</b>
       {word}
     </button>

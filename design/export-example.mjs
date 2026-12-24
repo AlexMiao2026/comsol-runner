@@ -13,10 +13,9 @@ class FixedDate extends Date {
 }
 
 const window = {};
-const nothing = { after() {} };
 vm.runInNewContext(readFileSync(here("shared/sample-engine.js"), "utf8"), {
   window, Date: FixedDate, URLSearchParams, location: { hash: "" }, performance: { now: () => 0 }, setInterval() {}, setTimeout,
-  document: { querySelector: () => nothing, createElement: () => ({}) },
+  document: {},
 });
 
 let state;

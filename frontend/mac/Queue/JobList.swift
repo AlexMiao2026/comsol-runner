@@ -10,16 +10,16 @@ struct JobColumns {
     let compact: Bool
 
     init(width: CGFloat) {
-        let narrow = width < 1180
-        compact = width <= 1030
-        gap = narrow ? 4 : 7
+        compact = width < 1150
+        gap = compact ? 3 : 6
         let cells: [Columns.Width] = [
-            .fixed(22), .fixed(16), .fixed(narrow ? 60 : 78), .share(1.6, least: 92),
-            .fixed(narrow ? 75 : 100), .fixed(narrow ? 52 : 69), .fixed(narrow ? 78 : 106),
-            .fixed(narrow ? 52 : 66), .fixed(narrow ? 82 : 98), .share(1, least: 90),
-            .fixed(compact ? 61 : 63), .fixed(compact ? 61 : 63), .fixed(compact ? 51 : 56), .fixed(action),
+            .fixed(22), .fixed(16), .fixed(compact ? 54 : 60),
+            .share(1.8, least: 80), .share(1, least: 60),
+            .fixed(compact ? 88 : 98), .fixed(compact ? 51 : 59), .fixed(compact ? 55 : 72),
+            .fixed(compact ? 43 : 49), .fixed(compact ? 84 : 92), .fixed(compact ? 111 : 130),
+            .fixed(compact ? 55 : 66), .fixed(compact ? 55 : 66), .fixed(compact ? 48 : 55), .fixed(action),
         ]
-        widths = Columns(cells, in: width - 40, gap: gap).widths
+        widths = Columns(cells, in: width - 32, gap: gap).widths
     }
 }
 
@@ -66,7 +66,6 @@ struct JobList: View {
                             act(.toggleFinished)
                         }.font(.strong)
                         Spacer()
-                        Button("View in Jobs ↗") { jobs(.browse(finished: true)) }.foregroundStyle(Palette.accent)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 20)
@@ -112,15 +111,16 @@ struct JobList: View {
                 } else { Color.clear }
             }
             .frame(width: columns.widths[1])
-            let names = ["ID", "Job", "Platform", "CPU", "Memory", "GPU", "Priority", "Status", "Start time", "End time", "Elapsed"]
+            let names = ["ID", "Job", "Project", "Platform", "CPU", "RAM", "GPU", "Priority", "Status",
+                         "Start time", "End time", "Elapsed"]
             ForEach(Array(names.enumerated()), id: \.offset) { column, name in
                 Text(name).frame(width: columns.widths[column + 2], alignment: .leading).lineLimit(1)
             }
             Color.clear.frame(width: columns.action)
         }
-        .font(.system(size: 12))
+        .font(.system(size: columns.compact ? 11 : 12))
         .foregroundStyle(Palette.dim)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .frame(height: 29)
         .background(Palette.raised)
         .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
@@ -141,9 +141,9 @@ struct JobRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             cells
-                .font(.small.monospacedDigit())
+                .font(.system(size: columns.compact ? 11 : 12).monospacedDigit())
                 .padding(.vertical, 4)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .frame(minHeight: 36)
                 .overlay(alignment: .top) { row.boundary ? Palette.edge.frame(height: 1) : nil }
             if expanded { preview }
@@ -197,7 +197,7 @@ struct JobRow: View {
             Group {
                 if row.movable, let priority {
                     JobGrip(row: row, field: priority, act: act)
-                } else { sign }
+                } else { Color.clear }
             }
             .frame(width: columns.widths[0], height: 28)
             Group {
@@ -206,13 +206,13 @@ struct JobRow: View {
                 } else { Color.clear }
             }
             .frame(width: columns.widths[1], height: 26)
-            HStack(spacing: 7) {
-                RoundedRectangle(cornerRadius: 2).fill(hue).frame(width: 9, height: 9)
-                Text(row.displayId).font(.code).foregroundStyle(Palette.dim).lineLimit(1)
-            }
-            .frame(width: columns.widths[2], alignment: .leading)
-            .help(row.displayId)
-            .contentShape(.rect).onTapGesture { open() }
+            Text(row.displayId)
+                .font(.system(size: columns.compact ? 11 : 12, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .foregroundStyle(hue.on(.white, 0.55))
+                .frame(width: columns.widths[2], alignment: .leading)
+                .help(row.displayId)
+                .contentShape(.rect).onTapGesture { open() }
             Button(action: open) {
                 name.frame(width: columns.widths[3], alignment: .leading).contentShape(.rect)
             }
@@ -220,16 +220,24 @@ struct JobRow: View {
             .help(row.about)
             .accessibilityHint(expanded ? "Hide preview" : "Show preview")
             .accessibilityAddTraits(expanded ? .isSelected : [])
-            cell(.machine, row.machine).frame(width: columns.widths[4], alignment: .leading)
-            cell(.cores, row.cores).frame(width: columns.widths[5], alignment: .leading)
-            cell(.memory, row.memory).frame(width: columns.widths[6], alignment: .leading)
-            cell(.gpu, row.gpuText).frame(width: columns.widths[7], alignment: .leading)
+            Text(row.project).lineLimit(1).help(row.project)
+                .frame(width: columns.widths[4], alignment: .leading)
+                .contentShape(.rect).onTapGesture(perform: open)
+            HStack(spacing: 4) {
+                Image(systemName: row.system?.symbol ?? "display.2")
+                    .foregroundStyle(Palette.dim).accessibilityHidden(true)
+                cell(.machine, row.machine)
+            }
+            .frame(width: columns.widths[5], alignment: .leading)
+            cell(.cores, row.cores).frame(width: columns.widths[6], alignment: .leading)
+            cell(.memory, row.memory).frame(width: columns.widths[7], alignment: .leading)
+            cell(.gpu, row.gpuText).frame(width: columns.widths[8], alignment: .leading)
             cell(.priority, row.priority, priorityHue: row.priorityHue)
-                .frame(width: columns.widths[8], alignment: .leading)
-            status.frame(width: columns.widths[9], alignment: .leading)
+                .frame(width: columns.widths[9], alignment: .leading)
+            status.padding(.trailing, 6).frame(width: columns.widths[10], alignment: .leading)
             ForEach(Array([row.started, row.ended, row.elapsed].enumerated()), id: \.offset) { index, value in
                 Text(value).lineLimit(1).help(row.timeHint).foregroundStyle(Palette.dim)
-                    .frame(width: columns.widths[10 + index], alignment: .leading)
+                    .frame(width: columns.widths[11 + index], alignment: .leading)
                     .contentShape(.rect).onTapGesture(perform: open)
             }
             HStack(spacing: 0) {
@@ -246,15 +254,6 @@ struct JobRow: View {
     }
 
     private func open() { act(.open(id: row.previewTarget)) }
-
-    private var sign: some View {
-        Image(systemName: row.look.symbol).font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(row.look == .running ? .white : row.look == .done ? Palette.ok : row.look == .failed ? Palette.bad : Palette.dim)
-            .frame(width: 24, height: 28)
-            .background(row.look == .running ? hue.on(.black, 0.62) : row.look == .failed ? Palette.badFill : .clear,
-                        in: .rect(cornerRadius: 5))
-            .onTapGesture { open() }
-    }
 
     private var name: some View {
         HStack(spacing: 7) {
@@ -283,40 +282,45 @@ struct JobRow: View {
     }
 
     private var status: some View {
-        HStack(spacing: 8) {
-            ProgressCell(progress: row.progress, hue: hue, status: row.status)
+        HStack(spacing: 3) {
+            ProgressCell(row: row)
                 .help([row.progress.text, row.progress.more, row.nextHint].filter { !$0.isEmpty }.joined(separator: "\n"))
                 .contentShape(.rect).onTapGesture { open() }
             if !row.resume.isEmpty {
-                Button("Resume") { act(.command(target: row.controls.target, command: .resume)) }
-                    .buttonStyle(PlainButton()).font(.small).foregroundStyle(Palette.accent)
-                    .help(row.resume).accessibilityLabel("Resume \(row.name)")
+                Button("Resume", systemImage: "play.circle.fill") {
+                    act(.command(target: row.controls.target, command: .resume))
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Palette.accent)
+                .help(row.resume).accessibilityLabel("Resume \(row.name)")
             }
         }
     }
 }
 
 private struct ProgressCell: View {
-    let progress: JobProgress
-    let hue: Color
-    let status: String
+    let row: Row
+    private var progress: JobProgress { row.progress }
+    private var hue: Color { row.lastSeen ? Palette.dim : row.look.queueColor }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: row.lastSeen ? "clock" : row.look.queueSymbol).accessibilityHidden(true)
+                Text(row.status).fontWeight(.medium).lineLimit(1)
+                Spacer(minLength: 0)
+                if let place = row.place { Text("#\(place)").foregroundStyle(Palette.dim) }
+                if !progress.percent.isEmpty { Text(progress.percent).bold() }
+            }
+            .foregroundStyle(hue)
             if progress.parts.count > 1 {
-                strip.frame(height: 10)
+                strip.frame(height: 5)
             } else if !progress.percent.isEmpty, let part = progress.parts.first {
                 GeometryReader { box in
-                    Color(hex: 0x2a3341)
-                    hue.frame(width: box.size.width * CGFloat(part.percent) / 100).clipShape(.rect(cornerRadius: 3))
+                    Palette.hover
+                    hue.frame(width: box.size.width * CGFloat(part.percent) / 100).clipShape(.capsule)
                 }
-                .frame(height: 6)
-                .clipShape(.rect(cornerRadius: 3))
-            }
-            HStack(spacing: 3) {
-                Text(progress.parts.count > 1 ? progress.text : status).lineLimit(1)
-                Spacer(minLength: 0)
-                if !progress.percent.isEmpty { Text(progress.percent).bold() }
+                .frame(height: 3)
+                .clipShape(.capsule)
             }
             if let remark = progress.remark { Text(remark.text).foregroundStyle(remark.tone.color) }
         }
@@ -342,7 +346,7 @@ private struct ProgressCell: View {
 
     private func color(_ look: Look) -> Color {
         switch look {
-        case .done: hue
+        case .done: Palette.ok
         case .running: Color(hex: 0x465369)
         case .failed, .stopped, .paused: look.color
         case .waiting: Color(hex: 0x2a3341)

@@ -2,8 +2,8 @@
 
 pub(super) use super::Row;
 use super::controls::{self, Location};
-use super::{Look, Memory, Param, Part, Progress, QueueFieldKind, detail, fits, job_hue, machine_name};
-use crate::shared::{Remark, Tone, matches};
+use super::{Look, Memory, Param, Part, Progress, QueueFieldKind, detail, fits, job_hue, last_seen, machine_name};
+use crate::shared::{Remark, System, Tone, matches};
 use comsolq_shared::queue::{Candidate, Job, JobState, Priority};
 use comsolq_shared::{State, words};
 use std::cmp::Ordering;
@@ -186,7 +186,7 @@ pub(super) fn active(memory: &Memory, data: &Data, filter: bool) -> Vec<Row> {
         .state
         .jobs
         .iter()
-        .filter(|job| job.is_active() && (!filter || memory.matches_job(job)))
+        .filter(|job| job.is_active() && (!filter || memory.matches_job(data.state, job)))
         .collect::<Vec<_>>();
     jobs.sort_by(|a, b| a.start.unwrap_or_default().total_cmp(&b.start.unwrap_or_default()));
     jobs.into_iter().map(|job| row(memory, data, &Entry::single(job), None)).collect()
@@ -194,7 +194,8 @@ pub(super) fn active(memory: &Memory, data: &Data, filter: bool) -> Vec<Row> {
 
 pub(super) fn selected(memory: &Memory, data: &Data) -> Option<Row> {
     let id = memory.selected_id()?;
-    let job = data.state.jobs.iter().find(|job| job.id == id && job.is_active() && memory.matches_job(job))?;
+    let job =
+        data.state.jobs.iter().find(|job| job.id == id && job.is_active() && memory.matches_job(data.state, job))?;
     Some(row(memory, data, &Entry::single(job), None))
 }
 
@@ -306,6 +307,11 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
     let memory_text = selected(QueueFieldKind::Memory)
         .unwrap_or_else(|| shown[0].memory.map_or_else(|| "—".into(), |n| format!("{n} GB{each}")));
     let current = shown[0];
+    let system = target_id(current)
+        .filter(|id| shown.iter().all(|job| target_id(job) == Some(*id)))
+        .and_then(|id| state.machine(id))
+        .filter(|machine| !machine.system.is_empty())
+        .map(|machine| System::of(&machine.system));
     let gpu_text = selected(QueueFieldKind::Gpu).unwrap_or_else(|| {
         if current.is_waiting() || current.start.is_none() || !data.live.contains(current.id.as_str()) {
             "—".into()
@@ -318,10 +324,20 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
     let priority_text = selected(QueueFieldKind::Priority).unwrap_or_else(|| priority(current.priority).into());
     let start = current.start.filter(|_| !current.is_waiting());
     let end = current.ended_at.filter(|_| current.is_ended());
-    let (started, ended, elapsed, time_hint) = times(start, end, state.now, current.is_active());
+    let seen = last_seen(state, current);
+    let (started, ended, elapsed, mut time_hint) = times(start, end, seen.unwrap_or(state.now), current.is_active());
+    if let Some(seen) = seen {
+        time_hint = format!("Started {} · Last seen {}", start.map_or("—".into(), words::stamp), words::stamp(seen));
+    }
+    let status = match current.state {
+        _ if seen.is_some() => "Last seen",
+        JobState::Stopping => "Stopping",
+        _ => entry.look().label(),
+    };
     Row {
         id: entry.id.into(),
         display_id: entry.id.into(),
+        project: first.project.clone(),
         name: data.batch_names.get(entry.id).copied().unwrap_or(&first.name).to_owned(),
         subtitle,
         about,
@@ -342,6 +358,8 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
         file,
         params,
         machine: machines.join(", "),
+        system,
+        last_seen: seen.is_some(),
         cores,
         memory: memory_text,
         gpu_text,
@@ -349,7 +367,7 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
         ended,
         elapsed,
         time_hint,
-        status: if current.state == JobState::Stopping { "Stopping" } else { entry.look().label() }.into(),
+        status: status.into(),
         next_up,
         next_hint,
         boundary: false,
@@ -385,10 +403,13 @@ pub(super) fn cutoff_notice(state: &State, job: &Job) -> String {
     format!("Cutoff may interrupt lower-priority jobs on {host}. Interrupted jobs restart from scratch.")
 }
 
+fn target_id(job: &Job) -> Option<&str> {
+    if job.is_waiting() { job.set.machine.as_deref() } else { job.machine.as_deref() }
+}
+
 pub(super) fn target(state: &State, job: &Job) -> String {
-    let (id, fallback) =
-        if job.is_waiting() { (&job.set.machine, "Any computer") } else { (&job.machine, "Unassigned") };
-    id.as_ref().map_or_else(|| fallback.into(), |id| machine_name(state, id))
+    let fallback = if job.is_waiting() { "Any computer" } else { "Unassigned" };
+    target_id(job).map_or_else(|| fallback.into(), |id| machine_name(state, id))
 }
 
 pub(super) fn priority(priority: Priority) -> &'static str {
@@ -472,6 +493,10 @@ fn progress_of_job(state: &State, job: &Job) -> Progress {
 
 /// Elapsed time and recorded outcomes.
 fn time(state: &State, job: &Job) -> (String, String) {
+    if let Some(seen) = last_seen(state, job) {
+        let status = if job.state == JobState::Stopping { "Stopping" } else { "Running" };
+        return (format!("Last seen {}", words::stamp(seen)), format!("{status} · {}", detail::progress(job)));
+    }
     let ended = |word: &str| {
         let at = job.ended_at.unwrap_or(state.now);
         (

@@ -189,6 +189,32 @@ fn commit_cannot_overwrite_even_a_new_empty_folder() {
     assert!(Stage::new(&destination).is_err());
 }
 
+#[cfg(windows)]
+#[test]
+fn commit_waits_for_a_reader_of_a_staged_input() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_temp, root) = folder();
+    let destination = root.join("received");
+    let files = vec![entry("input/Fan.java", b"1")];
+    let mut stage = Stage::new(&destination).unwrap();
+    stage.write(&files, Cursor::default(), b"1").unwrap();
+    let scratch = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let reader = fs::File::options()
+        .read(true)
+        .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+        .open(scratch.join("input/Fan.java"))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(reader);
+    });
+    stage.commit(&files).unwrap();
+    release.join().unwrap();
+    verify(&destination, &files).unwrap();
+    assert!(!scratch.exists());
+}
+
 #[test]
 fn abort_does_not_remove_replaced_or_unlisted_files() {
     let (_temp, root) = folder();

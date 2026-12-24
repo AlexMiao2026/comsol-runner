@@ -131,6 +131,7 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
         files: vec![file.display().to_string()],
         runs: Some(csv.display().to_string()),
         name: None,
+        project: Some("test others".into()),
         params: vec![],
         each: vec![],
         study: None,
@@ -142,8 +143,13 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
     assert!(!jobs.path().join("J3").exists());
     let measured = Action::Measure(Measure::File { file: file.display().to_string(), params: vec![], study: None });
     assert_eq!(pair.run(&project, measured, true, false)?["measurement"], "preview");
-    assert_eq!(pair.run(&project, submit.clone(), false, false)?["project"], "fan-noise");
-    assert_eq!(pair.run(&project, submit, false, false)?["duplicates"], json!(["J3.1", "J3.2"]));
+    assert_eq!(pair.run(&project, submit.clone(), false, false)?["project"], "test others");
+    assert_eq!(pair.run(&project, submit.clone(), false, false)?["duplicates"], json!(["J3.1", "J3.2"]));
+    let Action::Submit(mut other_project) = submit else { unreachable!() };
+    other_project.project = Some("test Sonic".into());
+    let preview = pair.run(&project, Action::Submit(other_project), true, false)?;
+    assert_eq!(preview["project"], "test Sonic");
+    assert_eq!(preview["jobs"], json!(["J4.1", "J4.2"]));
     assert_eq!(fs::read_to_string(jobs.path().join("J3/original/curve.txt"))?, "curve");
     assert_eq!(pair.run(&project, Action::Mine, false, false)?["ids"], json!(["J3"]));
     let other = temp.path().join("elsewhere/fan-noise");
@@ -183,7 +189,9 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
     fs::hard_link(&curve, &alias)?;
     assert!(pair.run(&project, again.clone(), false, false).is_err());
     fs::remove_file(alias)?;
-    assert_eq!(pair.run(&project, again, false, false)?["id"], "J4");
+    let rerun = pair.run(&project, again, false, false)?;
+    assert_eq!(rerun["id"], "J4");
+    assert_eq!(rerun["project"], "test others");
     assert_eq!(fs::read_to_string(jobs.path().join("J4/original/curve.txt"))?, "curve");
     Ok(())
 }
