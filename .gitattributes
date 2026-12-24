@@ -1,0 +1,2 @@
+/builder.command text eol=lf
+/builder.bat text eol=crlf

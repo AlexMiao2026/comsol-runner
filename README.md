@@ -51,6 +51,25 @@ before moving on to lower priorities.
 
 Needs Rust 1.95 or newer, on Windows also Node 22.12 or newer and Microsoft's C++ Build Tools, on the Mac Xcode.
 
+### With Builder
+
+If you use the shared Builder, choose **R** in Builder General or use the launcher in this
+repository. The launcher looks for `0_devControl/builder` under a parent folder. Set `BUILDER_HOME`
+to the Builder folder if it lives elsewhere.
+
+| Task | Windows | Mac |
+|---|---|---|
+| List commands | `.\builder.bat info` | `./builder.command info` |
+| Check prerequisites | `.\builder.bat doctor` | `./builder.command doctor` |
+| Preview a build | `.\builder.bat --dry-run build dist` | `./builder.command --dry-run build dist` |
+| Open an existing build | `.\builder.bat run dist` | `./builder.command run dist` |
+
+Builder General accepts the same commands after `comsolrunner`, for example `builder_general.bat comsolrunner info`.
+Use `dev` for development, `test` for checks, `build dist`, `build max` or `build release` for a tier,
+and `build installer` for an installer. The Mac also supports `app-self`.
+
+### Development without Builder
+
 | | Windows | Mac |
 |---|---|---|
 | Engine and command | `cargo build` | `cargo build` |
@@ -103,7 +122,7 @@ To open the live window, omit `--example` on Windows or `--args --example` on th
 | [`plan/`](plan/) | [requirements](plan/requirements.md) with the owner's words, [design](plan/design.md), [roadmap](plan/roadmap.md) |
 | [`docs/agents/`](docs/agents/README.md) | how an AI agent controls the runner: [guide](docs/agents/README.md), [commands](docs/agents/commands.md), [script rules](docs/agents/script.md), [memory](docs/agents/memory.md), [problems](docs/agents/problems.md), [example script](docs/agents/TipSweep.java) |
 | [`research/`](research/README.md) | what our own runs show, how much memory models need, how an AI agent can be told something, existing tools, COMSOL's licence, interfaces, Rust and Tauri |
-| [`tools/`](tools/check.py) | project checks, engine measurements and the optional [Windows restart check](docs/testing.md#windows-engine-restart) |
+| [`tools/`](tools/check.py) | project checks, engine measurements, the optional [Windows restart check](docs/testing.md#windows-engine-restart) and the [Builder adapter](tools/builder/) |
 
 How the code is divided is in [ARCHITECTURE.md](ARCHITECTURE.md), rules for changing it in
 [AGENTS.md](AGENTS.md).

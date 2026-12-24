@@ -4,6 +4,8 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) first: three blocks, one folder for each page, who may use whom.
   [README.md](README.md#build-and-run) has the commands to build and run.
+- When the shared [Builder](README.md#with-builder) is available, use `.\builder.bat` or `./builder.command`
+  with a named command for builds and launches. Use `info` to list commands and `--dry-run` to preview a build.
 - What is wanted is in [plan/requirements.md](plan/requirements.md) in the owner's own words, how it should
   work in [plan/design.md](plan/design.md). The [roadmap](plan/roadmap.md) says what comes next and how each
   step is checked.

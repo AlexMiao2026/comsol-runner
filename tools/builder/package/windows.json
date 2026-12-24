@@ -1,0 +1,10 @@
+{
+  "mainBinaryName": "comsol-runner",
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../../../target/release/comsolq.exe": "comsolq.exe",
+      "../../../target/release/comsolq-engine.exe": "comsolq-engine.exe"
+    }
+  }
+}
