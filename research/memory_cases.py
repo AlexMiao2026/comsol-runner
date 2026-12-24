@@ -4,9 +4,9 @@
     py -3 research/memory_cases.py cube-sweep   # only those whose name begins like this
     py -3 research/memory_cases.py --list       # the names, runs nothing
 
-Each case is one COMSOL run of engine/MemoryCases.java. The results replace the rows of the same
-cases in engine/memory-cases.csv, the table the runner starts with. Windows only: the engine will do
-the same on the Mac.
+Each case is one COMSOL run of MemoryCases.java in backend/engine/src/memory. The results replace the
+rows of the same cases in memory-cases.csv there, the table the runner starts with. Windows only: the
+engine will do the same on the Mac.
 
 RAM is what the run really occupied. Reserved is what Windows had to promise it, which counts
 against RAM plus page file. A run that asks for more than is left ends with "Out of memory", even if
@@ -27,9 +27,9 @@ import threading
 import time
 from pathlib import Path
 
-ENGINE = Path(__file__).resolve().parents[1] / "engine"
-SCRIPT = ENGINE / "MemoryCases.java"
-TABLE = ENGINE / "memory-cases.csv"
+MEMORY = Path(__file__).resolve().parents[1] / "backend" / "engine" / "src" / "memory"
+SCRIPT = MEMORY / "MemoryCases.java"
+TABLE = MEMORY / "memory-cases.csv"
 COMSOL = Path(r"C:\Program Files\COMSOL\COMSOL64\Multiphysics\bin\win64")
 COLUMNS = ("computer", "comsol", "shape", "study", "gpu", "cores", "n", "elements", "unknowns", "ram_gb", "reserved_gb", "gpu_gb", "seconds")
 CORES = 4

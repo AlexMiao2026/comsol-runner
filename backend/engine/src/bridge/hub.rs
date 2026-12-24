@@ -1,0 +1,340 @@
+//! One reconnect loop per registered helper. Connections only become available to the
+//! scheduler after the queue verifies the registration and saves the new hardware.
+
+#[cfg(test)]
+mod tests;
+
+use super::{COMMAND, Helper, Pin, Sample, TIMEOUT, registered, transport};
+use crate::settings::{self, probe::Description};
+use crate::shared::doors::Order;
+use crate::shared::{Result, now, seconds};
+use comsolq_engine::relay::Peer;
+use comsolq_engine::runs::{command, worker::remote::Link};
+use comsolq_shared::settings::Machine;
+use comsolq_shared::{Answer, Call, Request, queue};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+#[derive(PartialEq)]
+struct Target {
+    id: String,
+    address: String,
+    pin: Pin,
+    comsol: String,
+}
+
+struct Slot {
+    target: Arc<Target>,
+    allowed: Arc<AtomicBool>,
+    stop: Sender<()>,
+    link: Link,
+    last: Option<(i64, Sample)>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.allowed.store(false, Ordering::Release);
+        self.link.set(None);
+        let _ = self.stop.send(());
+    }
+}
+
+pub struct Update {
+    target: Arc<Target>,
+    event: Event,
+}
+
+enum Event {
+    Up(Peer, Box<Description>, Sample, Sender<()>),
+    Usage(Sample),
+    Down(String),
+}
+
+pub struct Hub<T> {
+    orders: Sender<Order<T>>,
+    slots: HashMap<String, Slot>,
+    replay: bool,
+    isolated: bool,
+}
+
+impl<T> Drop for Hub<T> {
+    fn drop(&mut self) {
+        // At shutdown, interrupt the active transports before the process exits.
+        let peers: Vec<_> = self.slots.values().filter_map(|slot| slot.link.peer()).collect();
+        self.slots.clear();
+        for peer in peers {
+            peer.close();
+        }
+    }
+}
+
+impl<T: Send + 'static> Hub<T> {
+    pub fn new(orders: Sender<Order<T>>) -> Result<Self> {
+        Ok(Self {
+            orders,
+            slots: HashMap::new(),
+            replay: command::replay_home()?.is_some(),
+            isolated: std::env::var_os("COMSOLQ_HOME").is_some(),
+        })
+    }
+
+    pub fn refresh(&mut self, db: &Connection, machines: &[Machine]) -> Result<HashMap<String, Link>> {
+        let mut current = HashMap::new();
+        for machine in machines {
+            let Some(address) = &machine.address else { continue };
+            let Some(pin) = registered(db, &machine.id)? else { continue };
+            if pin.replay != self.replay || pin.folder != machine.folder || (self.isolated && !self.replay) {
+                continue;
+            }
+            let target = Arc::new(Target {
+                id: machine.id.clone(),
+                address: address.clone(),
+                pin,
+                comsol: machine.comsol.clone(),
+            });
+            let mut link = Link::default();
+            if let Some(existing) = self.slots.get(&machine.id) {
+                link = existing.link.clone();
+                if existing.target == target {
+                    current.insert(machine.id.clone(), link);
+                    continue;
+                }
+            }
+            self.slots.remove(&machine.id);
+            let (stop, cancel) = mpsc::channel();
+            let allowed = Arc::new(AtomicBool::new(true));
+            let supervisor =
+                Supervisor { target: target.clone(), orders: self.orders.clone(), allowed: allowed.clone(), cancel };
+            thread::Builder::new().spawn(move || supervisor.run())?;
+            self.slots.insert(machine.id.clone(), Slot { target, link: link.clone(), stop, allowed, last: None });
+            current.insert(machine.id.clone(), link);
+        }
+        self.slots.retain(|id, _| current.contains_key(id));
+        Ok(current)
+    }
+
+    /// Machine edits can race the arrival of a connection. Never grant a previous registration access.
+    pub fn observe(&mut self, db: &Connection, update: Update, log: &crate::shared::log::Log) -> Result<bool> {
+        let id = &update.target.id;
+        let Some(slot) = self.slots.get_mut(id).filter(|s| Arc::ptr_eq(&s.target, &update.target)) else {
+            return Ok(false);
+        };
+        match update.event {
+            Event::Up(peer, info, sample, accepted) => {
+                if peer.alive() {
+                    settings::connected(db, id, *info)?;
+                    slot.last = Some((now(), sample));
+                    slot.link.set(Some(peer));
+                    let _ = accepted.send(());
+                    return Ok(true);
+                }
+            }
+            Event::Usage(sample) => {
+                if slot.link.peer().is_some() {
+                    slot.last = Some((now(), sample));
+                }
+            }
+            Event::Down(reason) => {
+                slot.link.set(None);
+                if let Some((last, _)) = slot.last {
+                    db.execute("UPDATE machine SET seen_at=? WHERE id=?", rusqlite::params![last, id])?;
+                }
+                log.write(&format!("Cannot reach {id}: {reason}"));
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn samples(&self, machines: &mut [Machine]) -> HashMap<String, Sample> {
+        let mut active = HashMap::new();
+        for machine in machines.iter_mut().filter(|m| m.address.is_some()) {
+            machine.online = false;
+            let Some(slot) = self.slots.get(&machine.id) else { continue };
+            let Some((last, sample)) = slot.last else { continue };
+            machine.others = sample.usage;
+            machine.disk = sample.disk;
+            machine.disk_total = sample.total;
+            machine.last_seen = seconds(last);
+            machine.online = slot.link.peer().is_some();
+            if machine.online {
+                active.insert(machine.id.clone(), sample);
+            }
+        }
+        active
+    }
+}
+
+struct Supervisor<T> {
+    target: Arc<Target>,
+    orders: Sender<Order<T>>,
+    allowed: Arc<AtomicBool>,
+    cancel: Receiver<()>,
+}
+
+impl<T: Send + 'static> Supervisor<T> {
+    fn send(&self, event: Event) -> Result<()> {
+        let update = Update { target: self.target.clone(), event };
+        self.orders.send(Order::Remote(Box::new(update))).map_err(|_| "The queue stopped.".into())
+    }
+
+    fn run(self) {
+        let mut delay = 1;
+        while self.allowed.load(Ordering::Acquire) {
+            let access = Access {
+                machine: self.target.id.clone(),
+                orders: self.orders.clone(),
+                allowed: self.allowed.clone(),
+                verified: Arc::default(),
+                watcher: Mutex::default(),
+            };
+            let verified = access.verified.clone();
+            let outcome =
+                transport::connect(&self.target.address, move |peer, method, body| access.handle(peer, method, body))
+                    .and_then(|peer| {
+                        let result = self.follow(&peer, &verified);
+                        peer.close();
+                        result
+                    });
+            if *verified.lock().unwrap() {
+                delay = 1;
+            }
+            let reason = match outcome {
+                Ok(()) => break,
+                Err(e) if delay == 1 => e.to_string(),
+                Err(_) => String::new(),
+            };
+            if (!reason.is_empty() && self.send(Event::Down(reason)).is_err()) || !self.wait(delay) {
+                break;
+            }
+            delay = (delay * 2).min(15);
+        }
+    }
+
+    fn wait(&self, seconds: u64) -> bool {
+        matches!(self.cancel.recv_timeout(Duration::from_secs(seconds)), Err(RecvTimeoutError::Timeout))
+    }
+
+    fn follow(&self, peer: &Peer, verified: &Mutex<bool>) -> Result<()> {
+        let helper = Helper::read(peer)?;
+        if helper.pin != self.target.pin || helper.info.comsol != self.target.comsol {
+            return Err("Unexpected helper, job folder or COMSOL installation.".into());
+        }
+        if !self.allowed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // The helper can forward a request as soon as it receives attach. Hold those
+        // requests until the queue accepts this registration or we close the link.
+        {
+            let mut ready = verified.lock().unwrap();
+            self.attach(peer, helper).inspect_err(|_| peer.close())?;
+            *ready = true;
+        }
+        while self.wait(1) {
+            let sample = peer.call("helper.sample", Value::Null, TIMEOUT)?;
+            self.send(Event::Usage(Sample::read(sample)?))?;
+        }
+        Ok(())
+    }
+
+    fn attach(&self, peer: &Peer, helper: Helper) -> Result<()> {
+        let sample = peer.call("helper.attach", json!(helper.pin), TIMEOUT)?;
+        let (accepted, ready) = mpsc::channel();
+        self.send(Event::Up(peer.clone(), Box::new(helper.info), Sample::read(sample)?, accepted))?;
+        ready.recv_timeout(TIMEOUT).map_err(|_| "Could not register the helper.")?;
+        Ok(())
+    }
+}
+
+struct Access<T> {
+    machine: String,
+    orders: Sender<Order<T>>,
+    allowed: Arc<AtomicBool>,
+    verified: Arc<Mutex<bool>>,
+    watcher: Mutex<Option<Receiver<Answer>>>,
+}
+
+type Reply<T> = std::result::Result<T, String>;
+
+// A lost queue is a disconnect, not an answer to the command. Closing before
+// returning keeps the relay from sending a refusal to a pending helper wait.
+fn disconnect(peer: &Peer) -> String {
+    peer.close();
+    "The queue stopped.".into()
+}
+
+fn receive(peer: &Peer, replies: &Receiver<Answer>, timeout: Duration, late: &str) -> Reply<Answer> {
+    replies.recv_timeout(timeout).map_err(|error| match error {
+        RecvTimeoutError::Disconnected => disconnect(peer),
+        RecvTimeoutError::Timeout => late.into(),
+    })
+}
+
+impl<T> Access<T> {
+    fn handle(&self, peer: &Peer, method: &str, body: Value) -> Reply<Value> {
+        if !*self.verified.lock().unwrap() {
+            return Err("The helper is not registered.".into());
+        }
+        self.check_link(peer)?;
+        match method {
+            "queue.ask" => {
+                let call: Call = serde_json::from_value(body).map_err(|e| e.to_string())?;
+                if !matches!(
+                    &call.request,
+                    Request::State
+                        | Request::Queue(queue::Request::Pause { .. } | queue::Request::Timeline { .. })
+                        | Request::Settings(_)
+                        | Request::Files(_)
+                ) {
+                    return Err("Make this request on the computer with the queue.".into());
+                }
+                Ok(json!(self.ask(peer, call, None)?))
+            }
+            "queue.watch" => {
+                let mut watcher = self.watcher.lock().unwrap();
+                if body == true {
+                    let (states, news) = mpsc::sync_channel(1);
+                    self.send(peer, Order::Watch { states })?;
+                    *watcher = Some(news);
+                }
+                let news = watcher.as_ref().ok_or("No subscription.")?;
+                Ok(json!(receive(peer, news, TIMEOUT, "No queue update.")?))
+            }
+            "queue.unwatch" => {
+                self.watcher.lock().unwrap().take();
+                Ok(Value::Null)
+            }
+            m if m.starts_with("gateway.") => {
+                crate::gateway::receive(peer, &self.machine, method, body, |call, origin| self.ask(peer, call, origin))
+            }
+            _ => Err("Unknown queue request.".into()),
+        }
+    }
+
+    fn check_link(&self, peer: &Peer) -> Reply<()> {
+        if !self.allowed.load(Ordering::Acquire) || !peer.alive() {
+            return Err(disconnect(peer));
+        }
+        Ok(())
+    }
+
+    fn send(&self, peer: &Peer, order: Order<T>) -> Reply<()> {
+        // Registration can be revoked while the gateway is receiving files.
+        self.check_link(peer)?;
+        self.orders.send(order).map_err(|_| disconnect(peer))
+    }
+
+    fn ask(&self, peer: &Peer, call: Call, origin: Option<crate::gateway::Origin>) -> Reply<Answer> {
+        if matches!(call.request, Request::Quit | Request::Watch) {
+            return Err("This request cannot be forwarded.".into());
+        }
+        let (answer, reply) = mpsc::channel();
+        self.send(peer, Order::Ask { call, answer, origin })?;
+        receive(peer, &reply, COMMAND, "No response from the queue.")
+    }
+}

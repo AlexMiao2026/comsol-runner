@@ -1,7 +1,8 @@
 # When something goes wrong
 
 Start with `comsolq show ID`. It names the stage, the reason and, for a running job, every check.
-`comsolq show ID --log` adds the last log lines.
+`comsolq show ID --log` adds the last log lines. The examples below illustrate possible causes.
+Use `comsolq wait ID` for updates. [External notices](README.md#being-told) need setup.
 
 ## Warnings while a job runs
 
@@ -38,7 +39,7 @@ nothing else of it goes on. Runs that are done can already be fetched.
 | start | `Entity has no selection` | A selection is empty, often after a change of the geometry. Print the number of selected faces before you solve: `model.component("comp1").selection("root").entities(2).length`. |
 | start | `Unknown property`, `Failed to generate mesh` | COMSOL's text names the feature. |
 | run | `The solver did not converge at load step 18 of 24.`, or inside a load ramp `... at load = 0.36.` | Use smaller steps or a better start. More cores do not help. The steps solved so far are in `partial.mph`. |
-| run | `Too large for every computer: its solver asked for 62 GB. COMSOL may use 52 GB on Windows and 36 GB on the Mac.` | It was ended before the memory ran out. [Make it smaller](memory.md#too-large-for-every-computer) and submit it. Unchanged it fails at once. |
+| run | `Too large for every computer: its solver asked for 62 GB. COMSOL may use 52 GB locally.` | It was ended before the memory ran out. [Make it smaller](memory.md#too-large-for-every-computer) and submit it. Unchanged it fails at once. |
 | run | `Out of memory` | The runner has already tried it again: with 1.5 times the memory, or without the GPU if the memory of the GPU was full. The model is [too large](memory.md#too-large-for-every-computer). |
 | any | `access denied` | The script uses a file, a setting or the environment through Java ([what is allowed](script.md#files)). |
 | check | `strain.png was not written.` | COMSOL ended normally but the file is missing. Is the name in the script exactly the one under `//RUN out`, with `./` in front? If it is, see in the log whether the export ran: a picture shows as `Generating image`. |
@@ -67,19 +68,27 @@ nothing else of it goes on. Runs that are done can already be fetched.
 
 | Reason | What to do |
 |---|---|
-| `Being measured: COMSOL builds the mesh, nothing is solved yet.` | Nothing. While a new model waits, the runner estimates how much memory it needs. That takes about half a minute. |
-| `May need 45 GB of memory. Windows has only 41 GB free until J146 ends.` | Wait. This is an estimate. A minute or two after the start its solver says the right number. |
-| `May need 88 GB of memory, so it waits for all 52 GB that COMSOL may use on Windows, free when J135 ends.` | Wait. An estimate can be far too high. The job starts alone. If its solver asks for less, other jobs start beside it. |
-| `Needs 24 GB of memory. Windows has only 16 GB free until J144 ends.` | Wait. The number comes from earlier runs or from its own solver. In the second case the job has already started once and was ended again, which `show` lists. |
-| `Paused: it uses 37 GB and still grows. It goes on with 49 GB when J143 has ended.` | Nothing. The run keeps what it has solved. |
+| Measuring the mesh | Wait for the first size reading. [COMSOL can already be solving](memory.md#ask-the-runner) when the reading arrives. |
+| `Waiting for memory on Windows.` | Wait for enough memory to be free. The [booking](memory.md) can change as the solver runs. |
+| `Waiting for J141 to stop.` | A Cutoff needs resources that are still in use. Wait for the stop to finish. |
+| `Restarts after J146.` | A [Cutoff](commands.md#priorities) interrupted the run. Wait on the same job number. Its next attempt starts from scratch. |
+| Frozen because memory is low | Wait for enough memory to be free. A frozen run keeps what it has solved. |
 | `Paused by the runner: the first runs of this batch failed for the same reason.` | [A question to you](#questions-to-you). You may answer it before you are asked. |
 | `Paused by ...` anyone else | Someone holds it back. If it was not you, ask before you use `comsolq resume`. |
-| `Needs the GPU, in use until J141 ends.` | Wait. `comsolq set J146 --gpu off --dry-run` tells whether it would finish sooner without the GPU. |
-| `Needs 16 cores. Windows has only 8 free until J143 ends.` | Wait. `comsolq set J146 --cores 8 --dry-run` tells whether fewer cores would be sooner. |
-| `Needs 16 cores and 40 GB. The Mac has 12 cores and 36 GB for COMSOL now.` | The job is fixed to more than the owner allows there now. Set it back: `comsolq set J146 --machine auto --cores auto --memory auto`. |
-| `The queue is paused.`, `Waiting for the Mac, which is paused.` | Do not resume it yourself. `comsolq machine` says who paused it: the owner, or the runner after three failures ([below](#the-runner-itself)). |
-| `Waiting for the Mac, which has 8 GB of free disk and must keep 10.` | Tell the owner, and offer to [clean up](commands.md#clean). |
-| `Waiting for the Mac, which is offline.` | The job is fixed to the Mac. `comsolq set J146 --machine auto` frees it. Jobs that already run there go on and report later. |
+| `Waiting for the GPU on Windows.` | Wait, or preview a CPU run with `comsolq set J146 --gpu off --dry-run`. |
+| `Waiting for cores on Windows.` | Wait, or preview a smaller request with `comsolq set J146 --cores 8 --dry-run`. |
+| `Not enough cores on Mac for 16 cores and 40 GB.` | Check the limits and current use with `comsolq machine`. If suitable, try `comsolq set J146 --cores auto --memory auto --dry-run`. |
+| `The queue is paused.`, `Takes no new jobs on Mac.` | Do not resume it yourself. Check `comsolq machine` for the reason. |
+| `Too little free disk on Mac.` | Tell the owner, and offer to [clean up](commands.md#clean). |
+| No connection to the Mac | Wait for the link to return. Use `comsolq set J146 --machine auto` only if all eligible computers are approved. |
+
+## Saving files from a helper
+
+Run `comsolq show ID` for a single run to see its last 20 events. If you see
+`cannot save the helper's files`, the queue retries automatically after 1 second, doubling
+the delay up to 60 seconds. Give the owner the full message so they can check free space,
+file ownership and any conflicting file on the queue computer. Keep both copies intact.
+Do not edit the files by hand or start the run again.
 
 ## The runner itself
 
@@ -87,8 +96,8 @@ Exit code 5 means that the engine cannot be reached. Running COMSOL jobs go on w
 
 | Answer | What to do |
 |---|---|
-| `This command runs as another Windows user.` | In Codex this is its sandbox. The [rule for `comsolq`](README.md#for-the-owner) is missing: ask the owner for it. |
-| `No connection to the computer with the queue.` | You are on another computer. Wait: the connection comes back by itself, and your jobs go on. `comsolq wait` goes on waiting. |
+| `This command runs as another Windows user.` | Check the account and [sandbox access](README.md#for-the-owner) with the owner. |
+| No connection to the queue | On a helper this can mean the link is down. Ask the owner to check `comsolq machine` on the queue computer and `comsolq engine log` on both. An accepted job may still be running. Check its number before repeating a change. |
 | `The owner has stopped the engine.` | Ask before you start it. |
 | `The engine does not answer.` | `comsolq engine start`. If it ends again: `comsolq engine log`, and tell the owner. |
 

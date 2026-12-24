@@ -1,0 +1,135 @@
+//! What the engine, the command and the window tell each other.
+//!
+//! ```text
+//!  comsolq, window ---- Call ----> engine      one line of JSON each, over a local socket
+//!                  <--- Answer ---
+//! ```
+//!
+//! Every page has its own requests and its own part of the [`State`]: [`queue`], [`files`] and [`settings`].
+//! A new action begins here. After that the compiler names every place that has to know it.
+
+pub mod connection;
+pub mod files;
+pub mod queue;
+pub mod settings;
+pub mod starting;
+pub mod words;
+pub mod work;
+
+use serde::{Deserialize, Serialize};
+
+/// A request and who makes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    /// [`OWNER`], or an agent by the name of its program.
+    pub who: String,
+    /// What was typed, if it came from the command line. The history shows it.
+    pub command: Option<String>,
+    pub request: Request,
+}
+
+pub const OWNER: &str = "owner";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Request {
+    /// The state, once.
+    State,
+    /// The state now and after every change, until the connection is closed.
+    Watch,
+    Queue(queue::Request),
+    Files(files::Request),
+    Settings(settings::Request),
+    Work(Box<work::Request>),
+    /// Takes a change back. Its number stood in the answer to it.
+    Undo {
+        number: i64,
+        context: work::Context,
+    },
+    /// Ends the engine.
+    Quit,
+}
+
+impl From<queue::Request> for Request {
+    fn from(request: queue::Request) -> Self {
+        Self::Queue(request)
+    }
+}
+
+impl From<work::Request> for Request {
+    fn from(request: work::Request) -> Self {
+        Self::Work(Box::new(request))
+    }
+}
+
+impl From<files::Request> for Request {
+    fn from(request: files::Request) -> Self {
+        Self::Files(request)
+    }
+}
+
+impl From<settings::Request> for Request {
+    fn from(request: settings::Request) -> Self {
+        Self::Settings(request)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    /// It was done. The message is a full sentence, shown as it is.
+    Done {
+        message: String,
+        undo: Option<i64>,
+    },
+    /// Nothing was changed, and this is why.
+    Refused {
+        message: String,
+    },
+    State(Box<State>),
+    Report(Box<work::Report>),
+    /// The files in the folder of a job.
+    Inside {
+        folder: String,
+        files: Vec<files::Inside>,
+    },
+}
+
+impl Answer {
+    pub fn done(message: impl Into<String>, undo: Option<i64>) -> Self {
+        Self::Done { message: message.into(), undo }
+    }
+
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::Refused { message: message.into() }
+    }
+}
+
+/// Everything the engine knows that a page or a command shows. Times are seconds since 1970, memory and disk
+/// are in GB, files in MB.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    /// The engine's clock.
+    pub now: f64,
+    /// The whole queue is paused: nothing new starts.
+    pub paused: bool,
+    /// In the order the engine met them.
+    pub projects: Vec<String>,
+    pub batches: Vec<queue::Batch>,
+    /// All runs that wait or go on, and the last ones that ended.
+    pub jobs: Vec<queue::Job>,
+    /// First page of run history. Its timestamps are in milliseconds.
+    #[serde(default)]
+    pub timeline: queue::Timeline,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_counts: Option<queue::RunCounts>,
+    pub folders: Vec<files::Folder>,
+    pub machines: Vec<settings::Machine>,
+}
+
+impl State {
+    pub fn machine(&self, id: &str) -> Option<&settings::Machine> {
+        self.machines.iter().find(|m| m.id == id)
+    }
+}

@@ -1,0 +1,392 @@
+use super::*;
+use crate::settings;
+use comsolq_engine::relay::Peer;
+use comsolq_engine::runs::transfer::Transfers;
+use comsolq_engine::runs::worker::{Sample, remote::Server};
+use comsolq_shared::connection::{Connection as Socket, Listener};
+use comsolq_shared::settings::Usage;
+use serde_json::json;
+use std::time::Duration;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+fn add_helper(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "INSERT INTO machine(id,name,address,comsol_path,job_folder,system,chip,cores,memory_mb,core_limit,memory_limit_mb)
+         VALUES('lab','Lab','lab','','jobs','Windows','CPU',16,32768,16,24576);
+         UPDATE job SET asked_machine='lab' WHERE id='J2.3'")?;
+    Ok(())
+}
+
+fn register(db: &Connection) -> Result<()> {
+    let pin = serde_json::from_value(json!({"id":"a".repeat(32),"folder":"jobs","replay":true}))?;
+    crate::bridge::register(db, "lab", &pin, true)
+}
+
+fn pair(
+    handle: impl Fn(&Peer, &str, Value) -> std::result::Result<Value, String> + Send + Sync + 'static,
+) -> Result<(Peer, Peer)> {
+    let dir = tempfile::tempdir()?;
+    let listener = Listener::bind(dir.path())?;
+    let incoming = thread::spawn(move || Peer::accept(listener.accept().unwrap(), true, handle).unwrap());
+    let queue = Peer::accept(Socket::open(dir.path())?, true, |_, _, _| Err("Unexpected reverse call.".into()))?;
+    Ok((queue, incoming.join().unwrap()))
+}
+
+fn link(workers: &mut Workers, peer: Option<Peer>) -> Result<Link> {
+    let link = Link::default();
+    link.set(peer);
+    workers.set_links(HashMap::from([("lab".into(), link.clone())]));
+    let sample = serde_json::from_value(json!({
+        "usage":{"cores":7., "memory":12.},"disk":100.,"total":200.,
+        "commit_free_mb":20480,"commit_total_mb":32768,"gpu_used_mb":3000,"gpu_free_mb":4096
+    }))?;
+    workers.set_samples(HashMap::from([("lab".into(), sample)]));
+    Ok(link)
+}
+
+fn state(db: &Connection, computer: &settings::Computer) -> Result<State> {
+    let mut machines = settings::read(db, computer)?;
+    let lab = machines.iter_mut().find(|m| m.id == "lab").unwrap();
+    lab.online = true;
+    lab.others = Usage { cores: 7., memory: 12. };
+    lab.disk = 100.;
+    Ok(State { jobs: crate::queue::read(db)?.jobs, machines, ..State::default() })
+}
+
+fn inputs() -> Inputs {
+    let mut inputs = Inputs { replay: true, ..Inputs::default() };
+    inputs.jobs.entry("J2.3".into()).or_default();
+    inputs
+}
+
+fn request() -> Start {
+    Start { machine: "lab".into(), ..start() }
+}
+
+#[test]
+fn unregistered_offline_stale_and_wrong_mode_cannot_reserve() -> Result<()> {
+    let mut db = checked();
+    add_helper(&db)?;
+    let mut workers = Workers::default();
+    let mut state = state(&db, &settings::Computer::read()?)?;
+    let start = |workers: &mut Workers, db: &mut Connection, state: &State, inputs: &Inputs| {
+        workers.start(db, state, inputs, &request(), |_| panic!("Unexpected worker."))
+    };
+    assert!(!start(&mut workers, &mut db, &state, &inputs())?);
+    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let link = link(&mut workers, Some(peer.clone()))?;
+    assert!(!start(&mut workers, &mut db, &state, &inputs())?);
+    register(&db)?;
+    assert!(!start(&mut workers, &mut db, &state, &Inputs { replay: false, ..inputs() })?);
+    state.machines[1].address = Some("stale".into());
+    assert!(!start(&mut workers, &mut db, &state, &inputs())?);
+    state.machines[1].address = Some("lab".into());
+    link.set(None);
+    assert!(!start(&mut workers, &mut db, &state, &inputs())?);
+    peer.close();
+    assert!(launch::recover(&db)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn replay_preview_uses_verified_helper_limits() -> Result<()> {
+    if comsolq_engine::runs::command::replay_home()?.is_none() {
+        return Ok(());
+    }
+    let db = completed_siblings()?;
+    add_helper(&db)?;
+    register(&db)?;
+    db.execute_batch(
+        "UPDATE machine SET gpu_name='GPU',gpu_memory_mb=16384 WHERE id='lab';
+         UPDATE job SET asked_gpu=1,asked_memory_mb=8192 WHERE id='J2.3'",
+    )?;
+    let computer = settings::Computer::read()?;
+    let mut state = state(&db, &computer)?;
+    let mut workers = Workers::default();
+    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    link(&mut workers, Some(peer.clone()))?;
+    let mut live = inputs();
+    let preview = |inputs: &Inputs, state: &State| -> Result<String> {
+        let mut data = json!({});
+        crate::engine::preview(&db, state, inputs, &mut data, &mut String::new(), &[])?;
+        Ok(data["plan"][0]["why"].as_str().unwrap().to_string())
+    };
+    assert!(preview(&live, &state)?.contains("No matching computer"));
+    for (gpu, commit, reason) in
+        [(0, 32768, "GPU is unavailable"), (16384, 6000, "memory that Windows can reserve"), (16384, 32768, "Ready.")]
+    {
+        let sample = workers.samples.get_mut("lab").unwrap();
+        sample.gpu_free_mb = Some(gpu);
+        sample.commit_free_mb = Some(commit);
+        workers.account(&mut state, &mut live, &computer);
+        let why = preview(&live, &state)?;
+        assert!(why.contains(reason), "{why}");
+    }
+    peer.close();
+    Ok(())
+}
+
+#[test]
+fn replay_cursor_and_measurement_commit_together_and_only_once() -> Result<()> {
+    let mut db = completed_siblings()?;
+    add_helper(&db)?;
+    register(&db)?;
+    let run = launch::reserve(&mut db, &request(), "Free.", None, None, Some("lab"))?.unwrap();
+    let attempt = run.attempt;
+    let mut workers = Workers::default();
+    let (controls, _rx) = mpsc::channel();
+    workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: run.monitor });
+    let (saved, _) = mpsc::channel();
+    let event = |group: &str, sequence| Notice {
+        attempt,
+        cursor: Some(remote::Cursor { group: group.into(), sequence, time: now(), saved: saved.clone() }),
+        update: Update::Event(Event::Usage(Sample {
+            memory_mb: 3100,
+            request_mb: Some(8000),
+            frozen: true,
+            ..Default::default()
+        })),
+    };
+    let before = |db: &Connection| {
+        db.query_row("SELECT heard,request_mb FROM attempt WHERE id=?", [attempt], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+        })
+    };
+    let group = &run.spec.group;
+    assert!(matches!(workers.update(&mut db, &event("old", 1))?, Change::None));
+    assert!(workers.update(&mut db, &event(group, 2)).is_err());
+    db.execute_batch(
+        "CREATE TEMP TRIGGER fail BEFORE UPDATE OF request_mb ON attempt BEGIN SELECT raise(ABORT,'test'); END",
+    )?;
+    let first = event(group, 1);
+    assert!(workers.update(&mut db, &first).is_err());
+    assert_eq!(before(&db)?, (0, None));
+    assert!(workers.active[&attempt].monitor.sample.is_none());
+    db.execute_batch("DROP TRIGGER fail")?;
+    workers.update(&mut db, &first)?;
+    assert!(matches!(workers.update(&mut db, &first)?, Change::None));
+    assert_eq!(before(&db)?, (1, Some(8000)));
+    assert_eq!(launch::recover(&db)?.pop().unwrap().heard, 1);
+    assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='memory'", [], |r| r.get::<_, i64>(0))?, 1);
+    Ok(())
+}
+
+#[test]
+fn helper_commit_memory_and_preemption_stay_on_their_machine() -> Result<()> {
+    let mut db = checked();
+    add_helper(&db)?;
+    register(&db)?;
+    let run = launch::reserve(&mut db, &request(), "Free.", None, None, Some("lab"))?.unwrap();
+    let mut workers = Workers::default();
+    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    link(&mut workers, Some(peer.clone()))?;
+    let (controls, remote) = mpsc::channel();
+    let mut monitor = run.monitor;
+    monitor.sample = Some(Sample { cores: 2., memory_mb: 2048, reserved_mb: Some(3072), ..Default::default() });
+    monitor.sample_ms = Some(now());
+    workers.active.insert(run.attempt, Active { controls, keep: false, stop: None, monitor });
+    let (controls, local) = mpsc::channel();
+    let mut monitor = Monitor::default();
+    monitor.id = "J2.2".into();
+    monitor.machine = "win".into();
+    monitor.sample = Some(Sample { cores: 1., memory_mb: 1024, ..Default::default() });
+    workers.active.insert(3, Active { controls, keep: false, stop: None, monitor });
+    let computer = settings::Computer::read()?;
+    let mut state = state(&db, &computer)?;
+    let mut inputs = inputs();
+    inputs.probes = 1;
+    workers.account(&mut state, &mut inputs, &computer);
+    assert_eq!(state.machines[0].ours, Usage { cores: 1., memory: 1. });
+    assert_eq!(state.machines[1].ours, Usage { cores: 2., memory: 2. });
+    assert_eq!(state.machines[1].others, Usage { cores: 5., memory: 10. });
+    assert_eq!(inputs.machines["lab"].commit_gb, Some(19.));
+    assert_eq!(inputs.machines["lab"].gpu_gb, Some(4.));
+    workers.caps(&state, &[start()]);
+    assert!(matches!(remote.try_recv(), Ok(Control::Cap(19456))));
+    while local.try_recv().is_ok() {}
+    state.machines[0].online = false;
+    state.machines[1].others.memory = 31.9;
+    workers.account(&mut state, &mut inputs, &computer);
+    workers.protect(&mut db, &state, &inputs)?;
+    assert!(matches!(remote.try_recv(), Ok(Control::Kill)));
+    assert!(local.try_recv().is_err());
+    peer.close();
+    workers.account(&mut state, &mut inputs, &computer);
+    assert!(!state.machines[1].online);
+    assert_eq!(state.machines[1].ours, Usage::default());
+    assert!(state.jobs.iter().find(|j| j.id == "J2.3").unwrap().in_use.is_none());
+    assert!(!inputs.machines.contains_key("lab"));
+    Ok(())
+}
+
+#[test]
+fn an_automatic_retry_can_move_to_a_larger_computer() -> Result<()> {
+    for fixed in [true, false] {
+        let mut db = completed_siblings()?;
+        add_helper(&db)?;
+        register(&db)?;
+        if !fixed {
+            db.execute("UPDATE job SET asked_machine=NULL WHERE id='J2.3'", [])?;
+        }
+        let plan = Start { memory: 20, ..request() };
+        let run = launch::reserve(&mut db, &plan, "Free.", None, None, Some("lab"))?.unwrap();
+        let end = Update::End(End { error: Some("Out of memory.".into()), ..End::default() });
+        events::save(&mut db, run.attempt, &end)?;
+        let state = db.query_row("SELECT state FROM job WHERE id='J2.3'", [], |r| r.get::<_, String>(0))?;
+        assert_eq!(state, if fixed { "failed" } else { "waiting" });
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Result<()> {
+    let Some(home) = comsolq_engine::runs::command::replay_home()? else { return Ok(()) };
+    let tmp = tempfile::tempdir_in(home)?;
+    let folder = tmp.path().join("J2");
+    for path in ["original", "other/J2.3", "results", "model", "logs"] {
+        fs::create_dir_all(folder.join(path))?;
+    }
+    let source = b"//RUN kind load\n//RUN out force.csv\n";
+    fs::write(folder.join("original/Clip.java"), source)?;
+    fs::write(folder.join("other/J2.3/Clip.class"), [&[0xca, 0xfe, 0xba, 0xbe][..], source].concat())?;
+    let mut db = completed_siblings()?;
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+    add_helper(&db)?;
+    register(&db)?;
+    let transfers = Transfers::default();
+    let server = Server::new(tmp.path().join("helper"), Default::default(), transfers.clone())?;
+    let (ack, received) = mpsc::channel();
+    let connect = |lose: bool| {
+        let transfers = transfers.clone();
+        let server = server.clone();
+        let ack = ack.clone();
+        pair(move |peer, method, data| {
+            if method.starts_with("transfer.") {
+                return transfers.handle(method, data);
+            }
+            let result = server.handle(peer, method, data.clone())?;
+            if method == "worker.ack" {
+                if lose {
+                    peer.close()
+                }
+                ack.send(data).unwrap();
+            }
+            Ok(result)
+        })
+    };
+
+    let (peer, _other) = connect(false)?;
+    let mut workers = Workers::default();
+    let computer = settings::Computer::read()?;
+    // This helper starts a real replay process on the test host.
+    db.execute("UPDATE machine SET system=? WHERE id='lab'", [settings::probe::description(&computer).system])?;
+    let mut state = state(&db, &computer)?;
+    let mut inputs = inputs();
+    link(&mut workers, Some(peer.clone()))?;
+    #[cfg(unix)]
+    {
+        let sample = workers.samples.get_mut("lab").unwrap();
+        sample.commit_free_mb = None;
+        sample.commit_total_mb = None;
+    }
+    workers.account(&mut state, &mut inputs, &computer);
+    let starts = comsolq_engine::schedule::plan_with(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].machine, "lab");
+    workers.caps(&state, &starts);
+    let (tx, rx) = mpsc::channel();
+    let send = move |notice| tx.send(notice).is_ok();
+    assert!(workers.start(&mut db, &state, &inputs, &starts[0], send.clone())?);
+    assert!(!workers.start(&mut db, &state, &inputs, &starts[0], send.clone())?);
+    let first = rx.recv_timeout(WAIT)?;
+    assert!(matches!(first.update, Update::Event(Event::Started { .. })), "{:?}", first.update);
+    workers.update(&mut db, &first)?;
+    // Stop the reader with a second record delivered but uncommitted.
+    let second = rx.recv_timeout(WAIT)?;
+    drop(workers);
+    drop(second);
+    peer.close();
+    let run = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(run.heard, 1);
+    assert!(run.spec.resume.is_some_and(|(pid, _)| pid > 0));
+
+    let mut workers = Workers::default();
+    let current = link(&mut workers, None)?;
+    workers.recover(&db, send.clone())?;
+    workers.recover(&db, send.clone())?;
+    assert_eq!(workers.active.len(), 1);
+    let key = run.spec.group.split("comsolq-").last().unwrap();
+    let copy = tmp.path().join("helper/.remote").join(key).join("J2/results/J2.3/force.csv");
+    let result = folder.join("results/J2.3/force.csv");
+    fs::write(&result, "keep me")?;
+    let (reconnected, _other) = connect(true)?;
+    current.set(Some(reconnected));
+    let mut seq = 1;
+    loop {
+        let next = rx.recv_timeout(WAIT)?;
+        workers.update(&mut db, &next)?;
+        if next.cursor.is_none() {
+            assert!(workers.busy(), "{:?}", next.update);
+            break;
+        }
+        seq += 1;
+        assert_eq!(next.cursor.as_ref().map(|c| c.sequence), Some(seq), "{:?}", next.update);
+        assert!(!matches!(next.update, Update::Event(Event::Started { .. }) | Update::End(_)));
+    }
+    assert_eq!(fs::read_to_string(&result)?, "keep me");
+    assert!(copy.exists());
+    workers.acknowledge(&db)?;
+    assert!(received.try_recv().is_err());
+    let blocked = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(blocked.heard, seq);
+    assert_eq!(blocked.spec.group, run.spec.group);
+    assert!(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM event WHERE kind='warning' AND text LIKE '%force.csv%')",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+
+    // Restart during backoff. A second blocked delivery recovers without another restart.
+    drop(workers);
+    drop(send);
+    assert!(matches!(rx.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected)));
+    let mut workers = Workers::default();
+    workers.set_links(HashMap::from([("lab".into(), current)]));
+    let (tx, rx) = mpsc::channel();
+    let send = move |notice| tx.send(notice).is_ok();
+    workers.recover(&db, send.clone())?;
+    let warning = rx.recv_timeout(WAIT)?;
+    assert!(warning.cursor.is_none(), "{:?}", warning.update);
+    workers.update(&mut db, &warning)?;
+    fs::rename(&result, folder.join("saved.csv"))?;
+    let end = rx.recv_timeout(WAIT)?;
+    seq += 1;
+    assert_eq!(end.cursor.as_ref().map(|c| c.sequence), Some(seq), "{:?}", end.update);
+    assert!(matches!(&end.update, Update::End(result) if result.error.is_none()), "{:?}", end.update);
+    assert_eq!(fs::read(&result)?, fs::read(&copy)?);
+    db.execute_batch("CREATE TEMP TRIGGER refuse BEFORE INSERT ON message BEGIN SELECT raise(ABORT,'test'); END")?;
+    assert!(workers.update(&mut db, &end).is_err());
+    workers.acknowledge(&db)?;
+    assert!(received.try_recv().is_err());
+    assert!(copy.exists());
+    assert_eq!(launch::recover(&db)?.pop().unwrap().heard, seq - 1);
+    db.execute_batch("DROP TRIGGER refuse")?;
+    assert!(matches!(workers.update(&mut db, &end)?, Change::Ended));
+    workers.acknowledge(&db)?;
+    assert_eq!(received.recv_timeout(WAIT)?, json!([key, seq]));
+    drop(workers);
+    assert!(result.exists() && !copy.exists());
+    // The helper removed its copies. The receipt reply never arrived here.
+    let mut workers = Workers::default();
+    let (again, _other) = connect(false)?;
+    link(&mut workers, Some(again.clone()))?;
+    workers.recover(&db, send)?;
+    workers.acknowledge(&db)?;
+    assert_eq!(received.recv_timeout(WAIT)?, json!([key, seq]));
+    assert!(!workers.busy());
+    assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE job_id='J2.3'", [], |r| r.get::<_, i64>(0))?, 1);
+    assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, i64>(0))?, 1);
+    again.close();
+    Ok(())
+}

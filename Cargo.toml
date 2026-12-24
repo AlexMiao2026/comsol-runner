@@ -1,0 +1,51 @@
+# One workspace with one lock file. A plain `cargo build` or `cargo test` takes the backend. Each front end is
+# built on its own system: frontend/windows with npm, frontend/mac with its build.sh.
+[workspace]
+resolver = "3"
+members = ["backend/*", "frontend/windows/src-tauri", "frontend/mac/bridge"]
+default-members = ["backend/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+comsolq-shared = { path = "backend/shared" }
+comsolq-pages = { path = "backend/pages" }
+
+serde = { version = "1", features = ["derive"] }
+# `preserve_order`: parameters stay in the order in which they were given.
+serde_json = { version = "1", features = ["preserve_order"] }
+# Only the operating system knows the time zone, and this asks it.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# A local socket that is the same on Windows and on a Mac. The standard library has it on the Mac only.
+socket2 = "0.6"
+# One call that the standard library does not have yet, see backend/shared/src/starting.rs.
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+# `bundled`: SQLite is built in, so both computers have the same version.
+rusqlite = { version = "0.43", features = ["bundled"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "gpu"] }
+# Writes the types of the pages as TypeScript. Used by a test only, never part of a program.
+ts-rs = "12"
+# Offers the same types to Swift. Only frontend/mac/bridge turns it on.
+uniffi = "0.33"
+
+tauri = "2.12"
+tauri-build = "2.7"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-window-state = "2.5"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_qualifications = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# macOS 27 does not load macros that were stripped.
+[profile.release.build-override]
+strip = false

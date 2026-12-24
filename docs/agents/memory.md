@@ -17,7 +17,7 @@ failed because it is too large.
 | Cores | Little: 2.7 GB on 4 to 8 cores, 3.3 on 32, for the same model. |
 
 **The number of mesh elements is not enough.** One element makes 4 to 6 unknowns in the solid
-models of the table and made 12 in another one. COMSOL says the number when the mesh is built, before it solves.
+models of the table and made 12 in another one. The size reading in the COMSOL log can arrive after solving starts.
 
 ## Table
 
@@ -55,20 +55,20 @@ unknowns needed 10.3 GB, the finer one with 1,304,421 needed 21.1 GB.
 ## Ask the runner
 
 ```text
-$ comsolq measure Ring.java "gap=0.4[mm]"
-Ring, gap=0.4[mm]: 632,040 unknowns, known after 31 s. Nothing was solved.
-may need 10 GB, estimated from the same script with another gap. The runner would book 13 GB
-fits on Windows and the Mac
+comsolq measure --unknowns 500000 --kind sweep
+comsolq measure TipSweep.java "length=60[mm]" --json
 ```
 
-```text
-$ comsolq measure --unknowns 500000 --kind sweep
-compact part 17.5 GB, thin part 6.9, 2D 2.5
-```
+The first command estimates memory from standard cases without starting COMSOL.
+The second checks a script or model. It can reuse matching CPU history. A fresh measurement
+needs two free CPU cores and 4 GB for up to ten minutes. Windows enforces the memory cap.
+If the computer is busy, retry when it has room.
 
-The first form builds the mesh with 2 cores and 4 GB. The second answers at once, from the standard
-cases and the models that ran before. If the answer is more than COMSOL may use, submit the model all the
-same: an estimate can be far too high, and only the solver knows.
+**A fresh measurement can do solver work.** The runner stops at the first size reading it sees.
+COMSOL can buffer the log. A Windows test reported 3,813 unknowns and 582 elements after
+about 17 seconds of measurement. An iteration had already run and the next frequency had started.
+For a fresh measurement, `solverWorkSeen` in JSON says whether the log showed solver activity.
+A false value cannot rule it out. Use the first command when you only need an estimate.
 
 ## When to set it yourself
 
@@ -81,18 +81,18 @@ Do not book more "to be safe". What you book and do not use keeps other jobs wai
 
 ## When the estimate was wrong
 
-The runner deals with it. At most the final message mentions it.
+Check the attempts with `comsolq show ID` if a run takes longer than expected.
 
 | When | What happens |
 |---|---|
 | its solver asks for more than is free, a minute or two after the start | The run is ended and waits with the right number. If that happens again, its third start gets the whole computer. |
 | the run needs more later | It gets more if there is room. It may be paused until another job has ended, and then goes on where it was. |
-| it ends with `Out of memory` | It is queued again once with 1.5 times as much. You are told only when that fails too. |
+| it ends with `Out of memory` | It is queued again once with 1.5 times as much. If the retry fails, inspect the log. |
 
 ## Too large for every computer
 
 The job has failed a minute or two after its start: `Too large for every computer: its solver asked for
-62 GB. COMSOL may use 52 GB on Windows and 36 GB on the Mac.` The same model handed in again fails
+62 GB. COMSOL may use 52 GB locally.` The same model handed in again fails
 too, without a start. Ways out, in this order:
 
 1. **Symmetry.** Half of the part has half the unknowns and needs less than half the memory.
@@ -103,7 +103,7 @@ too, without a start. Ways out, in this order:
    [example](TipSweep.java) shows how to reach them all. In a test the model took 5.6 GB instead of 9.9
    and 2.2 times as long, with the same result.
 5. **An iterative solver.** It needs much less, but may not converge. Try it on a small model first.
-6. **More memory for COMSOL.** The limit belongs to the owner, so ask. Windows has 64 GB, the Mac 48.
+6. **More memory for COMSOL.** The limit belongs to the owner, so ask.
 
 Then submit the changed model.
 

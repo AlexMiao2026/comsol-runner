@@ -1,0 +1,113 @@
+//! One row per ended run. A matching local job supplies logs, files and actions.
+
+use super::list::{self, Entry};
+use super::{Detail, Facts, Look, Memory, Part, Progress, Row, job_hue, timeline};
+use crate::shared::Fact;
+use comsolq_shared::queue::RunRecord;
+use comsolq_shared::{State, words};
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn rows(page: &Memory, state: &State) -> Vec<Row> {
+    let mut local: HashMap<_, _> = page.jobs(state).filter(|job| job.is_ended()).map(|job| (&job.id, job)).collect();
+    let mut seen = HashSet::new();
+    let mut ended = Vec::new();
+    for run in page.timeline.records(state) {
+        if !seen.insert((&run.source, &run.id)) {
+            continue;
+        }
+        if run.source.is_empty()
+            && let Some(job) = local.remove(&run.id)
+        {
+            if page.matches_job(job) || page.matches_record(run) {
+                let mut row = list::row(page, state, &Entry::single(job), None);
+                if !run.machine_name.is_empty() && state.machine(&run.machine).is_none() {
+                    row.machine.clone_from(&run.machine_name);
+                }
+                ended.push((run.end_ms, row));
+            }
+        } else if page.matches_record(run) {
+            ended.push((run.end_ms, archive(page, state, run)));
+        }
+    }
+    // The engine keeps whole local batches, even if only their latest run fits on the first history page.
+    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && page.matches_job(j)) {
+        let end = (job.ended_at.unwrap_or_default() * 1000.0).round() as i64;
+        ended.push((end, list::row(page, state, &Entry::single(job), None)));
+    }
+    ended.sort_by_key(|(end, _)| Reverse(*end));
+    ended.into_iter().map(|(_, row)| row).collect()
+}
+
+fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
+    let id = timeline::job_key(run);
+    let look = Look::from_state(run.state);
+    let solver = if run.replay { "Replay" } else { "COMSOL" };
+    let about = [&run.id, &run.source, &run.project, solver]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let priority = run.priority.map_or("Unknown", list::priority);
+    let cores = run.cores.map_or_else(String::new, |n| words::plural(n, "core"));
+    let end = run.end_ms as f64 / 1000.0;
+    let duration = run
+        .start_ms
+        .map_or_else(|| "did not start".into(), |start| format!("took {}", timeline::duration(run.end_ms - start)));
+    let detail = (page.selected_id() == Some(&id)).then(|| {
+        let fact = |name: &str, value: String| Fact { name: name.into(), value };
+        let facts = vec![
+            fact("Computer", run.machine_name.clone()),
+            fact("Priority", priority.into()),
+            fact("Started", run.start_ms.map_or_else(|| "Did not start".into(), |ms| words::stamp(ms as f64 / 1000.0))),
+            fact("Ended", words::stamp(end)),
+            fact("Result", format!("{} · {duration}", look.word())),
+        ];
+        Detail {
+            runs: None,
+            facts: Some(Facts {
+                title: about.clone(),
+                params: vec![],
+                run: facts,
+                remark: None,
+                log: String::new(),
+                events: vec![],
+            }),
+            controls: Default::default(),
+        }
+    });
+    let status = match look {
+        Look::Done => "Done",
+        Look::Failed => "Failed",
+        _ => "Stopped",
+    };
+    Row {
+        id,
+        name: run.name.clone(),
+        about,
+        hue: job_hue(&run.id),
+        look,
+        place: None,
+        ticked: None,
+        movable: false,
+        archive: true,
+        resume: String::new(),
+        controls: Default::default(),
+        file: String::new(),
+        params: vec![],
+        machine: run.machine_name.clone(),
+        cores,
+        memory: String::new(),
+        gpu: false,
+        priority: priority.into(),
+        priority_hue: list::priority_hue(run.priority),
+        progress: Progress {
+            parts: vec![Part { look, runs: 1, percent: if look == Look::Done { 100 } else { 0 } }],
+            percent: String::new(),
+            text: format!("{status} {}", words::moment(end, state.now)),
+            more: duration,
+            remark: None,
+        },
+        detail,
+    }
+}

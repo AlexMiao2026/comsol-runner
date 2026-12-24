@@ -1,0 +1,454 @@
+//! The one thread that owns the database and the state. It takes one order after the other.
+
+mod planning;
+mod preparation;
+mod running;
+mod sizing;
+
+use crate::settings::Computer;
+use crate::shared::doors::{self, Order};
+use crate::shared::log::Log;
+use crate::shared::{Result, database, history, now, seconds};
+use crate::{bridge, execution, files, operations, queue, settings, submission};
+use comsolq_engine::runs::command;
+use comsolq_engine::schedule::{Decisions, Inputs};
+use comsolq_shared::connection::{Listener, PULSE};
+use comsolq_shared::queue::Request as Queue;
+use comsolq_shared::work::Action;
+use comsolq_shared::{Answer, Call, Request, State, work};
+use preparation::{Finished, Pool, Prepared, Submission};
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::mpsc::{RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::time::{Duration, Instant};
+
+pub(crate) use planning::preview;
+
+#[derive(Default)]
+struct Changes {
+    pause: bool,
+    machines: bool,
+    jobs: bool,
+    folders: bool,
+    usage: bool,
+}
+
+impl Changes {
+    fn any(&self) -> bool {
+        self.pause || self.machines || self.jobs || self.folders || self.usage
+    }
+}
+
+pub struct Engine {
+    db: Connection,
+    computer: Computer,
+    state: State,
+    inputs: Inputs,
+    workers: execution::Workers,
+    hub: Option<bridge::Hub<Finished>>,
+    delivery: operations::Delivery,
+    sizing: sizing::Sizing,
+    decisions: Decisions,
+    pending: Vec<execution::Notice>,
+    saving: bool,
+    changed: Changes,
+    watchers: Vec<SyncSender<Answer>>,
+}
+
+impl Engine {
+    pub fn open(home: &Path) -> Result<Self> {
+        let mut db = database::open(home)?;
+        execution::check_mode(&db, command::replay_home()?.is_some())?;
+        let computer = Computer::read()?;
+        settings::register(&mut db, &computer)?;
+        // Earlier test databases may still name the owner's job folder.
+        if std::env::var_os("COMSOLQ_HOME").is_some() {
+            #[cfg(windows)]
+            let home = std::path::absolute(home)?;
+            #[cfg(unix)]
+            let home = home.canonicalize()?;
+            let saved: String =
+                db.query_row("SELECT job_folder FROM machine WHERE address IS NULL", [], |r| r.get(0))?;
+            if !settings::isolated_folder(&home, Path::new(&saved)) {
+                let folder = home.join("jobs");
+                if !settings::isolated_folder(&home, &folder) {
+                    return Err("Choose a safe job folder inside COMSOLQ_HOME.".into());
+                }
+                db.execute("UPDATE machine SET job_folder = ? WHERE address IS NULL", [folder.to_str()])?;
+            }
+        }
+        let mut engine = Self::load(db, computer)?;
+        engine.delivery.configure(home);
+        Ok(engine)
+    }
+
+    fn load(db: Connection, computer: Computer) -> Result<Self> {
+        execution::manifest::register(&db)?;
+        let mut engine = Self {
+            db,
+            computer,
+            state: State::default(),
+            inputs: Inputs::default(),
+            workers: execution::Workers::default(),
+            hub: None,
+            delivery: operations::Delivery::default(),
+            sizing: sizing::Sizing::default(),
+            decisions: Decisions::default(),
+            pending: vec![],
+            saving: false,
+            changed: Changes { jobs: true, folders: true, machines: true, ..Changes::default() },
+            watchers: Vec::new(),
+        };
+        engine.refresh()?;
+        Ok(engine)
+    }
+
+    /// Goes on until somebody asks it to end.
+    pub fn work(mut self, listener: Listener, log: &Log) -> Result<()> {
+        let (updates, orders) = doors::open(listener);
+        self.hub = Some(bridge::Hub::new(updates.clone())?);
+        self.changed.machines = true;
+        self.refresh()?;
+        let pool = Pool::new(updates);
+        self.workers.recover(&self.db, pool.receiver())?;
+        self.changed.usage = true;
+        self.dispatch(&pool)?;
+        if let Err(error) = self.save_manifest(&pool) {
+            log.write(&error.to_string());
+        }
+        let mut expiry = Instant::now();
+        let mut next_look = Instant::now() + PULSE;
+        loop {
+            let wait = next_look.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                if Instant::now() >= expiry {
+                    if let Err(error) = files::expire(&mut self.db) {
+                        log.write(&error.to_string());
+                    }
+                    if let Err(error) = self.save_manifest(&pool) {
+                        log.write(&error.to_string());
+                    }
+                    expiry = Instant::now() + Duration::from_secs(60);
+                }
+                for notice in std::mem::take(&mut self.pending) {
+                    if let Err(error) = self.observe(notice) {
+                        log.write(&error.to_string());
+                    }
+                }
+                if let Err(error) = self.pulse().and_then(|_| self.dispatch(&pool)) {
+                    log.write(&error.to_string());
+                }
+                if let Err(error) = self.notify(&pool) {
+                    log.write(&error.to_string());
+                }
+                next_look = Instant::now() + if self.workers.busy() { Duration::from_secs(1) } else { PULSE };
+                continue;
+            }
+            let result = match orders.recv_timeout(wait) {
+                Ok(Order::Ask { call, answer, .. }) if call.request == Request::Quit => {
+                    log.stopped_by(&call.who);
+                    reply(answer, self.answer(call), log);
+                    return Ok(());
+                }
+                Ok(order) => self.handle(order, &pool, log),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
+            if let Err(error) = result {
+                log.write(&error.to_string());
+            }
+        }
+    }
+
+    fn notify(&mut self, pool: &Pool) -> Result<()> {
+        if let Some(wake) = self.delivery.next(&self.db)?
+            && let Err(error) = pool.wake(wake)
+        {
+            self.delivery.finish(&self.db, false)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, order: Order<Finished>, pool: &Pool, log: &Log) -> Result<()> {
+        match order {
+            Order::Ask { call: Call { who, command, request: Request::Work(request) }, answer, origin }
+                if matches!(
+                    request.action,
+                    Action::Submit(_)
+                        | Action::Again { .. }
+                        | Action::Measure(_)
+                        | Action::Fetch { .. }
+                        | Action::Clean { .. }
+                        | Action::Machine(_)
+                ) =>
+            {
+                let submission = Submission { who, command, request, origin, answer: answer.clone() };
+                if let Err(error) = self.prepare(pool, submission) {
+                    reply(answer, Err(error), log);
+                }
+                return Ok(());
+            }
+            Order::Remote(update) => {
+                if let Some(hub) = &mut self.hub {
+                    self.changed.usage = true;
+                    self.changed.machines |= hub.observe(&self.db, *update, log)?;
+                }
+            }
+            Order::Finished(finished) => match *finished {
+                Finished::Prepared(submission, result) => {
+                    let answer = submission.answer.clone();
+                    reply(answer, self.publish(submission, result), log);
+                }
+                Finished::Run(notice) => self.observe(notice)?,
+                Finished::Size(result) => self.sized(*result, pool)?,
+                Finished::Wake(sent) => {
+                    self.delivery.finish(&self.db, sent)?;
+                    if !sent {
+                        log.write("Could not wake Codex. The message stays in the inbox. Retrying in one minute.");
+                    }
+                }
+                Finished::Manifest(saved) => {
+                    self.saving = false;
+                    if let Err(error) = saved.acknowledge(&self.db) {
+                        log.write(&error.to_string());
+                    }
+                    return self.save_manifest(pool);
+                }
+            },
+            Order::Ask { call, answer, .. } => reply(answer, self.answer(call), log),
+            Order::Watch { states } => return self.watch(states),
+        }
+        if self.changed.any() {
+            self.dispatch(pool)?;
+        }
+        Ok(())
+    }
+
+    fn prepare(&mut self, pool: &Pool, submission: Submission) -> Result<()> {
+        self.refresh()?;
+        if matches!(submission.request.action, Action::Machine(_)) {
+            let source: settings::Source = settings::resolve(&self.db, &submission.request)?;
+            let local_owner = submission.origin.is_none() && submission.who == comsolq_shared::OWNER;
+            return pool
+                .prepare(submission, move || Ok(Prepared::Machine(Box::new(settings::prepare(source, local_owner)?))));
+        }
+        if matches!(submission.request.action, Action::Fetch { .. } | Action::Clean { .. }) {
+            let source: files::Source = files::resolve_from(&self.db, &submission.request, submission.origin.as_ref())?;
+            return pool.prepare(submission, move || Ok(Prepared::Files(Box::new(files::prepare(source)?))));
+        }
+        let machine = self.state.machines.iter().find(|m| m.address.is_none()).ok_or("No local computer.")?.clone();
+        if matches!(submission.request.action, Action::Measure(work::Measure::File { .. })) {
+            return self.measure_file(pool, submission, machine);
+        }
+        let source = submission::resolve_from(&self.db, &submission.request, submission.origin.as_ref())?;
+        pool.prepare(submission, move || Ok(Prepared::Submission(Box::new(submission::prepare(source, &machine)?))))
+    }
+
+    fn publish(&mut self, submission: Submission, result: std::result::Result<Prepared, String>) -> Result<Answer> {
+        let Submission { who, command, request, .. } = submission;
+        let by = history::By { who: &who, command: command.as_deref() };
+        let before = self.db.total_changes();
+        let report = match result? {
+            Prepared::Submission(data) => {
+                submission::commit(&mut self.db, by, &request, *data, &self.state, &self.inputs)?
+            }
+            Prepared::Files(data) => files::commit(&mut self.db, by, &request, *data)?,
+            Prepared::Machine(data) => settings::commit(&mut self.db, by, &request, *data)?,
+        };
+        if !request.context.dry_run && self.db.total_changes() != before {
+            match request.action {
+                Action::Machine(_) => self.changed.machines = true,
+                Action::Fetch { .. } | Action::Clean { .. } => self.changed.folders = true,
+                Action::Submit(_) | Action::Again { .. } => {
+                    self.changed.jobs = true;
+                    self.changed.folders = true;
+                }
+                _ => {}
+            }
+        }
+        Ok(Answer::Report(Box::new(report)))
+    }
+
+    fn operation(&mut self, by: history::By, request: &work::Request) -> Result<Answer> {
+        self.refresh()?;
+        let before = self.db.total_changes();
+        let report = operations::act(&mut self.db, by, request, &self.state, &self.inputs, &mut self.delivery)?;
+        if !request.context.dry_run && self.db.total_changes() != before {
+            // A receipt can mark an end message as read.
+            self.changed.jobs = true;
+            self.changed.folders |= matches!(request.action, Action::Stop { .. });
+        }
+        Ok(Answer::Report(Box::new(report)))
+    }
+
+    fn answer(&mut self, call: Call) -> Result<Answer> {
+        let Call { who, command, request } = call;
+        let by = history::By { who: &who, command: command.as_deref() };
+        // Only this thread writes. Each write names the part to read again after commit.
+        let (answer, changed) = match request {
+            Request::State | Request::Watch => {
+                self.refresh()?;
+                return Ok(Answer::State(Box::new(self.state.clone())));
+            }
+            Request::Queue(Queue::Pause { paused }) => {
+                (queue::pause(&mut self.db, by, paused)?, &mut self.changed.pause)
+            }
+            Request::Queue(Queue::Timeline { offset }) => return queue::timeline::report(&self.db, offset),
+            Request::Queue(Queue::ImportTimeline { source, timeline }) => {
+                let (answer, page) = queue::timeline::import(&mut self.db, by, source, timeline)?;
+                if let Some(page) = page {
+                    self.state.run_counts = Some(queue::timeline::counts(&self.db)?);
+                    self.state.timeline = page;
+                    self.tell()?;
+                }
+                return Ok(answer);
+            }
+            Request::Files(request) => return files::act(&self.db, request),
+            Request::Settings(request) => (settings::act(&mut self.db, by, request)?, &mut self.changed.machines),
+            Request::Undo { number, context } => return self.undo(by, number, &context),
+            Request::Work(request) => return self.operation(by, &request),
+            Request::Quit => return Ok(Answer::done("The engine stops.", None)),
+        };
+        if matches!(answer, Answer::Done { undo: Some(_), .. }) {
+            *changed = true;
+        }
+        Ok(answer)
+    }
+
+    /// Every page knows how its own changes are taken back.
+    fn undo(&mut self, by: history::By, number: i64, context: &work::Context) -> Result<Answer> {
+        let mut changed = None;
+        let mut folders = false;
+        let mut restored = files::Restored::default();
+        let answer = history::undo(&mut self.db, by, number, context, |tx, kind, before| match kind {
+            queue::KIND => {
+                changed = Some(&mut self.changed.pause);
+                queue::undo(tx, before)
+            }
+            settings::KIND => {
+                changed = Some(&mut self.changed.machines);
+                settings::undo(tx, before)
+            }
+            operations::KIND => {
+                changed = Some(&mut self.changed.jobs);
+                folders = before["removed"] == true;
+                operations::undo(tx, before)
+            }
+            files::KIND => {
+                changed = Some(&mut self.changed.folders);
+                files::undo(tx, before, &mut restored, context.dry_run)
+            }
+            other => Err(format!("no page knows how to undo \"{other}\"").into()),
+        })?;
+        if let Some(changed) = changed
+            && !context.dry_run
+        {
+            restored.commit();
+            *changed = true;
+            self.changed.folders |= folders;
+        }
+        Ok(answer)
+    }
+
+    /// A failed read stays pending. No watcher or command gets an old value.
+    fn refresh(&mut self) -> Result<()> {
+        if self.changed.jobs {
+            self.workers.signal(&self.db)?;
+            operations::alerts(&mut self.db)?;
+            let queue = queue::read(&self.db)?;
+            self.inputs = planning::inputs(&self.db)?;
+            self.sizing.reload(&self.db)?;
+            self.state.paused = queue.paused;
+            self.state.projects = queue.projects;
+            self.state.batches = queue.batches;
+            self.state.jobs = queue.jobs;
+            let timeline = queue::timeline::page(&self.db, 0)?;
+            // A run enters history once and can only leave on undo. Stage updates keep the cached totals.
+            if self.state.run_counts.is_none() || self.state.timeline.total != timeline.total {
+                self.state.run_counts = Some(queue::timeline::counts(&self.db)?);
+            }
+            self.state.timeline = timeline;
+        } else if self.changed.pause {
+            self.state.paused = queue::paused_by(&self.db)?.is_some();
+        }
+        if self.changed.folders {
+            self.state.folders = files::read(&self.db)?;
+        }
+        if self.changed.machines {
+            self.state.machines = settings::read(&self.db, &self.computer)?;
+            // A rename needs no job read. Keep names from removed computers and other queues.
+            for run in &mut self.state.timeline.runs {
+                if run.source.is_empty()
+                    && let Some(machine) = self.state.machines.iter().find(|m| m.id == run.machine)
+                {
+                    run.machine_name.clone_from(&machine.name);
+                    run.machine_cores = Some(machine.cores);
+                    run.system = Some(machine.system.clone());
+                }
+            }
+            if let Some(hub) = &mut self.hub {
+                self.workers.set_links(hub.refresh(&self.db, &self.state.machines)?);
+            }
+        }
+        self.state.now = seconds(now());
+        if self.changed.any() {
+            self.inputs.mesh_usage = self.sizing.sample();
+            if let Some(hub) = &self.hub {
+                self.workers.set_samples(hub.samples(&mut self.state.machines));
+            }
+            self.workers.account(&mut self.state, &mut self.inputs, &self.computer);
+            self.plan_with_sizing();
+            self.changed = Changes::default();
+        }
+        Ok(())
+    }
+
+    fn pulse(&mut self) -> Result<()> {
+        // CPU usage covers the time between samples, even when only a command will ask for it.
+        self.computer.look();
+        settings::update_usage(&mut self.state.machines, &self.computer);
+        self.changed.usage = true;
+        self.tell()
+    }
+
+    fn watch(&mut self, states: SyncSender<Answer>) -> Result<()> {
+        self.refresh()?;
+        if states.try_send(Answer::State(Box::new(self.state.clone()))).is_ok() {
+            self.watchers.push(states);
+        }
+        Ok(())
+    }
+
+    fn tell_changes(&mut self) -> Result<()> {
+        if self.changed.any() {
+            self.tell()?;
+        }
+        Ok(())
+    }
+
+    /// A watcher that has not taken the last state yet is left out this time.
+    fn tell(&mut self) -> Result<()> {
+        if !self.watchers.is_empty() {
+            self.refresh()?;
+            self.watchers.retain(|watcher| {
+                !matches!(
+                    watcher.try_send(Answer::State(Box::new(self.state.clone()))),
+                    Err(TrySendError::Disconnected(_))
+                )
+            });
+        }
+        Ok(())
+    }
+}
+
+fn reply(answer: Sender<Answer>, result: Result<Answer>, log: &Log) {
+    // Whoever asked may be gone by now.
+    let _ = answer.send(result.unwrap_or_else(|error| {
+        log.write(&error.to_string());
+        Answer::refused(format!("The engine could not do that: {error}"))
+    }));
+}
+
+#[cfg(test)]
+mod tests;

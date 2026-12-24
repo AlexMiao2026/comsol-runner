@@ -1,0 +1,262 @@
+"""Level 2. Check the CLI and two engines after changes to helper jobs or transfers.
+
+Build with cargo build and cargo build -p comsolq-engine --example replay, then run
+py -3 tools/check_bridge.py (Mac: python3 tools/check_bridge.py). Allow about 20 seconds.
+Only private copies, local sockets and temporary job folders are used.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import NamedTuple
+
+from check_jobs import CPU, DEBUG, EXE, SCRIPT
+
+SLOW = b"//REPLAY slow\n" + SCRIPT
+ATTEMPT = "SELECT id,pid,pid_started_at,heard FROM attempt WHERE job_id=?"
+
+
+class Attempt(NamedTuple):
+    identity: tuple
+    cursor: int
+    folder: Path
+
+
+class Bridge(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="cq-")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve(strict=True)
+        self.queue, self.helper = root / "q", root / "h"
+        self.cli = root / f"comsolq{EXE}"
+        self.engine = root / f"comsolq-engine{EXE}"
+        replay = root / f"replay{EXE}"
+        for program in (self.cli, self.engine, replay):
+            source = DEBUG / "examples" if program == replay else DEBUG
+            shutil.copy(source / program.name, program)
+
+        # No inherited credentials, agent sessions or login settings. Only the queue has a route.
+        self.env, self.project = {}, {}
+        for home in (self.queue, self.helper):
+            home.mkdir()
+            project = root / f"project-{home.name}" / "fan-noise"
+            project.mkdir(parents=True)
+            (project / "AGENTS.md").touch()
+            self.project[home] = project
+            env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
+            env.update(HOME=str(root), USERPROFILE=str(root), TMP=str(root), TEMP=str(root), TMPDIR=str(root),
+                       COMSOLQ_HOME=str(home), COMSOLQ_REPLAY=str(replay))
+            self.env[home] = env
+        self.env[self.queue]["COMSOLQ_REPLAY_HELPERS"] = json.dumps({"lab": str(self.helper)})
+
+    def query(self, sql, *args):
+        uri = (self.queue / "runner.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return db.execute(sql, args).fetchall()
+
+    def command(self, home, *args):
+        return subprocess.run([self.cli, *args, "--json"], env=self.env[home], cwd=self.project[home],
+                              capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", timeout=25)
+
+    def ask(self, home, *args, code=0):
+        done = self.command(home, *args)
+        self.assertEqual(done.returncode, code, f"{home.name} {args}: {done.stdout} {done.stderr}")
+        return json.loads(done.stdout)
+
+    def ready(self, home, engine):
+        deadline = time.monotonic() + 12
+        while True:
+            self.assertIsNone(engine.poll(), f"{home.name} exited during startup")
+            if home == self.helper:
+                lines = self.ask(home, "engine", "log")["lines"]
+                if any("Helper started." in line for line in lines):
+                    self.assertTrue(json.loads((home / "helper.json").read_bytes())["replay"])
+                    return
+            else:
+                done = self.command(home, "engine")
+                if done.returncode != 5:
+                    self.assertEqual(done.returncode, 0, done.stdout)
+                    self.assertEqual(Path(json.loads(done.stdout)["home"]), home)
+                    self.assertEqual(self.query("SELECT value FROM setting WHERE name='replay'"), [("1",)])
+                    return
+            self.assertLess(time.monotonic(), deadline, f"{home.name} failed to start")
+
+    @contextmanager
+    def running(self, home):
+        helper = home == self.helper
+        args = [self.engine, "--helper"] if helper else [self.engine]
+        with subprocess.Popen(args, env=self.env[home], cwd=home, stdin=subprocess.DEVNULL) as engine:
+            try:
+                self.ready(home, engine)
+                yield
+                self.assertIsNone(engine.poll(), f"{home.name} exited unexpectedly")
+            except Exception:
+                log = home / "engine.log"
+                if log.exists():
+                    print(log.read_text("utf-8"))
+                if not helper and engine.poll() is None and (home / "runner.db").is_file():
+                    active = self.query("SELECT id FROM job WHERE ended_at IS NULL")
+                    if active:
+                        self.command(home, "stop", *(job for job, in active), "--any", "--kill")
+                        self.command(home, "wait", *(job for job, in active), "--for", "8s")
+                raise
+            finally:
+                try:
+                    if engine.poll() is None:
+                        self.ask(home, "engine", "stop")
+                        self.assertEqual(engine.wait(timeout=10), 0)
+                finally:
+                    if engine.poll() is None:
+                        engine.kill()
+                        engine.wait(timeout=5)
+
+    def connected(self):
+        deadline = time.monotonic() + 15
+        while not self.ask(self.queue, "machine", "Lab")["online"]:
+            self.assertLess(time.monotonic(), deadline, "Lab stayed offline")
+        status = self.ask(self.helper, "engine")
+        self.assertEqual(Path(status["home"]), self.helper)
+        self.assertEqual(len(status["machines"]), 2)
+        self.assertTrue(all(m["online"] for m in status["machines"]))
+        self.assertFalse((self.helper / "runner.db").exists())
+
+    def test_bridge(self):
+        with ThreadPoolExecutor(max_workers=1) as client, self.running(self.helper):
+            self.ask(self.helper, "list", code=5)
+            with self.running(self.queue):
+                local, = self.ask(self.queue, "machine")["machines"]
+                self.ask(self.queue, "machine", "add", "Lab", "--ssh", "lab")
+                self.connected()
+                self.ask(self.helper, "pause")
+                self.assertTrue(self.ask(self.queue, "list")["paused"])
+                self.ask(self.queue, "resume")
+                self.assertFalse(self.ask(self.helper, "list")["paused"])
+                self.submit_remote("J1", 60)
+                # Keep this one CLI open while the coordinator stops and starts.
+                watch = client.submit(self.ask, self.helper, "wait", "J1", "--for", "22s")
+                attempt = self.remote_running("J1")
+
+            with self.subTest(check="while disconnected"):
+                self.ask(self.helper, "list", code=5)
+                self.assertFalse(watch.done(), "The helper's wait ended during the outage")
+                self.assertFalse((attempt.folder / "receipt.json").exists())
+            with self.running(self.queue):
+                self.connected()
+                self.finish_remote(attempt)
+                result, = watch.result(timeout=18)["data"]["jobs"]
+                self.assertEqual((result["id"], result["state"]), ("J1", "done"))
+                self.submit_back(local["id"])
+                self.stop_remote()
+                self.assertEqual(self.query("PRAGMA foreign_key_check"), [])
+        self.assertFalse((self.helper / "runner.db").exists())
+
+    def submit_remote(self, job, length):
+        (self.project[self.queue] / "TipSweep.java").write_bytes(SLOW)
+        report = self.ask(self.queue, "submit", "TipSweep.java", f"length={length}[mm]", "--machine", "Lab", *CPU)
+        self.assertEqual(report["data"]["jobs"], [job])
+
+    def remote_running(self, name):
+        deadline = time.monotonic() + 15
+        while True:
+            self.ask(self.queue, "wait", name, "--for", "1s", code=4)
+            job, = self.ask(self.queue, "show", name)["data"]["jobs"]
+            if job["stage"] == "run":
+                break
+            self.assertLess(time.monotonic(), deadline, job)
+        self.assertEqual(job["state"], "running")
+        row, = self.query(ATTEMPT, name)
+        self.assertTrue(all(row))
+        order, = (self.helper / "jobs/.remote").glob("*/order.json")
+        self.assertEqual((order.parent / name / "original/TipSweep.java").read_bytes(), SLOW)
+        return Attempt(row[:3], row[3], order.parent)
+
+    def finish_remote(self, attempt):
+        self.ask(self.queue, "wait", "J1", "--for", "18s")
+        job, = self.ask(self.helper, "show", "J1", "--log")["data"]["jobs"]
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["log"].count("ALL DONE"), 1, job["log"])
+        self.fetch(self.queue, "J1")
+        self.released("J1", attempt)
+
+    def stop_remote(self):
+        self.submit_remote("J3", 70)
+        attempt = self.remote_running("J3")
+        self.ask(self.queue, "stop", "J3", "--note", "Change the length")
+        self.ask(self.helper, "wait", "J3", "--for", "12s", code=3)
+        job, = self.ask(self.queue, "show", "J3", "--log")["data"]["jobs"]
+        self.assertEqual((job["state"], job["note"]), ("stopped", "Change the length"))
+        self.assertIn("Stopped.", job["log"])
+        self.ask(self.queue, "fetch", "J3", "model", "--to", "stopped", code=3)
+        partial = (self.project[self.queue] / "stopped/partial.mph").read_bytes()
+        self.assertIn(b"length=70[mm]", partial)
+        self.released("J3", attempt)
+
+    def released(self, job, attempt):
+        row, = self.query(ATTEMPT, job)
+        self.assertEqual(row[:3], attempt.identity)
+        heard = row[3]
+        self.assertGreater(heard, attempt.cursor)
+        # The terminal transaction precedes a separate, acknowledged release on the helper.
+        deadline = time.monotonic() + 10
+        while self.query("SELECT attempt_id FROM run_control"):
+            self.assertLess(time.monotonic(), deadline, "The helper did not acknowledge cleanup")
+            self.ask(self.queue, "engine")
+        self.assertEqual(json.loads((attempt.folder / "receipt.json").read_bytes()), heard)
+        self.assertEqual([p.name for p in attempt.folder.rglob("*") if p.is_file()], ["receipt.json"])
+
+    def submit_back(self, local):
+        project = self.project[self.helper]
+        script = b"//RUN in load.csv\n" + SCRIPT
+        data = b"50,0.001\n" * 100_000  # More than one transfer chunk.
+        (project / "TipSweep.java").write_bytes(script)
+        (project / "load.csv").write_bytes(data)
+        submit = ("submit", "TipSweep.java", "--machine", local, *CPU)
+        self.assertTrue(self.ask(self.helper, *submit, "--dry-run")["data"]["dryRun"])
+        self.assertEqual(self.query("SELECT id FROM submission"), [(1,)])
+        self.assertEqual(self.ask(self.helper, *submit)["data"]["jobs"], ["J2"])
+        self.ask(self.helper, "wait", "J2", "--for", "15s")
+        original = self.queue / "jobs/J2/original"
+        self.assertEqual((original / "TipSweep.java").read_bytes(), script)
+        self.assertEqual(hashlib.sha256((original / "load.csv").read_bytes()).digest(), hashlib.sha256(data).digest())
+        self.assertEqual(self.query("SELECT s.machine_id,a.machine_id FROM submission s "
+                                    "JOIN job j ON j.submission_id=s.id JOIN attempt a ON a.job_id=j.id ORDER BY s.id"),
+                         [(local, "lab"), ("lab", local)])
+        for home, job in [(self.queue, "J1"), (self.helper, "J2")]:
+            self.assertEqual([j["id"] for j in self.ask(home, "list", "--mine")["jobs"]], [job])
+        self.ask(self.helper, "fetch", "J1", "--to", "denied", code=2)
+        self.assertFalse((project / "denied").exists())
+        self.fetch(self.helper, "J2")
+
+    def fetch(self, home, job):
+        destination = self.project[home] / "results"
+        fetch = ("fetch", job, "--to", "results")
+        self.ask(home, *fetch, "--dry-run")
+        self.assertFalse(destination.exists())
+        destination.mkdir()
+        (destination / "tip.csv").write_bytes(b"keep")
+        self.ask(home, *fetch, code=2)
+        self.assertEqual((destination / "tip.csv").read_bytes(), b"keep")
+        self.assertFalse((destination / "field.png").exists())
+        query = "SELECT count(fetched_at) FROM file WHERE category='results' AND job_id=?"
+        self.assertEqual(self.query(query, job), [(0,)])
+        self.ask(home, *fetch, "--replace")
+        self.assertEqual(self.query(query, job), [(2,)])
+        hashes = dict(self.query("SELECT path,sha256 FROM file WHERE category='results' AND job_id=?", job))
+        self.assertEqual(set(hashes), {"tip.csv", "field.png"})
+        for name, expected in hashes.items():
+            data = (destination / name).read_bytes()
+            self.assertEqual(data, (self.queue / "jobs" / job / "results" / name).read_bytes())
+            self.assertEqual(hashlib.sha256(data).hexdigest(), expected)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

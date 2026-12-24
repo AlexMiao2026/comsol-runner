@@ -1,0 +1,133 @@
+//! The commands of the page Settings.
+
+mod engine;
+pub use engine::engine;
+
+use crate::shared::{Args, Failure, Output, Runner, fields, table};
+use comsolq_pages::settings::{Card, Memory};
+use comsolq_shared::State;
+use comsolq_shared::settings::{Change, Machine, Request};
+use comsolq_shared::work::{Action, Machine as Manage};
+
+/// Every computer, or a change to one of them.
+pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
+    let address = args.value("--ssh")?;
+    let rename = args.value("--name")?;
+    let comsol = args.value("--comsol")?;
+    let folder = args.value("--folder")?;
+    let cores = args.value("--cores")?;
+    let memory = args.value("--memory")?;
+    let gpu = args.value("--gpu")?;
+    let disk_keep = args.number("--keep-free")?;
+    let (pause, resume) = (args.flag("--pause"), args.flag("--resume"));
+    if pause && resume {
+        return Err(Failure::refused("Choose --pause or --resume."));
+    }
+    let metadata = address.is_some() || rename.is_some() || comsol.is_some() || folder.is_some();
+    let changes =
+        metadata || cores.is_some() || memory.is_some() || gpu.is_some() || disk_keep.is_some() || pause || resume;
+    let name = args.word();
+    let target = if matches!(name.as_deref(), Some("add" | "check" | "remove")) {
+        Some(args.word().filter(|s| !s.trim().is_empty()).ok_or_else(|| Failure::refused("Name a computer."))?)
+    } else {
+        None
+    };
+    args.done()?;
+    let limits = |machine: Option<&Machine>| -> Result<Change, Failure> {
+        Ok(Change {
+            core_limit: cores.as_deref().map(|n| most("--cores", n, machine.map(|m| m.cores))).transpose()?,
+            memory_limit: memory.as_deref().map(|n| most("--memory", n, machine.map(|m| m.memory))).transpose()?,
+            gpu_allowed: match gpu.as_deref() {
+                None => None,
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                Some(other) => return Err(Failure::refused(format!("--gpu is on or off, not \"{other}\"."))),
+            },
+            disk_keep,
+            paused: (pause || resume).then_some(pause),
+        })
+    };
+    if let Some(machine) = target {
+        let action = match name.as_deref() {
+            Some("add") if rename.is_none() && comsol.is_none() && folder.is_none() => Manage::Add {
+                name: machine,
+                address: address.ok_or_else(|| Failure::refused("Give the computer's address with --ssh."))?,
+                limits: limits(None)?,
+            },
+            Some("check") if !changes => Manage::Check { machine },
+            Some("remove") if !changes => Manage::Remove { machine },
+            _ => return Err(Failure::refused("Change a computer with machine NAME and the new settings.")),
+        };
+        return runner.work(Action::Machine(action));
+    }
+    let state = runner.state()?;
+    let Some(name) = name else {
+        if changes {
+            return Err(Failure::refused(format!("Name the computer to change: {}.", names(&state))));
+        }
+        if runner.json {
+            return Ok(Output::success(fields(&state, &["now", "machines"])));
+        }
+        return Ok(Output::success(
+            Memory::default().view(&state).cards.iter().map(text).collect::<Vec<_>>().join("\n\n"),
+        ));
+    };
+    let machine = named(&state, &name)?;
+    if !changes {
+        let card = Memory::default().view(&state).cards.into_iter().find(|card| card.id == machine.id);
+        return Ok(Output::success(if runner.json {
+            serde_json::json!(machine).to_string()
+        } else {
+            card.as_ref().map_or(String::new(), text)
+        }));
+    }
+    let change = limits(Some(machine))?;
+    if metadata || runner.context.dry_run {
+        return runner.work(Action::Machine(Manage::Edit {
+            machine: machine.id.clone(),
+            name: rename,
+            address,
+            comsol,
+            folder,
+            limits: change,
+        }));
+    }
+    runner.change(Request::Change { machine: machine.id.clone(), change }).map(Output::success)
+}
+
+/// By its name in the settings, or the beginning of it.
+fn named<'a>(state: &'a State, name: &str) -> Result<&'a Machine, Failure> {
+    let wanted = name.to_lowercase();
+    let begins = |m: &&Machine| m.name.to_lowercase().starts_with(&wanted) || m.id == wanted;
+    let found: Vec<&Machine> = state.machines.iter().filter(begins).collect();
+    match found[..] {
+        [one] => Ok(one),
+        [] => Err(Failure::refused(format!("There is no computer \"{name}\", only {}.", names(state)))),
+        _ => Err(Failure::refused(format!("\"{name}\" can mean several: {}.", names(state)))),
+    }
+}
+
+fn names(state: &State) -> String {
+    state.machines.iter().map(|m| &*m.name).collect::<Vec<_>>().join(", ")
+}
+
+/// A number, or `max` for all there is.
+fn most(option: &str, text: &str, all: Option<u32>) -> Result<u32, Failure> {
+    if text == "max" {
+        all.ok_or_else(|| Failure::refused(format!("Use {option} max after the computer has been added.")))
+    } else {
+        text.parse().map_err(|_| Failure::refused(format!("{option} needs a whole number or max, not \"{text}\".")))
+    }
+}
+
+fn text(card: &Card) -> String {
+    let line = |name: &str, value: String| vec![String::new(), name.to_owned(), value];
+    let mut rows: Vec<Vec<String>> = card.connection.iter().map(|fact| line(&fact.name, fact.value.clone())).collect();
+    rows.extend(
+        card.gauges.iter().map(|g| line(&g.name, format!("{}, in use: {}, {}", g.text, g.ours_text, g.others_text))),
+    );
+    let gpu = if card.gpu.usable && !card.gpu.allowed { ", COMSOL leaves it alone" } else { "" };
+    rows.push(line("GPU", format!("{}{gpu}", card.gpu.text)));
+    rows.push(line("Disk", format!("{}, {} GB stay free", card.disk.text, card.disk.keep)));
+    format!("{}: {}\n{}\n{}", card.name, card.about, card.status.text, table(&rows, &[]))
+}

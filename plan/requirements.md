@@ -2,15 +2,17 @@
 
 The owner answered the first questions on 2026-12-22. Still open are the licence type (Q1) and three
 questions that came up later (Q6 to Q8).
-What the owner said is quoted. Everything marked **derived** was added from the run history or the
-standing rules.
+The original requests are quoted below. The requirements also reflect the later approved
+[Queue design](../design/index.html). Everything marked **derived** was added from the run
+history or the standing rules.
 
 ## What the owner asked for
 
 All on 2026-12-22. Numbers 7 to 15 came after the first version of the panel, 16 to 20 after the first
 complete plan, 21 to 24 with a picture of the resource figures beside the schedule, 25 to 28 after the
 panel had its pages, 29 after the memory tests, 30 to 35 (shortened) after a first design of the app with
-an overview page and a desktop around it. They decide where they differ from earlier ones.
+an overview page and a desktop around it, 36 (shortened) at the start of the code. They decide where they
+differ from earlier ones.
 
 | # | Owner's words | In English |
 |---|---|---|
@@ -49,6 +51,7 @@ an overview page and a desktop around it. They decide where they differ from ear
 | 33 | 设置页面就是设置每个计算机或者说每一个系统它最大的可能资源，… 目前只有2台电脑 Mac 和 Windows，… 还可以有第3台电脑，… 一个是本机，一个是另外一台电脑的 SSH | The settings hold how much of each computer may be used at most. There are two now, a third one is possible. One is this computer, another one is reached by SSH. |
 | 34 | 另外还有一个特别重要的部分是让 AI agent 去控制这个软件的一些的底层原理，其他的除此之外的别做太复杂的东西，没有用 | Especially important is how AI agents control the software underneath. Nothing else that is complicated. |
 | 35 | 这3个页面的可视化你好好做一做 | Do the visualisation of these three pages really well. |
+| 36 | 开始 建立代码文件架构：这个程序是rust heavy的，几乎所有控制、逻辑都挂在rust上，然后Windows上用tauri做界面 … mac上用原生swift，代码架构是后端一块、前端几块（几个平台就几块）、设计的html一块。一个页面、或者说一个功能一个文件夹，尽量减少互相依赖，实在要互相依赖、或者被多个页面复用的，做成shared | Start with the structure of the code. Nearly all control and logic is in Rust. The window is made with Tauri on Windows and in native Swift on the Mac. One block for the backend, one for the front end of each platform, one for the design in HTML. One page, or one function, is one folder, with as few dependencies between them as possible. What several of them really need goes into `shared`. |
 
 ## Who uses it
 
@@ -62,28 +65,29 @@ an overview page and a desktop around it. They decide where they differ from ear
 | ID | From | Requirement | Done when |
 |---|---|---|---|
 | R1 | 1, 2, 33 | One queue for all computers, usable from each of them. | A job submitted on Windows or the Mac can run on either, and both print the same job list. |
-| R2 | 2 | The runner chooses machine, cores, memory and GPU. An agent may fix any of them. | In a mixed queue of 12 jobs, reserved cores and memory never pass a machine's limit, one job at a time holds the GPU, and every job records why it was placed there. |
+| R2 | 2 | Any computer considers all eligible connected computers. A fixed job competes only on its target. Cores, memory and GPU can also be fixed. | In a mixed queue of 12 jobs, bookings stay within limits, one job at a time holds each GPU and every job records why it ran there. A blocked job keeps its place while later jobs that fit start. |
 | R3 | 3 | One pipeline for every kind of task: checked and compiled when submitted, then start, run, collect, check. | An eigenvalue job, a frequency sweep and an image export use the same commands and leave the same folder layout. |
-| R4 | 3 | Agents submit, set priority and cores, stop one, stop many. | Each action is one command with JSON output. A priority change alters which job starts next. A bulk stop ends exactly the selected jobs and leaves no COMSOL process behind. |
+| R4 | 3 | Agents submit, set priority and cores, stop one, stop many. Try Cutoff, High, Medium and Low in that order, then submission order within each unless reordered. | Each action has a command with JSON output. A bulk stop ends exactly the selected jobs and leaves no COMSOL process behind. [Cutoff](design.md#cutoff) uses free capacity first, then interrupts only necessary lower-priority runs on one computer. Each stopped attempt remains visible when the job retries from scratch. |
 | R5 | 4 | Each job lists its output files in advance: data files or COMSOL exports. | Listed files arrive in the job's output folder. If one is missing or empty the job is reported as failed, even when COMSOL returns exit code 0. |
-| R6 | 5 | Live state and percentage. | A change reaches the panel and the agent within 3 seconds. The percentage never goes down, and for sweeps stays within 10 points of the real elapsed share. |
-| R7 | 5, 6, 7, 29, 30, 35 | A desktop app with a dark background and exactly three pages: queue, files, settings. | It opens in a window of its own and stays usable in a narrow one. Text has at least 11 px and a contrast of 4.5:1. |
+| R6 | 5 | Live state and percentage. | A change reaches the panel and the agent within 3 seconds. Within an attempt the percentage never goes down, and for sweeps stays within 10 points of the real elapsed share. |
+| R7 | 5, 6, 7, 29, 30, 35, 36 | A desktop app with a dark background and exactly three pages: queue, files, settings. On Windows made with Tauri, on the Mac in native Swift. | It opens in a window of its own and stays usable in a narrow one. Text has at least 11 px and a contrast of 4.5:1. Both show the same and can do the same. |
 | R8 | 8 | A database keeps queue, history and measurements. | A power cut loses nothing that was reported as saved. With 12,000 jobs no question of the panel takes longer than 50 ms. |
-| R9 | 9 | Jobs can be dragged to another place, priority or machine. Priority, cores, memory, machine and GPU can be edited in place. | The effect is shown before the job is dropped, applies within 3 seconds and can be undone until the job starts. All of it also works with the keyboard. |
-| R10 | 10, 11 | Processor, memory and disk of every computer and the GPU of Windows are measured all the time, COMSOL apart from other programs. The plan follows. | Another program takes 8 cores: within a minute nothing starts that does not fit, and waiting jobs move if another computer is sooner. When it ends, the plan goes back. |
+| R9 | 9 | Drag waiting rows to reorder them. Edit priority, cores, memory, computer and GPU in place. | The effect is shown before the job is dropped, applies within 3 seconds and can be undone until the job starts. All of it also works with the keyboard. |
+| R10 | 10, 11 | Measure CPU, memory and disk on every computer and the GPU on Windows, COMSOL apart from other programs. | Within a minute of another program taking 8 cores, starts respect the reduced capacity. When it ends, those cores can be used again. |
 | R11 | 12, 34 | Everything on the three pages has a command. | For each row of the [table](../docs/agents/commands.md#the-pages-as-commands), page and command have the same effect. |
 | R12 | 13, 34 | A guide teaches an AI agent to use the runner. | An agent that has read only the [guide](../docs/agents/README.md) submits a sweep, waits, deals with a failure and fetches the results without help. |
 | R13 | 14 | Each running job is watched: step, percentage, time left, and whether it is stuck, hard to converge, slower than usual, above its memory, working on the disk, or not using its GPU. | Each warning comes on a prepared bad run and stays away in 20 good ones. A missing or empty file makes the job failed. |
-| R14 | 15 | One native engine in Rust holds all logic. The Tauri app and the commands only use it. | The app can be closed or removed without any effect on queue and jobs. No rule exists twice. |
+| R14 | 15, 36 | One native engine in Rust holds all logic. The windows and the commands only use it. | A window can be closed or removed without any effect on queue and jobs. No rule exists twice. |
 | R15 | 16, 33 | The engine reads what each computer has: cores, memory, GPU, disk. The owner sets how much of it COMSOL may use. | Page and command show the numbers of the system. A new limit counts for the next job that starts. The GPU can be switched off. |
 | R16 | 17, 18 | The runner takes any COMSOL file, a script or a model file (`.mph`), with parameters, and never needs to know what it computes. Hundreds may wait at once. | Files of two unrelated projects run without a change to the runner. With 300 waiting runs a change still reaches the panel within 3 seconds. |
 | R17 | 19 | Files go from the project into the runner's folder, results stay there until they are copied back. The solved model is kept only on request. | A run writes nothing into the project folder. `fetch` brings back exactly what the job delivered. |
 | R18 | 20, 32 | Every job has one folder, sorted into original files, results, solved models, logs and other files. Several jobs can be ticked and chosen kinds of their files deleted at once. | Exactly the files that were shown before are deleted, and for 10 minutes they can be brought back. Unfinished jobs, the history and the project folders are untouched. |
-| R19 | 21, 22, 23, 24, 31 | The queue is one list of all jobs, running, waiting and ended, each with its parameters. The schedule above it shows jobs only. | Every job is in the list exactly once. What a computer has, its limits and its use are in the settings. |
-| R20 | 25, 31, 35 | The schedule shows what runs at the same time: a track for each computer, time from left to right, cores from top to bottom. | Somebody who sees it for the first time can say within 10 seconds what runs on which computer, what comes next, and whether something has failed. |
+| R19 | 21, 22, 23, 24, 31 | Show waiting jobs including paused runs above ended jobs. Open running jobs from the chart. | Waiting rows show priority and target. Ended rows show recorded priority and actual computer where known. A job stopped before start stays in history. |
+| R20 | 25, 31, 35 | Show only started runs on one time axis, with numbered core slots for each computer. | A live bar extends to now and ends at its recorded finish. Its slots stay fixed when another run starts or ends. Zoom and pan keep all computers aligned. |
 | R21 | 26 | The runner tells an agent by itself, once, when everything it handed in together has ended or cannot go on without a decision. | A batch of 10 makes exactly one message, after its last run, also when some fail. An idle session goes on by itself. For a closed one the message waits. A restart of the engine loses none. |
-| R22 | 27, 28 | How much memory a new model needs is read from its solver, a minute or two after its start. Until then an estimate orders the queue; standard cases give the first ones. COMSOL never uses up the memory of a computer. | 20 new models that do not fit together go through the queue, and no other program is disturbed. One whose estimate is far too high runs all the same. One that is too large for every computer fails with the number its solver asked for. Every booking says where its number comes from. |
+| R22 | 27, 28 | Use the solver's early memory request when visible. Estimates from standard cases guide the first memory bookings. Watch actual use and protect the computer even if the request is missing, unsupported or too low. COMSOL never uses up the memory of a computer. | 20 new models that do not fit together go through the queue, and no other program is disturbed. One whose estimate is far too high runs all the same. One that is too large for every computer fails with the solver's request if seen, otherwise the observed limit and evidence. Every booking says where its number comes from. |
 | R23 | 33 | Computers are managed in the settings: this one, and any number of others by their SSH address. | A computer is added with a name and an address, and takes jobs without anything being installed there by hand. Removing it leaves its past jobs in the history. |
+| R24 | 36 | The code has one block for the backend, one for the front end of each platform and one for the design. In every block each page has a folder of its own, and what several need is in `shared`. | [`tools/check.py`](../tools/check.py) finds no page that uses another one, and no front end that uses the engine. |
 
 ## Derived requirements
 
@@ -104,7 +108,6 @@ an overview page and a desktop around it. They decide where they differ from ear
 - An overview page, a guide in the app, an icon beside the clock and notices of the system. The queue shows
   what is going on, and the agents are told by the runner.
 - Charts of the use over time. The settings show what is in use now, and every run has its `usage.csv`.
-- The window on other computers. The commands work there.
 - Judging the physics. The runner checks that files are there and hold numbers or a picture.
 - Changing the cores of a running job. COMSOL fixes them at start, so the job is stopped and queued again.
 - Splitting one solve across computers. A sweep can be submitted as a batch.
@@ -116,7 +119,7 @@ an overview page and a desktop around it. They decide where they differ from ear
 
 | ID | Question | The owner's answer of 2026-12-22 |
 |---|---|---|
-| Q1 | On how many computers may COMSOL run at the same time? That depends on the type of the licence: Named Single User, CPU-locked or Floating. | **To be checked** before the Mac joins (M3). Until then only Windows is built for ([more](design.md#licence)). |
+| Q1 | On how many computers may COMSOL run at the same time? | **To be checked** before enabling remote solves ([more](design.md#licence)). |
 | Q2 | Agents must ask before using the other machine today. May the runner use both without asking? | Yes, limited by the switch on each machine. |
 | Q3 | How much may COMSOL take in total? | The app reads the maximum of each computer, and the owner adjusts it (R15). |
 | Q4 | Does "prompt 任务" mean setting priority and cores? | Yes. |

@@ -1,0 +1,307 @@
+//! The page Settings: the computers, and how much of each COMSOL may use.
+
+mod computer;
+mod manage;
+mod paths;
+pub(crate) mod probe;
+mod record;
+
+pub use manage::{Prepared, Source, commit, prepare, resolve};
+pub use paths::isolated_folder;
+pub use probe::describe;
+
+use record::Record;
+
+pub use computer::Computer;
+
+use crate::shared::history::{self, By};
+use crate::shared::{Result, now, seconds};
+use comsolq_shared::settings::{Change, GpuCard, Machine, Request, Usage};
+use comsolq_shared::{Answer, words};
+use rusqlite::types::Value as Column;
+use rusqlite::{Connection, Row, Transaction, params};
+use serde_json::{Map, Value};
+use std::path::Path;
+
+/// Its changes in the history.
+pub const KIND: &str = "machine";
+/// What a change can set. The names stand in the history as well.
+const CHANGEABLE: [&str; 5] = ["core_limit", "memory_limit_mb", "gpu_allowed", "disk_keep_mb", "paused_by"];
+
+/// Refresh only observed hardware. Never replace paths or raise limits on reconnect.
+pub(crate) fn connected(db: &Connection, id: &str, info: probe::Description) -> Result<()> {
+    let mut saved = Record::get(db, id)?.ok_or("Missing computer.")?;
+    if saved.address.is_none() || saved.info.folder != info.folder || saved.info.comsol != info.comsol {
+        return Err("The helper does not use the registered folders.".into());
+    }
+    saved.refresh(info, true);
+    saved.save(db)
+}
+
+/// Writes down what this computer has. What the owner has set stays, as long as the computer still has it.
+pub fn register(db: &mut Connection, computer: &Computer) -> Result<()> {
+    let info = probe::description(computer);
+    let id = computer::id();
+    let record = match Record::get(db, id)? {
+        Some(mut saved) => {
+            if saved.address.is_some() {
+                return Err("A different computer already uses the local ID.".into());
+            }
+            saved.refresh(info, true);
+            saved
+        }
+        None => Record::new(id.into(), computer::name().into(), None, info),
+    };
+    record.save(db)
+}
+
+/// This computer first, then the others by name.
+pub fn read(db: &Connection, computer: &Computer) -> Result<Vec<Machine>> {
+    let mut query =
+        db.prepare_cached("SELECT * FROM machine WHERE removed_at IS NULL ORDER BY address IS NOT NULL, name")?;
+    let mut machines = query.query_map([], machine)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    update_usage(&mut machines, computer);
+    Ok(machines)
+}
+
+pub fn update_usage(machines: &mut [Machine], computer: &Computer) {
+    for machine in machines.iter_mut().filter(|m| m.address.is_none()) {
+        (machine.disk, machine.disk_total) = computer.disk(Path::new(&machine.folder));
+        machine.others = computer.in_use();
+        machine.others.cores = (machine.others.cores - machine.ours.cores).max(0.);
+        machine.others.memory = (machine.others.memory - machine.ours.memory).max(0.);
+    }
+}
+
+fn machine(row: &Row) -> rusqlite::Result<Machine> {
+    let gb = |mb: u32| (f64::from(mb) / 1024.0).round() as u32;
+    let record = Record::read(row)?;
+    let info = record.info;
+    Ok(Machine {
+        id: record.id,
+        name: record.name,
+        // A successful one-shot SSH check is not a live helper connection.
+        online: record.address.is_none(),
+        address: record.address,
+        system: info.system,
+        chip: info.chip,
+        cores: info.cores,
+        core_limit: record.core_limit,
+        memory: gb(info.memory_mb),
+        memory_limit: gb(record.memory_limit_mb),
+        gpu: info.gpu.map(|(name, mb)| GpuCard { name, memory: gb(mb) }),
+        gpu_allowed: record.gpu_allowed,
+        disk: 0.0,
+        disk_total: 0.0,
+        disk_keep: gb(record.disk_keep_mb),
+        comsol: info.comsol,
+        version: info.version,
+        folder: info.folder,
+        paused: record.paused_by.is_some(),
+        last_seen: record.seen_at.map_or(0.0, seconds),
+        ours: Usage::default(),
+        gpu_in_use: false,
+        others: Usage::default(),
+    })
+}
+
+pub fn act(db: &mut Connection, by: By, request: Request) -> Result<Answer> {
+    match request {
+        Request::Change { machine, change } => self::change(db, by, &machine, &change),
+    }
+}
+
+fn change(db: &mut Connection, by: By, machine: &str, change: &Change) -> Result<Answer> {
+    let tx = db.transaction()?;
+    let Some(saved) = Record::get(&tx, machine)?.filter(|row| row.removed_at.is_none()) else {
+        return Ok(Answer::refused(format!("There is no computer \"{machine}\".")));
+    };
+    if *change == Change::default() {
+        return Ok(Answer::refused("Nothing was named that should change."));
+    }
+    if let Some(why) = refused(&saved, change) {
+        return Ok(Answer::refused(why));
+    }
+    let before = apply_limits(&tx, by, &saved, change)?;
+    let text = sentences(&saved, change).join(" ");
+    let number = history::record(&tx, by, KIND, &text, Some(&before))?;
+    tx.commit()?;
+    Ok(Answer::done(text, Some(number)))
+}
+
+fn apply_limits(tx: &Transaction, by: By, has: &Record, change: &Change) -> Result<Value> {
+    let machine = &has.id;
+    let mut before = Map::from_iter([("machine".to_owned(), Value::from(machine.as_str()))]);
+    for (column, value) in values(has, change, by.who) {
+        let old: Column =
+            tx.query_row(&format!("SELECT {column} FROM machine WHERE id = ?"), [machine], |row| row.get(0))?;
+        tx.execute(&format!("UPDATE machine SET {column} = ? WHERE id = ?"), params![value, machine])?;
+        before.insert(
+            column.into(),
+            match old {
+                Column::Integer(number) => number.into(),
+                Column::Text(text) => text.into(),
+                _ => Value::Null,
+            },
+        );
+    }
+    if change.paused == Some(false) {
+        tx.execute(
+            "INSERT OR REPLACE INTO setting(name,value)
+                    SELECT 'resumed:'||?1,cast(coalesce(max(id),0) AS TEXT) FROM attempt WHERE machine_id=?1",
+            [machine],
+        )?;
+    }
+    Ok(before.into())
+}
+
+fn refused(has: &Record, change: &Change) -> Option<String> {
+    let (name, memory) = (&has.name, (f64::from(has.info.memory_mb) / 1024.0).round() as u32);
+    if change.core_limit.is_some_and(|n| n == 0 || n > has.info.cores) {
+        Some(format!("{name} has 1 to {} to give.", words::plural(has.info.cores, "core")))
+    } else if change.memory_limit.is_some_and(|gb| gb == 0 || gb > memory) {
+        Some(format!("{name} has 1 to {memory} GB to give."))
+    } else if change.gpu_allowed == Some(true) && has.info.gpu.is_none() {
+        Some(format!("{name} has no GPU that COMSOL can use."))
+    } else {
+        None
+    }
+}
+
+/// The columns that change, with their new values.
+fn values(has: &Record, change: &Change, who: &str) -> Vec<(&'static str, Column)> {
+    let number = |n: u32| Column::Integer(n.into());
+    let [cores, memory, gpu, disk, paused] = CHANGEABLE;
+    [
+        change.core_limit.map(|n| (cores, number(n))),
+        // The last GB is not a whole one: a part of the memory belongs to the system.
+        change.memory_limit.map(|gb| (memory, number(gb.saturating_mul(1024).min(has.info.memory_mb)))),
+        change.gpu_allowed.map(|on| (gpu, number(on.into()))),
+        change.disk_keep.map(|gb| (disk, number(gb.saturating_mul(1024)))),
+        change.paused.map(|on| (paused, if on { Column::Text(who.into()) } else { Column::Null })),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn sentences(Record { name, .. }: &Record, change: &Change) -> Vec<String> {
+    [
+        change.core_limit.map(|n| format!("COMSOL may use {} on {name}.", words::plural(n, "core"))),
+        change.memory_limit.map(|gb| format!("COMSOL may use {gb} GB on {name}.")),
+        change.gpu_allowed.map(|on| {
+            if on {
+                format!("COMSOL may use the GPU of {name}.")
+            } else {
+                format!("COMSOL leaves the GPU of {name} alone.")
+            }
+        }),
+        change.disk_keep.map(|gb| format!("{gb} GB stay free on {name}.")),
+        change.paused.map(|on| {
+            if on {
+                format!("{name} takes no new jobs. Running ones go on.")
+            } else {
+                format!("{name} takes jobs again.")
+            }
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub fn undo(tx: &Transaction, before: &Value) -> Result<String> {
+    if before.get("saved").is_some() {
+        return manage::undo(tx, before);
+    }
+    let machine = before["machine"].as_str().ok_or("the change names no computer")?;
+    for column in CHANGEABLE {
+        let Some(old) = before.get(column) else { continue };
+        let old = match old {
+            Value::Number(number) => Column::Integer(number.as_i64().ok_or("the old value is no whole number")?),
+            Value::String(text) => Column::Text(text.clone()),
+            _ => Column::Null,
+        };
+        tx.execute(&format!("UPDATE machine SET {column} = ? WHERE id = ?"), params![old, machine])?;
+    }
+    let name: String = tx.query_row("SELECT name FROM machine WHERE id = ?", [machine], |row| row.get(0))?;
+    Ok(format!("The settings of {name} are as before."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::example;
+
+    const OWNER: By = By { who: "owner", command: None };
+
+    fn limits(db: &Connection) -> (u32, u32, bool, Option<String>) {
+        db.query_row(
+            "SELECT core_limit, memory_limit_mb, gpu_allowed, paused_by FROM machine WHERE id = 'win'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_change_is_one_step_and_so_is_taking_it_back() {
+        let mut db = example::database();
+        let was = limits(&db);
+        let all = Change {
+            core_limit: Some(20),
+            memory_limit: Some(64),
+            gpu_allowed: Some(false),
+            paused: Some(true),
+            ..Change::default()
+        };
+        let Answer::Done { message, undo: Some(number) } = change(&mut db, OWNER, "win", &all).unwrap() else {
+            panic!("not done")
+        };
+        assert_eq!(
+            message,
+            "COMSOL may use 20 cores on Windows. COMSOL may use 64 GB on Windows. COMSOL leaves the GPU of Windows alone. Windows takes no new jobs. Running ones go on."
+        );
+        assert_eq!(limits(&db), (20, 65_277, false, Some("owner".into())), "64 GB are all that it has");
+
+        history::undo(&mut db, OWNER, number, &comsolq_shared::work::Context::owner(), |tx, _, before| {
+            undo(tx, before)
+        })
+        .unwrap();
+        assert_eq!(limits(&db), was);
+    }
+
+    #[test]
+    fn nothing_changes_when_a_part_is_not_possible() {
+        let mut db = example::database();
+        let was = limits(&db);
+        for wrong in [
+            Change { core_limit: Some(25), paused: Some(true), ..Change::default() },
+            Change { core_limit: Some(0), ..Change::default() },
+            Change { memory_limit: Some(65), ..Change::default() },
+            Change::default(),
+        ] {
+            assert!(matches!(change(&mut db, OWNER, "win", &wrong).unwrap(), Answer::Refused { .. }), "{wrong:?}");
+        }
+        assert!(matches!(
+            change(&mut db, OWNER, "lab", &Change { paused: Some(true), ..Change::default() }).unwrap(),
+            Answer::Refused { .. }
+        ));
+        assert_eq!(limits(&db), was);
+    }
+
+    #[test]
+    fn a_restart_keeps_what_the_owner_has_set() {
+        let mut db = crate::shared::database::for_test();
+        let mut computer = Computer::read().unwrap();
+        computer.cores = 24;
+        register(&mut db, &computer).unwrap();
+        let limit = Change { core_limit: Some(20), ..Change::default() };
+        assert!(matches!(change(&mut db, OWNER, computer::id(), &limit).unwrap(), Answer::Done { .. }));
+        register(&mut db, &computer).unwrap();
+        assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 20);
+        computer.cores = 16; // another processor
+        register(&mut db, &computer).unwrap();
+        assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 16);
+    }
+}

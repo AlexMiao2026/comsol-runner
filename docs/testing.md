@@ -1,0 +1,220 @@
+# Testing the runner
+
+Run from the repository root after [setup](../README.md#build-and-run). Times are rough budgets with
+dependencies installed. Use a new empty local folder as `COMSOLQ_HOME` for each manual engine test.
+Keep that setting for every client and for `comsolq engine stop`. Never use the normal queue.
+
+## Which checks to run
+
+| Level | When | Run and check | Time and resources |
+|---|---|---|---|
+| 1. Function | While working on one module | Run the affected tests, e.g. `cargo test -p comsolq-engine queue` and `cargo test -p comsolq queue`. Check the intended cases ran and passed. | Seconds with a warm build, local CPU |
+| 2. Integration | A shared type, storage or command changes | `cargo test -p comsolq-engine --test whole_way` and the affected client tests. Check the same change through the engine and its clients. | Seconds to minutes, temporary database and local processes |
+| 3. Build and regression | Before handover, after major changes and at milestones | Windows `py -3 tools/check.py`, Mac `python3 tools/check.py`. Require a clean exit. For changes to `backend/pages` or either window, run on both systems and inspect both windows. | About 1–2 minutes per system, compiler, disk and local database. Allow longer for a cold build. |
+| 4. Real runs | At the relevant [roadmap](../plan/roadmap.md) step | Follow that step's cases and compare results, files and remaining processes. Ask before running COMSOL on another computer. | Minutes to hours, COMSOL, memory and sometimes GPU |
+
+Level 3 includes rules, formatting, lint, tests, builds, command checks with replay and a database
+exercise. It runs no real solves. Add `--rules` for just the folder, dependency, colour and link
+checks and, when Node is available, the example comparison.
+Record skipped checks. For a release or major change repeat all applicable levels and the checks below.
+
+## Jobs without COMSOL
+
+For level 1 run the line for the code that changed. Check that the filter selected the expected tests.
+
+```text
+cargo test -p comsolq-engine --lib -- schedule:: memory::
+cargo test -p comsolq-engine --lib runs::
+cargo test -p comsolq-engine --bin comsolq-engine -- submission:: operations:: files::
+cargo test -p comsolq-engine --bin comsolq-engine -- execution:: engine:: settings::
+```
+
+The scheduler checks limits, order and previews on 10,000 seeded queues. Windows worker tests use
+local child processes to check memory limits, usage and suspension. The `whole_way` test above
+checks watches, a second engine, and settings and undo across a restart.
+
+After job changes run the level 2 [replay check](../tools/check_jobs.py). Allow about 20 seconds
+after the build. On the Mac replace `py -3` with `python3`.
+
+```text
+cargo build
+cargo build -p comsolq-engine --example replay
+py -3 tools/check_jobs.py
+```
+
+The script copies the programs into a fresh temporary folder for each case. The CLI, engine,
+database and file operations are real. Replay supplies synthetic compiler and solver output.
+All three cases passed on Windows in about 17 seconds.
+
+- A two-run batch checks previews, duplicates, project boundaries, messages, fetched file hashes,
+  cleaning, undo and submitting a saved model.
+- Exit zero without `ALL DONE` must fail. A partial model must survive cleaning followed by a
+  restart and undo.
+- A running job must finish in one attempt across a restart. A separate stopped job must keep
+  its note and partial model.
+
+These cases cannot verify COMSOL compilation, solver behaviour or numerical results.
+
+### Guide-only replay on Windows
+
+To repeat R12, copy the three programs and set up a fresh project as in
+[`check_jobs.py`](../tools/check_jobs.py). Before running any command, set `COMSOLQ_HOME` to a
+new empty folder and `COMSOLQ_REPLAY` to the absolute path of the copied `replay.exe`. Use the
+copied CLI in that environment throughout, including when stopping the test engine.
+
+Add `//REPLAY fail` as the first line of the project copy of `TipSweep.java`. Give the agent only
+[the guide](agents/README.md) for runner instructions. Ask it to submit the script, wait, inspect
+the failure, remove the test line and try lengths of 40, 50 and 60 mm in one batch. On Windows
+the first wait returned 1 and the log said `Entity has no selection`. After the correction,
+wait and fetch returned 0. Check for three done rows, three numeric tables and three replay PNGs.
+
+## Helper and page checks
+
+Level 3 includes the following checks. Use the same debug programs and replay build as above.
+Allow tens of seconds per integration check with local processes and temporary folders.
+
+- **Helper jobs and transfers.** Run `py -3 tools/check_bridge.py` after changes to routing,
+  recovery or files. The [test](../tools/check_bridge.py) connects a queue and a helper in
+  separate temporary homes through a local bridge. Only the queue may create a database.
+  A pending helper wait must survive a queue restart with the same solver attempt. Check
+  submission in both directions, separate `--mine` results, stop with a partial model and
+  cleanup after acknowledgement. A destination conflict must leave the existing file intact
+  and the results unfetched. A successful fetch must match the source hashes.
+- **Helper setup.** Run `py -3 -B tools/test_package_helper.py` after packaging changes.
+  The [package tests](../tools/test_package_helper.py) use temporary files and mock system
+  commands. Check rejection of damaged packages, links, mismatched builds and existing
+  queue or jobs folders. See the [owner's setup instructions](agents/commands.md#machine).
+- **Page actions.** After changes to pages or commands run the full level 3 check.
+  It sets `COMSOLQ_TEST_BIN_DIR` and `COMSOLQ_REPLAY` for the otherwise ignored
+  [live test](../backend/pages/tests/live.rs). The CLI and Rust window share a temporary
+  engine. For R16 the test pauses the queue and submits one batch of 300 runs. Changing its
+  priority from Normal to High through the CLI must reach the watched Queue page within
+  three seconds. Also check bulk priority, drag preview
+  and drop, a limit and its undo after a later command, a running job across window close
+  and reopen, and a clean preview followed by deletion and byte-for-byte restoration.
+
+Record native [visual checks](#visual-checks) separately. These tests do not open a desktop
+window, use real SSH, install a login service, wake an external client or run COMSOL on a Mac.
+Real cross-computer solves and daily use still need separate verification.
+
+## Whole batches
+
+In a test database prepare one submission of 100 runs. Fail the first, then finish the other 99
+successfully. Include an unrelated successful submission. Check the real CLI against this engine.
+
+    comsolq list --state failed
+    comsolq list --state failed --json
+
+The text must identify the failed batch. JSON must contain that batch and all 100 latest runs once
+each, including the earliest failure. Check an active batch too, with older completed runs outside
+the last 60 ends. A superseded run must never appear. Allow minutes and a temporary database.
+
+## Windows queue with local COMSOL
+
+After solver changes run `cargo build`, then `py -3 tools/check_local.py`. After changes to
+process handling or recovery use `py -3 tools/check_local.py --restart` instead. Allow several
+minutes, two cores and a local COMSOL 6.4 installation in the standard location. Start with
+COMSOL idle and closed. The [script](../tools/check_local.py) runs one solve at a time, checks
+for leftover COMSOL processes and keeps the temporary folder on failure.
+
+The regular check runs [TipSweep](agents/TipSweep.java) on the CPU, solves its saved model
+through RunModel, then tries cuDSS if the engine reports a free, allowed GPU. Record a GPU skip
+separately. Check for one completion marker per run, a fetched PNG and matching CSV values at
+eight frequencies from 50 to 400 Hz. The relative tolerance is `1e-6`. In a Windows run the saved
+model matched the CPU table exactly. The largest GPU relative difference was `1.47e-9`.
+The comparison covers the exported table. The script checks only the image signature.
+
+`--restart` first runs a finer CPU sweep in a separate temporary queue. The engine stops during
+the sweep. A new engine must find the same live solver by process ID, creation time and Windows
+job. Require one attempt, all eight steps, exit zero and positive memory, reserved memory and
+cap readings on both sides of the restart. In the Windows check the engine stopped at 100 Hz,
+the sweep reached 400 Hz and the usage log held 12 samples. Both test queues closed cleanly.
+This checks a controlled engine exit during a solve. It leaves forced crashes, login and reboot
+untested.
+
+## Windows model size
+
+After changes to measurement, use a separate empty `COMSOLQ_HOME` with replay unset. Copy
+[TipSweep](agents/TipSweep.java) to a temporary project with an empty `AGENTS.md`. From that
+project use the debug CLI for each command. Allow two cores and a 4 GB cap for up to ten minutes
+of measurement, plus compilation.
+
+```text
+comsolq engine start
+comsolq measure TipSweep.java --dry-run --json
+comsolq measure TipSweep.java --json
+comsolq engine stop
+```
+
+Expect `data.measurement` to change from `preview` to `mesh`. Check the size, memory estimate
+and `solverWorkSeen`, then verify no test solver remains. One Windows measurement reported
+3,813 degrees of freedom and 582 elements in about 17 seconds, with a 3 GB estimate.
+The worker stops at the first size reading it receives. COMSOL can buffer that line. In this
+case the log already showed an iteration and the next frequency, so `solverWorkSeen` was true.
+A false value only means the log showed no solver work by then.
+
+## Windows engine restart
+
+Run this optional level 4 check after changes to Windows process handling. Allow several minutes,
+two CPU cores and one local COMSOL 6.4 run. From PowerShell on the computer doing the solve, run
+
+```powershell
+cargo build -p comsolq-engine --features restart-probe
+.\tools\check_restart.ps1
+```
+
+The [script](../tools/check_restart.ps1) compiles TipSweep in a new temporary folder and starts
+the same temporary Task Scheduler task twice. It has no triggers and runs as the signed-in user.
+The probe bypasses the normal queue. The first engine exits during the sweep. The second must find
+the same live process by ID, creation time and Windows job, see a later frequency and report exit
+code zero. Expect one `[config]`, one `ALL DONE` and nonempty `tip.csv` and `field.png`.
+
+The script unregisters the task and removes the folder on success. On failure it tries to unregister
+the task and reports the folder. Check for surviving processes before cleaning up that folder.
+This tests a controlled exit only. Forced crashes, login and reboot are outside this check.
+
+## Visual checks
+
+For a page change update the [interactive draft](../design/index.html) first. Use the
+[example commands](../README.md#build-and-run) to open both real windows. Compare all three pages at
+normal and minimum widths (400 on Windows, 960 on Mac). Check wrapping below 860 on Windows, readable
+labels, reachable controls, matching actions, at least 11 px text and 4.5:1 contrast. Allow several
+minutes per desktop. Check live changes separately with the isolated engine.
+
+## Performance
+
+For changes to queries, updates or rendering, measure before and after on the same quiet computer.
+Use the same build profile and sample sizes. Finish all builds and tests first. Run each measurement
+alone and record the versions, counts and timings.
+
+- **Database**. Run `py -3 backend/engine/database/check.py` (Mac uses `python3`). Allow about 20 seconds
+  and local disk for 12,000 jobs. Inspect query plans and timings. R8 allows at most 50 ms per panel
+  query. The script reports the median and longest of 15 samples per SQL query. The summary lists
+  repeated queries with any sample over 50 ms. The engine runs the startup query once, so its
+  timings appear separately from that limit. Timing overruns do not change the exit code.
+  `tools/check.py` prints the full timing report even when the check passes. This synthetic
+  workload covers selected SQL queries. Check actual panel requests separately before signing off R8.
+- **Windows engine**. Save both earlier executables together. After `cargo build`, run
+  `py -3 tools/measure_engine.py --bin-dir DIR` with that folder, then `py -3 tools/measure_engine.py`
+  for the current debug build. Allow tens of seconds per temporary database. Record engine CPU time
+  without watchers for five seconds after the first handshake and again for five seconds after a
+  second start in the same temporary home. Check whether the daily database copy exists. Older builds
+  may have none. Use the second window to compare idle CPU without the cost of making the first copy.
+  Compare the median and longest times for 15 warm `files J1 --json` calls. These include command
+  startup, communication and JSON parsing. Investigate regressions and
+  repeat noisy samples. Check freshness and query counts separately as required by M0.5.
+- **Windows and Mac apps**. At M2 record CPU, GPU, memory and disk activity for the engine and window
+  separately, visible and hidden. Compare idle periods and a day of use for growth or repeated work.
+
+### Measurements on 2026-12-23
+
+These measurements used a development debug build before the final reconnect fix.
+On Windows, with 12,200 jobs, 92,391 files and no watchers, the engine used 437.50 ms of CPU
+time in the first 5.01 seconds after the handshake. At the second start with the same queue,
+the daily copy was present. The engine used 15.62 ms of CPU time in 5.00 seconds.
+Across 15 warm `files J1 --json` calls including CLI startup, the median was 61.23 ms
+and the longest took 79.56 ms.
+
+The slowest repeated SQL query was a search with no matches. Its longest sample took
+10.79 ms on Windows and 2.14 ms on Mac. The startup query peaked at 35.11 ms on Windows
+and 9.21 ms on Mac. Both timings cover SQL only and exclude the rest of the panel request.

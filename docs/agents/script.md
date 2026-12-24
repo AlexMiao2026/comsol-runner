@@ -5,8 +5,8 @@ Usually a script. A finished model file works too: [below](#a-model-file-instead
 A script is one COMSOL Java file. It reads its parameters from the command line, prints three
 lines, and writes its results into the folder it is started in. [TipSweep.java](TipSweep.java) is a
 complete example: copy it. It was run on 2026-12-22 with COMSOL 6.4 on Windows, on the processor in
-28 seconds and on the GPU in 30. The results agree to 8 digits. Nothing on this page has been tried on
-the Mac yet. That will be done before the runner sends jobs there.
+28 seconds and on the GPU in 30. The results agree to 8 digits. See [local queue checks](../testing.md) for later tests.
+Real Mac and cross-computer solves still need verification.
 
 ## Comment lines above the class
 

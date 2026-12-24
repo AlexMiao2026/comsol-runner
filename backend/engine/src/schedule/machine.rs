@@ -1,0 +1,277 @@
+use super::resources::Resources;
+use super::{Choice, Demand, Inputs, Release, VictimRank};
+use crate::memory::{Estimate, Pressure, pressure};
+use crate::runs::worker::{Sample, size};
+use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
+use comsolq_shared::settings::Machine;
+use std::collections::HashMap;
+
+struct Candidate {
+    id: String,
+    rank: VictimRank,
+    usage: Resources,
+}
+
+#[derive(Default)]
+struct Stopping {
+    ids: Vec<String>,
+    usage: Resources,
+}
+
+pub(super) struct Computer<'a> {
+    pub machine: &'a Machine,
+    candidates: Vec<Candidate>,
+    stopping: HashMap<String, Stopping>,
+    capacity: Resources,
+    active: Resources,
+    measured_gb: f64,
+    gpu_gb: f64,
+    closed: String,
+}
+
+impl<'a> Computer<'a> {
+    pub fn reserve_probes(&mut self, count: u32, sample: &Sample) {
+        if self.machine.address.is_some() || count == 0 {
+            return;
+        }
+        let memory = (count * (size::MEMORY_MB / 1024) as u32).max(sample.memory_mb.div_ceil(1024) as u32);
+        self.active.add(Resources {
+            cores: (count * size::CORES).max(sample.cores.ceil() as u32),
+            memory,
+            commit: f64::from(memory).max(sample.reserved_mb.unwrap_or(0) as f64 / 1024.),
+            gpu: 0,
+        });
+    }
+
+    pub fn probe_fits(&mut self) -> bool {
+        self.count_live_use();
+        let needed = Resources { gpu: 0, ..self.active };
+        self.stopping.is_empty()
+            && self.closed.is_empty()
+            && self.capacity.shortage(Resources::default(), needed).is_none()
+    }
+
+    pub fn new(machine: &'a Machine, now: f64, inputs: &Inputs) -> Self {
+        let limits = inputs.machines.get(&machine.id);
+        let left = |total: u32, used: f64, limit: u32| limit.min((f64::from(total) - used.max(0.)).floor() as u32);
+        let gpu = machine.gpu.as_ref().map_or(0., |card| f64::from(card.memory));
+        let gpu_gb = limits.and_then(|l| l.gpu_gb).unwrap_or(gpu).min(gpu);
+        let mut closed = machine.closed(now);
+        if closed.is_empty() && machine.comsol.is_empty() && !inputs.replay {
+            closed = "COMSOL was not found".into();
+        }
+        Self {
+            machine,
+            candidates: Vec::new(),
+            stopping: HashMap::new(),
+            capacity: Resources {
+                cores: left(machine.cores, machine.others.cores, machine.core_limit),
+                memory: left(machine.memory, machine.others.memory, machine.memory_limit),
+                commit: limits.and_then(|l| l.commit_gb).unwrap_or(f64::INFINITY),
+                gpu: u32::from(machine.gpu_allowed && gpu_gb > 0.),
+            },
+            active: Resources::default(),
+            measured_gb: 0.,
+            gpu_gb,
+            closed,
+        }
+    }
+
+    pub fn active(&mut self, job: &mut Job, now: f64, estimate: &Estimate, inputs: &Inputs) {
+        let used = job.in_use.as_ref();
+        self.measured_gb += used.map_or(0., |u| u.memory.max(0.));
+        let memory = job.memory.unwrap_or(self.machine.memory).max(used.map_or(0, |u| u.memory.ceil() as u32));
+        let need = Resources {
+            cores: job.cores.unwrap_or(self.machine.cores).max(used.map_or(0, |u| u.cores.ceil() as u32)),
+            memory,
+            commit: f64::from(memory) + estimate.extra_reserved_gb,
+            gpu: u32::from(job.gpu),
+        };
+        self.active.add(need);
+        let start = job.start.unwrap_or(now);
+        let end = job
+            .end
+            .unwrap_or_else(|| {
+                if (1..100).contains(&job.percent) && start < now {
+                    start + (now - start) * 100. / f64::from(job.percent)
+                } else {
+                    start + estimate.seconds.unwrap_or(600.)
+                }
+            })
+            .max(now + 1.);
+        job.end = Some(end);
+        if let Some(id) = inputs.cutoff_holds.get(&job.id) {
+            let pending = self.stopping.entry(id.clone()).or_default();
+            pending.ids.push(job.id.clone());
+            pending.usage.add(need);
+        } else if job.state == JobState::Running && job.priority != Priority::Cutoff && !job.paused {
+            let demand = inputs.jobs.get(&job.id);
+            if !demand.is_some_and(|d| d.collecting) {
+                self.candidates.push(Candidate {
+                    id: job.id.clone(),
+                    rank: (job.priority, demand.map(|d| d.submitted).unwrap_or_default()),
+                    usage: need,
+                });
+            }
+        }
+    }
+
+    pub fn count_live_use(&mut self) {
+        let m = self.machine;
+        let total = f64::from(m.memory);
+        // A solver's first allocation can arrive between the slower machine samples.
+        let free = total - m.others.memory - m.ours.memory.max(self.measured_gb);
+        if self.closed.is_empty() && pressure(free, total) != Pressure::Normal {
+            self.closed = "Less than 10% of memory is free".into();
+        }
+        // Aggregate samples may include work which has no job in the queue. Count only the excess.
+        let excess = |used: f64, active: u32| (used.ceil() as u32).saturating_sub(active);
+        let memory = excess(m.ours.memory, self.active.memory);
+        self.capacity.cores = self.capacity.cores.saturating_sub(excess(m.ours.cores, self.active.cores));
+        self.capacity.memory = self.capacity.memory.saturating_sub(memory);
+        self.capacity.commit -= f64::from(memory);
+        if m.gpu_in_use && self.active.gpu == 0 {
+            self.capacity.gpu = 0;
+        }
+        self.candidates.sort_by_key(|c| std::cmp::Reverse(c.rank));
+    }
+
+    pub fn book(&mut self, choice: &Choice) {
+        // A stopping run still occupies all of its resources until its worker confirms the end.
+        self.active.add(choice.need.minus(choice.release.usage));
+        if !choice.release.victims.is_empty() {
+            self.candidates.retain(|c| !choice.release.victims.contains(&c.id));
+        }
+    }
+
+    pub fn handover(&mut self, job: &mut Job, demand: &Demand) -> bool {
+        let Some(pending) = self.stopping.get(&job.id) else { return false };
+        job.why = format!("Waiting for {} to stop.", pending.ids.join(", "));
+        if job.set.machine.as_ref().is_none_or(|id| *id == self.machine.id) {
+            let occupied = self.active;
+            self.active = occupied.minus(pending.usage);
+            let choice = self.choose(0, job, demand, false);
+            self.active = occupied;
+            if let Ok(choice) = choice {
+                self.active.add(choice.need.minus(pending.usage));
+            }
+        }
+        true
+    }
+
+    pub fn choose(&self, index: usize, job: &Job, demand: &Demand, preempt: bool) -> Result<Choice, String> {
+        let name = &self.machine.name;
+        if !self.closed.is_empty() {
+            return Err(format!("{} on {name}.", self.closed));
+        }
+        let mut best: Option<Choice> = None;
+        let mut failure = format!("The GPU is unavailable on {name} for this job.");
+        for gpu in [true, false] {
+            if gpu {
+                if job.set.gpu == Some(Gpu::Off)
+                    || !job.can_use_gpu
+                    || self.capacity.gpu == 0
+                    || demand.gpu_failed
+                    || demand.gpu.gpu_gb > self.gpu_gb
+                {
+                    continue;
+                }
+            } else if job.set.gpu == Some(Gpu::On) {
+                continue;
+            }
+            match self.option(index, job, demand, gpu, preempt) {
+                Ok(choice) if best.as_ref().is_none_or(|old| choice.better_than(old)) => best = Some(choice),
+                Err(reason) => failure = reason,
+                _ => {}
+            }
+        }
+        best.ok_or(failure)
+    }
+
+    fn option(&self, index: usize, job: &Job, demand: &Demand, gpu: bool, preempt: bool) -> Result<Choice, String> {
+        let estimate = demand.estimate(gpu);
+        let limit = self.machine.memory_limit.min(self.machine.memory);
+        let (memory, source, limited) = booking(job, demand, estimate, limit);
+        let (preferred, serial) = cores(job, self.machine, gpu);
+        let most = job.set.cores.unwrap_or(preferred.min(self.capacity.cores));
+        let least = job.set.cores.unwrap_or(1);
+        let mut need = Resources {
+            cores: least,
+            memory,
+            commit: f64::from(memory) + estimate.extra_reserved_gb,
+            gpu: u32::from(gpu),
+        };
+        if let Some(what) = self.capacity.shortage(Resources::default(), need) {
+            return Err(format!("Not enough {what} on {} for {} cores and {memory} GB.", self.machine.name, least));
+        }
+        if memory == 0 || most == 0 {
+            return Err(format!("No room on {}.", self.machine.name));
+        }
+        let release = if preempt { self.release_for(need) } else { Default::default() };
+        let occupied = self.active.minus(release.usage);
+        if let Some(what) = self.capacity.shortage(occupied, need) {
+            return Err(format!("Waiting for {what} on {}.", self.machine.name));
+        }
+        need.cores = most.min(self.capacity.cores.saturating_sub(occupied.cores));
+        let cost = |n: u32| serial + (1. - serial) / f64::from(n);
+        let full = estimate.seconds.filter(|s| *s > 0. && s.is_finite()).unwrap_or(600.);
+        Ok(Choice { computer: index, seconds: full * (cost(need.cores) / cost(most)), need, source, limited, release })
+    }
+
+    fn release_for(&self, need: Resources) -> Release {
+        let fits = |release| self.capacity.shortage(self.active.minus(release), need).is_none();
+        let mut chosen = Vec::new();
+        let mut release = Resources::default();
+        for candidate in &self.candidates {
+            chosen.push(candidate);
+            release.add(candidate.usage);
+            if !fits(release) {
+                continue;
+            }
+            // A GPU or large memory booking can make an earlier CPU release unnecessary.
+            for i in (0..chosen.len()).rev() {
+                let less = release.minus(chosen[i].usage);
+                if fits(less) {
+                    release = less;
+                    chosen.remove(i);
+                }
+            }
+            return Release {
+                victims: chosen.iter().map(|c| c.id.clone()).collect(),
+                usage: release,
+                most_protected: chosen.last().map(|c| c.rank),
+            };
+        }
+        Default::default()
+    }
+}
+
+fn booking(job: &Job, demand: &Demand, estimate: &Estimate, limit: u32) -> (u32, String, bool) {
+    let required = estimate.needed_gb.max(demand.minimum);
+    if demand.alone {
+        return (limit.max(required), "for a start on its own".into(), true);
+    }
+    if let Some(fixed) = job.set.memory
+        && fixed >= required
+    {
+        return (fixed, "as requested".into(), false);
+    }
+    if demand.minimum >= estimate.needed_gb && demand.minimum > job.set.memory.unwrap_or(estimate.gb) {
+        return (demand.minimum, "as required by the script".into(), false);
+    }
+    if estimate.gb > limit && required <= limit {
+        return (limit, format!("for a start on its own ({} GB {})", estimate.gb, estimate.source), true);
+    }
+    (estimate.gb.max(required), estimate.source.clone(), false)
+}
+
+fn cores(job: &Job, machine: &Machine, gpu: bool) -> (u32, f64) {
+    match job.step.word.as_str() {
+        "Frequency" if gpu => (16, 0.19),
+        "Frequency" if machine.system.starts_with("macOS") => (12, 0.19),
+        "Frequency" => (8, 0.19),
+        "Eigenvalue" => (4, 0.45),
+        "Image" => (2, 1.),
+        _ => (8, 0.30),
+    }
+}

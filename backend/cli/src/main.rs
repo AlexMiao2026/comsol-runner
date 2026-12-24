@@ -1,0 +1,123 @@
+//! `comsolq`: print the engine's answer, or watch for news with wait and show --follow.
+//!
+//! What it prints comes from the same pages as the windows, so all of them say the same.
+
+mod bridge;
+mod files;
+mod queue;
+mod settings;
+mod shared;
+
+#[cfg(test)]
+mod tests;
+
+use shared::{Args, Failure, Output, Runner};
+use std::process::ExitCode;
+
+const HELP: &str = "\
+comsolq submit FILE ... [name=value ...] [--each name=a,b] [--runs CSV] [--tell end|first|each]
+comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
+comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
+comsolq timeline [--json]               or   timeline import FILE --source LABEL
+comsolq timeline --slots --json [--span MINUTES] [--focus FRACTION] [--zoom STEPS [--at FRACTION]]
+                               [--earlier|--later]    +1 halves the duration, -1 doubles it
+comsolq show JOB ... [--log --lines 40|--follow]
+comsolq wait [JOB ...] [--for 25m]      or   wait --wake
+comsolq inbox [--all]
+comsolq set|again JOB ... [--priority cutoff|high|medium|low] [--cores N] [--memory GB] [--machine NAME]
+                          [--gpu on|off] [--keep-model [off]]    use auto to clear a fixed choice
+comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
+comsolq pause|resume [JOB ...]          without jobs this controls the whole queue
+comsolq stop JOB ...|--mine [--waiting-only] [--kill] [--note TEXT]
+comsolq files [JOB] [--mine|--project NAME] [--older 30d] [--search TEXT] [--sort KIND]
+comsolq fetch JOB ... [KIND ...] --to DIR [--replace]
+comsolq clean JOB ...|--older 30d KIND ... [--unfetched] [--preview TOKEN]
+comsolq machine [NAME]                  the computers and their limits
+comsolq machine NAME [--cores N] [--memory GB] [--gpu on|off] [--keep-free GB] [--pause|--resume]
+comsolq machine add NAME --ssh ADDRESS  or   machine check|remove NAME
+comsolq undo NUMBER
+comsolq engine [status|log [--lines N]|start|stop|restart|install [--window PATH] [--helper]|uninstall]
+comsolq help COMMAND                    details and examples, or help agent for the guide
+
+--json      the same answer in fields
+--as NAME   the name shown next to your changes
+--dry-run   preview a change
+--any       allow changes to jobs from other projects";
+
+fn main() -> ExitCode {
+    let typed: Vec<String> = std::env::args().skip(1).collect();
+    if typed == ["--version"] {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if typed.first().is_some_and(|command| command == "bridge") {
+        return bridge::run(&typed[1..]);
+    }
+    let mut args = Args::new(typed.clone());
+    let json = args.flag("--json");
+    match run(&typed, args, json) {
+        Ok(code) => code.into(),
+        Err(failure) => {
+            if json {
+                println!("{}", serde_json::json!({ "error": failure.text, "code": failure.code }))
+            } else {
+                eprintln!("{}", failure.text)
+            }
+            failure.code.into()
+        }
+    }
+}
+
+fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
+    let runner = Runner::new(&mut args, typed, json)?;
+    let command = if args.flag("--help") { Some("help".into()) } else { args.command() };
+    let command = command.as_deref();
+    let mut output = match command {
+        None | Some("list") => queue::list(&runner, args),
+        Some("timeline") => queue::timeline(&runner, args),
+        Some("submit") => runner.work(queue::submit(args)?),
+        Some("measure") => runner.work(queue::measure(args)?),
+        Some("show") => queue::show(&runner, args),
+        Some("set") => runner.work(queue::change(args, false)?),
+        Some("again") => runner.work(queue::change(args, true)?),
+        Some("move") => runner.work(queue::move_jobs(args)?),
+        Some("stop") => runner.work(queue::stop(args)?),
+        Some("wait") => queue::wait(&runner, args),
+        Some("inbox") => runner.work(queue::inbox(args)?),
+        Some("pause") => queue::pause(&runner, args, true),
+        Some("resume") => queue::pause(&runner, args, false),
+        Some("files") => files::files(&runner, args).map(Output::success),
+        Some("fetch") => runner.work(files::fetch(args)?),
+        Some("clean") => runner.work(files::clean(args)?),
+        Some("machine") => settings::machine(&runner, args),
+        Some("engine") => settings::engine(&runner, args),
+        Some("undo") => runner.undo(args).map(Output::success),
+        Some("help") => help(args, json),
+        Some(other) => Err(Failure::refused(format!("There is no command \"{other}\". `comsolq help` names them."))),
+    }?;
+    if !matches!(command, Some("wait" | "inbox" | "help" | "engine" | "timeline")) {
+        runner.prefix(&mut output);
+    }
+    runner.print(&output, command == Some("wait") && typed.iter().any(|word| word == "--wake"));
+    Ok(output.code)
+}
+
+fn help(mut args: Args, json: bool) -> Result<Output, Failure> {
+    let topic = args.word();
+    args.done()?;
+    let guide = include_str!("../../../docs/agents/commands.md").replace("\r\n", "\n");
+    let text = match topic.as_deref() {
+        None => HELP,
+        Some("agent") => include_str!("../../../docs/agents/README.md"),
+        Some(topic) => {
+            let heading = if matches!(topic, "pause" | "resume") { "pause and resume" } else { topic };
+            let section = guide
+                .split_once(&format!("\n### {heading}\n"))
+                .ok_or_else(|| Failure::refused(format!("There is no help for \"{topic}\".")))?
+                .1;
+            section.split("\n##").next().unwrap_or_default()
+        }
+    }
+    .trim();
+    Ok(Output::success(if json { serde_json::json!({"help": text}).to_string() } else { text.into() }))
+}

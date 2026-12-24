@@ -1,0 +1,18 @@
+# How the types of the pages look in Swift. All of it becomes one module, `Backend`.
+[defaults.bindings.swift]
+ffi_module_name = "BackendFFI"
+generate_module_map = false
+generate_immutable_records = true
+
+[crates.comsolq_pages.bindings.swift]
+ffi_module_filename = "pagesFFI"
+
+# SwiftUI and Foundation have types with these names.
+[crates.comsolq_pages.bindings.swift.rename]
+View = "WindowView"
+Tab = "PageTab"
+Gauge = "LimitGauge"
+Progress = "JobProgress"
+
+[crates.comsol_runner_mac.bindings.swift]
+ffi_module_filename = "bridgeFFI"

@@ -1,0 +1,39 @@
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Resources {
+    pub cores: u32,
+    pub memory: u32,
+    pub commit: f64,
+    pub gpu: u32,
+}
+
+impl Resources {
+    pub fn add(&mut self, other: Self) {
+        self.cores = self.cores.saturating_add(other.cores);
+        self.memory = self.memory.saturating_add(other.memory);
+        self.commit += other.commit;
+        self.gpu += other.gpu;
+    }
+
+    pub fn minus(self, other: Self) -> Self {
+        Self {
+            cores: self.cores.saturating_sub(other.cores),
+            memory: self.memory.saturating_sub(other.memory),
+            commit: (self.commit - other.commit).max(0.),
+            gpu: self.gpu.saturating_sub(other.gpu),
+        }
+    }
+
+    pub fn shortage(self, used: Self, need: Self) -> Option<&'static str> {
+        if need.gpu > self.gpu.saturating_sub(used.gpu) {
+            Some("the GPU")
+        } else if need.cores > self.cores.saturating_sub(used.cores) {
+            Some("cores")
+        } else if need.memory > self.memory.saturating_sub(used.memory) {
+            Some("memory")
+        } else if need.commit + used.commit > self.commit {
+            Some("memory that Windows can reserve")
+        } else {
+            None
+        }
+    }
+}

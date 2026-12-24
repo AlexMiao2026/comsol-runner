@@ -1,0 +1,237 @@
+use super::*;
+use crate::{
+    operations,
+    shared::{example, history},
+    submission,
+};
+use comsolq_engine::runs::command::replay_home;
+use comsolq_shared::{
+    State,
+    connection::{Connection as Socket, Listener},
+    files::Kind,
+    settings,
+    work::{self, Submit, Tell},
+};
+use rusqlite::Connection;
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+};
+
+const AUTHOR: history::By = history::By { who: "test", command: None };
+
+fn execute(db: &mut Connection, machine: &settings::Machine, call: Call, origin: Option<Origin>) -> Result<Answer> {
+    let Request::Work(request) = call.request else { return Err("Expected work.".into()) };
+    let state = State { machines: vec![machine.clone()], ..Default::default() };
+    let report = match &request.action {
+        Action::Submit(_) | Action::Again { .. } => {
+            let source = submission::resolve_from(db, &request, origin.as_ref())?;
+            let prepared = submission::prepare(source, machine)?;
+            submission::commit(db, AUTHOR, &request, prepared, &state, &Default::default())?
+        }
+        Action::Measure(Measure::File { .. }) => {
+            let checked = submission::measure::Probe::check_from(&request, machine, origin.as_ref())?;
+            checked.cached(db, true)?.unwrap()
+        }
+        Action::Fetch { .. } | Action::Clean { .. } => {
+            let source = files::resolve_from(db, &request, origin.as_ref())?;
+            files::commit(db, AUTHOR, &request, files::prepare(source)?)?
+        }
+        _ => operations::act(db, AUTHOR, &request, &state, &Default::default(), &mut Default::default())?,
+    };
+    Ok(Answer::Report(Box::new(report)))
+}
+
+struct Pair {
+    db: Arc<Mutex<Connection>>,
+    peer: Peer,
+    _other: Peer,
+    transfers: Transfers,
+    lose: Arc<AtomicBool>,
+}
+
+impl Pair {
+    fn new(jobs: &Path) -> Result<Self> {
+        let db = example::database();
+        db.execute(
+            "INSERT INTO machine (id,name,address,comsol_path,job_folder,system,chip,cores,memory_mb,core_limit,memory_limit_mb)
+             VALUES('lab','Lab','lab','','/jobs','macOS','CPU',8,8192,8,8192)",
+            [],
+        )?;
+        let db = Arc::new(Mutex::new(db));
+        let temp = tempfile::tempdir()?;
+        let listener = Listener::bind(temp.path())?;
+        let queue = db.clone();
+        let machine = submission::tests::local(jobs);
+        let remote = thread::spawn(move || {
+            Peer::accept(listener.accept().unwrap(), true, move |peer, m, b| {
+                receive(peer, "lab", m, b, |call, origin| {
+                    execute(&mut queue.lock().unwrap(), &machine, call, origin).map_err(|e| e.to_string())
+                })
+            })
+            .unwrap()
+        });
+        let transfers = Transfers::default();
+        let server = transfers.clone();
+        let lose = Arc::new(AtomicBool::new(false));
+        let lost = lose.clone();
+        let peer = Peer::accept(Socket::open(temp.path())?, true, move |_, m, b| {
+            if m.starts_with("transfer.") {
+                return server.handle(m, b);
+            }
+            let result = deliver(&server, m, b)?;
+            if m == "gateway.publish" && lost.swap(false, Ordering::SeqCst) {
+                return Err("Receipt lost.".into());
+            }
+            Ok(result)
+        })?;
+        Ok(Self { db, peer, _other: remote.join().unwrap(), transfers, lose })
+    }
+
+    fn run(&self, project: &Path, action: Action, dry_run: bool, any: bool) -> Result<Value> {
+        let context =
+            Context { project: project.display().to_string(), session: Some("codex:test".into()), dry_run, any };
+        let call = Call { who: "test".into(), command: None, request: work::Request { action, context }.into() };
+        let Answer::Report(report) = forward(&self.peer, &self.transfers, call)? else { panic!("Expected a report") };
+        Ok(report.data)
+    }
+}
+
+fn clean(job: &str, kind: Kind) -> Action {
+    Action::Clean { jobs: vec![job.into()], kinds: vec![kind], older_seconds: None, unfetched: false, preview: None }
+}
+
+#[test]
+fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let jobs = tempfile::tempdir_in(home)?;
+    let pair = Pair::new(jobs.path())?;
+    let temp = tempfile::tempdir()?;
+    let project = temp.path().canonicalize()?.join("fan-noise");
+    fs::create_dir(&project)?;
+    let file = project.join("TipSweep.java");
+    let script =
+        format!("//RUN in ../curve.txt Helper.java\n{}", include_str!("../../../../docs/agents/TipSweep.java"));
+    fs::write(&file, &script)?;
+    fs::write(project.join("Helper.java"), "class Helper {}")?;
+    let curve = temp.path().join("curve.txt");
+    fs::write(&curve, "curve")?;
+    let csv = project.join("cases.csv");
+    fs::write(&csv, "length\n20\n40\n")?;
+    let submit = Action::Submit(Submit {
+        files: vec![file.display().to_string()],
+        runs: Some(csv.display().to_string()),
+        name: None,
+        params: vec![],
+        each: vec![],
+        study: None,
+        tell: Tell::End,
+        again: false,
+        change: Default::default(),
+    });
+    assert_eq!(pair.run(&project, submit.clone(), true, false)?["jobs"], json!(["J3.1", "J3.2"]));
+    assert!(!jobs.path().join("J3").exists());
+    let measured = Action::Measure(Measure::File { file: file.display().to_string(), params: vec![], study: None });
+    assert_eq!(pair.run(&project, measured, true, false)?["measurement"], "preview");
+    assert_eq!(pair.run(&project, submit.clone(), false, false)?["project"], "fan-noise");
+    assert_eq!(pair.run(&project, submit, false, false)?["duplicates"], json!(["J3.1", "J3.2"]));
+    assert_eq!(fs::read_to_string(jobs.path().join("J3/original/curve.txt"))?, "curve");
+    assert_eq!(pair.run(&project, Action::Mine, false, false)?["ids"], json!(["J3"]));
+    let other = temp.path().join("elsewhere/fan-noise");
+    fs::create_dir_all(&other)?;
+    assert_eq!(pair.run(&other, Action::Mine, false, false)?["ids"], json!([]));
+    {
+        let db = pair.db.lock().unwrap();
+        let row: (String, String, String) = db.query_row(
+            "SELECT s.machine_id,s.session,x.root FROM submission s
+             JOIN submission_source x ON x.submission_id=s.id WHERE s.id=3",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(row, ("lab".into(), "codex:test@helper:lab".into(), format!("helper:lab:{}", project.display())));
+        db.execute("UPDATE job SET state='stopped',ended_at=99000 WHERE submission_id=3", [])?;
+        let request = work::Request {
+            context: Context::owner(),
+            action: Action::Again { jobs: vec!["J3.1".into()], change: Default::default() },
+        };
+        submission::prepare(submission::resolve(&db, &request)?, &submission::tests::local(jobs.path()))?;
+    }
+    let history = |root: &Path| Action::History {
+        project: Some(root.canonicalize().unwrap().display().to_string()),
+        last_seconds: None,
+        state: None,
+        search: None,
+    };
+    assert_eq!(pair.run(&project, history(&project), false, false)?["jobs"].as_array().unwrap().len(), 2);
+    assert_eq!(pair.run(&other, history(&other), false, false)?["jobs"], json!([]));
+    pair.run(&project, clean("J3", Kind::Original), false, false)?;
+    let again = Action::Again { jobs: vec!["J3.1".into()], change: Default::default() };
+    assert!(pair.run(&other, again.clone(), false, true).is_err());
+    fs::write(&curve, "changed")?;
+    assert!(pair.run(&project, again.clone(), false, false).unwrap_err().to_string().contains("changed"));
+    fs::write(&curve, "curve")?;
+    let alias = temp.path().join("link");
+    fs::hard_link(&curve, &alias)?;
+    assert!(pair.run(&project, again.clone(), false, false).is_err());
+    fs::remove_file(alias)?;
+    assert_eq!(pair.run(&project, again, false, false)?["id"], "J4");
+    assert_eq!(fs::read_to_string(jobs.path().join("J4/original/curve.txt"))?, "curve");
+    Ok(())
+}
+
+#[test]
+fn replay_fetch_protects_results_until_receiver_acknowledges() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let jobs = tempfile::tempdir_in(&home)?;
+    let pair = Pair::new(jobs.path())?;
+    let temp = tempfile::tempdir()?;
+    let project = temp.path().canonicalize()?;
+    let out = project.join("out");
+    let folder = jobs.path().join("J2");
+    let output = folder.join("results/J2.1/force.csv");
+    fs::create_dir_all(output.parent().unwrap())?;
+    fs::write(&output, "abc")?;
+    {
+        let db = pair.db.lock().unwrap();
+        db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+        db.execute("INSERT INTO submission_source VALUES(2,?)", [project.to_str()])?;
+        db.execute(
+            "UPDATE file SET bytes=3,sha256=? WHERE job_id='J2.1'",
+            [format!("{:x}", sha2::Sha256::digest(b"abc"))],
+        )?;
+    }
+    let fetched = || {
+        pair.db
+            .lock()
+            .unwrap()
+            .query_row("SELECT fetched_at IS NOT NULL FROM file WHERE job_id='J2.1'", [], |r| r.get::<_, bool>(0))
+            .unwrap()
+    };
+    let fetch = |path: &Path, replace| Action::Fetch {
+        jobs: vec!["J2.1".into()],
+        kinds: vec![Kind::Results],
+        to: path.display().to_string(),
+        replace,
+    };
+    assert!(pair.run(&project, fetch(&out, false), false, false).is_err());
+    assert!(pair.run(&project, fetch(&home, false), false, true).is_err());
+    pair.run(&project, fetch(&out, false), true, true)?;
+    assert!(!out.exists() && !fetched());
+    pair.lose.store(true, Ordering::SeqCst);
+    assert!(pair.run(&project, fetch(&out, false), false, true).unwrap_err().to_string().contains("Receipt lost"));
+    let local = out.join("J2.1/force.csv");
+    assert_eq!(fs::read_to_string(&local)?, "abc");
+    assert!(!fetched());
+    fs::write(&local, "mine")?;
+    assert!(pair.run(&project, fetch(&out, false), false, true).is_err());
+    assert_eq!(fs::read_to_string(&local)?, "mine");
+    assert!(!fetched());
+    pair.run(&project, fetch(&out, true), false, true)?;
+    pair.run(&project, fetch(&out, false), false, true)?;
+    assert!(fetched());
+    assert_eq!(fs::read_to_string(&local)?, "abc");
+    assert_eq!(fs::read_to_string(out.join("runs.csv"))?.lines().count(), 2);
+    Ok(())
+}

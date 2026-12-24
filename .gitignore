@@ -3,6 +3,11 @@
 
 # Builds and caches
 /target/
+/frontend/windows/node_modules/
+/frontend/windows/dist/
+/frontend/windows/src-tauri/gen/
+/frontend/mac/.generated/
+/frontend/mac/.build/
 *.class
 __pycache__/
 *.py[cod]

@@ -1,45 +1,91 @@
 # COMSOL runner
 
-One queue for all COMSOL runs on several computers: now a Windows PC with a GPU and a Mac, later perhaps a
-third one. AI agents hand in scripts or model files by command. The runner decides where and when each one
-runs, watches it, checks its output files, keeps them until they are fetched, and reports back. What is
-computed does not matter to it. The owner sees and changes everything on three pages.
+Submit Java scripts or COMSOL model files with `comsolq`. The engine starts each run when it fits,
+watches its logs and checks the output files. Use `wait` to learn how a batch ended and `fetch` to copy
+results into your project. The owner manages the same queue from Queue, Files and Settings.
 
 ```text
- AI agents --- comsolq ----+
-                           +--> ENGINE (Rust) -----> COMSOL on this computer
- owner ------- 3 pages ----+      |        \--SSH--> COMSOL on the Mac, on a third computer
-               (Tauri)            v
-                        database, one folder for each job
+ comsolq or window --> queue engine --> local COMSOL
+                          |       \-- SSH --> optional helper --> COMSOL
+                          v
+                   database and job folders
 ```
 
-**Status 2026-12-22: planned and designed, not built.** The three pages can be clicked through with
-simulated data. The database, the example script, the script for model files and the memory tests were
-done for real. The engine, the app and the command `comsolq` do not exist yet. The next step is M1 of
-the [roadmap](plan/roadmap.md).
+**First development build.** [Local Windows tests](docs/testing.md#windows-queue-with-local-comsol)
+ran a script on CPU and GPU, ran its saved model and recovered a live solve after a controlled engine
+restart. The helper tests use two processes on one computer with a stand-in for COMSOL. Real deployment,
+remote solves, login recovery and daily use still need checks. Ask before running COMSOL on another computer.
+See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/roadmap.md) for open checks.
 
-## Look at the pages
+## Look at the design
 
-Open [`ui/index.html`](ui/index.html) in a browser. Nothing has to be installed. The jobs are invented. Time
-runs 12 times as fast, and new ones come in by themselves.
+Open [`design/index.html`](design/index.html) in a browser. Nothing has to be installed. The jobs are invented.
+Time runs 12 times as fast, and new ones come in by themselves.
 
 | Page | To try |
 |---|---|
-| Queue | Drag a waiting block in the schedule to another time or computer, or its lower edge for fewer cores. Open a job for its parameters. Change priority, cores or computer in the list. Tick several and stop them. |
+| Queue | Zoom in on the shared time axis and select a run to see its slots. Drag a waiting row to change its order. Edit priority, cores or target computer. See ended jobs below the waiting ones. |
 | Files | Tick some jobs, choose "Solved models", delete, undo. |
 | Settings | Drag the white line of cores or memory. Add a third computer with any name and address. |
 
-`ui/index.html#scene=empty` shows them before the first job.
+[`#scene=cutoff`](design/index.html#scene=cutoff) shows a Cutoff job after it interrupts another run.
+[`#scene=empty`](design/index.html#scene=empty) shows the pages before the first job.
+
+## Build and run
+
+Needs Rust 1.95 or newer, on Windows also Node 22.12 or newer and Microsoft's C++ Build Tools, on the Mac Xcode.
+
+| | Windows | Mac |
+|---|---|---|
+| Engine and command | `cargo build` | `cargo build` |
+| Window, first time | `npm ci` in `frontend/windows` | |
+| Window with an example, without an engine | `npm run example` there | `zsh frontend/mac/build.sh`, then `open "frontend/mac/.generated/COMSOL runner.app" --args --example` |
+| Window | `npm run app` there, after `cargo build` | the same without `--args --example` |
+| Command | `target\debug\comsolq help` | `target/debug/comsolq help` |
+| Check everything | `py -3 tools/check.py` | `python3 tools/check.py` |
+
+Development builds run directly. Start the engine from the window or with `comsolq engine start`.
+Closing the window leaves it running. Stop it with `comsolq engine stop`. The queue database and log
+live in `~/.comsol-runner`. Login setup is optional. For tests use an empty `COMSOLQ_HOME`.
+
+### Standalone builds
+
+Run these commands from the repository root. Paths below assume Cargo's default target folder.
+On Windows, build the web files before compiling the window that includes them.
+
+```powershell
+Push-Location frontend/windows
+npm ci
+npm run vite:build
+Pop-Location
+cargo build --locked --release -p comsolq -p comsolq-engine -p comsol-runner-windows --features comsol-runner-windows/custom-protocol
+.\target\release\comsol-runner.exe --example
+```
+
+Keep `comsol-runner.exe`, `comsolq.exe` and `comsolq-engine.exe` together. On the Mac the app includes
+its own engine. Keep the command and its engine together in `target/release`.
+
+```sh
+cargo build --locked --release -p comsolq -p comsolq-engine
+zsh frontend/mac/build.sh release
+open "frontend/mac/.generated/COMSOL runner.app" --args --example
+```
+
+To open the live window, omit `--example` on Windows or `--args --example` on the Mac.
 
 ## What is where
 
 | Folder | Contents |
 |---|---|
+| [`backend/`](ARCHITECTURE.md) | Rust: the engine, what the pages show, the command `comsolq`, and what they share. In the engine also its [database](backend/engine/database/README.md), a COMSOL script that runs a model file, and one that measures how much memory models need |
+| [`frontend/`](ARCHITECTURE.md) | the windows: `windows/` with Tauri and React, `mac/` in SwiftUI |
+| [`design/`](design/index.html) | the three pages as plain HTML, CSS and JavaScript, with a simulated engine |
 | [`plan/`](plan/) | [requirements](plan/requirements.md) with the owner's words, [design](plan/design.md), [roadmap](plan/roadmap.md) |
 | [`docs/agents/`](docs/agents/README.md) | how an AI agent controls the runner: [guide](docs/agents/README.md), [commands](docs/agents/commands.md), [script rules](docs/agents/script.md), [memory](docs/agents/memory.md), [problems](docs/agents/problems.md), [example script](docs/agents/TipSweep.java) |
-| [`ui/`](ui/index.html) | the three pages: plain HTML, CSS and JavaScript; `sample-feed.js` is the simulated engine |
-| [`engine/`](engine/) | so far two COMSOL scripts: `RunModel.java` runs a model file, `MemoryCases.java` measures how much memory models of a known size need. `memory-cases.csv` holds the results. |
-| [`database/`](database/README.md) | tables, decisions and a test with 12,000 jobs |
 | [`research/`](research/README.md) | what our own runs show, how much memory models need, how an AI agent can be told something, existing tools, COMSOL's licence, interfaces, Rust and Tauri |
+| [`tools/`](tools/check.py) | project checks, engine measurements and the optional [Windows restart check](docs/testing.md#windows-engine-restart) |
+
+How the code is divided is in [ARCHITECTURE.md](ARCHITECTURE.md), rules for changing it in
+[AGENTS.md](AGENTS.md).
 
 COMSOL and COMSOL Multiphysics are trademarks of COMSOL AB. This project is independent of the company.

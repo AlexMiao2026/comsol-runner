@@ -1,0 +1,374 @@
+use super::*;
+use crate::shared::example;
+use comsolq_shared::files::Request::Inside;
+use comsolq_shared::queue::Request::Pause;
+use comsolq_shared::queue::RunCounts;
+use comsolq_shared::settings::{Change, Request::Change as Set};
+use comsolq_shared::work::{Context, Measure, ModelKind};
+use std::sync::mpsc::{TryRecvError, channel, sync_channel};
+use std::time::Duration;
+
+fn ask(engine: &mut Engine, request: impl Into<Request>) -> Answer {
+    let answer = engine.answer(Call { who: "owner".into(), command: None, request: request.into() }).unwrap();
+    engine.tell_changes().unwrap();
+    answer
+}
+
+fn state(answer: Answer) -> Box<State> {
+    let Answer::State(state) = answer else { panic!("no state") };
+    state
+}
+
+#[test]
+fn reads_pulses_and_changes_leave_jobs_and_folders_alone() {
+    let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
+    // Both full reads must fail now. A request for the files inside one folder still works.
+    engine.db.execute_batch("CREATE TEMP VIEW submission AS SELECT * FROM unexpected_read").unwrap();
+    assert!(queue::read(&engine.db).is_err());
+    assert!(files::read(&engine.db).is_err());
+
+    engine.pulse().unwrap();
+    let (states, news) = sync_channel(1);
+    engine.watch(states).unwrap();
+    let next = || state(news.try_recv().unwrap());
+    let first = next();
+    assert_eq!((first.jobs.len(), first.folders.len()), (4, 2));
+    let (second, other) = sync_channel(1);
+    engine.watch(second).unwrap();
+    assert_eq!(state(other.try_recv().unwrap()).jobs, first.jobs);
+    drop(other);
+
+    engine.state.now = 0.0;
+    assert!(state(ask(&mut engine, Request::State)).now > 0.0);
+    assert!(
+        matches!(ask(&mut engine, Inside { folder: "J2".into() }), Answer::Inside { files, .. } if files.len() == 2)
+    );
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+
+    engine.state.machines[0].others.memory = 0.0;
+    engine.pulse().unwrap();
+    assert!(next().machines[0].others.memory > 0.0);
+    assert_eq!(engine.watchers.len(), 1);
+    let pause = Pause { paused: true };
+    let Answer::Done { undo: Some(number), .. } = ask(&mut engine, pause.clone()) else { panic!("not paused") };
+    assert!(next().paused);
+    assert!(matches!(ask(&mut engine, pause), Answer::Done { undo: None, .. }));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+    ask(&mut engine, Request::Undo { number, context: project() });
+    assert!(!next().paused);
+    assert!(matches!(ask(&mut engine, Request::Undo { number, context: Context::owner() }), Answer::Refused { .. }));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+
+    let limit = Set { machine: "win".into(), change: Change { core_limit: Some(1), ..Change::default() } };
+    let Answer::Done { undo: Some(number), .. } = ask(&mut engine, limit) else { panic!("limit not changed") };
+    assert_eq!(next().machines[0].core_limit, 1);
+    ask(&mut engine, Request::Undo { number, context: project() });
+    let restored = next();
+    assert_eq!(restored.machines[0].core_limit, first.machines[0].core_limit);
+    assert_eq!(restored.jobs, first.jobs);
+    assert_eq!(restored.folders, first.folders);
+}
+
+#[test]
+fn a_command_after_a_failed_refresh_retries_the_pending_read() {
+    let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
+    ask(&mut engine, Pause { paused: true });
+    engine.db.execute_batch("CREATE TEMP VIEW setting AS SELECT * FROM unavailable").unwrap();
+    let call = Call { who: "owner".into(), command: None, request: Request::State };
+    assert!(engine.answer(call).is_err());
+    engine.db.execute_batch("DROP VIEW temp.setting").unwrap();
+    assert!(state(ask(&mut engine, Request::State)).paused);
+}
+
+fn project() -> Context {
+    Context { project: "snap-clip".into(), any: false, dry_run: false, session: None }
+}
+
+fn work(action: Action) -> work::Request {
+    work::Request { action, context: project() }
+}
+
+#[test]
+fn only_job_changes_and_their_undo_reach_the_watchers() {
+    let db = example::database();
+    db.execute_batch("INSERT INTO submission_source VALUES (2, 'snap-clip')").unwrap();
+    let mut engine = Engine::load(db, Computer::read().unwrap()).unwrap();
+    // A change to priority or pause must not read the list of files again.
+    engine.db.execute_batch("CREATE TEMP VIEW file AS SELECT * FROM unexpected_read").unwrap();
+    let (states, news) = sync_channel(1);
+    engine.watch(states).unwrap();
+    let next = || state(news.try_recv().unwrap()).jobs.pop().unwrap();
+    assert!(!next().paused);
+    let mut request = work(Action::Pause { jobs: vec!["J2.3".into()], paused: true });
+    request.context.dry_run = true;
+    assert!(matches!(ask(&mut engine, request.clone()), Answer::Report(_)));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+    request.context.dry_run = false;
+    let Answer::Report(report) = ask(&mut engine, request.clone()) else { panic!("not paused") };
+    assert!(next().paused);
+    assert!(matches!(ask(&mut engine, request), Answer::Report(_)));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+    let number = report.undo.unwrap();
+    let mut context = Context { project: "other/snap-clip".into(), ..project() };
+    for dry_run in [false, true] {
+        context.dry_run = dry_run;
+        let refused = ask(&mut engine, Request::Undo { number, context: context.clone() });
+        assert!(matches!(refused, Answer::Refused { message } if message.contains("--any")));
+    }
+    context.any = true;
+    let preview = ask(&mut engine, Request::Undo { number, context });
+    assert!(matches!(preview, Answer::Done { message, .. } if message.contains("Preview")));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+    assert!(state(ask(&mut engine, Request::State)).jobs.last().unwrap().paused);
+    assert!(serde_json::from_str::<Request>(r#"{"undo":{"number":1}}"#).is_err());
+    ask(&mut engine, Request::Undo { number, context: Context::owner() });
+    assert!(!next().paused);
+}
+
+#[test]
+fn stopping_the_last_job_closes_a_folder_and_undo_reopens_it() {
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO submission_source VALUES (2, 'snap-clip');
+         UPDATE attempt SET ended_at = 99000 WHERE job_id = 'J2.2';
+         UPDATE job SET state = 'done', ended_at = 99000 WHERE id = 'J2.2';",
+    )
+    .unwrap();
+    let mut engine = Engine::load(db, Computer::read().unwrap()).unwrap();
+    let (states, news) = sync_channel(1);
+    engine.watch(states).unwrap();
+    let open = || state(news.try_recv().unwrap()).folders[0].open;
+    assert!(open());
+    let stop =
+        work(Action::Stop { jobs: vec!["J2.3".into()], mine: false, waiting_only: false, keep: false, note: None });
+    let Answer::Report(report) = ask(&mut engine, stop) else { panic!("not stopped") };
+    assert!(!open());
+    assert_eq!(engine.state.timeline.total, 4);
+    assert_eq!(engine.state.run_counts.unwrap().stopped, 1);
+    assert_eq!(engine.state.timeline.runs[0].id, "J2.3");
+    assert_eq!(engine.state.timeline.runs[0].start_ms, None);
+    ask(&mut engine, Request::Undo { number: report.undo.unwrap(), context: project() });
+    assert!(open());
+    assert_eq!(engine.state.timeline.total, 3);
+    assert_eq!(engine.state.run_counts.unwrap().stopped, 0);
+}
+
+#[test]
+fn timeline_import_publishes_only_history_and_pulses_use_the_cache() -> Result<()> {
+    let mut engine = Engine::load(example::database(), Computer::read()?)?;
+    let (states, news) = sync_channel(1);
+    engine.watch(states)?;
+    let before = state(news.try_recv()?);
+    assert_eq!(before.run_counts, Some(RunCounts { done: 2, failed: 0, stopped: 0 }));
+    let mut timeline = before.timeline.clone();
+    timeline.runs[0].state = comsolq_shared::queue::JobState::Failed;
+    let request = Queue::ImportTimeline { source: "Other".into(), timeline };
+    assert!(matches!(ask(&mut engine, request.clone()), Answer::Done { undo: None, .. }));
+    let after = state(news.try_recv()?);
+    assert_eq!(after.timeline.total, 4);
+    assert_eq!(after.run_counts, Some(RunCounts { done: 3, failed: 1, stopped: 0 }));
+    assert_eq!(after.jobs, before.jobs);
+    assert_eq!(after.folders, before.folders);
+    assert_eq!(after.machines, before.machines);
+    assert!(matches!(ask(&mut engine, request), Answer::Done { undo: None, .. }));
+    assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+    let Answer::Report(report) = ask(&mut engine, Queue::Timeline { offset: 1 }) else { panic!() };
+    assert_eq!(report.code, 0);
+    assert_eq!(report.data["total"], 4);
+    assert_eq!(report.data["runs"], serde_json::json!(&after.timeline.runs[1..]));
+    engine.db.execute_batch("CREATE TEMP VIEW timeline AS SELECT * FROM unexpected_read")?;
+    assert!(queue::timeline::page(&engine.db, 0).is_err());
+    engine.pulse()?;
+    let pulse = state(news.try_recv()?);
+    assert_eq!(pulse.timeline, after.timeline);
+    assert_eq!(pulse.run_counts, after.run_counts);
+    Ok(())
+}
+
+#[test]
+fn plan_uses_the_matching_peaks_and_never_starts_unchecked_jobs() {
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO job_input(job_id, class, java_io, patterns, min_memory_mb)
+           VALUES ('J2.3', 'Clip.class', 0, '[]', 5121);
+         UPDATE attempt SET peak_memory_mb = 8192, peak_reserved_mb = 9216, frozen_s = 5 WHERE id = 2;
+         UPDATE job SET asked_gpu = 0 WHERE id = 'J2.3';",
+    )
+    .unwrap();
+    let mut engine = Engine::load(db, Computer::read().unwrap()).unwrap();
+    let demand = &engine.inputs.jobs["J2.3"];
+    assert_eq!(demand.minimum, 6);
+    assert_eq!(demand.cpu.gb, 11);
+    assert_eq!(demand.cpu.seconds, Some(50.));
+    assert_eq!(demand.gpu.seconds, None);
+    assert_eq!(engine.inputs.jobs.len(), 1);
+    let machine = &mut engine.state.machines[0];
+    machine.others = Default::default();
+    machine.disk = 100.;
+    let starts = planning::plan(&mut engine.state, &engine.inputs).starts;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].id, "J2.3");
+    assert_eq!(starts[0].memory, 11);
+    assert!(engine.state.jobs[3].is_waiting());
+    assert_eq!(engine.state.jobs[2].end, None, "the example run was left alone");
+    engine.db.execute_batch("CREATE TEMP VIEW job_input AS SELECT * FROM unexpected_read").unwrap();
+    engine.pulse().unwrap();
+    ask(&mut engine, Pause { paused: true });
+    let paused = state(ask(&mut engine, Request::State));
+    assert_eq!(paused.jobs[3].start, None);
+    assert_eq!(paused.jobs[3].why, "The queue is paused.");
+}
+
+#[test]
+fn retries_raise_the_booking_or_leave_the_gpu_free() {
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO job_input(job_id, class, java_io, patterns) VALUES ('J2.3', 'Clip.class', 0, '[]');
+         INSERT INTO attempt(job_id, number, machine_id, why, cores, memory_mb, memory_from, gpu,
+                             started_at, ended_at, requeued_why, request_mb)
+         VALUES ('J2.3', 1, 'win', 'free', 4, 16384, 'test', 1, 1, 2, 'GPU memory', NULL),
+                ('J2.3', 2, 'win', 'free', 4, 16384, 'test', 0, 3, 4, 'no room', 20480),
+                ('J2.3', 3, 'win', 'free', 4, 26624, 'test', 0, 5, 6, 'out of memory', NULL);",
+    )
+    .unwrap();
+    let inputs = planning::inputs(&db).unwrap();
+    let demand = &inputs.jobs["J2.3"];
+    assert!(demand.gpu_failed);
+    assert_eq!(demand.cpu.gb, 39);
+    assert!(!demand.alone);
+}
+
+#[test]
+fn the_engine_can_pause_while_the_preparation_queue_is_full() {
+    let home = tempfile::tempdir().unwrap();
+    let log = Log::of(home.path());
+    let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
+    let (updates, inbox) = channel();
+    let pool = Pool::new(updates);
+    let (began, ready) = channel();
+    let mut release = vec![];
+    for _ in 0..2 {
+        let (go, wait) = channel::<()>();
+        release.push(go);
+        let began = began.clone();
+        pool.schedule(move || {
+            began.send(()).unwrap();
+            let _ = wait.recv();
+        })
+        .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    let mut submit = |request| {
+        let (answer, reply) = channel();
+        let call = Call { who: "owner".into(), command: None, request };
+        engine.handle(Order::Ask { call, answer, origin: None }, &pool, &log).unwrap();
+        reply
+    };
+    let request = work(Action::Measure(Measure::Unknowns { unknowns: 200_000, kind: ModelKind::Sweep }));
+    let measured = submit(request.clone().into());
+    for _ in 0..7 {
+        pool.schedule(|| {}).unwrap();
+    }
+    assert!(matches!(submit(request.into()).try_recv(), Ok(Answer::Refused { .. })));
+    assert!(matches!(submit(Pause { paused: true }.into()).try_recv(), Ok(Answer::Done { .. })));
+    assert_eq!(measured.try_recv(), Err(TryRecvError::Empty));
+    drop(release);
+    let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+    engine.handle(completed, &pool, &log).unwrap();
+    let Answer::Report(report) = measured.try_recv().unwrap() else { panic!("no estimate") };
+    assert_eq!(report.data["unknowns"], 200_000);
+    assert!(state(ask(&mut engine, Request::State)).paused);
+}
+
+#[test]
+fn an_explicit_home_replaces_the_old_default_job_folder() {
+    let home = tempfile::tempdir().unwrap();
+    if std::env::var_os("COMSOLQ_HOME").is_none() {
+        // No process-wide environment changes in a parallel test.
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "engine::tests::an_explicit_home_replaces_the_old_default_job_folder"])
+            .env("COMSOLQ_HOME", home.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let engine = Engine::open(home.path()).unwrap();
+    engine.db.execute("UPDATE machine SET job_folder = 'outside'", []).unwrap();
+    drop(engine);
+    let engine = Engine::open(home.path()).unwrap();
+    let folder = Path::new(&engine.state.machines[0].folder);
+    assert_eq!(folder.file_name().unwrap(), "jobs");
+    assert_eq!(folder.parent().unwrap().canonicalize().unwrap(), home.path().canonicalize().unwrap());
+    let nested = folder.with_file_name("storage").join("custom");
+    std::fs::create_dir_all(&nested).unwrap();
+    engine.db.execute("UPDATE machine SET job_folder=?", [nested.to_str()]).unwrap();
+    drop(engine);
+    let engine = Engine::open(home.path()).unwrap();
+    assert_eq!(Path::new(&engine.state.machines[0].folder), nested);
+}
+
+#[test]
+fn machine_edits_reach_watchers_only_after_the_worker_finishes() {
+    let home = tempfile::tempdir().unwrap();
+    let log = Log::of(home.path());
+    let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
+    let (updates, inbox) = channel();
+    let pool = Pool::new(updates);
+    let (states, news) = sync_channel(1);
+    engine.watch(states).unwrap();
+    let next = || state(news.try_recv().unwrap()).machines[0].name.clone();
+    assert_eq!(next(), "Windows");
+    for dry_run in [true, false] {
+        let mut request = work(Action::Machine(work::Machine::Edit {
+            machine: "win".into(),
+            name: Some("Computer".into()),
+            address: None,
+            comsol: None,
+            folder: None,
+            limits: Change::default(),
+        }));
+        request.context.dry_run = dry_run;
+        let call = Call { who: "owner".into(), command: None, request: request.into() };
+        let (answer, reply) = channel();
+        engine.handle(Order::Ask { call, answer, origin: None }, &pool, &log).unwrap();
+        assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+        let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+        engine.handle(completed, &pool, &log).unwrap();
+        let result = reply.try_recv().unwrap();
+        assert!(matches!(result, Answer::Report(_)), "{result:?}");
+        if dry_run {
+            assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
+        } else {
+            assert_eq!(next(), "Computer");
+        }
+    }
+}
+
+#[test]
+fn earlier_requests_only_reject_the_same_script_on_the_same_solver() -> Result<()> {
+    for (script, gpu, rejected) in
+        [("Clip.java", false, true), ("Clip.java", true, false), ("Other.java", false, false)]
+    {
+        let mut db = example::database();
+        db.execute_batch(
+            "INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','Clip.class',0,'[]');
+            UPDATE job SET asked_gpu=0 WHERE id='J2.3'",
+        )?;
+        db.execute("UPDATE job SET script=? WHERE id='J2.1'", [script])?;
+        db.execute("UPDATE attempt SET request_mb=65536,gpu=? WHERE job_id='J2.1'", [gpu])?;
+        let state = State {
+            jobs: queue::read(&db)?.jobs,
+            machines: settings::read(&db, &Computer::read()?)?,
+            ..State::default()
+        };
+        let inputs = planning::inputs(&db)?;
+        assert_eq!(planning::oversized(&mut db, &state, &inputs)?, rejected);
+        assert_eq!(
+            db.query_row("SELECT state='failed' FROM job WHERE id='J2.3'", [], |r| r.get::<_, bool>(0))?,
+            rejected
+        );
+        assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE job_id='J2.3'", [], |r| r.get::<_, u32>(0))?, 0);
+    }
+    Ok(())
+}

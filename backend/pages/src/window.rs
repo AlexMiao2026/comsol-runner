@@ -1,0 +1,532 @@
+//! One open window: the page that is shown, what every page remembers, and the note after a change.
+
+use crate::files::{self, FilesIntent, FilesView};
+use crate::link::{Link, Question, Source};
+use crate::queue::{self, QueueIntent, QueueView};
+use crate::settings::{self, SettingsIntent, SettingsView};
+use crate::shared::{Choice, Next};
+use comsolq_shared::connection::Unreachable;
+use comsolq_shared::work::{Action, Context};
+use comsolq_shared::{Answer, Request, State, words};
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long a note stays, and one that offers to undo a change.
+const NOTE: Duration = Duration::from_secs(6);
+const NOTE_WITH_UNDO: Duration = Duration::from_secs(12);
+const CLEAN_UNDO: Duration = Duration::from_secs(10 * 60);
+
+/// Draws the window.
+pub trait Screen: Send + 'static {
+    fn show(&self, view: View);
+}
+
+/// What the owner does.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
+pub enum Intent {
+    Show {
+        page: PageName,
+    },
+    Queue(QueueIntent),
+    Files(FilesIntent),
+    Settings(SettingsIntent),
+    /// Takes back the change that the note is about.
+    Undo {
+        number: String,
+    },
+    StartEngine,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
+pub enum PageName {
+    #[default]
+    Queue,
+    Files,
+    Settings,
+}
+
+/// Everything there is to draw.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct View {
+    /// For the bar of the window: how much runs and waits.
+    pub title: String,
+    pub tabs: Vec<Tab>,
+    /// Nothing until the engine has answered for the first time.
+    pub page: Option<Page>,
+    /// The time of what is shown.
+    pub clock: String,
+    pub lost: Option<Lost>,
+    /// Everything shown is made up.
+    pub example: bool,
+    pub note: Option<Note>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct Tab {
+    pub page: PageName,
+    pub choice: Choice,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Enum))]
+pub enum Page {
+    Queue(QueueView),
+    Files(FilesView),
+    Settings(SettingsView),
+}
+
+/// The engine does not answer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct Lost {
+    pub text: String,
+    /// What the button to start it says. Empty: starting it does not help.
+    pub start: String,
+}
+
+/// What came of the last change.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct Note {
+    pub text: String,
+    pub bad: bool,
+    /// Pass this number back with Undo. A delayed click must never undo a different change.
+    pub undo: Option<String>,
+}
+
+pub(crate) enum Event {
+    State(Box<State>),
+    Lost(Unreachable),
+    Answer(Question, Answer),
+    Started(u64, Result<(), String>),
+    Intent(Intent),
+    Redraw,
+    Close,
+}
+
+/// Lives as long as the window is open. All of its work is done on a thread of its own.
+pub struct Window {
+    events: Sender<Event>,
+}
+
+impl Window {
+    pub fn open(source: Source, screen: impl Screen) -> Self {
+        let (events, inbox) = mpsc::channel();
+        let link = Link::new(source, events.clone());
+        thread::spawn(move || Desk::new(link).work(&inbox, &screen));
+        Self { events }
+    }
+
+    pub fn send(&self, intent: Intent) {
+        self.tell(Event::Intent(intent));
+    }
+
+    /// The front end has begun anew and needs the view again.
+    pub fn redraw(&self) {
+        self.tell(Event::Redraw);
+    }
+
+    fn tell(&self, event: Event) {
+        // Nobody listens any more only while the program ends.
+        let _ = self.events.send(event);
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.tell(Event::Close);
+    }
+}
+
+struct Desk {
+    link: Link,
+    page: PageName,
+    queue: queue::Memory,
+    files: files::Memory,
+    settings: settings::Memory,
+    state: Option<Box<State>>,
+    lost: Option<Unreachable>,
+    starting: bool,
+    /// Brief notes cover the last cleaning while they are visible.
+    notes: Vec<Posted>,
+}
+
+struct Posted {
+    note: Note,
+    page: PageName,
+    change: u64,
+    cleaning: bool,
+    until: Instant,
+}
+
+impl Desk {
+    fn new(link: Link) -> Self {
+        Self {
+            link,
+            page: PageName::default(),
+            queue: queue::Memory::default(),
+            files: files::Memory::default(),
+            settings: settings::Memory::default(),
+            state: None,
+            lost: None,
+            starting: false,
+            notes: Vec::new(),
+        }
+    }
+
+    fn work(mut self, inbox: &Receiver<Event>, screen: &impl Screen) {
+        loop {
+            let first = match self.notes.last() {
+                Some(posted) => inbox.recv_timeout(posted.until.saturating_duration_since(Instant::now())),
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match first {
+                Ok(event) => {
+                    // What came in the meantime is drawn together with it.
+                    for event in [event].into_iter().chain(inbox.try_iter()) {
+                        if matches!(event, Event::Close) {
+                            return;
+                        }
+                        self.take(event);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.expire(Instant::now());
+            screen.show(self.view());
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::State(state) => {
+                let queue = self.queue.refresh(&state);
+                let files = self.files.refresh(&state);
+                (self.state, self.lost) = (Some(state), None);
+                self.go_on(PageName::Queue, queue);
+                self.go_on(PageName::Files, files);
+            }
+            Event::Lost(why) => self.lost = Some(why),
+            Event::Answer(question, answer) => self.answered(question, answer),
+            Event::Started(change, result) => {
+                self.starting = false;
+                if let Err(why) = result {
+                    self.post(self.page, change, Answer::refused(why), false);
+                }
+            }
+            Event::Intent(intent) => self.act(intent),
+            Event::Redraw | Event::Close => {}
+        }
+    }
+
+    fn act(&mut self, intent: Intent) {
+        let nothing = State::default();
+        let state = self.state.as_deref().unwrap_or(&nothing);
+        match intent {
+            Intent::Show { page } => self.show(page),
+            Intent::Queue(intent) => {
+                let next = self.queue.act(intent, state);
+                self.go_on(PageName::Queue, next);
+            }
+            Intent::Files(intent) => {
+                let result = if self.link.is_example() && matches!(intent, FilesIntent::Reveal { .. }) {
+                    Err(crate::example::READ_ONLY.into())
+                } else {
+                    self.files.act(intent, state)
+                };
+                match result {
+                    Ok(next) => self.go_on(PageName::Files, next),
+                    Err(why) => {
+                        let change = self.link.new_change();
+                        self.post(PageName::Files, change, Answer::refused(why), false);
+                    }
+                }
+            }
+            Intent::Settings(intent) => {
+                let next = self.settings.act(intent);
+                self.go_on(PageName::Settings, next);
+            }
+            Intent::Undo { number } => {
+                self.expire(Instant::now());
+                if let Some(posted) = self.notes.last()
+                    && posted.note.undo.as_ref() == Some(&number)
+                    && let Ok(number) = number.parse()
+                {
+                    self.link.ask(posted.page, Request::Undo { number, context: Context::owner() });
+                    self.notes.pop();
+                }
+            }
+            Intent::StartEngine => {
+                if !self.link.is_example() && !self.starting {
+                    self.starting = true;
+                    self.link.start_engine();
+                }
+            }
+        }
+    }
+
+    fn show(&mut self, page: PageName) {
+        if self.page == PageName::Queue
+            && page != self.page
+            && let Some(state) = self.state.as_deref()
+        {
+            self.queue.act(QueueIntent::CancelDrag, state);
+        }
+        self.page = page;
+    }
+
+    fn go_on(&mut self, origin: PageName, next: Next) {
+        match next {
+            Next::Draw => {}
+            Next::Ask(request) => self.link.ask(origin, request),
+            Next::Show(page, job) => {
+                self.show(page);
+                if page == PageName::Files
+                    && let Some(state) = self.state.as_deref()
+                {
+                    let next = self.files.arrive(&job, state);
+                    self.go_on(page, next);
+                }
+            }
+        }
+    }
+
+    fn answered(&mut self, question: Question, answer: Answer) {
+        if !self.link.finished(&question) {
+            return;
+        }
+        let Question { page, ref request, change } = question;
+        let handled = match page {
+            PageName::Queue => self.queue.answered(request, &answer),
+            PageName::Files => self.files.answered(request, &answer),
+            PageName::Settings => self.settings.answered(request, &answer),
+        };
+        if handled || (question.read() && page != self.page) {
+            return;
+        }
+        let cleaning = matches!(request, Request::Work(work) if matches!(work.action, Action::Clean { .. }));
+        self.post(page, change, answer, cleaning);
+    }
+
+    fn post(&mut self, page: PageName, change: u64, answer: Answer, cleaning: bool) {
+        let (mut text, bad, undo) = match answer {
+            Answer::Done { message, undo } => (message, false, undo),
+            Answer::Report(report) => (report.message, report.code != 0, report.undo),
+            Answer::Refused { message } => (message, true, None),
+            Answer::Inside { .. } | Answer::State(_) => return,
+        };
+        let cleaning = cleaning && undo.is_some();
+        if self.link.latest(change) {
+            self.notes.retain(|posted| posted.cleaning || (posted.change == change && posted.note.undo.is_some()));
+        } else if !cleaning {
+            return;
+        }
+        let time = if cleaning {
+            // The command also lists every deleted path. The window already showed them in the preview.
+            text.truncate(text.find('\n').unwrap_or(text.len()));
+            CLEAN_UNDO
+        } else if undo.is_some() {
+            NOTE_WITH_UNDO
+        } else {
+            NOTE
+        };
+        let note = Note { text, bad, undo: undo.map(|number| number.to_string()) };
+        let index = self.notes.partition_point(|posted| posted.change <= change);
+        self.notes.insert(index, Posted { note, page, change, cleaning, until: Instant::now() + time });
+    }
+
+    fn expire(&mut self, now: Instant) {
+        self.notes.retain(|posted| now < posted.until);
+    }
+
+    fn view(&mut self) -> View {
+        let state = self.state.as_deref();
+        let page = state.map(|state| match self.page {
+            PageName::Queue => Page::Queue(self.queue.view(state)),
+            PageName::Files => Page::Files(self.files.view(state)),
+            PageName::Settings => Page::Settings(self.settings.view(state)),
+        });
+        View {
+            title: state.map_or("COMSOL runner".into(), title),
+            tabs: [(PageName::Queue, "Queue"), (PageName::Files, "Files"), (PageName::Settings, "Settings")]
+                .map(|(page, name)| Tab { page, choice: Choice { name: name.into(), picked: page == self.page } })
+                .into(),
+            page,
+            clock: match (state, &self.lost) {
+                (Some(state), None) => words::clock(state.now),
+                (Some(state), Some(_)) => format!("Last state of {}", words::clock(state.now)),
+                (None, _) => String::new(),
+            },
+            lost: self.lost.as_ref().map(|why| self.lost(why)),
+            example: self.link.is_example(),
+            note: self.notes.last().map(|posted| posted.note.clone()),
+        }
+    }
+
+    fn lost(&self, why: &Unreachable) -> Lost {
+        let (text, start) = match why {
+            Unreachable::NotRunning if self.starting => ("The engine starts.".into(), ""),
+            Unreachable::NotRunning => (why.to_string(), "Start it"),
+            Unreachable::Broken(_) => ("The engine does not answer.".into(), ""),
+            Unreachable::OtherVersion { .. } => (why.to_string(), ""),
+        };
+        Lost { text, start: start.into() }
+    }
+}
+
+fn title(state: &State) -> String {
+    let running = state.jobs.iter().filter(|j| j.is_active()).count();
+    let waiting = state.jobs.iter().filter(|j| j.is_waiting()).count();
+    if running + waiting == 0 {
+        "COMSOL runner".into()
+    } else {
+        format!("{running} running, {waiting} waiting - COMSOL runner")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use comsolq_shared::work::Report;
+
+    fn example() -> (Desk, Receiver<Event>) {
+        let (news, inbox) = mpsc::channel();
+        let mut desk = Desk::new(Link::new(Source::Example, news));
+        desk.take(inbox.try_recv().unwrap());
+        (desk, inbox)
+    }
+
+    #[test]
+    fn older_runs_do_not_replace_history_or_log_requests_and_arrive_after_a_tab_change() {
+        let (mut desk, inbox) = example();
+        let history = &mut desk.state.as_mut().unwrap().timeline;
+        let older = history.runs.split_off(3);
+        let data = serde_json::json!({"total": history.total, "runs": older});
+        desk.act(Intent::Queue(QueueIntent::Open { id: "J143.4".into() }));
+        desk.act(Intent::Queue(QueueIntent::AllEnded));
+        desk.act(Intent::Queue(QueueIntent::OlderRuns));
+        desk.act(Intent::Show { page: PageName::Settings });
+        let log = inbox.try_recv().unwrap();
+        let list = inbox.try_recv().unwrap();
+        let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+        assert_eq!(question.request, comsolq_shared::queue::Request::Timeline { offset: 3 }.into());
+        assert!(question.read());
+        let report = Report { message: String::new(), data, code: 0, undo: None };
+        desk.answered(question, Answer::Report(Box::new(report)));
+        desk.take(list);
+        desk.take(log);
+        assert_eq!(desk.page, PageName::Settings);
+        desk.act(Intent::Show { page: PageName::Queue });
+        assert!(desk.view().note.is_none());
+        let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+        assert_eq!(queue.timeline.tracks.iter().map(|track| track.runs.len()).sum::<usize>(), older.len() + 3);
+        assert!(queue.timeline.more.is_empty() && queue.more.is_empty());
+        assert!(queue.rows.iter().any(|row| row.detail.is_some()));
+    }
+
+    #[test]
+    fn a_late_log_reaches_its_own_page_and_a_pulse_does_not_read_it_again() {
+        let (mut desk, inbox) = example();
+        let id = "J143.4".to_string();
+        desk.act(Intent::Queue(QueueIntent::Open { id: id.clone() }));
+        let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+        desk.act(Intent::Show { page: PageName::Settings });
+        let report = Report {
+            message: "The log.".into(),
+            data: serde_json::json!({"jobs": [{"id":id,"log":["Line from the engine."]}]}),
+            code: 0,
+            undo: None,
+        };
+        desk.answered(question, Answer::Report(Box::new(report)));
+        assert!(desk.view().note.is_none());
+        assert_eq!(desk.page, PageName::Settings);
+        let mut state = desk.state.clone().unwrap();
+        state.now += 2.0;
+        desk.take(Event::State(state.clone()));
+        assert!(inbox.try_recv().is_err());
+        desk.act(Intent::Show { page: PageName::Queue });
+        let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+        let facts = queue.rows.iter().find_map(|row| row.detail.as_ref()).unwrap().facts.as_ref().unwrap();
+        assert_eq!(facts.log, "Line from the engine.");
+        state.jobs.iter_mut().find(|job| job.id == id).unwrap().stage = "Solving".into();
+        desk.take(Event::State(state));
+        assert!(matches!(inbox.try_recv(), Ok(Event::Answer(Question { page: PageName::Queue, .. }, _))));
+    }
+
+    #[test]
+    fn only_a_changed_folder_replaces_the_pending_list_even_after_changing_tabs() {
+        let (mut desk, inbox) = example();
+        desk.act(Intent::Queue(QueueIntent::Files { job: "J142".into() }));
+        let old = inbox.try_recv().unwrap();
+        desk.act(Intent::Show { page: PageName::Queue });
+        let mut state = desk.state.clone().unwrap();
+        state.now += 2.0;
+        desk.take(Event::State(state.clone()));
+        let folder = state.folders.iter_mut().find(|folder| folder.id == "J142").unwrap();
+        folder.sizes.logs += 1.0;
+        desk.take(Event::State(state));
+        assert!(inbox.try_recv().is_err());
+        desk.take(old);
+        let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+        assert_eq!(question.page, PageName::Files);
+        let log = comsolq_shared::files::Inside {
+            category: comsolq_shared::files::Kind::Logs,
+            name: "new.log".into(),
+            mb: 1.0,
+            times: 1,
+        };
+        desk.answered(question, Answer::Inside { folder: "J142".into(), files: vec![log] });
+        assert_eq!(desk.page, PageName::Queue);
+        desk.act(Intent::Show { page: PageName::Files });
+        let Some(Page::Files(view)) = desk.view().page else { panic!() };
+        let open = view.rows.iter().chain(&view.unfinished).find_map(|row| row.inside.as_ref()).unwrap();
+        assert!(open.kinds.iter().flat_map(|kind| &kind.files).any(|file| file.name == "new.log"));
+        assert!(desk.view().note.is_none());
+    }
+
+    #[test]
+    fn cleaning_survives_a_short_note_and_undo_is_bound_to_the_shown_change() {
+        let (mut desk, inbox) = example();
+        let clean = desk.link.new_change();
+        let later = desk.link.new_change();
+        desk.post(PageName::Queue, later, Answer::done("Paused.", Some(23)), false);
+        desk.post(PageName::Files, clean, Answer::done("Deleted 2 files.\nJ141/logs/a", Some(22)), true);
+        desk.post(PageName::Queue, clean, Answer::refused("Late message."), false);
+        assert_eq!(desk.view().note.unwrap().undo.as_deref(), Some("23"));
+        desk.act(Intent::Undo { number: "22".into() });
+        assert!(inbox.try_recv().is_err());
+        let deadline = desk.notes[0].until;
+        desk.expire(deadline - Duration::from_secs(1));
+        let note = desk.view().note.unwrap();
+        assert_eq!(note.text, "Deleted 2 files.");
+        assert_eq!(note.undo.as_deref(), Some("22"));
+        desk.act(Intent::Undo { number: "23".into() });
+        assert!(inbox.try_recv().is_err());
+        desk.act(Intent::Undo { number: "22".into() });
+        let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+        assert_eq!(question.page, PageName::Files);
+        assert_eq!(question.request, Request::Undo { number: 22, context: Context::owner() });
+        assert!(desk.view().note.is_none());
+        let another = desk.link.new_change();
+        desk.post(PageName::Files, another, Answer::done("Deleted 1 file.", Some(24)), true);
+        desk.expire(Instant::now() + Duration::from_secs(600));
+        assert!(desk.view().note.is_none());
+    }
+}

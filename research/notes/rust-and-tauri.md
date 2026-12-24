@@ -14,7 +14,8 @@ Task Scheduler / launchd --starts--> engine --starts--> COMSOL (one job object o
 
 **Changed after this note was written:** the computer with the queue opens the SSH connection to every other
 one, not the Mac to Windows. And the app is one window with three pages, without an icon beside the clock and
-without notices. What stands below about these two is not used.
+without notices. What stands below about these two is not used. The last table shows what else was
+[built differently](#built-differently).
 
 ## 1. Local connection
 
@@ -97,7 +98,7 @@ app/icons/icon.ico             needed by the Windows build
 |---|---|---|---|
 | Local connection | `interprocess` 2.4.11, tokio 1.55.0 | one code path, access list without unsafe code | access from an SSH session not tested |
 | Computer to computer | `ssh -T mac .comsol-runner/bin/comsolq bridge` | no open port; bytes unchanged in the local test | not run over real SSH |
-| COMSOL processes | job object (`windows-sys` 0.101.0); `process_group(0)` on macOS | survives the engine, exact tree | not tested with COMSOL or under Task Scheduler |
+| COMSOL processes | Windows job object (`windows-sys` 0.61.2), `process_group(0)` on macOS | survives a controlled engine exit under Task Scheduler [T] | LaunchAgent handoff untested |
 | Finding a run again | process id + creation time, system call | tested; safe against reused ids | `sysinfo` alone is too coarse |
 | Queue | `rusqlite` 0.44.0, `bundled` | one writer, current SQLite | a second writer would have to wait |
 | Processor, memory, disk | `sysinfo` 0.40.5 | both systems | no tree sums; macOS "available" misleads |
@@ -105,6 +106,26 @@ app/icons/icon.ico             needed by the Windows build
 | App | tauri 2.13.1, static `ui` folder, no Node | panel stays as it is | memory growth over days not measured |
 | Start at login | user's logon task; LaunchAgent | GPU, own COMSOL settings, no administrator | registration here not tested |
 | Keep awake | `keepawake` 0.6.1 | both systems | user can still put the machine to sleep |
+
+### Built differently
+
+The first code of 2026-12-22. Exact versions are in `Cargo.lock`.
+
+| Instead of | Built | Reason |
+|---|---|---|
+| `interprocess`: named pipe on Windows, socket on the Mac | a socket file in `~/.comsol-runner` on both, with `socket2` | one way without an access list of our own: the folder is closed to other users. A command with its answer takes 0.07 s [T] |
+| `nvml-wrapper` for the GPU | `sysinfo`, which reads NVIDIA's cards as well | one crate less [T] |
+| static pages without Node | React with Vite in Tauri | the owner named another app of theirs as the model |
+| Tauri on the Mac | SwiftUI, connected to Rust by UniFFI 0.33 | asked for by the owner |
+| only the system starts the engine | command and window start it, until `engine install` exists | nothing has to be installed for the first steps |
+
+**The trap of section 3 is real:** `comsolq engine start | cat` did not end before the engine did, because the
+engine held the pipe of whoever read the answer. Now the three standard handles are not passed on, and the
+command ends after about a second [T]. `tools/check.py` tries it every time.
+
+**Windows follow-up to section 3.** A [live COMSOL run](run-history.md#windows-engine-restart)
+continued across two starts of a temporary task [T]. The first engine exited voluntarily.
+Ending the task by force remains untested.
 
 ## Changes to the plan
 

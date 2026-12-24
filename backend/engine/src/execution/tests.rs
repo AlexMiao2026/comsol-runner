@@ -1,0 +1,196 @@
+use super::*;
+
+#[path = "cutoff_tests.rs"]
+mod cutoff_tests;
+#[path = "remote_tests.rs"]
+mod remote_tests;
+use crate::shared::example;
+use comsolq_engine::runs::logs::Progress;
+use comsolq_engine::runs::worker::{Artifact, Event};
+use serde_json::Value;
+use std::fs;
+
+#[test]
+fn replay_and_production_never_share_checked_work() {
+    let db = example::database();
+    check_mode(&db, true).unwrap();
+    check_mode(&db, true).unwrap();
+    assert!(check_mode(&db, false).is_err());
+    let db = checked();
+    assert!(check_mode(&db, true).is_err());
+    check_mode(&db, false).unwrap();
+}
+
+fn checked() -> Connection {
+    let db = example::database();
+    db.execute_batch(
+        r#"INSERT INTO job_input(job_id,class,java_io,patterns)
+           VALUES ('J2.3','Clip.class',0,'["force.csv"]')"#,
+    )
+    .unwrap();
+    db
+}
+
+fn start() -> Start {
+    Start {
+        id: "J2.3".into(),
+        machine: "win".into(),
+        cores: 2,
+        memory: 8,
+        gpu: false,
+        end: 100.,
+        memory_from: "earlier runs".into(),
+    }
+}
+
+#[test]
+fn reservation_requires_a_checked_local_waiting_job() -> Result<()> {
+    let mut db = example::database();
+    let reserve = |db: &mut Connection| launch::reserve(db, &start(), "Free.", None, None, None);
+    assert!(reserve(&mut db)?.is_none());
+    let mut db = checked();
+    db.execute_batch("UPDATE machine SET address='remote'")?;
+    assert!(reserve(&mut db)?.is_none());
+    db.execute_batch("UPDATE machine SET address=NULL; INSERT INTO setting VALUES ('queue_paused_by','owner')")?;
+    assert!(reserve(&mut db)?.is_none());
+    db.execute_batch("DELETE FROM setting; UPDATE job SET paused_by='owner' WHERE id='J2.3'")?;
+    assert!(reserve(&mut db)?.is_none());
+    db.execute_batch(
+        "UPDATE job SET paused_by=NULL; UPDATE job SET latest=0,state='stopping',fingerprint='f4' WHERE id='J2.2'",
+    )?;
+    assert!(reserve(&mut db)?.is_none(), "its superseded run is still using the computer");
+    db.execute_batch(
+        "UPDATE attempt SET ended_at=99000 WHERE job_id='J2.2';
+                      UPDATE job SET state='stopped',ended_at=99000 WHERE id='J2.2'",
+    )?;
+    let run = reserve(&mut db)?.unwrap();
+    assert_eq!(run.spec.params[0], ("gap".into(), "0.8[mm]".into()));
+    assert!(run.spec.work.ends_with("other/J2.3/attempt-1"));
+    assert!(run.spec.resume.is_none());
+    assert!(reserve(&mut db)?.is_none());
+    let recovered = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(recovered.spec.group, run.spec.group);
+    assert_eq!(recovered.spec.resume, Some((0, 0)));
+    let update = Update::Event(Event::Started { pid: 125, created: 123456789012345 });
+    events::save(&mut db, run.attempt, &update)?;
+    let recovered = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(recovered.spec.resume, Some((125, 123456789012345)));
+    Ok(())
+}
+
+#[test]
+fn controls_follow_a_replaced_job_and_escalate_once() -> Result<()> {
+    let mut db = checked();
+    let attempt = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap().attempt;
+    let (controls, rx) = mpsc::channel();
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: Monitor::default() });
+    db.execute_batch("UPDATE job SET keep_model=1 WHERE id='J2.3'")?;
+    workers.signal(&db)?;
+    assert!(matches!(rx.try_recv(), Ok(Control::Keep(true))));
+    db.execute_batch("UPDATE job SET latest=0,state='stopping' WHERE id='J2.3'")?;
+    workers.signal(&db)?;
+    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(false))));
+    assert!(matches!(rx.try_recv(), Ok(Control::Stop)));
+    db.execute_batch("UPDATE job_input SET force_stop=1 WHERE job_id='J2.3'")?;
+    workers.signal(&db)?;
+    workers.signal(&db)?;
+    assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
+    assert!(rx.try_recv().is_err());
+    assert_eq!(launch::recover(&db)?.pop().unwrap().stop, Some(true));
+    Ok(())
+}
+
+fn progress(done: u32, percent: u8) -> Update {
+    let mut p = Progress::default();
+    p.started = true;
+    p.done = done;
+    p.total = Some(10);
+    p.peak_memory_mb = u64::from(done) * 100;
+    p.unknowns = Some(u64::from(done) * 1024);
+    Update::Event(Event::Progress { progress: Box::new(p), percent: Some(percent) })
+}
+
+fn completed_siblings() -> Result<Connection> {
+    let db = checked();
+    db.execute_batch(
+        "UPDATE attempt SET ended_at=99000 WHERE job_id='J2.2';
+                      UPDATE job SET state='done',ended_at=99000 WHERE id='J2.2'",
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn only_checked_output_finishes_progress_and_old_events_have_no_effect() -> Result<()> {
+    let mut db = completed_siblings()?;
+    let attempt = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap().attempt;
+    for update in [progress(8, 80), progress(3, 30), progress(10, 100), Update::Event(Event::Collecting)] {
+        events::save(&mut db, attempt, &update)?;
+    }
+    let view = |db: &Connection| {
+        db.query_row("SELECT stage,steps_done,percent,peak_memory_mb FROM attempt WHERE id=?", [attempt], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, u8>(2)?, r.get::<_, u32>(3)?))
+        })
+    };
+    assert_eq!(view(&db)?, ("collect".into(), 10, 99, 1000));
+    let end = Update::End(End {
+        exit: Some(0),
+        files: vec![Artifact {
+            category: "results".into(),
+            path: "J2.3/force.csv".into(),
+            bytes: 12,
+            sha256: Some("hash".into()),
+            problem: None,
+        }],
+        ..End::default()
+    });
+    db.execute_batch("CREATE TEMP TRIGGER refuse BEFORE INSERT ON message BEGIN SELECT raise(ABORT,'test'); END")?;
+    assert!(events::save(&mut db, attempt, &end).is_err());
+    assert_eq!(view(&db)?, ("collect".into(), 10, 99, 1000));
+    assert_eq!(launch::recover(&db)?.len(), 1);
+    db.execute_batch("DROP TRIGGER refuse")?;
+    assert!(matches!(events::save(&mut db, attempt, &end)?, Change::Ended));
+    assert!(matches!(events::save(&mut db, attempt, &end)?, Change::None));
+    assert!(matches!(events::save(&mut db, attempt, &progress(1, 10))?, Change::None));
+    assert_eq!(view(&db)?, ("check".into(), 10, 100, 1000));
+    assert!(launch::recover(&db)?.is_empty());
+    assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, u32>(0))?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_late_manifest_write_cannot_hide_a_new_failure_or_its_files() -> Result<()> {
+    let mut db = completed_siblings()?;
+    let root = tempfile::tempdir()?;
+    let folder = root.path().canonicalize()?.join("J2");
+    fs::create_dir(&folder)?;
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+    manifest::register(&db)?;
+    let attempt = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap().attempt;
+    let first = manifest::next(&db)?.unwrap();
+    let output = |path: &str, hash: Option<String>| Artifact {
+        category: "results".into(),
+        path: path.into(),
+        bytes: 0,
+        sha256: hash,
+        problem: Some("No data.".into()),
+    };
+    let end = Update::End(End {
+        exit: Some(0),
+        files: vec![output("J2.3/force.csv", None), output("J2.3/blank.csv", Some("hash".into()))],
+        ..End::default()
+    });
+    events::save(&mut db, attempt, &end)?;
+    first.save().acknowledge(&db)?;
+    manifest::next(&db)?.unwrap().save().acknowledge(&db)?;
+    assert!(manifest::next(&db)?.is_none());
+    let json: Value = serde_json::from_slice(&fs::read(folder.join("job.json"))?)?;
+    let job = &json["jobs"][2];
+    assert_eq!(job["state"], "failed");
+    assert_eq!(job["params"]["gap"], "0.8[mm]");
+    assert_eq!(job["attempts"][0]["exitCode"], 0);
+    let files = json["files"].as_array().unwrap();
+    assert!(files.iter().any(|file| file["state"] == "bad" && file["sha256"] == "hash"));
+    assert!(files.iter().any(|file| file["state"] == "missing" && file["bytes"].is_null()));
+    Ok(())
+}

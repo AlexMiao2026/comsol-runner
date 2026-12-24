@@ -1,0 +1,187 @@
+//! Keep command order. The final --each varies fastest within a CSV row.
+
+use crate::operations;
+use crate::shared::Result;
+use comsolq_shared::{
+    queue::Param,
+    work::{Context, Submit},
+};
+use rusqlite::Connection;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+// A tiny command can otherwise allocate an unbounded cartesian product.
+const MAX_RUNS: usize = 10_000;
+
+pub struct Saved {
+    pub source: PathBuf,
+    pub path: PathBuf,
+    pub hash: String,
+    pub cleaned: bool,
+}
+
+pub struct Item {
+    pub file: PathBuf,
+    pub params: Vec<Param>,
+    pub study: Option<String>,
+    pub previous: Option<String>,
+    pub originals: Option<Arc<BTreeMap<String, Saved>>>,
+    pub keep: bool,
+}
+
+pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(String, Vec<Item>)> {
+    let mut folders = BTreeMap::new();
+    let mut items = Vec::new();
+    let mut project = None;
+    for job in operations::select_current(db, jobs, context)? {
+        let (number, folder, script, study, values, keep, root) = db.query_row(
+            "SELECT j.submission_id, folder, script, study, params, keep_model, x.root
+             FROM job j JOIN submission s ON s.id = j.submission_id
+             LEFT JOIN submission_source x ON x.submission_id=s.id WHERE j.id = ?",
+            [&job],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )?;
+        let root = root.ok_or_else(|| format!("{job} has no saved project folder."))?;
+        if project.as_ref().is_some_and(|path| path != &root) {
+            return Err("Run jobs from different projects again separately.".into());
+        }
+        project = Some(root);
+        let originals = match folders.entry(number) {
+            std::collections::btree_map::Entry::Occupied(entry) => Arc::clone(entry.get()),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let mut query = db.prepare_cached(
+                    "SELECT path, source, sha256, state FROM file WHERE submission_id = ? AND category = 'original'",
+                )?;
+                let files = query
+                    .query_map([number], |row| {
+                        let name: String = row.get(0)?;
+                        let source = PathBuf::from(row.get::<_, String>(1)?);
+                        let cleaned = row.get::<_, String>(3)? == "deleted";
+                        let path = Path::new(&folder).join("original").join(&name);
+                        Ok((name, Saved { source, path, hash: row.get(2)?, cleaned }))
+                    })?
+                    .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+                Arc::clone(entry.insert(Arc::new(files)))
+            }
+        };
+        let file = originals.get(&script).ok_or_else(|| format!("{job} has no saved {script}."))?.path.clone();
+        let values: serde_json::Map<_, _> = serde_json::from_str(&values)?;
+        let params = values
+            .into_iter()
+            .map(|(key, value)| Ok((key, value.as_str().ok_or("A saved parameter is not text.")?.to_owned())))
+            .collect::<Result<_>>()?;
+        items.push(Item { file, study, params, keep, previous: Some(job), originals: Some(originals) });
+    }
+    Ok((project.ok_or("Choose a job to run again.")?, items))
+}
+
+fn add(row: &mut Vec<Param>, name: &str, value: &str) -> Result<()> {
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains(['=', ','])
+        || name.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || value.trim().is_empty()
+        || value.contains(['\0', '\r', '\n'])
+    {
+        return Err(format!("Check the parameter {name}={value}.").into());
+    }
+    if name == "gpu" {
+        return Err("Use --gpu on or --gpu off to choose the GPU.".into());
+    }
+    if row.iter().any(|(key, _)| key == name) {
+        return Err(format!("Parameter {name} was given twice.").into());
+    }
+    row.push((name.into(), value.into()));
+    Ok(())
+}
+
+pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
+    if submit.files.is_empty() {
+        return Err("Name a Java script or model file.".into());
+    }
+    let mut fixed = Vec::new();
+    for (key, value) in &submit.params {
+        add(&mut fixed, key, value)?;
+    }
+    let limit = MAX_RUNS / submit.files.len();
+    let too_many = || format!("Submit at most {MAX_RUNS} runs at a time.");
+    let mut rows = Vec::new();
+    if let Some(file) = &submit.runs {
+        if !Path::new(file).is_absolute() {
+            return Err("Give the full path of the CSV file.".into());
+        }
+        let mut reader = csv::ReaderBuilder::new()
+            .trim(csv::Trim::All)
+            .from_path(file)
+            .map_err(|e| format!("Cannot read {file}. {e}"))?;
+        let header = reader.headers()?.clone();
+        for record in reader.records() {
+            if rows.len() >= limit {
+                return Err(too_many().into());
+            }
+            let mut row = fixed.clone();
+            for (key, value) in header.iter().zip(record?.iter()) {
+                add(&mut row, key, value)?;
+            }
+            rows.push(row);
+        }
+        if rows.is_empty() {
+            return Err("The CSV needs column names and at least one run.".into());
+        }
+    } else {
+        rows.push(fixed);
+    }
+    for (key, values) in &submit.each {
+        if values.is_empty() {
+            return Err(format!("Give at least one value for {key}.").into());
+        }
+        if rows.len() > limit / values.len() {
+            return Err(too_many().into());
+        }
+        let mut next = Vec::new();
+        for base in rows {
+            for value in values {
+                let mut row = base.clone();
+                add(&mut row, key, value)?;
+                next.push(row);
+            }
+        }
+        rows = next;
+    }
+    if rows.len() > limit {
+        return Err(too_many().into());
+    }
+    let mut items = Vec::new();
+    for file in &submit.files {
+        for params in &rows {
+            items.push(Item {
+                file: file.into(),
+                study: submit.study.clone(),
+                params: params.clone(),
+                previous: None,
+                originals: None,
+                keep: submit.change.keep_model.unwrap_or(false),
+            });
+        }
+    }
+    Ok(items)
+}
+
+pub fn single(file: &str, params: &[Param], study: Option<String>) -> Result<Item> {
+    let mut row = Vec::new();
+    for (key, value) in params {
+        add(&mut row, key, value)?;
+    }
+    Ok(Item { file: file.into(), params: row, study, previous: None, originals: None, keep: false })
+}

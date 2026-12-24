@@ -1,0 +1,347 @@
+//! One transaction for the selected runs, the event and any end messages.
+use super::{KIND, choices, messages, select};
+use crate::engine;
+use crate::shared::{Result, history, now};
+use comsolq_shared::State;
+use comsolq_shared::queue::{Fixed, Gpu};
+use comsolq_shared::work::{Action, Changes, Context, Place, Report, Request};
+use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct Row {
+    id: String,
+    state: String,
+    attempts: i64,
+    latest: bool,
+    gpu_able: bool,
+    priority: u8,
+    place: i64,
+    fixed: Fixed,
+    keep: bool,
+    paused: Option<String>,
+    why: Option<String>,
+    question: Option<i64>,
+    end: Option<i64>,
+    note: Option<String>,
+}
+
+impl Row {
+    fn read(db: &Connection, id: &str) -> Result<Self> {
+        Ok(db
+            .prepare_cached(
+                "SELECT *, (SELECT count(*) FROM attempt WHERE job_id = j.id) AS attempts FROM job j WHERE id = ?",
+            )?
+            .query_row([id], |r| {
+                Ok(Self {
+                    id: id.to_owned(),
+                    state: r.get("state")?,
+                    attempts: r.get("attempts")?,
+                    latest: r.get("latest")?,
+                    gpu_able: r.get("gpu_able")?,
+                    priority: r.get("priority")?,
+                    place: r.get("place")?,
+                    fixed: Fixed {
+                        machine: r.get("asked_machine")?,
+                        cores: r.get("asked_cores")?,
+                        memory: r.get::<_, Option<u32>>("asked_memory_mb")?.map(|mb| mb.div_ceil(1024)),
+                        gpu: r.get::<_, Option<bool>>("asked_gpu")?.map(|on| if on { Gpu::On } else { Gpu::Off }),
+                    },
+                    keep: r.get("keep_model")?,
+                    paused: r.get("paused_by")?,
+                    why: r.get("paused_why")?,
+                    question: r.get("question_at")?,
+                    end: r.get("ended_at")?,
+                    note: r.get("note")?,
+                })
+            })?)
+    }
+
+    fn save(&self, tx: &Transaction) -> Result<()> {
+        tx.prepare_cached(
+            "UPDATE job SET state=?, priority=?, place=?, asked_machine=?, asked_cores=?, asked_memory_mb=?,
+             asked_gpu=?, keep_model=?, paused_by=?, paused_why=?, question_at=?, ended_at=?, note=? WHERE id=?",
+        )?
+        .execute(params![
+            self.state,
+            self.priority,
+            self.place,
+            self.fixed.machine,
+            self.fixed.cores,
+            self.fixed.memory.map(|gb| i64::from(gb) * 1024),
+            self.fixed.gpu.map(|g| g == Gpu::On),
+            self.keep,
+            self.paused,
+            self.why,
+            self.question,
+            self.end,
+            self.note,
+            self.id
+        ])?;
+        Ok(())
+    }
+
+    fn set(&mut self, db: &Connection, change: &Changes) -> Result<()> {
+        if self.state == "waiting" {
+            if change.machine.is_some() || change.cores.is_some() || change.memory.is_some() || change.gpu.is_some() {
+                self.fixed = choices(db, change, &self.fixed, self.gpu_able)?;
+            }
+            if let Some(priority) = change.priority {
+                self.priority = crate::shared::database::priority_code(priority);
+            }
+        }
+        if let Some(keep) = change.keep_model {
+            self.keep = keep;
+        }
+        Ok(())
+    }
+}
+
+fn selected(tx: &Transaction, action: &Action, context: &Context) -> Result<Vec<String>> {
+    match action {
+        Action::Stop { mine: true, jobs, .. } => {
+            if !jobs.is_empty() {
+                return Err("Name jobs or use --mine.".into());
+            }
+            Ok(tx
+                .prepare_cached(
+                    "SELECT j.id FROM submission_source x JOIN job j ON x.submission_id = j.submission_id
+                 WHERE x.root=? AND j.ended_at IS NULL ORDER BY j.submission_id, j.run",
+                )?
+                .query_map([&context.project], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        }
+        Action::Stop { jobs, .. } => super::select_current(tx, jobs, context),
+        Action::Set { jobs, .. } | Action::Move { jobs, .. } | Action::Pause { jobs, .. } => {
+            select(tx, jobs, context, true)
+        }
+        _ => Err("This command cannot change jobs.".into()),
+    }
+}
+
+/// Insert the runs as one group, in their existing queue order, at the priority of their new neighbours.
+fn reorder(tx: &Transaction, context: &Context, jobs: &mut [Row], place: &Place) -> Result<Vec<(String, i64, i64)>> {
+    let ids: HashSet<_> = jobs.iter().map(|r| r.id.clone()).collect();
+    let mut rest: Vec<_> = tx
+        .prepare_cached(
+            "SELECT id, priority, place, state='waiting' FROM job WHERE ended_at IS NULL
+             ORDER BY priority, place, submission_id, run",
+        )?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u8>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|r| !ids.contains(&r.0))
+        .collect();
+    let at = match place {
+        Place::First => rest.iter().position(|r| r.3).unwrap_or(rest.len()),
+        Place::Last => rest.len(),
+        Place::Before(anchor) | Place::After(anchor) => {
+            let target: HashSet<_> = select(tx, std::slice::from_ref(anchor), context, false)?.into_iter().collect();
+            if !ids.is_disjoint(&target) {
+                return Err("Choose a different job as the new place.".into());
+            }
+            let matches = |r: &(String, u8, i64, bool)| r.3 && target.contains(&r.0);
+            if matches!(place, Place::Before(_)) {
+                rest.iter().position(matches)
+            } else {
+                rest.iter().rposition(matches).map(|i| i + 1)
+            }
+            .ok_or_else(|| format!("{anchor} is not waiting."))?
+        }
+    };
+    let highest = rest[..at].iter().rfind(|r| r.3).map_or(0, |r| r.1);
+    let lowest = rest[at..].iter().find(|r| r.3).map_or(3, |r| r.1);
+    if lowest == 0 && jobs.iter().any(|row| row.priority != 0) {
+        return Err("Choose Cutoff explicitly to move ahead of a Cutoff job.".into());
+    }
+    jobs.sort_by_key(|r| (r.priority, r.place));
+    for row in jobs.iter_mut() {
+        row.priority = row.priority.clamp(highest, lowest);
+    }
+    // A running job can return after Cutoff. Keep it in order among its peers,
+    // and reuse each tier's places so a move never renumbers unrelated tiers.
+    rest.splice(at..at, jobs.iter().map(|row| (row.id.clone(), row.priority, row.place, true)));
+    rest.sort_by_key(|row| row.1);
+    let mut places: Vec<_> = rest.iter().map(|r| (r.1, r.2)).collect();
+    places.sort_unstable();
+    let mut moved = jobs.iter_mut().peekable();
+    let mut shifted = Vec::new();
+    for ((id, _, old, _), (_, new)) in rest.into_iter().zip(places) {
+        if let Some(row) = moved.next_if(|row| row.id == id) {
+            row.place = new;
+        } else if old != new {
+            tx.prepare_cached("UPDATE job SET place=? WHERE id=?")?.execute(params![new, id])?;
+            shifted.push((id, old, new));
+        }
+    }
+    Ok(shifted)
+}
+
+pub fn change(
+    db: &mut Connection,
+    by: history::By,
+    request: &Request,
+    state: &State,
+    inputs: &comsolq_engine::schedule::Inputs,
+) -> Result<Report> {
+    let tx = db.transaction()?;
+    let ids = selected(&tx, &request.action, &request.context)?;
+    let mut jobs = Vec::new();
+    for id in &ids {
+        let row = Row::read(&tx, id)?;
+        let applicable =
+            match &request.action {
+                Action::Stop { waiting_only: true, .. } if row.state != "waiting" => {
+                    return Err(format!("{id} is no longer waiting. No jobs were removed.").into());
+                }
+                Action::Stop { keep, .. } => row.end.is_none()
+                    && (row.state != "stopping"
+                        || !keep
+                        || tx
+                            .prepare_cached(
+                                "SELECT 1 FROM attempt WHERE job_id=? AND ended_at IS NULL AND cutoff_id IS NOT NULL",
+                            )?
+                            .exists([id])?),
+                Action::Set { change, .. } if change.keep_model.is_some() => row.end.is_none(),
+                _ => row.state == "waiting",
+            };
+        if applicable {
+            jobs.push(row);
+        }
+    }
+    if jobs.is_empty() {
+        return Err("No selected job can be changed. To change a running job use comsolq again.".into());
+    }
+    let mut shifted = vec![];
+    let mut removed = vec![];
+    let mut undoable = vec![];
+    let mut changed = vec![];
+    let time = now();
+    let verb = match &request.action {
+        Action::Move { place, .. } => {
+            shifted = reorder(&tx, &request.context, &mut jobs, place)?;
+            "Moved"
+        }
+        Action::Set { change, .. } if *change != Changes::default() => "Changed",
+        Action::Pause { paused, .. } => {
+            if *paused {
+                "Paused"
+            } else {
+                "Resumed"
+            }
+        }
+        Action::Stop { .. } => "Requested a stop for",
+        _ => return Err("Name a setting to change.".into()),
+    };
+    for mut row in jobs {
+        let was = Row::read(&tx, &row.id)?;
+        let mut forced = false;
+        match &request.action {
+            Action::Set { change, .. } => row.set(&tx, change)?,
+            Action::Move { machine, .. } => {
+                row.set(&tx, &Changes { machine: machine.clone(), ..Changes::default() })?
+            }
+            Action::Pause { paused, .. } => {
+                if *paused != row.paused.is_some() {
+                    row.paused = paused.then(|| by.who.to_string());
+                    row.why = None;
+                    row.question = None;
+                }
+            }
+            Action::Stop { keep, note, .. } => {
+                row.note = note.clone().or(row.note);
+                if row.state == "waiting" {
+                    row.state = "stopped".into();
+                    row.end = Some(time);
+                    row.paused = None;
+                    row.why = None;
+                    row.question = None;
+                    removed.push(row.id.clone());
+                } else {
+                    row.state = "stopping".into();
+                    // A Cutoff has already sent the immediate stop. Make it final without
+                    // dropping the handover and letting the scheduler stop another worker.
+                    forced = tx.execute(
+                        "UPDATE job_input SET force_stop=1 WHERE job_id=?1 AND force_stop=0
+                         AND (?2 OR EXISTS (SELECT 1 FROM attempt WHERE job_id=?1
+                                             AND ended_at IS NULL AND cutoff_id IS NOT NULL))",
+                        params![row.id, !keep],
+                    )? > 0;
+                }
+            }
+            _ => unreachable!(),
+        }
+        if row != was || forced {
+            row.save(&tx)?;
+            changed.push(row.id.clone());
+            if was.state == "waiting" && (row.end.is_none() || was.attempts == 0) {
+                undoable.push((was, row));
+            }
+        }
+    }
+    if changed.is_empty() {
+        return Ok(Report { message: "Nothing changed.".into(), data: json!({"jobs":[]}), code: 0, undo: None });
+    }
+    match removed.as_slice() {
+        [] => {}
+        [id] => super::ended(&tx, id)?,
+        _ => messages::ends(&tx, &removed)?,
+    }
+    if matches!(request.action, Action::Pause { .. }) {
+        messages::reconsider(&tx, &changed)?;
+    }
+    let mut text = format!("{verb} {}.", changed.join(", "));
+    if let Action::Stop { keep, .. } = &request.action {
+        if !removed.is_empty() {
+            text.push_str(&format!(" Removed {} from the queue.", removed.join(", ")));
+        }
+        if changed.len() > removed.len() {
+            text.push_str(if *keep { " Keep the solved steps." } else { " Stop immediately and keep nothing." });
+        }
+    }
+    if !undoable.is_empty() && undoable.len() < changed.len() {
+        text.push_str(" Undo applies only to jobs that were waiting.");
+    }
+    let mut data = json!({"jobs":changed});
+    let undo = if request.context.dry_run {
+        text = format!("Preview. {text} Nothing has changed.");
+        engine::preview(&tx, state, inputs, &mut data, &mut text, &changed)?;
+        None
+    } else {
+        let before =
+            (!undoable.is_empty()).then(|| json!({"rows":undoable, "shifted":shifted, "removed":!removed.is_empty()}));
+        let event = history::record(&tx, by, KIND, &text, before.as_ref())?;
+        tx.execute(
+            "INSERT INTO event_job (event_id,job_id) SELECT ?,value FROM json_each(?)",
+            params![event, serde_json::to_string(&changed)?],
+        )?;
+        tx.commit()?;
+        before.map(|_| event)
+    };
+    Ok(Report { message: text, data, code: 0, undo })
+}
+
+pub fn undo(tx: &Transaction, before: &Value) -> Result<String> {
+    let rows: Vec<(Row, Row)> = serde_json::from_value(before["rows"].clone())?;
+    let shifted: Vec<(String, i64, i64)> = serde_json::from_value(before["shifted"].clone())?;
+    let mut ids = vec![];
+    for (old, expected) in rows {
+        let current = Row::read(tx, &old.id)?;
+        if current != expected {
+            return Err(format!("{} has started or changed since then.", old.id).into());
+        }
+        if current.end.is_some() {
+            messages::withdraw(tx, &old.id)?;
+        }
+        old.save(tx)?;
+        ids.push(old.id);
+    }
+    for (id, old, new) in shifted {
+        tx.prepare_cached("UPDATE job SET place=? WHERE id=? AND ended_at IS NULL AND place=?")?
+            .execute(params![old, id, new])?;
+    }
+    messages::reconsider(tx, &ids)?;
+    Ok(format!("Restored {}.", ids.join(", ")))
+}

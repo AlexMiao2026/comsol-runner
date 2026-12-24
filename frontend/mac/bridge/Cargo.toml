@@ -1,0 +1,28 @@
+[package]
+name = "comsol-runner-mac"
+description = "The way from the pages to Swift"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "comsol_runner_mac"
+# `lib` is for the generator below.
+crate-type = ["staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+comsolq-pages = { workspace = true, features = ["swift"] }
+comsolq-shared.workspace = true
+uniffi.workspace = true
+
+[lints]
+workspace = true

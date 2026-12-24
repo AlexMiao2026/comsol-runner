@@ -1,0 +1,22 @@
+[package]
+name = "comsolq-pages"
+description = "The three pages of the COMSOL runner: what they show and what can be done on them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Each front end turns on the one for its language.
+[features]
+typescript = ["dep:ts-rs"]
+swift = ["dep:uniffi"]
+
+[dependencies]
+comsolq-shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
+uniffi = { workspace = true, optional = true }
+
+[lints]
+workspace = true

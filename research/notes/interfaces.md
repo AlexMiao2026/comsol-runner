@@ -1,6 +1,6 @@
 # Panel, commands, progress and live updates
 
-Read on 2026-12-22 and compared with the [prototype](../../ui/index.html) and [design](../../plan/design.md) of
+Read on 2026-12-22 and compared with the [prototype](../../design/index.html) and [design](../../plan/design.md) of
 that day. **What became of it:** the [contradictions](#contradictions) were resolved the same day. The owner then
 asked for a desktop app with a dark panel and dragging, controlled mainly by commands. So the panel has drag to
 reorder, three priorities instead of four, no phone layout, and gets its state from the engine instead of polling.

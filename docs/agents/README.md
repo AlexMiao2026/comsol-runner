@@ -1,72 +1,58 @@
 # Running COMSOL: guide for AI agents
 
-> **Status 2026-12-22: planned.** The engine and `comsolq` are not built yet
-> ([roadmap](../../plan/roadmap.md)). As long as this note is here, run COMSOL as your project's
-> `AGENTS.md` says. The script rules can be followed already.
-
-You write scripts, or take COMSOL model files, hand them in and end your turn. You are told once, when
-everything you handed in together has ended, or earlier if nothing of it can go on without you. The
-runner decides when and on which computer each job runs, with how many cores, how much memory and
-whether on the GPU. It watches the runs, checks the output files and keeps them until you fetch them.
-What the model is about does not matter to it.
-
-You control it with one command, `comsolq`, on every computer in the same way. The owner has a window with
-three pages for the same things: queue, files, settings. What you change shows there within seconds, and
-what the owner changes counts for you.
+Use `comsolq` inside the project on the queue computer or a connected helper. One engine
+owns the queue and checks the files. Closing the window leaves jobs running.
 
 ```text
- you:     A.java B.java --submit--> J146    end your turn        told once --> fetch --> your project
-                                     |                               ^
- runner:                    checks, compiles, measures,              |
-                            queues, places, runs, watches -----------+
+project -> submit -> queue -> COMSOL on the selected computer
+project <- fetch  <- queue <- results and logs
 ```
+
+[Windows checks](../testing.md) cover real local CPU, GPU and model runs and a controlled engine
+restart. Two local engines with simulated solves exercise the helper link. Live SSH, Mac solves,
+login and external notifications still need verification.
+
+**Ask before running COMSOL on another computer.** Check `comsolq machine` first. If only local
+work is approved, submit on the queue computer and pin the solve with `--machine NAME` using its
+own name. On a helper even a preview can send inputs to the queue computer for COMSOL checks.
+The four steps below assume a single computer or permission for all eligible computers.
 
 ## The four steps
 
-1. **Write the script** from the example [TipSweep.java](TipSweep.java). It starts with two comment
-   lines and prints three lines for the runner: [script.md](script.md). A finished `.mph` can be
-   [handed in without a script](script.md#a-model-file-instead-of-a-script).
-2. **Submit it.** Put parameters with brackets in quotes.
+1. Write a [script](script.md) using [TipSweep.java](TipSweep.java) or choose a
+   [model file](script.md#a-model-file-instead-of-a-script).
+2. Run `comsolq submit TipSweep.java "length=60[mm]"`. Quote values with brackets. Save the job
+   number from the answer and replace `J146` below with that number.
+3. Run `comsolq wait J146`. Use a background command if your client can return its result.
+   Check the [exit code](#being-told) before continuing.
+4. Run `comsolq fetch J146 --to results/tip` to copy completed results into the project.
+   Check failures with `comsolq show J146 --log`.
 
-   ```text
-   $ comsolq submit TipSweep.java "length=60[mm]"
-   J146 submitted: TipSweep, length=60[mm], project fan-noise
-   starts now on Windows with 16 cores and the GPU, done about 14:21
-   memory: 16 GB until its solver says what it needs
-   next: start "comsolq wait J146" as a background command and end your turn
-   ```
+## Working from a helper
 
-3. **End your turn.** [Being told](#being-told) says what you have to do for it. Claude Code gets the
-   answer of this command:
+Run the same four commands from the helper project. The helper sends the script or model,
+`//RUN in` files and any `--runs` CSV to the queue. The queue computer checks the inputs and
+handles file measurements. The solver can run on either computer. A relative `fetch --to`
+path is on the computer where you type the command.
 
-   ```text
-   $ comsolq wait J146
-   J146 has ended: done, 25 s, 2 files
-   next: comsolq fetch J146 --to DIR
-   ```
-
-4. **Fetch the results.**
-
-   ```text
-   $ comsolq fetch J146 --to results/tip
-   2 files copied to results/tip: tip.csv, field.png
-   ```
+`--mine` means this project root on this computer, including other sessions in it. A checkout
+on the queue computer is a different project even if the path matches. Use `wait ID` across
+computers. Return to the original project for its inbox or to restore cleaned inputs with
+`again`. If the link drops, check `list` and `show ID` after reconnecting before repeating a
+change. There is no second queue on the helper.
 
 ## Rules
 
-1. **Start COMSOL only through `comsolq`.** The runner cannot plan for a run started by hand. It
-   counts such a run as another program and gives its own jobs fewer cores and less memory. Call
-   `comsolq` on a line of its own, without pipes, variables or redirection: Codex lets only such a line
-   out of its sandbox.
+1. **Start COMSOL only through `comsolq`.** The runner can only schedule jobs it knows about.
 2. **Let the runner choose** computer, cores, memory and GPU. Fix them only for a reason, such as a
    speed measurement. The runner learns from the solver itself how much memory a model needs
    ([memory.md](memory.md)).
 3. **What belongs together is one batch.** Use `--each` for many values, and name several files in one
-   `submit`. Not a loop: you would get ten messages instead of one.
-4. **Priority `high` and `move --first` are for what the owner is waiting for.** Use `low` for what can
-   wait until the night. Everything else stays `normal`. If you are in a hurry yourself, pause or move your
-   own waiting jobs.
-5. **Do not ask again and again.** You are told. `show` and `list` in a loop only cost you turns.
+   `submit`. This gives you one number to wait for.
+4. **Leave priority at `medium` for ordinary work.** Use `low` for work that can wait and `high` or
+   `move --first` for work the owner is waiting for. [`cutoff`](commands.md#priorities) can interrupt
+   other runs. They lose their progress and restart from scratch.
+5. **Wait for changes.** Use `wait` instead of calling `show` or `list` in a loop.
 6. **Only `done` counts.** COMSOL also ends without an error when a result is missing. What a failed
    or stopped job leaves behind is unfinished. Say so wherever you use it.
 7. **Leave alone what is not yours:** jobs of other projects, settings, and pauses of the queue or of a
@@ -81,23 +67,23 @@ what the owner changes counts for you.
 
 ## Being told
 
-| You are | Do this after `submit` |
-|---|---|
-| **Claude Code** | Start `comsolq wait J146` as a background command and end your turn. When it ends, you go on by yourself. In a session without a person (`claude -p`, cloud) add `--for 25m`: background commands are ended there after 30 minutes. |
-| **Codex** | End your turn. The runner puts its message into your session. Then read it with `comsolq inbox`. |
-| **anything else** | Call `comsolq wait J146 --for 4m`, and repeat it while the exit code is 4. |
+**Use `comsolq wait J146` in any client.** For a time limit use `comsolq wait J146 --for 25m`.
+Wait again after code 4. A batch normally reports once at the end. Use `--tell first` or
+`--tell each` on submit for earlier results. A [warning or question](problems.md) can also
+interrupt a wait. Use `comsolq inbox` for unread messages and `comsolq inbox --all` for recent ones.
 
-- **One message for everything you handed in together,** after the last run. It says how many are done,
-  what failed and why, and names the next command. A failed run does not end the others.
-- **Earlier only if you are needed:** the first runs of a batch failed for the same reason, or the last run
-  that is going has a [warning you can act on](problems.md#warnings-while-a-job-runs), for example that it
-  seems stuck. As long as other runs of the same batch go on, this waits. To see the first result before the
-  others take hours, submit with `--tell first`.
-- **What waits for the owner is not reported,** such as a paused queue or a computer that is offline.
-  The owner sees it in the window, and your jobs go on afterwards. When the time of `--for` is over,
-  the answer says what they wait for.
-- **If your session is closed,** the message waits for the next session in this project. It stands at
-  the beginning of the first answer of `comsolq`.
+- **Codex** can receive a short notice if the owner sets `COMSOLQ_CODEX` in the engine environment
+  before startup. Use an absolute path to the executable (`.exe` on Windows). This requires
+  `CODEX_THREAD_ID`, the default home and both `COMSOLQ_HOME` and `COMSOLQ_REPLAY` unset.
+  Helper sessions cannot receive this notice.
+  A queued notice leaves the message unread. Read it with `comsolq inbox`.
+- **Claude Code** can use [a hook](../../research/notes/agent-messages.md#claude-code) with
+  `comsolq wait --wake` and `CLAUDE_CODE_SESSION_ID`. See [wait](commands.md#wait).
+- **Other clients** can wait by number and read the inbox. An untagged session uses the
+  project's untagged inbox. Terminal session IDs keep their own messages separate.
+
+Live wake delivery has not been verified. Keep the job number even if notifications are configured.
+See [inbox](commands.md#inbox) for how unread messages pass to another agent.
 
 | Exit code of `wait` | Meaning | Next |
 |---|---|---|
@@ -121,7 +107,7 @@ what the owner changes counts for you.
 | see the queue | `comsolq` |
 | see progress, time left and checks, or which run of a batch is which file | `comsolq show J146` |
 | change priority or cores while it waits | `comsolq set J146 --priority high --cores 8` |
-| run it next, also before other projects | `comsolq move J146 --first` |
+| try it first, also before other projects | `comsolq move J146 --first` |
 | hold back a waiting job or batch, and let it go on | `comsolq pause J146`, `comsolq resume J146` |
 | stop it and keep what is solved | `comsolq stop J146` |
 | stop all jobs of your project | `comsolq stop --mine` |
@@ -138,18 +124,6 @@ All commands and options: [commands.md](commands.md). Every command also answers
 
 ## For the owner
 
-Once the runner is in use, two things are needed once:
-
-1. In the `AGENTS.md` of each project, with the real path of this file:
-
-   ```text
-   ## COMSOL
-   Run COMSOL only through `comsolq`. Read PATH/docs/agents/README.md first.
-   ```
-
-2. For Codex on Windows, in `~/.codex/rules/default.rules`, so that `comsolq` may leave
-   [its sandbox](../../research/notes/agent-messages.md#from-inside-a-sandbox):
-
-   ```text
-   prefix_rule(pattern = ["comsolq"], decision = "allow")
-   ```
+Put `comsolq` on the command path and point each project's `AGENTS.md` to this guide.
+See [adding a helper](commands.md#machine) and [engine setup and recovery](commands.md#engine) for installation and backups.
+If a sandbox blocks the command, check the user account and permissions before granting access.

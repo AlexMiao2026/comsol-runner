@@ -1,0 +1,91 @@
+//! Checks use observed boundaries and samples. A warning belongs to one attempt, even after recovery.
+
+use super::record;
+use crate::shared::{Result, now};
+use comsolq_engine::runs::logs::Progress;
+use rusqlite::{Transaction, params};
+
+pub(super) struct Checks<'a> {
+    pub attempt: i64,
+    pub job: &'a str,
+}
+
+impl Checks<'_> {
+    fn warn(&self, tx: &Transaction, code: &str, title: &str, advice: &str) -> Result<bool> {
+        let new = tx.execute(
+            "INSERT INTO warning(attempt_id,code,title,advice,raised_at) VALUES(?,?,?,?,?)
+             ON CONFLICT(attempt_id,code) DO NOTHING",
+            params![self.attempt, code, title, advice, now()],
+        )? > 0;
+        if new {
+            record(tx, self.job, "warning", &format!("{} {title} {advice}", self.job))?;
+        }
+        Ok(new)
+    }
+
+    pub fn log(&self, tx: &Transaction, p: &Progress, gpu: bool) -> Result<bool> {
+        let mut raised = false;
+        if p.iterations >= 15 {
+            raised |= self.warn(
+                tx,
+                "converge",
+                &format!("Hard to converge: one solve is at iteration {}.", p.iterations),
+                "Check the log. Smaller load steps can help.",
+            )?;
+        }
+        if gpu && p.done > 0 && !p.used_cudss {
+            raised |= self.warn(
+                tx,
+                "gpu",
+                "Booked the GPU but does not use it.",
+                "Check that the script uses cuDSS when the GPU is on.",
+            )?;
+        }
+        if p.on_disk {
+            raised |= self.warn(
+                tx,
+                "disk",
+                "Works on the disk.",
+                "The solver switched to disk. A smaller model can run faster.",
+            )?;
+        }
+        Ok(raised)
+    }
+
+    pub fn idle(&self, tx: &Transaction, quiet: bool) -> Result<bool> {
+        if quiet {
+            self.warn(
+                tx,
+                "quiet",
+                "May be stuck: no log line and little processor use for 5 minutes.",
+                "Check the log before stopping this run.",
+            )
+        } else {
+            Ok(tx.execute(
+                "UPDATE warning SET cleared_at=? WHERE attempt_id=? AND code='quiet' AND cleared_at IS NULL",
+                params![now(), self.attempt],
+            )? > 0)
+        }
+    }
+
+    pub fn memory(&self, tx: &Transaction, used: f64, booked: u32) -> Result<bool> {
+        self.warn(
+            tx,
+            "memory",
+            &format!("Uses {used:.1} GB, more than the {booked} GB booked."),
+            "The runner adjusts the booking. Check the memory peaks after this run.",
+        )
+    }
+
+    pub fn speed(&self, tx: &Transaction, elapsed: f64, usual: f64) -> Result<bool> {
+        if usual <= 0. || elapsed < usual * 1.5 {
+            return Ok(false);
+        }
+        self.warn(
+            tx,
+            "slow",
+            &format!("A step takes {:.1} times as long as usual.", elapsed / usual),
+            "Check other programs and the GPU in the run log.",
+        )
+    }
+}

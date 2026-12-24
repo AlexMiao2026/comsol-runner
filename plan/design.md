@@ -1,27 +1,28 @@
 # Design
 
 Draft of 2026-12-22 for the [requirements](requirements.md). Built and tried out so far: the
-[three pages](../ui/index.html) on simulated data, the [database](../database/README.md), the
-[example script](../docs/agents/TipSweep.java), the [script for model files](../engine/RunModel.java)
-and the [standard cases](../engine/MemoryCases.java) for memory. The engine, the window and the commands
-are not built yet. Numbers come from the [run history](../research/notes/run-history.md) and the
-[memory tests](../research/notes/memory.md).
+[three pages](../design/index.html) on simulated data, the [database](../backend/engine/database/README.md),
+the [example script](../docs/agents/TipSweep.java), the
+[script for model files](../backend/engine/src/runs/RunModel.java) and the
+[standard cases](../backend/engine/src/memory/MemoryCases.java) for memory. Engine, command and both windows
+exist as well, but the engine cannot take a job yet: [what works](../ARCHITECTURE.md#what-works). Numbers come
+from the [run history](../research/notes/run-history.md) and the [memory tests](../research/notes/memory.md).
 
 ## Overview
 
 ```text
  this computer (Windows)                              every other computer (Mac, ...)
  +---------------------------------------+            +---------------------------------+
- |  window, 3 pages       comsolq        |            |  comsolq                        |
- |  for the owner         for AI agents  |            |  for AI agents there            |
- |         \                 /           |            |        |                        |
- |          the same requests            |            |        |                        |
- |                  |                    |            |        |                        |
+ |  window, 3 pages       comsolq        |            |  window       comsolq           |
+ |  for the owner         for AI agents  |            |  the same     for AI agents     |
+ |         \                 /           |            |         \       /               |
+ |          the same requests            |            |          the same               |
+ |                  |                    |            |             |                   |
  |  ENGINE (Rust, in the background)     |  one SSH   |  HELPER (the same program)      |
  |  queue, plan, database, all files     |----------->|  no queue, no database          |
  |  starts and watches its runs          | connection |  starts and watches its runs    |
- |                  |                    |            |        |                        |
- |               COMSOL                  |            |     COMSOL                      |
+ |                  |                    |            |             |                   |
+ |               COMSOL                  |            |          COMSOL                 |
  +---------------------------------------+            +---------------------------------+
 ```
 
@@ -29,10 +30,11 @@ are not built yet. Numbers come from the [run history](../research/notes/run-his
 |---|---|---|
 | `comsolq-engine` | Rust, without a window, started by the system | everything: queue, placing jobs, starting COMSOL, measuring, checking, files, database |
 | `comsolq` | Rust, a command | sends one request to the engine and prints the answer |
-| window | Tauri, with the [three pages](#panel) | shows the state and sends the same requests |
+| window | on Windows React in Tauri, on the Mac SwiftUI, with the [three pages](#pages) | shows the state and sends the same requests |
 
-- **All logic is in the engine.** Window and command only send requests and show answers. Even the
-  sentences ("Needs the GPU, in use until J141 ends.") come from the engine, so both say the same.
+- **All logic is in Rust, once.** The engine decides and says why ("Waiting for the GPU on Windows.").
+  How a page words and arranges the rest is a library that both windows and the command use. So all
+  of them say the same, and a window only draws.
 - **COMSOL depends on none of them.** Closing the window changes nothing. When the engine ends, its
   COMSOL runs go on, and the next engine finds them again.
 - **One queue, on this computer.** It is the one that stays on, here Windows. The settings, the database
@@ -62,7 +64,7 @@ are not built yet. Numbers come from the [run history](../research/notes/run-his
 
 | Page | Commands |
 |---|---|
-| Queue | `submit`, `measure`, `list`, `show`, `wait`, `inbox`, `set`, `move`, `pause`, `resume`, `stop`, `again`, `undo` |
+| Queue | `submit`, `measure`, `list`, `timeline`, `show`, `wait`, `inbox`, `set`, `move`, `pause`, `resume`, `stop`, `again`, `undo` |
 | Files | `files`, `fetch`, `clean` |
 | Settings | `machine`, `engine` |
 
@@ -167,8 +169,8 @@ instead of failing after hours in the queue. A model file is opened once instead
 **While it waits** a new setup is measured: COMSOL builds its mesh, which gives a first estimate of its
 [memory](#memory). The owner, an agent or the runner can pause it. Others then pass it.
 
-**While it runs** its solver tells, a minute or two after the start, how much memory it needs. If that
-is not free, the run is ended and waits again with the right number. Later it can be frozen when
+**While it runs** the engine watches memory use. If it sees an early solver request that does not
+fit, the run is ended and waits again with a larger booking. Later it can be frozen when
 memory gets short: it keeps what it has solved and goes on afterwards. The queue says "paused" for a
 frozen job as well.
 
@@ -179,7 +181,7 @@ frozen job as well.
 | collect | the files are sorted into the [job's folder](#files), the solved model only if it is wanted; from another computer the folder moves here | all copies have the right checksum |
 | check | the listed files are opened, then `job.json` gets times, peak memory and checksums | none is missing or empty, tables hold numbers, images are not blank |
 
-A job that is run again gets a new number and remembers which run it replaces. `wait` and `fetch` of a
+A job submitted with `again` gets a new number and remembers which run it replaces. `wait` and `fetch` of a
 batch then use the new run.
 
 COMSOL's exit code and status file are recorded but not believed. In the tests the exit code was 0
@@ -199,7 +201,7 @@ What is computed does not matter to the runner. It needs five facts, and takes t
 | use of the GPU | `//RUN gpu ok` | its solver is cuDSS |
 | memory of a first run | [an estimate, then what its solver asks for](#memory); `//RUN memory` sets a minimum | the same, without a minimum |
 
-Model files are run by a script of our own, [`RunModel.java`](../engine/RunModel.java). It sets the
+Model files are run by a script of our own, [`RunModel.java`](../backend/engine/src/runs/RunModel.java). It sets the
 parameters, solves the chosen study and writes every table and export into the job's folder.
 
 The engine reads two files while a job runs: the output of the process, where printed lines appear,
@@ -207,22 +209,33 @@ and COMSOL's own log, where solver steps appear.
 
 ## Scheduling
 
-One function, `plan(now, machines, jobs)`, has no side effects. The engine calls it, starts what is
-due, and sends the rest to the queue page as the plan. So the page shows the real decision.
+The [scheduler](../backend/engine/src/schedule/mod.rs) decides what can start now. The engine alone
+applies those decisions. A preview, including `--dry-run`, never starts or interrupts a run.
 
-1. Jobs are ordered by priority (high, normal, low), then by their place in it. A new job goes to
-   the end of its priority. `move`, or dragging on the page, changes the place.
-2. In that order, each job gets the machine and cores with which it would **finish** first, and
-   books them. A later job may fill a gap but never delays an earlier one.
-3. A booking covers cores, memory, the GPU and GPU memory for the expected run time.
-4. A machine gets no new jobs while it is paused or unreachable, or has less free disk than the
-   owner wants to keep, or less than 10 % of its memory free.
-5. Paused jobs get no place in the plan.
+1. Try Cutoff, High, Medium (default), then Low. Within a priority use submission order unless
+   changed with `move` or by dragging a waiting row. Skip paused jobs. A paused queue starts
+   nothing and interrupts nobody.
+2. **Any computer** considers every eligible connected computer. A fixed target considers only
+   that computer. Check limits, current use, cores, RAM, Windows commit, GPU and GPU memory.
+   Skip computers that are paused, unreachable, short of disk or below 10 % free memory.
+3. Start a job that fits and use the remaining capacity for the next decision. A job that cannot
+   start keeps its place. Try later jobs of the same priority, then lower priorities. Waiting jobs
+   have no predicted placement or future booking.
 
-`--dry-run` calls the same function on a copy. The page does this while a job is dragged, which is
-why it can say what would happen before the job is dropped.
+### Cutoff
 
-### Planned again at once when
+Try free capacity everywhere the job can run first. If that fails, check whether stopping ordinary
+runs on one eligible computer would suffice. Consider Low before Medium before High, newest
+submission first within each priority. Keep only stops needed to make room. Another Cutoff is
+never interrupted. If no computer can make room, leave every run alone.
+
+Protect the capacity needed for the change while the selected runs stop. Wait for confirmation
+before reusing their resources. Other jobs can use the remaining capacity. Keep each stopped
+attempt in history with its actual times, computer and slots. After the Cutoff ends, interrupted
+jobs compete again at the same priority and place. They lose their progress and start from
+scratch under the same job numbers. A stop by the user cancels the retry.
+
+### When to check again
 
 | Something changes | Example |
 |---|---|
@@ -233,9 +246,8 @@ why it can say what would happen before the job is dropped.
 | a running job | it needs longer or less than expected, or more memory than booked |
 | the connection | the Mac disappears or comes back |
 
-What COMSOL may use is the owner's limit, or less when other programs leave less. Waiting jobs may
-then move to another computer. Running jobs stay as they are: COMSOL cannot change its cores or
-its machine while it runs.
+What COMSOL may use is the owner's limit, or less when other programs leave less. A running solve
+keeps its computer and cores until it ends.
 
 ### What a computer has, and what COMSOL may use
 
@@ -262,7 +274,7 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 | load | 8 cores | 8 cores |
 | images | 2 cores | 2 cores |
 
-| Booked | This setup ran before | Other runs of the batch are done | New |
+| Estimate | This setup ran before | Other runs of the batch are done | New |
 |---|---|---|---|
 | [memory](#memory) | 1.3 times its highest peak | the same, from those runs | an estimate, then 1.3 times what its solver asks for |
 | time | median of the earlier runs | median of those runs | 10 minutes, shown as a guess |
@@ -291,9 +303,9 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 COMSOL must never run out of memory, and must never take it from the owner's other programs. Before a
 new model runs, nobody can say exactly what it needs. As soon as the mesh is built, COMSOL tells its
 number of **unknowns**, the values it solves for at once. But of two models with the same number one
-may need 70 times as much as the other: shape, kind of study and solver count as well. **So an
-estimate only puts the queue in order. The right number comes from the solver itself,** a minute or two
-after the start and before the memory is filled. All tests are in the
+may need 70 times as much as the other: shape, kind of study and solver count as well. An estimate
+sets the first booking. A solver may reveal its request a minute or two after the start, before the memory
+is filled. The peak can still be higher. Tests are in the
 [note](../research/notes/memory.md).
 
 ```text
@@ -332,6 +344,12 @@ number itself is not, the job gets all of it.
 Every job says where its booking comes from, for example "from 7 earlier runs plus 30%".
 
 ### What the solver asks for
+
+If no request is visible or the platform or solver does not support this check, keep the estimate
+until a measured peak is available. Always track actual use, raise the booking as use grows and apply
+the [whole computer limits](#the-whole-computer), even during the first solve. If memory runs short,
+stop and requeue as below. Report a refused allocation as a lower bound and name its source.
+An absent signal alone says nothing about whether the job fits.
 
 A direct solver first plans its work. Then it knows how much memory it needs, and has Windows reserve all
 of it at once, before it fills it. Once the number of unknowns is known, the engine looks at the run four
@@ -437,9 +455,9 @@ The owner may open a large program at any time, so the whole computer is watched
 
 ### Standard cases
 
-Something has to be known before the first job. [`MemoryCases.java`](../engine/MemoryCases.java)
+Something has to be known before the first job. [`MemoryCases.java`](../backend/engine/src/memory/MemoryCases.java)
 builds a steel part in three shapes with 36,000 to 680,000 unknowns and solves it once, as a sweep
-and for eigenfrequencies. The 32 results lie in [`memory-cases.csv`](../engine/memory-cases.csv):
+and for eigenfrequencies. The 32 results lie in [`memory-cases.csv`](../backend/engine/src/memory/memory-cases.csv):
 
 | GB for a sweep with | compact part | thin part | 2D cross-section |
 |---|---:|---:|---:|
@@ -546,7 +564,7 @@ connection is delivered when it is back.
   both agents are packaged. The engine would not see what an agent has installed.
 - **Waiting:** `comsolq wait` stays connected until there is a message for its session. The engine
   remembers what each session has read, so calling it again goes on where the last call ended.
-- **The state** goes to the window after every change, at most once per second. With the 53 jobs of the
+- **The state** goes to the window as described under [Requests](#requests). With the 53 jobs of the
   example it is 52 kB, with 300 more waiting runs 244 kB, and the page then shows a change after 0.2 s.
 
 ## Other computers
@@ -567,13 +585,13 @@ connection is delivered when it is back.
   uses the names and keys in `~/.ssh` and keeps no secret of its own. Best is an address that works from
   everywhere: `ssh mac` works in the local network only, the Mac's name in Tailscale outside as well.
 - **One connection per computer,** opened from here and kept open. It carries lines of JSON, the same as the
-  pipe and the socket. Nothing listens on a network port.
+  local socket. Nothing listens on a network port.
 - **A dead connection** is noticed within 15 s by the missing sign of life, and SSH ends it within 45. The
   engine tries again by itself.
 - **Runs there go on without it.** The helper writes every step into the job's `runner.log`. After a gap the
   engine asks for the lines it does not have yet, so nothing is missing and nothing counts twice.
-- **Agents there** use the same commands, and the helper passes them on. Without a connection they get exit
-  code 5, and `comsolq wait` goes on waiting.
+- **Agents and the window there** send the same requests to the helper, and it passes them on. Without a
+  connection agents get exit code 5, and `comsolq wait` goes on waiting.
 - **On connecting** both sides compare version and clock. An older helper gets the new program first. Times
   from there are corrected by the difference.
 
@@ -581,8 +599,8 @@ connection is delivered when it is back.
 
 A script runs with all rights of the user, so only this user may submit.
 
-- No network port is opened. Pipe and socket accept only the same user, and another computer needs the
-  user's SSH key. A web page in a browser can reach none of them.
+- No network port is opened. The socket is a file in the user's own folder, closed to other users, and another
+  computer needs the user's SSH key. A web page in a browser can reach neither.
 - An agent that may hand in scripts can do through them what its sandbox forbids. So the owner decides on
   the [rule for `comsolq`](#how-an-ai-agent-controls-the-runner), once for each product.
 - COMSOL refuses that scripts read or write files with Java. A script that needs it says `java-io`,
@@ -595,10 +613,8 @@ The type of a COMSOL licence decides on how many computers COMSOL may run at onc
 start it on another. The agreement does not mention automated use. Details are in the
 [note](../research/notes/comsol-features-and-licence.md).
 
-The type has to be checked before the Mac joins; until then the runner works on Windows only. Afterwards COMSOL
-runs on at most two computers at the same time, COMSOL windows included, unless the licence clearly allows
-more. A third one can be in the settings and gets jobs while one of the other two runs none. COMSOL is always
-started by the program on its own computer, and only the owner uses the runner.
+Check the licence before enabling computers. The scheduler considers all eligible computers together.
+Ask the owner before running COMSOL on another computer.
 
 ## Files
 
@@ -666,85 +682,73 @@ does the same with `comsolq clean J139 J141 model other`.
 
 ## Database
 
-SQLite, opened only by the engine: tables, decisions and test results are in
-[database/README.md](../database/README.md).
+SQLite, opened only by the engine: tables, decisions and test results are in its
+[README](../backend/engine/database/README.md).
 
-## Panel
+## Pages
 
 One window with three pages for the owner. AI agents never need it.
 
 | Page | Shows | What the owner does there |
 |---|---|---|
-| Queue | On top the **schedule**: a track for each computer, from left to right the time, from top to bottom the cores. Every run is a block in the colour of its project with its own parameters on it. What is over is bright, what is planned is dark, a white line marks now. Below it the **list** of all jobs: place in the queue, file, parameters, computer, cores, memory, priority, progress. A job opens with all its runs, their parameters, times, memory and log. | drag a block or a row, change a value in its place, pause, stop, run again; the same for several ticked jobs at once |
+| Queue | One time axis across computers. Below it, waiting jobs including paused runs with priority and target, then ended jobs with recorded priority and actual computer. | select a run, drag a waiting row, edit, pause, stop or run again |
 | Files | a row for each job folder with the size of every kind of file, and on top how much each kind takes altogether | tick jobs, choose kinds, delete, undo; open a folder |
 | Settings | a card for each computer: whether it is this one or an SSH address, where COMSOL and the job folder are, what it has, how much of it COMSOL may use, and what is in use now | drag a limit, change an address or a folder, switch the GPU or new jobs on and off, add or remove a computer |
 
-- **The schedule shows what runs at the same time.** A click on a block opens its job in the list, and the
-  mouse over a row lights up its blocks. While something is dragged, the whole plan shows what would become
-  of it: new start and end, and how many other jobs move.
-- **A batch is one row.** Its runs are small tiles, two parameters make a table with one on each side.
+- **Time runs left to right.** Each computer has one numbered slot per core, top to bottom.
+  A run keeps its slots from its recorded start to its end, or to now while running or stopping.
+  A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
+- **Select a bar** to see its slots and times. A running job opens separately with its log and controls.
+  Imported and interrupted attempts are read-only. Waiting members of a batch can share a row.
 - **Without a mouse:** the arrow keys move a job from its queue number and shift a limit, everything else is a
   button or a field.
 - **A failed job** is counted on top in red, and a click there shows only those. A warning stands beside the
   progress. Nothing else asks for attention.
-- **Size:** it works down to a width of 400 pixels. Below 860 the page scrolls as a whole and a job takes
-  several lines.
+- **Size:** on Windows it works down to a width of 400 pixels. Below 860 the page scrolls as a whole and a job
+  takes several lines. The window on the Mac is at least 960 wide.
 - **Closing the window** ends only the window.
 
-### Panel feed
+### Requests
 
-The page only shows and asks. It works with either of two scripts that offer the same four calls:
-`live-feed.js` inside the app, [`sample-feed.js`](../ui/sample-feed.js) with simulated data in a browser.
+Windows, command and the pages of the design send the same requests. The design has a
+[simulated engine](../design/shared/sample-engine.js) that answers them, and so shows how the real one has to
+behave.
 
-- `runnerFeed.subscribe(listener)` calls `listener(state)` at once and after every change, at least
-  every 2 seconds. After 5 silent seconds the page says that the engine does not answer.
-- `runnerFeed.send(command)` resolves to `{ ok, message, undo }`: what happened, and the number for
-  undoing it or `null`.
-- `runnerFeed.preview(command)` changes nothing. For `set` and `move` it resolves to
-  `{ ok, message, changed, jobs }` with the new plan of every waiting job.
-- `runnerFeed.files(id)` resolves to the files in the folder of a job or batch.
+- **The state** goes to everyone who watches: at once, after every change, and at least every 2 seconds. After
+  5 silent seconds the window says that the engine does not answer. Its fields are in
+  [`backend/shared`](../backend/shared/src/lib.rs).
+- **Updates** refresh only what changed. Keep sampling CPU every 2 seconds even without watchers,
+  since each reading covers the time since the last sample. A pulse reuses the queue and folders.
+  The current queue includes active submissions and those with one of the 60 most recent ends among
+  latest runs. Each includes all its latest runs. The timeline loads older records in pages of 60.
+- **A change** is answered with what happened, or why nothing did, and with the number for undoing it.
+- **A preview** of `set` or `move` checks the proposed change without saving it.
 
-| Command | Fields | Command line |
-|---|---|---|
-| `set` | `jobs`, and any of `priority`, `machine`, `cores`, `memory`, `gpu` (`null` means automatic) | `comsolq set` |
-| `move` | `jobs`, one of `first`, `before`, `after`, and optional `machine` | `comsolq move` |
-| `pause` | `jobs`, `paused` | `comsolq pause J142`, `comsolq resume J142` |
-| `stop` | `jobs`, `keep`: whether the solved steps are kept, and optional `note` for the agent | `comsolq stop` |
-| `again` | `jobs` | `comsolq again` |
-| `keepModel` | `jobs`, `keep` | `comsolq set J142 --keep-model` |
-| `queue` | `paused` | `comsolq pause`, `comsolq resume` |
-| `clean` | `folders`, `categories` | `comsolq clean` |
-| `reveal` | `folder`; the app opens it | `comsolq files J142` prints the path |
-| `machine` | `machine`, and any of `name`, `address`, `comsol`, `folder`, `coreLimit`, `memoryLimit`, `gpuAllowed`, `diskKeep`, `paused` | `comsolq machine mac` |
-| `connect` | `name`, `address` | `comsolq machine add` |
-| `check` | `machine` | `comsolq machine check` |
-| `remove` | `machine` | `comsolq machine remove` |
-| `undo` | `number`, from `send` | `comsolq undo` |
-| `engine` | none. The app does it itself, because no engine answers. | `comsolq engine start` |
+| Request | With | Command line | Works |
+|---|---|---|---|
+| `pause` the queue | `paused` | `comsolq pause`, `comsolq resume` | yes |
+| `inside` | `folder`: its files | `comsolq files J142` | yes |
+| `machine` | `machine`, and any of `coreLimit`, `memoryLimit`, `gpuAllowed`, `diskKeep`, `paused` | `comsolq machine win` | yes |
+| | `name`, `address`, `comsol`, `folder` | `comsolq machine win` | |
+| `undo` | `number` | `comsolq undo` | yes |
+| start the engine | nothing. The window does it itself, because no engine answers. | `comsolq engine start` | yes |
+| `set` | `jobs`, and any of `priority`, `machine`, `cores`, `memory`, `gpu` (`null` means automatic) | `comsolq set` | |
+| `move` | `jobs`, one of `first`, `before`, `after`, and optional `machine` | `comsolq move` | |
+| `pause` jobs | `jobs`, `paused` | `comsolq pause J142`, `comsolq resume J142` | |
+| `stop` | `jobs`, `keep`: whether the solved steps are kept, and optional `note` for the agent | `comsolq stop` | |
+| `again` | `jobs` | `comsolq again` | |
+| `keepModel` | `jobs`, `keep` | `comsolq set J142 --keep-model` | |
+| `clean` | `folders`, `categories` | `comsolq clean` | |
+| `connect` | `name`, `address` | `comsolq machine add` | |
+| `check` | `machine` | `comsolq machine check` | |
+| `remove` | `machine` | `comsolq machine remove` | |
 
-| `state` holds | Contents |
-|---|---|
-| `now`, `paused` | the engine's clock, and whether the queue is paused |
-| `machines` | each computer with its address, folders, what it has, its limits and what is in use |
-| `projects`, `batches`, `jobs` | all runs that wait or go on, and the last 60 that ended. Each with file, parameters, wishes, plan or times, progress, reason, warning and last log lines |
-| `folders` | each job folder with its path and the size of every kind of file |
-
-The functions `publicMachine`, `publicJob` and `publicFolder` in `sample-feed.js` show every field.
+"Open folder" needs no request: the window knows the path, and `comsolq files J142` prints it.
 
 ## Code
 
-```text
-comsol_runner/
-  Cargo.toml     workspace of the four Rust parts
-  messages/      requests, answers, state, and how to reach the engine; used by the other three
-  engine/        comsolq-engine: plan, jobs, COMSOL, measuring, checks, memory, files, database,
-                 messages to agents, other computers; RunModel.java, MemoryCases.java and its results
-  cli/           comsolq: all commands, and the bridge
-  app/           Tauri: one window; hands the calls of the pages to the engine
-  ui/            the three pages: HTML, CSS and JavaScript, no build step
-  database/      schema and its test
-  docs/agents/   how an agent uses it
-```
+The blocks of the code, who may use whom, and where a new part belongs are in
+[ARCHITECTURE.md](../ARCHITECTURE.md).
 
 The libraries, their versions and why they were chosen are in the
 [note on Rust and Tauri](../research/notes/rust-and-tauri.md#decisions).

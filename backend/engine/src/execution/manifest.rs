@@ -1,0 +1,108 @@
+//! SQLite is authoritative. A crash before the atomic replacement leaves a pending version.
+
+use crate::shared::{Result, now};
+use comsolq_engine::runs::worker::{check_folder, open_regular};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+/// Include waiting jobs removed or restored by a command, and files cleaned or restored after the run.
+pub fn register(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TEMP TABLE manifest_retry(name TEXT PRIMARY KEY,after_ms INTEGER NOT NULL);
+         CREATE TEMP TRIGGER submitted_manifest AFTER INSERT ON submission_source
+         BEGIN
+           INSERT INTO setting VALUES ('manifest:'||NEW.submission_id,hex(randomblob(16)));
+         END;
+         CREATE TEMP TRIGGER changed_manifest AFTER UPDATE OF state ON job
+         WHEN NEW.state<>OLD.state AND EXISTS (SELECT 1 FROM job_input WHERE job_id=NEW.id)
+         BEGIN
+           INSERT INTO setting VALUES ('manifest:'||NEW.submission_id,hex(randomblob(16)))
+           ON CONFLICT(name) DO UPDATE SET value=excluded.value;
+         END;
+         CREATE TEMP TRIGGER file_manifest AFTER UPDATE OF state ON file
+         WHEN NEW.state<>OLD.state AND EXISTS (SELECT 1 FROM submission_source WHERE submission_id=NEW.submission_id)
+         BEGIN
+           INSERT INTO setting VALUES ('manifest:'||NEW.submission_id,hex(randomblob(16)))
+           ON CONFLICT(name) DO UPDATE SET value=excluded.value;
+         END;",
+    )?;
+    Ok(())
+}
+
+pub struct Snapshot {
+    name: String,
+    version: String,
+    folder: PathBuf,
+    data: String,
+}
+
+pub struct Saved {
+    name: String,
+    version: String,
+    result: io::Result<()>,
+}
+
+/// Snapshot one submission on the actor, then write and sync on the pool.
+pub fn next(db: &Connection) -> Result<Option<Snapshot>> {
+    let mut query = db.prepare_cached(
+        "SELECT k.name,k.value,s.folder,
+           json_object('id','J'||s.id,'name',s.name,'project',s.project,'submittedAt',s.submitted_at,
+           'jobs',json((SELECT json_group_array(json_object(
+                'id',j.id,'script',j.script,'params',json(j.params),'study',j.study,'kind',j.kind,
+                'fingerprint',j.fingerprint,'state',j.state,'endedAt',j.ended_at,'error',j.error_title,
+                'attempts',json((SELECT json_group_array(json_object(
+                    'number',a.number,'machine',a.machine_id,'cores',a.cores,'gpu',a.gpu,
+                    'memoryMB',a.memory_mb,'peakMemoryMB',a.peak_memory_mb,'peakReservedMB',a.peak_reserved_mb,
+                    'peakGpuMemoryMB',a.peak_gpu_memory_mb,'requestMB',a.request_mb,'requestRamMB',a.request_ram_mb,
+                    'refusedMB',a.refused_mb,'frozenSeconds',a.frozen_s,'requeued',a.requeued_why,'cutoff',a.cutoff_id,
+                    'startedAt',a.started_at,'endedAt',a.ended_at,'stage',a.stage,'exitCode',a.exit_code))
+                    FROM attempt a WHERE a.job_id=j.id)))
+                ORDER BY j.run) FROM job j WHERE j.submission_id=s.id)),
+           'files',json((SELECT json_group_array(json_object(
+                'job',f.job_id,'category',f.category,'path',f.path,'bytes',f.bytes,'sha256',f.sha256,
+                'state',f.state,'problem',f.problem)) FROM file f WHERE f.submission_id=s.id)))
+         FROM setting k JOIN submission s ON s.id=cast(substr(k.name,10) AS INTEGER)
+         WHERE k.name GLOB 'manifest:*'
+         AND NOT EXISTS (SELECT 1 FROM manifest_retry WHERE name=k.name AND after_ms>?) LIMIT 1",
+    )?;
+    Ok(query
+        .query_row([now()], |r| {
+            Ok(Snapshot { name: r.get(0)?, version: r.get(1)?, folder: r.get::<_, String>(2)?.into(), data: r.get(3)? })
+        })
+        .optional()?)
+}
+
+impl Snapshot {
+    pub fn save(self) -> Saved {
+        let result = self.write();
+        Saved { name: self.name, version: self.version, result }
+    }
+
+    fn write(&self) -> io::Result<()> {
+        check_folder(&self.folder)?;
+        let target = self.folder.join("job.json");
+        match open_regular(&target) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
+        writeln!(file, "{}", self.data)?;
+        file.as_file().sync_all()?;
+        file.persist(target)?;
+        Ok(())
+    }
+}
+
+impl Saved {
+    pub fn acknowledge(self, db: &Connection) -> Result<()> {
+        // One unavailable folder must not hold up every other submission.
+        if let Err(e) = self.result {
+            db.execute("INSERT OR REPLACE INTO manifest_retry VALUES (?,?)", params![self.name, now() + 60_000])?;
+            return Err(format!("Could not write {}. {e}", self.name).into());
+        }
+        db.execute("DELETE FROM manifest_retry WHERE name=?", [&self.name])?;
+        db.execute("DELETE FROM setting WHERE name=? AND value=?", params![self.name, self.version])?;
+        Ok(())
+    }
+}

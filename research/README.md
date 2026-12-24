@@ -12,7 +12,7 @@ is only documented, and what is not verified.
 | What does COMSOL offer, and what does the licence allow? | Batch mode is the building block; its cluster features need a floating licence. **Whether two computers may solve at once depends on the type of the licence.** | [comsol-features-and-licence.md](notes/comsol-features-and-licence.md) |
 | How should panel, commands and waiting work? | One sentence why a job waits, a time range instead of one number, commands first, and a `wait` with a time limit and clear exit codes. | [interfaces.md](notes/interfaces.md) |
 | Is the guide enough for an agent? | An agent that had read only [`docs/agents/`](../docs/agents/README.md) wrote a script that ran at the first attempt, and named the right commands in 8 of 8 situations. After the part about messages and memory was added, another one managed 12 of 12. Of its 15 remarks three were gaps in the design: a run that hangs while others wait for it, files of different kinds in one batch, and examples that `submit` would refuse. All are worked in. After the rule for memory changed, a third one answered 9 of 10 questions about it. The tenth answer was missing in the guide. It is there now, and the contradictions it found are gone. After the commands were grouped like the three pages, a fourth one named usable commands in 15 of 15 situations. Its ten remarks, such as which number to wait for after `again`, are worked in. | tested 2026-12-22 |
-| Can Rust and Tauri carry it? | Yes. A private pipe instead of a network port, COMSOL runs that outlive the engine, and an app without Node. Three points must be tried first. | [rust-and-tauri.md](notes/rust-and-tauri.md) |
+| Can Rust and Tauri carry it? | Yes. A local socket instead of a network port, COMSOL runs that outlive the engine, and a light window. Three points must be tried first. | [rust-and-tauri.md](notes/rust-and-tauri.md) |
 
 ## What the research changed
 
@@ -21,7 +21,7 @@ is only documented, and what is not verified.
 | show COMSOL's percentage | count finished steps | it was off by 38 points in the median sweep and fell back in 74 of 218 logs |
 | time left within 8 % | 10 % with steps, 13 % with earlier runs only | 8 % held for only 18 % of the runs near their end |
 | compile when a job starts | compile and check at submission | a mistake is reported in seconds, not after hours in the queue |
-| Python worker with a web page on a local port | Rust engine with a pipe that only the user can open | asked for by the owner; also closes the way in from web pages |
+| Python worker with a web page on a local port | Rust engine with a local socket that only the user can open | asked for by the owner; also closes the way in from web pages |
 | `comsolq` starts the engine when needed | only the system starts it | a program started over SSH ends with the connection, and COMSOL with it |
 | the script removes its model, or saves it itself | COMSOL always saves it, the runner deletes it unless it is wanted | it takes a second, and the choice can wait until the job ends |
 | wait for other programs before a start | plan with what they leave free | asked for by the owner: real load decides, all the time |
@@ -36,7 +36,7 @@ is only documented, and what is not verified.
 ## Decided differently from the notes
 
 The owner's requests came after three of the notes were written. The [interface note](notes/interfaces.md)
-advises against dragging and for four priorities, a phone layout and polling. The panel has dragging
+advises against dragging and for four priorities, a phone layout and polling. The design has dragging
 and three priorities, is a desktop window with three pages, and gets its state from the engine. The
 [note on Rust and Tauri](notes/rust-and-tauri.md) also looked at an icon beside the clock and notices. The
 owner wants neither.
@@ -51,7 +51,7 @@ published, so other folders give other numbers. The other two scripts run COMSOL
 |---|---|
 | `py -3 research/measure_history.py` | rules for percentage, time left and memory, time for saving models |
 | `py -3 research/measure_alarms.py` | rules for warnings |
-| `py -3 research/memory_cases.py` | memory of 32 standard cases. It keeps 5 GB free for other programs and writes [`engine/memory-cases.csv`](../engine/memory-cases.csv). |
+| `py -3 research/memory_cases.py` | memory of 32 standard cases. It keeps 5 GB free for other programs and writes [`memory-cases.csv`](../backend/engine/src/memory/memory-cases.csv). |
 | `py -3 research/memory_request.py` | whether and when a solver asks for its memory, and whether the number is enough. All 18 models take 10 minutes, one about a minute. |
 
 Repeat them when a rule changes, and after the first weeks of real use (M4 in the

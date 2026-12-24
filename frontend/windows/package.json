@@ -1,0 +1,25 @@
+{
+  "name": "comsol-runner-windows",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "app": "tauri dev",
+    "example": "tauri dev -- -- --example",
+    "check": "tsc --noEmit",
+    "vite:dev": "vite",
+    "vite:build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.5",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8"
+  }
+}

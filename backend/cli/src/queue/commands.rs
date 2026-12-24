@@ -1,0 +1,208 @@
+//! The command line names jobs and inputs. The engine checks them and builds the runs.
+
+use crate::shared::{Args, Failure, Output, Runner, absolute, job};
+use comsolq_shared::queue::{Gpu, Param, Priority, Request};
+use comsolq_shared::work::{Action, Changes, Choice, Measure, ModelKind, Place, Submit, Tell};
+use std::time::Duration;
+
+pub fn pause(runner: &Runner, args: Args, paused: bool) -> Result<Output, Failure> {
+    let jobs = args.jobs(false)?;
+    if jobs.is_empty() && runner.context.dry_run {
+        let current = runner.state()?.paused;
+        let message = match (current, paused) {
+            (true, true) => "The queue is already paused.",
+            (false, false) => "The queue is already running.",
+            (false, true) => "Would pause the queue. Running jobs would go on.",
+            (true, false) => "Would resume the queue. Waiting jobs could start.",
+        };
+        Ok(Output::success(if runner.json {
+            serde_json::json!({"message": message, "paused": paused, "changed": false}).to_string()
+        } else {
+            message.into()
+        }))
+    } else if jobs.is_empty() {
+        runner.change(Request::Pause { paused }).map(Output::success)
+    } else {
+        runner.work(Action::Pause { jobs, paused })
+    }
+}
+
+pub fn wait(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
+    let limit = args.seconds("--for")?.map(Duration::from_secs);
+    let wake = args.flag("--wake");
+    let jobs = args.jobs(false)?;
+    if wake && (limit.is_some() || !jobs.is_empty()) {
+        return Err(Failure::refused("Use wait --wake on its own."));
+    }
+    let action = Action::Wait { jobs, wake };
+    runner.watch(action, limit)
+}
+
+pub fn show(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
+    let follow = args.flag("--follow");
+    let log = args.flag("--log");
+    let lines = args.number("--lines")?.or(log.then_some(40));
+    if lines == Some(0) || (follow && lines.is_some()) {
+        return Err(Failure::refused("Use --follow or --log with a positive number of lines."));
+    }
+    let action = Action::Show { jobs: args.jobs(true)?, lines, follow };
+    if follow { runner.watch(action, None) } else { runner.work(action) }
+}
+
+pub fn inbox(mut args: Args) -> Result<Action, Failure> {
+    let all = args.flag("--all");
+    args.done()?;
+    Ok(Action::Inbox { all })
+}
+
+pub fn change(mut args: Args, again: bool) -> Result<Action, Failure> {
+    let change = changes(&mut args)?;
+    let jobs = args.jobs(true)?;
+    if again {
+        Ok(Action::Again { jobs, change })
+    } else if change == Changes::default() {
+        Err(Failure::refused("Say what to set, for example --cores 8 or --priority high."))
+    } else {
+        Ok(Action::Set { jobs, change })
+    }
+}
+
+pub fn move_jobs(mut args: Args) -> Result<Action, Failure> {
+    let places = [
+        args.flag("--first").then_some(Place::First),
+        args.flag("--last").then_some(Place::Last),
+        args.value("--before")?.map(job).transpose()?.map(Place::Before),
+        args.value("--after")?.map(job).transpose()?.map(Place::After),
+    ];
+    let mut places = places.into_iter().flatten();
+    let (Some(place), None) = (places.next(), places.next()) else {
+        return Err(Failure::refused("Choose one place: --first, --last, --before JOB or --after JOB."));
+    };
+    let machine = machine(&mut args)?;
+    Ok(Action::Move { jobs: args.jobs(true)?, place, machine })
+}
+
+pub fn stop(mut args: Args) -> Result<Action, Failure> {
+    let note = args.value("--note")?;
+    let keep = !args.flag("--kill");
+    let waiting_only = args.flag("--waiting-only");
+    let mine = args.flag("--mine");
+    let jobs = args.jobs(!mine)?;
+    if mine && !jobs.is_empty() {
+        return Err(Failure::refused("Name jobs or use --mine to stop every job of your project."));
+    }
+    Ok(Action::Stop { jobs, mine, waiting_only, keep, note })
+}
+
+fn changes(args: &mut Args) -> Result<Changes, Failure> {
+    let priority = match args.value("--priority")?.as_deref() {
+        None => None,
+        Some("cutoff") => Some(Priority::Cutoff),
+        Some("high") => Some(Priority::High),
+        Some("medium") => Some(Priority::Medium),
+        Some("low") => Some(Priority::Low),
+        _ => return Err(Failure::refused("--priority takes cutoff, high, medium or low.")),
+    };
+    let gpu = match args.value("--gpu")?.as_deref() {
+        None => None,
+        Some("auto") => Some(Choice::Auto),
+        Some("on") => Some(Choice::Fixed(Gpu::On)),
+        Some("off") => Some(Choice::Fixed(Gpu::Off)),
+        _ => return Err(Failure::refused("--gpu takes auto, on or off.")),
+    };
+    Ok(Changes {
+        priority,
+        gpu,
+        cores: amount(args, "--cores")?,
+        memory: amount(args, "--memory")?,
+        machine: machine(args)?,
+        keep_model: args.switch("--keep-model"),
+    })
+}
+
+fn amount(args: &mut Args, name: &str) -> Result<Option<Choice<u32>>, Failure> {
+    match args.value(name)?.as_deref() {
+        None => Ok(None),
+        Some("auto") => Ok(Some(Choice::Auto)),
+        Some(value) => value
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(|n| Some(Choice::Fixed(n)))
+            .ok_or_else(|| Failure::refused(format!("{name} needs a positive whole number or auto."))),
+    }
+}
+
+fn machine(args: &mut Args) -> Result<Option<Choice<String>>, Failure> {
+    Ok(args.value("--machine")?.map(|name| if name == "auto" { Choice::Auto } else { Choice::Fixed(name) }))
+}
+
+pub fn submit(mut args: Args) -> Result<Action, Failure> {
+    let change = changes(&mut args)?;
+    let name = args.value("--name")?;
+    let study = args.value("--study")?;
+    let again = args.flag("--again");
+    let tell = match args.value("--tell")?.as_deref() {
+        None | Some("end") => Tell::End,
+        Some("first") => Tell::First,
+        Some("each") => Tell::Each,
+        _ => return Err(Failure::refused("--tell takes end, first or each.")),
+    };
+    let runs = args.value("--runs")?.map(absolute).transpose()?;
+    let mut each = Vec::new();
+    while let Some(word) = args.value("--each")? {
+        let (key, values) = param(&word)?;
+        let values: Vec<String> = values.split(',').map(|value| value.trim().to_owned()).collect();
+        if values.iter().any(String::is_empty) {
+            return Err(Failure::refused("Give a value on each side of a comma in --each."));
+        }
+        each.push((key, values));
+    }
+    let (files, params) = inputs(args)?;
+    Ok(Action::Submit(Submit { files, params, each, runs, name, study, tell, again, change }))
+}
+
+pub fn measure(mut args: Args) -> Result<Action, Failure> {
+    if let Some(unknowns) = args.number("--unknowns")? {
+        if unknowns == 0 {
+            return Err(Failure::refused("--unknowns needs a positive number."));
+        }
+        let kind = match args.required("--kind")?.as_str() {
+            "sweep" => ModelKind::Sweep,
+            "eigen" => ModelKind::Eigen,
+            "load" => ModelKind::Load,
+            _ => return Err(Failure::refused("--kind takes sweep, eigen or load.")),
+        };
+        args.done()?;
+        return Ok(Action::Measure(Measure::Unknowns { unknowns, kind }));
+    }
+    let study = args.value("--study")?;
+    let (files, params) = inputs(args)?;
+    let [file] = files.try_into().map_err(|_| Failure::refused("Measure one script or model at a time."))?;
+    Ok(Action::Measure(Measure::File { file, params, study }))
+}
+
+fn inputs(mut args: Args) -> Result<(Vec<String>, Vec<Param>), Failure> {
+    let mut files = Vec::new();
+    let mut params = Vec::new();
+    while let Some(word) = args.word() {
+        if word.contains('=') {
+            params.push(param(&word)?);
+        } else {
+            files.push(absolute(word)?);
+        }
+    }
+    args.done()?;
+    if files.is_empty() {
+        return Err(Failure::refused("Name a Java script or a model file (.mph)."));
+    }
+    Ok((files, params))
+}
+
+fn param(word: &str) -> Result<Param, Failure> {
+    let pair = word.split_once('=').map(|(key, value)| (key.trim(), value.trim()));
+    match pair {
+        Some((key, value)) if !key.is_empty() && !value.is_empty() => Ok((key.into(), value.into())),
+        _ => Err(Failure::refused(format!("Write \"{word}\" as name=value."))),
+    }
+}

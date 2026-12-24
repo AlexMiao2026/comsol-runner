@@ -1,0 +1,404 @@
+use super::*;
+use crate::shared::example;
+use comsolq_engine::runs::command::replay_home;
+use comsolq_shared::work::{Changes, Choice, Context, Submit, Tell};
+use serde_json::json;
+use std::{fs, path::Path};
+
+const SAMPLE: &str = include_str!("../../../../docs/agents/TipSweep.java");
+
+fn submit(file: &Path) -> Submit {
+    Submit {
+        files: vec![file.display().to_string()],
+        params: vec![("length".into(), "20[mm]".into())],
+        each: vec![],
+        runs: None,
+        name: None,
+        study: None,
+        tell: Tell::First,
+        again: false,
+        change: Changes::default(),
+    }
+}
+
+#[test]
+fn order_csv_and_duplicates() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let csv = root.path().join("plan.csv");
+    fs::write(&csv, "hmax,width\n1,2\n3,4\n")?;
+    let mut s = submit(Path::new("TipSweep.java"));
+    s.files.push("Tip.java".into());
+    s.runs = Some(csv.display().to_string());
+    s.each = vec![("height".into(), vec!["1".into(), "2".into()]), ("mesh".into(), vec!["a".into(), "b".into()])];
+    let rows = batch::expand(&s)?;
+    assert_eq!(rows.len(), 16);
+    assert_eq!(rows[1].params[4].1, "b");
+    assert_eq!(rows[2].params[3].1, "2");
+    assert_eq!(rows[4].params[1].1, "3");
+    assert_eq!(rows[8].file, Path::new("Tip.java"));
+    s.each.push(("width".into(), vec!["x".into()]));
+    assert!(batch::expand(&s).is_err());
+    fs::write(&csv, "gap,hmax\n1\n")?;
+    assert!(batch::expand(&s).is_err());
+    Ok(())
+}
+
+#[test]
+fn script_checks_ignore_comments() -> Result<()> {
+    for name in ["RUNNER.log", ".process.json", ".exports.json"] {
+        assert!(check::file_name(name).is_err());
+    }
+    let settings = check::script(SAMPLE, "TipSweep")?;
+    settings.validate(&[("length".into(), "1".into())], true)?;
+    assert!(settings.validate(&[("leng".into(), "1".into())], true).is_err());
+    for (old, new) in [
+        ("ALL DONE", "OK /* ALL DONE */"),
+        ("[config]", "setup"),
+        ("public static void main", "public static void start"),
+        ("import java.util.*;", "import java.io.File;"),
+        ("import java.util.*;", "System /* ignored */ . getenv(\"x\");"),
+    ] {
+        assert!(check::script(&SAMPLE.replace(old, new), "TipSweep").is_err(), "{old}");
+    }
+    assert!(
+        check::script(&SAMPLE.replace("tip.csv field.png", "../tip.csv"), "TipSweep")?.validate(&[], false).is_err()
+    );
+    assert!(
+        check::script(&format!("{SAMPLE}\nModelUtil.remove(\"Model\");"), "TipSweep")?.validate(&[], true).is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn standard_measurement() -> Result<()> {
+    let report = measure::number(work::ModelKind::Sweep, 500000)?;
+    assert!(report.data["compact"].as_f64().unwrap() > 16.);
+    assert!(measure::number(work::ModelKind::Sweep, 0).is_err());
+    Ok(())
+}
+
+const AUTHOR: history::By<'_> = history::By { who: "owner", command: None };
+
+fn perform(db: &mut Connection, machine: &Machine, request: &work::Request) -> Result<work::Report> {
+    if matches!(request.action, Action::Measure(Measure::File { .. })) {
+        let probe = measure::Probe::check(request, machine)?;
+        if let Some(report) = probe.cached(db, request.context.dry_run)? {
+            return Ok(report);
+        }
+        let fingerprint = probe.fingerprint.clone();
+        let state = State { jobs: crate::queue::read(db)?.jobs, machines: vec![machine.clone()], ..State::default() };
+        let inputs = comsolq_engine::schedule::Inputs { replay: replay_home()?.is_some(), ..Default::default() };
+        if !machine.closed(0.).is_empty() {
+            return Err(machine.closed(0.).into());
+        }
+        if !comsolq_engine::schedule::probe_fits(&state, &inputs, 1) {
+            return Err("Needs 2 free cores.".into());
+        }
+        let reading = probe.run(&machine.comsol, &Default::default())?;
+        let tx = db.transaction()?;
+        reading.save(&tx, &fingerprint, AUTHOR, None)?;
+        tx.commit()?;
+        return Ok(reading.report);
+    }
+    let prepared = prepare(resolve(db, request)?, machine)?;
+    commit(
+        db,
+        AUTHOR,
+        request,
+        prepared,
+        &State { machines: vec![machine.clone()], ..State::default() },
+        &Default::default(),
+    )
+}
+
+pub(crate) fn local(folder: &Path) -> Machine {
+    Machine {
+        id: "win".into(),
+        name: "Windows".into(),
+        address: None,
+        system: "Windows".into(),
+        chip: "".into(),
+        cores: 24,
+        core_limit: 24,
+        memory: 64,
+        memory_limit: 52,
+        gpu: None,
+        gpu_allowed: false,
+        disk: 100.,
+        disk_total: 200.,
+        disk_keep: 5,
+        comsol: String::new(),
+        version: "6.4".into(),
+        folder: folder.display().to_string(),
+        online: true,
+        paused: false,
+        last_seen: 0.,
+        ours: Default::default(),
+        others: Default::default(),
+        gpu_in_use: false,
+    }
+}
+
+// Only the explicit replay check starts a child. An ordinary cargo test can never start a real compiler.
+#[test]
+fn replay_submission() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let root = tempfile::tempdir_in(home)?;
+    let project = root.path().join("fan-noise");
+    fs::create_dir(&project)?;
+    let file = project.join("TipSweep.java");
+    let script = format!("//RUN in ../curve.txt Helper.java\n//RUN memory 7\n{SAMPLE}");
+    fs::write(&file, &script)?;
+    fs::write(project.join("Helper.java"), "class Helper {}")?;
+    fs::write(root.path().join("curve.txt"), "1,2")?;
+    let jobs = root.path().join("jobs");
+    let machine = local(&jobs);
+    let mut db = example::database();
+    let mut s = submit(&file);
+    s.each = vec![("hmax".into(), vec!["1".into(), "2".into()])];
+    s.change.priority = Some(comsolq_shared::queue::Priority::Cutoff);
+    db.execute("UPDATE job SET place=40 WHERE id='J2.2'", [])?;
+    let mut request = work::Request {
+        context: Context {
+            project: project.canonicalize()?.display().to_string(),
+            session: Some("test".into()),
+            any: false,
+            dry_run: true,
+        },
+        action: Action::Submit(s.clone()),
+    };
+    let counts = |db: &Connection| {
+        ["submission", "job", "job_input", "file", "event"].map(|table| {
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, u32>(0)).unwrap()
+        })
+    };
+    let before = counts(&db);
+    let preview = perform(&mut db, &machine, &request)?;
+    assert_eq!(preview.data["jobs"], json!(["J3.1", "J3.2"]));
+    let first_plan = preview.data["plan"].as_array().unwrap().iter().find(|j| j["id"] == "J3.1").unwrap();
+    assert_eq!(first_plan["priority"], "cutoff");
+    assert_eq!(first_plan["order"], 41);
+    for field in ["machine", "start", "end"] {
+        assert!(first_plan[field].is_null(), "{first_plan}");
+    }
+    assert!(preview.message.contains("J3.1 Ready."), "{}", preview.message);
+    assert_eq!(counts(&db), before);
+    assert_eq!(fs::read_dir(&jobs)?.count(), 0);
+    request.context.dry_run = false;
+    let first = prepare(resolve(&db, &request)?, &machine)?;
+    let second = prepare(resolve(&db, &request)?, &machine)?;
+    fs::write(&file, "changed after submit")?;
+    let report = commit(&mut db, AUTHOR, &request, first, &State::default(), &Default::default())?;
+    assert_eq!(report.data["jobs"], json!(["J3.1", "J3.2"]));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM job WHERE submission_id=3 AND priority=0", [], |r| r.get::<_, u32>(0))?,
+        2
+    );
+    let duplicate = commit(&mut db, AUTHOR, &request, second, &State::default(), &Default::default())?;
+    assert_eq!(duplicate.data["id"], "J3");
+    assert_eq!(duplicate.data["duplicates"], json!(["J3.1", "J3.2"]));
+    assert_eq!(fs::read_to_string(jobs.join("J3/original/TipSweep.java"))?, script);
+    assert!(jobs.join("J3/other/J3.1/TipSweep.class").is_file());
+    assert!(jobs.join("J3/other/J3.2/Helper.class").is_file());
+    assert_eq!(db.query_row("SELECT count(*) FROM file WHERE submission_id=3", [], |r| r.get::<_, i32>(0))?, 7);
+    db.execute("UPDATE job SET state='running' WHERE id='J3.1'", [])?;
+    request.action = Action::Again {
+        jobs: vec!["J3.1".into()],
+        change: Changes { cores: Some(Choice::Fixed(4)), ..Default::default() },
+    };
+    request.context.dry_run = true;
+    let replacement = perform(&mut db, &machine, &request)?;
+    let plan = replacement.data["plan"].as_array().unwrap().iter().find(|j| j["id"] == "J4").unwrap();
+    assert!(plan["start"].is_null());
+    assert!(replacement.message.contains("J4 Waits for the previous run to stop."));
+    assert_eq!(db.query_row("SELECT state FROM job WHERE id='J3.1'", [], |r| r.get::<_, String>(0))?, "running");
+    request.context.dry_run = false;
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J4");
+    assert_eq!(db.query_row("SELECT state FROM job WHERE id='J3.1'", [], |r| r.get::<_, String>(0))?, "stopping");
+    assert_eq!(
+        db.query_row("SELECT again_of FROM job WHERE id='J4' AND asked_cores=4", [], |r| r.get::<_, String>(0))?,
+        "J3.1"
+    );
+    assert!(jobs.join("J4/other/TipSweep.class").is_file());
+    fs::write(&file, &script)?;
+    s.each[0].1.push("3".into());
+    request.action = Action::Submit(s.clone());
+    let partial = perform(&mut db, &machine, &request)?;
+    assert_eq!(partial.data["jobs"], json!(["J5"]));
+    assert_eq!(partial.data["duplicates"], json!(["J4", "J3.2"]));
+    s.change.cores = Some(Choice::Fixed(25));
+    request.action = Action::Submit(s);
+    assert!(perform(&mut db, &machine, &request).is_err());
+    fs::write(&file, format!("//REPLAY compile-error\n{script}"))?;
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("does not compile"));
+    assert_eq!(fs::read_dir(&jobs)?.count(), 3);
+    Ok(())
+}
+
+#[test]
+fn replay_again_keeps_the_original_project_and_rejects_a_stale_history_number() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let root = tempfile::tempdir_in(home)?;
+    let project = root.path().join("fan-noise");
+    fs::create_dir(&project)?;
+    let file = project.join("TipSweep.java");
+    fs::write(&file, SAMPLE)?;
+    let machine = local(&root.path().join("jobs"));
+    let mut db = example::database();
+    let original = project.canonicalize()?.display().to_string();
+    let mut request = work::Request {
+        context: Context { project: original.clone(), any: false, ..Context::owner() },
+        action: Action::Submit(submit(&file)),
+    };
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J3");
+    db.execute("UPDATE job SET state='stopped', ended_at=99000 WHERE id='J3'", [])?;
+    request.context = Context::owner();
+    let again = |id: &str| Action::Again { jobs: vec![id.into()], change: Changes::default() };
+    request.action = again("J3");
+    let in_flight = prepare(resolve(&db, &request)?, &machine)?;
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J4");
+    db.execute("UPDATE job SET state='running' WHERE id='J4'", [])?;
+    assert!(commit(&mut db, AUTHOR, &request, in_flight, &State::default(), &Default::default()).is_err());
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("J3 was replaced by J4"));
+    assert_eq!(db.query_row("SELECT state FROM job WHERE id='J4'", [], |r| r.get::<_, String>(0))?, "running");
+    request.action = again("J4");
+    request.context = Context { project: root.path().display().to_string(), any: false, ..Context::owner() };
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("--any"));
+    request.context.any = true;
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J5");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM submission_source WHERE root=?", [original], |r| r.get::<_, i64>(0))?,
+        3
+    );
+    db.execute("INSERT INTO submission_source VALUES(1,?)", [&request.context.project])?;
+    request.action = Action::Again { jobs: vec!["J5".into(), "J1".into()], change: Changes::default() };
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("different projects"));
+    Ok(())
+}
+
+#[test]
+fn replay_model() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let root = tempfile::tempdir_in(home)?;
+    let file = root.path().join("plate.mph");
+    fs::write(&file, "[parameter] length=60\n[study] std1 sweep 8\n[study] std2 eigen 1\n[file] tip.csv\n")?;
+    let jobs = root.path().join("jobs");
+    let machine = local(&jobs);
+    let mut db = example::database();
+    let mut s = submit(&file);
+    let mut request = work::Request {
+        context: Context {
+            project: root.path().canonicalize()?.display().to_string(),
+            session: None,
+            any: false,
+            dry_run: false,
+        },
+        action: Action::Submit(s.clone()),
+    };
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("--study"));
+    s.study = Some("std2".into());
+    request.action = Action::Submit(s.clone());
+    db.execute_batch(
+        "CREATE TEMP TRIGGER abort_job BEFORE INSERT ON job BEGIN SELECT RAISE(ABORT,'test failure'); END;",
+    )?;
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("test failure"));
+    assert_eq!(fs::read_dir(&jobs)?.count(), 0);
+    db.execute_batch("DROP TRIGGER abort_job;")?;
+    fs::create_dir(jobs.join("J3"))?;
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J4");
+    assert!(jobs.join("J4/other/RunModel.class").is_file());
+    request.action = Action::Measure(Measure::File {
+        file: file.display().to_string(),
+        params: s.params.clone(),
+        study: s.study.clone(),
+    });
+    let measured = perform(&mut db, &machine, &request)?;
+    assert_eq!(measured.data["measurement"], "mesh");
+    assert_eq!(measured.data["kind"], "eigen");
+    assert_eq!(measured.data["study"], "std2");
+    assert_eq!(measured.data["unknowns"], 3402);
+    db.execute_batch("UPDATE job SET state='running' WHERE id='J4';
+        UPDATE job SET state='done', ended_at=2000, unknowns=100000 WHERE id='J4';
+        INSERT INTO attempt (job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,started_at,ended_at,peak_memory_mb)
+        VALUES ('J4',1,'win','test',4,4096,'test',0,1000,2000,4096);")?;
+    let mut paused = machine.clone();
+    paused.paused = true;
+    let cached = perform(&mut db, &paused, &request)?;
+    assert_eq!(cached.data["memory"], 6);
+    assert_eq!(cached.data["measurement"], "history");
+    assert_eq!(cached.data["unknowns"], 100000);
+    fs::write(&file, format!("{}\n", fs::read_to_string(&file)?))?;
+    assert!(perform(&mut db, &paused, &request).unwrap_err().to_string().contains("Takes no new jobs"));
+    fs::copy(jobs.join("J4/original/plate.mph"), &file)?;
+    s.again = true;
+    request.action = Action::Submit(s);
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J5");
+    db.execute_batch(
+        "UPDATE job SET state='stopped',ended_at=4000 WHERE id='J5';
+        UPDATE file SET state='deleted',deleted_at=5000,deleted_by='owner'
+        WHERE submission_id=5 AND category='original';",
+    )?;
+    let snapshot = jobs.join("J5/original/plate.mph");
+    let original = fs::read(&snapshot)?;
+    fs::remove_file(snapshot)?;
+    fs::write(&file, "modified")?;
+    request.action = Action::Again { jobs: vec!["J5".into()], change: Changes::default() };
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("changed since"));
+    fs::write(&file, &original)?;
+    assert_eq!(perform(&mut db, &machine, &request)?.data["id"], "J6");
+    assert_eq!(fs::read(jobs.join("J6/original/plate.mph"))?, original);
+    Ok(())
+}
+
+#[test]
+fn replay_size_only() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    let root = tempfile::tempdir_in(home)?;
+    let file = root.path().join("TipSweep.java");
+    let jobs = root.path().join("jobs");
+    let mut machine = local(&jobs);
+    let mut db = example::database();
+    let mut request = work::Request {
+        context: Context {
+            project: root.path().canonicalize()?.display().to_string(),
+            session: None,
+            any: false,
+            dry_run: true,
+        },
+        action: Action::Measure(Measure::File {
+            file: file.display().to_string(),
+            params: submit(&file).params,
+            study: None,
+        }),
+    };
+    fs::write(&file, format!("//REPLAY fail\n{SAMPLE}"))?;
+    let before = db.total_changes();
+    let preview = perform(&mut db, &machine, &request)?;
+    assert_eq!(preview.data["measurement"], "preview");
+    assert_eq!(db.total_changes(), before);
+    request.context.dry_run = false;
+    let error = perform(&mut db, &machine, &request).unwrap_err();
+    assert!(error.to_string().contains("Entity has no selection"), "{error:?}");
+    fs::write(&file, format!("//REPLAY no-size\n{SAMPLE}"))?;
+    let error = perform(&mut db, &machine, &request).unwrap_err();
+    assert!(error.to_string().contains("without reporting"), "{error:?}");
+    fs::write(&file, format!("//RUN memory 7\n{SAMPLE}"))?;
+    machine.core_limit = 9; // The example already has 8 cores booked.
+    assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("2 free cores"));
+    machine.core_limit = 10;
+    let measured = perform(&mut db, &machine, &request)?;
+    assert_eq!(measured.data["memory"], 7);
+    assert_eq!(measured.data["elements"], 582);
+    assert_eq!(measured.data["unknowns"], 3402);
+    assert_eq!(measured.data["limits"]["cores"], 2);
+    assert_eq!(measured.data["limits"]["memoryMb"], 4096);
+    assert_eq!(measured.data["limits"]["timeoutSeconds"], 600);
+    assert_eq!(measured.data["limits"]["hardCap"], cfg!(windows));
+    assert_eq!(db.total_changes(), before + 2);
+    machine.paused = true;
+    let cached = perform(&mut db, &machine, &request)?;
+    assert_eq!(cached.data["measurement"], "history");
+    assert_eq!(cached.data["unknowns"], 3402);
+    assert_eq!(fs::read_dir(&jobs)?.count(), 0);
+    Ok(())
+}

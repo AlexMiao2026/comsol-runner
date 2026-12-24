@@ -1,0 +1,275 @@
+//! The live queue is deliberately short. Older jobs remain available by number and in the history.
+use super::select;
+use crate::shared::{Result, now, seconds};
+use comsolq_engine::runs::command::{BATCH_LOG, SCRIPT_LOG};
+use comsolq_engine::runs::worker::{check_folder, open_regular};
+use comsolq_shared::work::{Context, Report};
+use comsolq_shared::{State, words};
+use rusqlite::{Connection, Row, params};
+use serde_json::{Value, json};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::path::Path;
+
+pub fn mine(db: &Connection, ctx: &Context) -> Result<Report> {
+    let ids: Vec<String> = db
+        .prepare_cached("SELECT 'J'||submission_id FROM submission_source WHERE root=? ORDER BY submission_id")?
+        .query_map([&ctx.project], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Report { message: ids.join(", "), data: json!({"ids":ids}), code: 0, undo: None })
+}
+
+fn details(r: &Row) -> Result<Value> {
+    let priority = crate::shared::database::priority(r)?;
+    let params: Value = serde_json::from_str(&r.get::<_, String>("params")?)?;
+    let text = |name: &str| r.get::<_, Option<String>>(name);
+    let time = |name: &str| r.get::<_, Option<i64>>(name).map(|v| v.map(seconds));
+    let number = |name: &str| r.get::<_, Option<i64>>(name);
+    Ok(json!({
+        "id":text("id")?, "name":text("name")?, "project":text("project")?, "file":text("script")?,
+        "agent":text("agent")?, "state":text("state")?, "priority":priority, "params":params, "endedAt":time("ended_at")?,
+        "error":text("error_title")?, "detail":text("error_detail")?.and_then(super::error_stage), "note":text("note")?,
+        "machine":text("machine_id")?, "start":time("started_at")?, "cores":number("cores")?,
+        "memory":number("memory_mb")?.map(|mb|mb as f64/1024.0), "peakMemory":number("peak_memory_mb")?.map(|mb|mb as f64/1024.0),
+    }))
+}
+
+fn description(job: &Value) -> String {
+    let mut text = format!(
+        "{} {}  {}  {}  {}",
+        job["id"].as_str().unwrap_or_default(),
+        job["state"].as_str().unwrap_or_default(),
+        job["name"].as_str().unwrap_or_default(),
+        job["file"].as_str().unwrap_or_default(),
+        job["params"]
+    );
+    for key in ["error", "detail", "note"] {
+        if let Some(line) = job[key].as_str() {
+            text.push_str(&format!(" {line:?}"));
+        }
+    }
+    text
+}
+
+pub fn history(
+    db: &Connection,
+    ctx: &Context,
+    last: Option<u64>,
+    project: Option<&str>,
+    state: Option<&str>,
+    search: Option<&str>,
+) -> Result<Report> {
+    let since = last.map_or(0, |s| now().saturating_sub(i64::try_from(s.saturating_mul(1000)).unwrap_or(i64::MAX)));
+    let mine = project == Some(ctx.project.as_str());
+    // As in the live list, different runs may satisfy the state and search filters.
+    // An exact run number also makes its superseded record visible.
+    let mut query = db.prepare_cached(
+        "WITH shown AS (
+           SELECT j.submission_id, max(j.ended_at) AS last_end
+           FROM job j JOIN submission s ON j.submission_id=s.id LEFT JOIN submission_source x ON x.submission_id=s.id
+           WHERE (j.latest=1 OR j.id=?5 COLLATE NOCASE)
+             AND (?2 IS NULL OR (CASE WHEN ?3 THEN x.root ELSE s.project END)=?2)
+           GROUP BY j.submission_id
+           HAVING last_end>=?1
+             AND (?4 IS NULL OR max(j.state=?4 OR (?4='paused' AND j.paused_by IS NOT NULL)
+                                   OR (?4='running' AND j.state='stopping')))
+             AND (?5 IS NULL OR max(instr(lower(j.id||' '||j.name||' '||s.name||' '||j.script||' '||
+                                              s.project||' '||j.params||' '||s.agent),lower(?5)))>0)
+         )
+         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb
+         FROM shown JOIN job j ON j.submission_id=shown.submission_id JOIN submission s ON s.id=j.submission_id
+         LEFT JOIN attempt a ON a.id=(SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1)
+              AND (a.ended_at IS NULL OR a.cutoff_id IS NULL)
+         WHERE j.latest=1 OR j.id=?5 COLLATE NOCASE
+         ORDER BY shown.last_end DESC,j.submission_id DESC,j.run"
+    )?;
+    let mut rows = query.query(params![since, project, mine, state, search])?;
+    let mut jobs = vec![];
+    let mut lines = vec![];
+    while let Some(r) = rows.next()? {
+        let job = details(r)?;
+        let end = job["endedAt"].as_f64().map_or_else(|| "In progress".into(), words::stamp);
+        lines.push(format!("{end}  {}", description(&job)));
+        jobs.push(job);
+    }
+    if jobs.is_empty() {
+        lines.push("No ended jobs match.".into());
+    }
+    Ok(Report { message: lines.join("\n"), data: json!({"jobs":jobs}), code: 0, undo: None })
+}
+
+/// Logs can grow to gigabytes. Bound work on the database thread and skip a partial first line.
+fn tail(folder: &Path, name: &str, count: u32) -> Result<Vec<String>> {
+    let mut file = match check_folder(folder).and_then(|()| open_regular(&folder.join(name))) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        Err(error) => return Err(error.into()),
+    };
+    let limit = 256 * 1024;
+    let offset = file.metadata()?.len().saturating_sub(limit);
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![];
+    file.take(limit).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines().skip(usize::from(offset > 0)).map(str::to_owned).collect::<Vec<_>>();
+    lines.drain(..lines.len().saturating_sub(count as usize));
+    Ok(lines)
+}
+
+fn log(r: &Row, count: u32) -> Result<Vec<String>> {
+    let mut folder = std::path::PathBuf::from(r.get::<_, String>("folder")?).join("logs");
+    if r.get::<_, u32>("run")? > 0 {
+        folder.push(r.get::<_, String>("id")?);
+    }
+    let scratch: Option<String> = r.get("scratch")?;
+    let source = scratch.as_deref().map(Path::new).unwrap_or(&folder);
+    let mut lines = vec![];
+    for name in [BATCH_LOG, SCRIPT_LOG] {
+        let tail = tail(source, name, count)?;
+        if !tail.is_empty() {
+            lines.push(name.to_string());
+            lines.extend(tail);
+        }
+    }
+    Ok(lines)
+}
+
+fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<String>> {
+    let events: Vec<String> = db
+        .prepare_cached(
+            "SELECT e.who||'  '||e.text FROM event_job j JOIN event e ON e.id=j.event_id WHERE j.job_id=?
+         ORDER BY e.id DESC LIMIT 20",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let warnings: Vec<String> = db
+        .prepare_cached(
+            "SELECT w.title||' '||w.advice FROM warning w JOIN attempt a ON a.id=w.attempt_id
+         WHERE a.job_id=? AND w.cleared_at IS NULL ORDER BY w.raised_at",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let files: Vec<String> = db
+        .prepare_cached(
+            "SELECT category||'/'||path||'  '||state FROM file WHERE submission_id=? AND (job_id=? OR job_id IS NULL)",
+        )?
+        .query_map(params![r.get::<_, i64>("submission_id")?, id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    job["events"] = json!(events);
+    job["warnings"] = json!(warnings);
+    job["files"] = json!(files);
+    job["folder"] = json!(r.get::<_, String>("folder")?);
+    let mut lines = vec![format!(
+        "Project {}, {}, priority {}.",
+        r.get::<_, String>("project")?,
+        r.get::<_, String>("agent")?,
+        job["priority"].as_str().unwrap_or_default()
+    )];
+    if let Some(machine) = job["machine"].as_str() {
+        lines.push(format!("{machine}, {} cores, {} GB booked.", job["cores"], job["memory"]));
+    }
+    if let Some(end) = job["end"].as_f64() {
+        lines.push(format!("Expected to finish at {}.", words::clock(end)));
+    }
+    for key in ["why", "memoryFrom"] {
+        if let Some(text) = job[key].as_str().filter(|s| !s.is_empty()) {
+            lines.push(text.to_owned());
+        }
+    }
+    lines.extend(warnings);
+    lines.push(format!("Files in {}", r.get::<_, String>("folder")?));
+    lines.extend(files);
+    lines.extend(events);
+    Ok(lines)
+}
+
+pub fn show(
+    db: &Connection,
+    ctx: &Context,
+    names: &[String],
+    lines: Option<u32>,
+    follow: bool,
+    state: &State,
+) -> Result<Report> {
+    let ids = select(db, names, ctx, false)?;
+    let single = ids.len() == 1;
+    // A finished attempt may still have a control row while the helper waits for its receipt.
+    let mut query=db.prepare_cached(
+        "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,
+          a.percent,a.stage,a.steps_done,a.steps_total,a.why,a.memory_from,c.folder AS scratch
+         FROM json_each(?) ids JOIN job j ON j.id=ids.value JOIN submission s ON s.id=j.submission_id
+         LEFT JOIN attempt a ON a.id=(SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1)
+              AND (a.ended_at IS NULL OR a.cutoff_id IS NULL)
+         LEFT JOIN run_control c ON c.attempt_id=a.id AND a.ended_at IS NULL ORDER BY ids.key"
+    )?;
+    let mut rows = query.query([serde_json::to_string(&ids)?])?;
+    let mut jobs = vec![];
+    let mut text = vec![];
+    let mut pending = false;
+    while let Some(r) = rows.next()? {
+        let id: String = r.get("id")?;
+        let status: String = r.get("state")?;
+        let stage = r.get::<_, Option<String>>("stage")?.unwrap_or_default();
+        let percent = if status == "done" { 100 } else { r.get::<_, Option<u8>>("percent")?.unwrap_or_default() };
+        let mut job = details(r)?;
+        job["stage"] = json!(stage);
+        job["percent"] = json!(percent);
+        job["step"] =
+            json!({"done":r.get::<_,Option<u32>>("steps_done")?,"total":r.get::<_,Option<u32>>("steps_total")?});
+        pending |= job["endedAt"].is_null();
+        if follow {
+            text.push(format!("{id} {status} {stage} {}%", percent / 10 * 10));
+        } else {
+            if let Some(live) = state.jobs.iter().find(|j| j.id == id) {
+                let fields = serde_json::to_value(live)?;
+                for key in [
+                    "set",
+                    "keepModel",
+                    "paused",
+                    "end",
+                    "gpu",
+                    "inUse",
+                    "why",
+                    "machine",
+                    "cores",
+                    "memory",
+                    "start",
+                    "restartAfter",
+                ] {
+                    job[key] = fields[key].clone();
+                }
+            }
+            if job["why"].as_str().is_none_or(str::is_empty) {
+                job["why"] = json!(r.get::<_, Option<String>>("why")?);
+            }
+            job["memoryFrom"] = json!(r.get::<_, Option<String>>("memory_from")?);
+            let mut line = description(&job);
+            if status == "running" || status == "stopping" {
+                line.push_str(&format!("  {stage} {percent}%"));
+                if job["step"]["total"].is_number() {
+                    line.push_str(&format!("  step {} of {}", job["step"]["done"], job["step"]["total"]));
+                }
+            }
+            text.push(line);
+            if single {
+                text.extend(more(db, &id, r, &mut job)?);
+            }
+            if let Some(count) = lines
+                && (single || status == "failed")
+            {
+                let log = log(r, count)?;
+                job["log"] = json!(log);
+                text.extend(log);
+            }
+        }
+        jobs.push(job);
+    }
+    if !follow && pending {
+        text.push(format!("next: comsolq wait {}", names.join(" ")));
+    }
+    Ok(Report {
+        message: text.join("\n"),
+        data: json!({"jobs":jobs}),
+        code: if follow && pending { 4 } else { 0 },
+        undo: None,
+    })
+}

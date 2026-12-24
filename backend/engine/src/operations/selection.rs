@@ -1,0 +1,157 @@
+use crate::shared::Result;
+use comsolq_shared::queue::{Fixed, Gpu};
+use comsolq_shared::work::{Changes, Choice, Context};
+use rusqlite::{Connection, params};
+use std::collections::HashSet;
+
+/// Keep command order and run order. Both the old and the new number name a replacement.
+pub fn select(db: &Connection, jobs: &[String], context: &Context, changing: bool) -> Result<Vec<String>> {
+    Ok(select_named(db, jobs, context, changing)?.ids)
+}
+
+#[derive(Default)]
+pub struct Selection {
+    pub ids: Vec<String>,
+    /// Runs requested individually, including those named by a predecessor's number.
+    pub named: HashSet<String>,
+}
+
+pub fn select_named(db: &Connection, jobs: &[String], context: &Context, changing: bool) -> Result<Selection> {
+    expand(db, jobs, (changing && !context.any).then_some(context.project.as_str()), Replacements::Follow)
+}
+
+/// A stop or rerun must never target a replacement that the caller did not choose.
+pub fn select_current(db: &Connection, jobs: &[String], context: &Context) -> Result<Vec<String>> {
+    Ok(expand(db, jobs, (!context.any).then_some(context.project.as_str()), Replacements::Reject)?.ids)
+}
+
+/// Files stay in their original folders even when a run is replaced.
+pub fn select_folders(db: &Connection, jobs: &[String], context: &Context) -> Result<Selection> {
+    expand(db, jobs, (!context.any).then_some(context.project.as_str()), Replacements::Ignore)
+}
+
+pub(super) fn members(db: &Connection, label: &str) -> Result<Vec<String>> {
+    Ok(expand(db, &[label.to_owned()], None, Replacements::Follow)?.ids)
+}
+
+enum Replacements {
+    Follow,
+    Reject,
+    Ignore,
+}
+
+fn expand(db: &Connection, jobs: &[String], owner: Option<&str>, replacements: Replacements) -> Result<Selection> {
+    if jobs.is_empty() {
+        return Err("Name at least one job.".into());
+    }
+    let mut query = db.prepare_cached(
+        "WITH RECURSIVE runs(run, id, owned, original) AS (
+           SELECT j.run, j.id, x.root IS ?3, j.id FROM job j
+           LEFT JOIN submission_source x ON x.submission_id = j.submission_id
+           WHERE j.submission_id = ?1 AND (?2 IS NULL OR j.id = ?2)
+           UNION ALL
+           SELECT r.run, j.id, r.owned AND x.root IS ?3, r.original FROM runs r
+           JOIN job j ON ?4 AND j.again_of = r.id
+           LEFT JOIN submission_source x ON x.submission_id = j.submission_id
+         )
+         SELECT id, owned, run, original FROM runs
+         WHERE NOT ?4 OR NOT EXISTS (SELECT 1 FROM job WHERE again_of = runs.id)
+         ORDER BY run",
+    )?;
+    let mut seen = HashSet::new();
+    let mut selected = Selection::default();
+    for job in jobs {
+        let (batch, run) = job.split_once('.').map_or((job.as_str(), None), |(id, _)| (id, Some(job)));
+        let number = batch
+            .strip_prefix('J')
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|n| *n > 0 && format!("J{n}") == batch)
+            .ok_or_else(|| format!("Invalid job number {job}."))?;
+        let mut rows = query.query(params![number, run, owner, !matches!(replacements, Replacements::Ignore)])?;
+        let mut found = false;
+        while let Some(row) = rows.next()? {
+            found = true;
+            if owner.is_some() && !row.get::<_, bool>(1)? {
+                return Err(format!("{job} belongs to another project. Use --any to change it.").into());
+            }
+            let id: String = row.get(0)?;
+            if matches!(replacements, Replacements::Reject) {
+                let original: String = row.get(3)?;
+                if id != original {
+                    return Err(format!("{original} was replaced by {id}. Choose {id} explicitly.").into());
+                }
+            }
+            if run.is_some() || row.get::<_, i64>(2)? == 0 {
+                selected.named.insert(id.clone());
+            }
+            if seen.insert(id.clone()) {
+                selected.ids.push(id);
+            }
+        }
+        if !found {
+            return Err(format!("There is no job {job}.").into());
+        }
+    }
+    Ok(selected)
+}
+
+pub fn resolve(db: &Connection, name: &str) -> Result<String> {
+    let mut query = db.prepare_cached("SELECT id, name FROM machine WHERE removed_at IS NULL ORDER BY name")?;
+    let mut rows = query.query([])?;
+    let mut matches = Vec::new();
+    let prefix = name.to_lowercase();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let label: String = row.get(1)?;
+        if id == name || label.to_lowercase() == prefix {
+            return Ok(id);
+        }
+        if !prefix.is_empty() && label.to_lowercase().starts_with(&prefix) {
+            matches.push(id);
+        }
+    }
+    match matches.len() {
+        0 => Err(format!("There is no computer named {name}. See comsolq machine.").into()),
+        1 => Ok(matches.remove(0)),
+        _ => Err(format!("More than one computer starts with {name}. Give its full name.").into()),
+    }
+}
+
+fn merge<T: Clone>(change: &Option<Choice<T>>, current: &Option<T>) -> Option<T> {
+    match change {
+        Some(Choice::Auto) => None,
+        Some(Choice::Fixed(value)) => Some(value.clone()),
+        None => current.clone(),
+    }
+}
+
+/// Check all choices on the same computer. It may be offline or paused temporarily.
+pub fn choices(db: &Connection, change: &Changes, current: &Fixed, gpu_able: bool) -> Result<Fixed> {
+    let machine = match &change.machine {
+        Some(Choice::Fixed(name)) => Some(resolve(db, name)?),
+        Some(Choice::Auto) => None,
+        None => current.machine.clone(),
+    };
+    let cores = merge(&change.cores, &current.cores);
+    let memory = merge(&change.memory, &current.memory);
+    let gpu = merge(&change.gpu, &current.gpu);
+    let needs_gpu = gpu == Some(Gpu::On);
+    if needs_gpu && !gpu_able {
+        return Err("This job cannot use the GPU. Use --gpu auto or --gpu off.".into());
+    }
+    if cores == Some(0) || memory == Some(0) {
+        return Err("Cores and memory must be positive.".into());
+    }
+    let fits = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM machine WHERE removed_at IS NULL AND (?1 IS NULL OR id = ?1)
+           AND (?2 IS NULL OR core_limit >= ?2)
+           AND (?3 IS NULL OR round(memory_limit_mb / 1024.0) >= ?3)
+           AND (NOT ?4 OR (gpu_allowed AND gpu_name IS NOT NULL)))",
+        params![machine, cores, memory, needs_gpu],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if !fits {
+        return Err("No matching computer allows these cores, memory and GPU. See comsolq machine.".into());
+    }
+    Ok(Fixed { machine, cores, memory, gpu })
+}

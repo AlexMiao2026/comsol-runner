@@ -44,7 +44,7 @@ SIMILAR = 1.5  # how many times larger or smaller a similar model may be
 LARGE = 200_000  # unknowns
 FIRST = {"Windows": 1.3, "Mac": 1.7}  # booked after the first solve, as a multiple of what it took
 LIMIT = {"Windows": 51, "Mac": 38}  # GB for COMSOL, four fifths of the RAM
-CASES = Path(__file__).resolve().parents[1] / "engine" / "memory-cases.csv"
+CASES = Path(__file__).resolve().parents[1] / "backend" / "engine" / "src" / "memory" / "memory-cases.csv"
 STEP_RANGE = 0.10  # half of the shown range as a share of the time left, but at least one step
 RUN_RANGE = 0.13  # the same as a share of the usual run time, when no steps are known
 

@@ -1,0 +1,84 @@
+//! The engine resolves references, a worker prepares a snapshot, then the engine publishes it.
+
+mod batch;
+mod check;
+pub mod measure;
+mod publish;
+mod stage;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use crate::gateway::Origin;
+use crate::shared::{Result, history};
+pub(crate) use check::{file_name as input_name, script as inspect_script};
+use comsolq_shared::{
+    State,
+    settings::Machine,
+    work::{self, Action, Measure},
+};
+use rusqlite::Connection;
+pub(crate) use stage::{leaf, path_relative_to};
+
+pub struct Source {
+    request: work::Request,
+    previous: Vec<batch::Item>,
+    origin: Option<Origin>,
+}
+
+pub enum Prepared {
+    Number,
+    Submit(stage::Batch),
+}
+
+#[cfg(test)]
+pub fn resolve(db: &Connection, request: &work::Request) -> Result<Source> {
+    resolve_from(db, request, None)
+}
+
+pub fn resolve_from(db: &Connection, request: &work::Request, origin: Option<&Origin>) -> Result<Source> {
+    let mut request = request.clone();
+    let previous = match &request.action {
+        Action::Again { jobs, .. } => {
+            let (project, items) = batch::previous(db, jobs, &request.context)?;
+            request.context.project = project;
+            items
+        }
+        Action::Submit(_) | Action::Measure(_) => Vec::new(),
+        _ => return Err("Expected submit, again or measure.".into()),
+    };
+    Ok(Source { request, previous, origin: origin.cloned() })
+}
+
+pub fn prepare(source: Source, machine: &Machine) -> Result<Prepared> {
+    let mut items = match &source.request.action {
+        Action::Measure(Measure::Unknowns { .. }) => return Ok(Prepared::Number),
+        Action::Submit(submit) => batch::expand(submit)?,
+        Action::Again { .. } => source.previous,
+        _ => return Err("Expected submit, again or measure.".into()),
+    };
+    if let Action::Again { change, .. } = &source.request.action
+        && let Some(keep) = change.keep_model
+    {
+        for item in &mut items {
+            item.keep = keep;
+        }
+    }
+    Ok(Prepared::Submit(stage::prepare(&source.request.context.project, machine, items, source.origin.as_ref())?))
+}
+
+pub fn commit(
+    db: &mut Connection,
+    by: history::By<'_>,
+    request: &work::Request,
+    prepared: Prepared,
+    state: &State,
+    inputs: &comsolq_engine::schedule::Inputs,
+) -> Result<work::Report> {
+    match (&request.action, prepared) {
+        (Action::Measure(Measure::Unknowns { unknowns, kind }), Prepared::Number) => measure::number(*kind, *unknowns),
+        (Action::Submit(_) | Action::Again { .. }, Prepared::Submit(batch)) => {
+            publish::publish(db, by, request, batch, state, inputs)
+        }
+        _ => Err("The prepared work does not match this request.".into()),
+    }
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COMSOL runner</title>
+<link rel="stylesheet" href="shared/look.css">
+<link rel="stylesheet" href="queue/queue.css">
+<link rel="stylesheet" href="files/files.css">
+<link rel="stylesheet" href="settings/settings.css">
+</head>
+<body>
+
+<header class="top">
+  <h1><svg viewBox="0 0 20 16" aria-hidden="true"><rect x="0" y="1" width="12" height="6" rx="1.5"/><rect x="13.5" y="1" width="6.5" height="6" rx="1.5"/><rect x="0" y="9" width="6.5" height="6" rx="1.5"/><rect x="8" y="9" width="12" height="6" rx="1.5"/></svg>COMSOL runner</h1>
+  <nav aria-label="Pages"></nav>
+  <p id="live"></p>
+</header>
+
+<div id="lost" hidden>
+  <p><b>The engine does not answer.</b> Running COMSOL jobs go on without it.</p>
+  <button type="button" class="small" id="start-engine">Start it</button>
+</div>
+
+<main></main>
+<div id="toast" role="status"></div>
+
+<!-- What the pages share, then a folder for each page. A page adds itself to the window. -->
+<script src="shared/page.js"></script>
+<script src="shared/words.js"></script>
+<script src="shared/sample-engine.js"></script>
+<script src="shared/window.js"></script>
+<script src="queue/queue.js"></script>
+<script src="queue/drag.js"></script>
+<script src="queue/timeline.js"></script>
+<script src="queue/schedule.js"></script>
+<script src="queue/list.js"></script>
+<script src="files/files.js"></script>
+<script src="settings/settings.js"></script>
+<script>panel.start("queue");</script>
+</body>
+</html>

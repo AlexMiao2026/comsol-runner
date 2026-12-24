@@ -150,9 +150,9 @@ on the Mac (M3 in the [roadmap](../../plan/roadmap.md)).
 
 ## Standard cases
 
-[`MemoryCases.java`](../../engine/MemoryCases.java) builds a steel part of a chosen shape, mesh and
+[`MemoryCases.java`](../../backend/engine/src/memory/MemoryCases.java) builds a steel part of a chosen shape, mesh and
 study. `py -3 research/memory_cases.py` runs the 32 cases and writes
-[`memory-cases.csv`](../../engine/memory-cases.csv). They take 32 minutes of COMSOL time together,
+[`memory-cases.csv`](../../backend/engine/src/memory/memory-cases.csv). They take 32 minutes of COMSOL time together,
 several side by side, each with 4 cores.
 
 GB of RAM at the highest point, read from the curve through the measured sizes:

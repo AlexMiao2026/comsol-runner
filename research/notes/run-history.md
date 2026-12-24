@@ -115,7 +115,7 @@ Small test jobs with COMSOL 6.4 (build 429) on Windows, 2026-12-22:
 | Can a job be stopped and keep its results? | Yes, by writing the single line `Stop 100` into `out.mph.status`, as documented. It took 3 s in a small model and 29 s in the first step of one with 668,000 unknowns. The solved steps are saved as `.mph`; exports after the solve do not run. |
 | What is left when a run fails? | COMSOL saves the model as `out_Model.mph`, although the script ended with an exception. A ramp that failed at its fourth load value held the three solved ones, and a last one that had not converged: -2e12 where the others were 1 to 0.3. |
 | When is the solved model saved? | At the end of every run, as `out_Model.mph`, unless the script removes its model or COMSOL gets `-nosave`. With `-nosave` a failed run leaves no model at all. |
-| Can a model file be run with other values? | Yes, by a small script that sets its parameters ([RunModel.java](../../engine/RunModel.java)). A saved model of the example, changed to 50 mm and a finer mesh, gave the same table as the script with these values, to every digit. COMSOL's own options `-pname` and `-plist` are no way: in earlier tests they failed when the model already sweeps that parameter. |
+| Can a model file be run with other values? | Yes, by a small script that sets its parameters ([RunModel.java](../../backend/engine/src/runs/RunModel.java)). A saved model of the example, changed to 50 mm and a finer mesh, gave the same table as the script with these values, to every digit. COMSOL's own options `-pname` and `-plist` are no way: in earlier tests they failed when the model already sweeps that parameter. |
 | What can be read from a model file before it runs? | Its parameters, studies, tables and exports, in 16 to 21 s. COMSOL also turns `range(50,10,60)` into numbers, so the steps can be counted: 6 were announced for a sweep of 2 lengths and 3 frequencies, and the log had 6. |
 | Where do the exports of a model file go? | To the full paths stored in it. After replacing the folder by `./` a picture, a data file, an animation and a table all arrived in the job's folder. |
 | Can a model file use the GPU? | Yes, if its solvers are set to cuDSS. Changed to MUMPS it ran on the processor, with the same results to 10 digits. |
@@ -133,9 +133,17 @@ Small test jobs with COMSOL 6.4 (build 429) on Windows, 2026-12-22:
 `-np` also changes the saved COMSOL preference for cores unless the job has its own
 `-prefsdir`.
 
+## Windows engine restart
+
+In the [isolated check](../../docs/testing.md#windows-engine-restart), Task Scheduler started the
+engine twice. One TipSweep ran on two CPU cores with `hmax=1[mm]`. The first engine exited at
+100 Hz. The second found the same process ID, creation time and Windows job at 100 Hz, then saw
+400 Hz. COMSOL exited with code zero. One launch produced one `ALL DONE` and two nonempty files,
+`tip.csv` and `field.png`. No probe processes, task or temporary folder remained.
+
 ## Not tested yet
 
 - Passing parameters and stopping gently on the Mac.
 - Both machines solving at the same time.
 - Continuing a stopped sweep with `-recover` or `-continue`.
-- COMSOL going on when an engine started by the system ends ([first step of M1](../../plan/roadmap.md)).
+- The same handoff on the Mac, or recovery after a forced engine crash.

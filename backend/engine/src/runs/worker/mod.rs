@@ -1,0 +1,383 @@
+//! One blocking worker per attempt. Only the engine thread writes to the database.
+
+mod collect;
+mod paths;
+mod recovery;
+pub mod remote;
+pub mod size;
+#[cfg(test)]
+mod tests;
+mod usage;
+pub use paths::{check_folder, ensure_folder, identity, open_regular, reserved};
+
+use super::command::{self, BATCH_LOG, SCRIPT_LOG, STATUS};
+use super::logs;
+#[cfg(unix)]
+use super::unix::{Identity, Run};
+#[cfg(windows)]
+use super::windows::{Identity, Run};
+use comsolq_shared::queue::Param;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub id: String,
+    pub folder: PathBuf,
+    pub work: PathBuf,
+    pub group: String,
+    pub number: u32,
+    pub comsol: PathBuf,
+    pub class: String,
+    pub script: String,
+    pub kind: String,
+    pub study: Option<String>,
+    pub params: Vec<Param>,
+    pub patterns: Vec<String>,
+    pub cores: u32,
+    pub gpu: bool,
+    pub gpu_able: bool,
+    pub java_io: bool,
+    pub keep_model: bool,
+    /// None starts a new attempt. (0, 0) means the engine restarted before recording Started.
+    pub resume: Option<(u32, u64)>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum Control {
+    Stop,
+    Kill,
+    Keep(bool),
+    /// Send before starting a Windows worker to cap the job before its first instruction.
+    Cap(u64),
+    Freeze(bool),
+}
+
+/// One reading for the whole run. Memory and limits use 1,048,576 bytes per MB.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Sample {
+    pub cores: f64,
+    pub memory_mb: u64,
+    pub reserved_mb: Option<u64>,
+    pub gpu_mb: Option<u64>,
+    pub request_mb: Option<u64>,
+    pub cap_mb: Option<u64>,
+    pub frozen: bool,
+    pub warning: Option<String>,
+}
+
+/// Commit still available system-wide, before reserving space for other programs.
+pub fn commit_free_mb() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        super::windows::commit_mb().map(|(free, _)| free)
+    }
+    #[cfg(unix)]
+    {
+        None
+    }
+}
+
+/// The current system commit limit, without assuming the page file will grow.
+pub fn commit_total_mb() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        super::windows::commit_mb().map(|(_, total)| total)
+    }
+    #[cfg(unix)]
+    {
+        None
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub enum Event {
+    Started { pid: u32, created: u64 },
+    Usage(Sample),
+    Progress { progress: Box<logs::Progress>, percent: Option<u8> },
+    Collecting,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct End {
+    pub exit: Option<u32>,
+    pub error: Option<String>,
+    pub stopped: bool,
+    pub files: Vec<Artifact>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Artifact {
+    pub category: String,
+    pub path: String,
+    pub bytes: u64,
+    /// Only a missing result has no checksum. A bad result also carries the reason.
+    pub sha256: Option<String>,
+    pub problem: Option<String>,
+}
+
+fn arguments(class: &str, script: &str, study: Option<&str>, params: &[Param]) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
+    if class == "RunModel.class" {
+        let tag = study.filter(|s| *s != "look").ok_or_else(|| io::Error::other("Choose the study to solve."))?;
+        args.extend([script.to_owned(), tag.to_owned()]);
+    }
+    args.extend(params.iter().map(|(key, value)| format!("{key}={value}")));
+    Ok(args)
+}
+
+impl Spec {
+    fn launch(&self, requests: &mut Requests) -> io::Result<Run> {
+        let args = arguments(&self.class, &self.script, self.study.as_deref(), &self.params)?;
+        let call =
+            command::Comsol::new(&self.comsol)?.batch(&self.work, &self.class, self.cores, self.java_io, &args)?;
+        let mut journal = File::create_new(self.work.join(paths::JOURNAL))?;
+        let run = Run::start_with_cap(
+            &call.program,
+            &call.args,
+            &self.work,
+            &self.work.join(SCRIPT_LOG),
+            &self.group,
+            requests.cap.take(),
+        )?;
+        if let Err(e) = serde_json::to_writer(&mut journal, run.identity())
+            .map_err(io::Error::other)
+            .and_then(|()| journal.sync_all())
+        {
+            run.terminate()?;
+            return Err(io::Error::other(format!("Cannot save the process identity. {e}")));
+        }
+        Ok(run)
+    }
+
+    fn recover(&self, saved: (u32, u64)) -> io::Result<Option<Run>> {
+        let journal = open_regular(&self.work.join(paths::JOURNAL))?;
+        let id: Identity = serde_json::from_reader(journal.take(4096))?;
+        if id.job != self.group || id.pid < 2 || id.created == 0 || (saved != (0, 0) && saved != (id.pid, id.created)) {
+            return Err(io::Error::other("The saved process does not match this attempt."));
+        }
+        match Run::reopen(&id) {
+            Ok(run) => Ok(Some(run)),
+            // It may have finished while the engine was down. Never start it again.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Requests {
+    stop: bool,
+    kill: bool,
+    keep: bool,
+    cap: Option<u64>,
+    freeze: Option<bool>,
+}
+
+impl Requests {
+    fn push(&mut self, control: Control) {
+        match control {
+            Control::Stop => self.stop = true,
+            Control::Kill => self.kill = true,
+            Control::Keep(keep) => self.keep = keep,
+            Control::Cap(mb) => self.cap = Some(mb),
+            Control::Freeze(freeze) => self.freeze = Some(freeze),
+        }
+    }
+
+    fn receive(&mut self, controls: &Receiver<Control>) -> io::Result<()> {
+        loop {
+            match controls.try_recv() {
+                Ok(c) => self.push(c),
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Err(detached()),
+            }
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop || self.kill
+    }
+}
+
+fn detached() -> io::Error {
+    io::Error::other("The engine disconnected. Leave this attempt for recovery.")
+}
+
+fn monitor(
+    spec: &Spec,
+    mut process: Option<Run>,
+    mut usage: usage::Monitor,
+    requests: &mut Requests,
+    controls: &Receiver<Control>,
+    send: &mut impl FnMut(Event) -> bool,
+) -> io::Result<End> {
+    let mut logs = logs::Logs::new(&spec.kind);
+    let mut end = End::default();
+    let start = Instant::now();
+    let mut killed = false;
+    let mut _awake = None;
+    if let Some(child) = process.as_ref() {
+        let id = child.identity();
+        if !send(Event::Started { pid: id.pid, created: id.created }) {
+            return Err(detached());
+        }
+        match child.awake() {
+            Ok(guard) => _awake = Some(guard),
+            Err(e) => usage.warning(format!("Cannot prevent idle sleep. {e}")),
+        }
+    }
+    let mut last = None;
+    loop {
+        requests.receive(controls)?;
+        let ended = match process.as_mut() {
+            Some(child) => match child.poll()? {
+                Poll::Pending => false,
+                Poll::Ready(code) => {
+                    end.exit = code;
+                    true
+                }
+            },
+            None => true,
+        };
+        // COMSOL may hold its log exclusively for a short time. A final read is mandatory.
+        let mut read = || -> io::Result<bool> {
+            check_folder(&spec.work)?;
+            for name in [SCRIPT_LOG, BATCH_LOG] {
+                paths::exists(&spec.work.join(name))?;
+            }
+            logs.read(&spec.work, ended)
+        };
+        let read_logs = read();
+        if !ended
+            && !requests.kill
+            && let Some(child) = &process
+        {
+            usage.tick(child, requests, &mut logs.progress, start, send)?;
+        }
+        match read_logs {
+            Ok(changed) => {
+                let percent = logs.progress.percent(usage.active(start).as_secs_f64(), None);
+                if (changed || percent != last || ended)
+                    && !send(Event::Progress { progress: Box::new(logs.progress.clone()), percent })
+                {
+                    return Err(detached());
+                }
+                last = percent;
+            }
+            Err(e) if ended => end.error = Some(format!("Cannot read the COMSOL logs. {e}")),
+            Err(_) => {}
+        }
+        if ended {
+            usage.finish(send)?;
+            break;
+        }
+        if requests.kill && !killed {
+            if let Some(child) = &process {
+                child.terminate()?;
+                killed = true;
+            }
+        } else if requests.stop && !killed {
+            // Startup can replace an early stop request with COMSOL's initial status.
+            if let Err(e) = request_stop(spec) {
+                end.error = Some(format!("Cannot ask COMSOL to stop. {e}"));
+            }
+        }
+        match controls.recv_timeout(Duration::from_millis(250)) {
+            Ok(control) => requests.push(control),
+            Err(RecvTimeoutError::Timeout) => (),
+            Err(RecvTimeoutError::Disconnected) => return Err(detached()),
+        }
+    }
+    end.stopped = requests.stopped();
+    if !end.stopped && end.error.is_none() {
+        end.error = logs.success(&spec.params).err();
+        if end.error.is_none() && !send(Event::Collecting) {
+            return Err(detached());
+        }
+    }
+    Ok(end)
+}
+
+fn request_stop(spec: &Spec) -> io::Result<()> {
+    check_folder(&spec.work)?;
+    let path = spec.work.join(STATUS);
+    if paths::exists(&path)? {
+        let mut text = String::new();
+        open_regular(&path)?.take(128).read_to_string(&mut text)?;
+        if text.trim() == "Stop 100" {
+            return Ok(());
+        }
+    }
+    command::stop(&spec.work)
+}
+
+/// Dropping the control sender or returning false detaches. The next engine can reopen the same run.
+pub fn run(mut spec: Spec, controls: Receiver<Control>, mut send: impl FnMut(Event) -> bool) -> Result<End, String> {
+    let id = spec.id.clone();
+    execute(&mut spec, &controls, &mut send).map_err(|e| format!("Cannot run {id}. {e}"))
+}
+
+fn execute(spec: &mut Spec, controls: &Receiver<Control>, send: &mut impl FnMut(Event) -> bool) -> io::Result<End> {
+    check_folder(&spec.folder)?;
+    if let Some(home) = command::replay_home()?
+        && !spec.folder.canonicalize()?.starts_with(home)
+    {
+        return Err(io::Error::other("Replay must stay inside COMSOLQ_HOME."));
+    }
+    spec.validate()?;
+    if spec.patterns.is_empty() {
+        return Err(io::Error::other("No results were listed."));
+    }
+    for name in &spec.patterns {
+        super::outputs::pattern(name).map_err(io::Error::other)?;
+    }
+    if spec.gpu_able {
+        spec.params.push(("gpu".into(), if spec.gpu { "on" } else { "off" }.into()));
+    }
+    let mut requests = Requests { keep: spec.keep_model, ..Default::default() };
+    if spec.resume.is_none() {
+        requests.receive(controls)?;
+        if requests.stopped() {
+            return Ok(End { stopped: true, ..Default::default() });
+        }
+        fs::create_dir(&spec.work)?;
+    }
+    check_folder(&spec.work)?;
+    let inputs = spec.inputs()?;
+    requests.receive(controls)?;
+    let mut usage = usage::Monitor::default();
+    let process = match spec.resume {
+        Some(saved) => {
+            let process = spec.recover(saved)?;
+            if process.is_some() {
+                // A damaged log must not prevent monitoring the live run.
+                match usage::Monitor::open(spec) {
+                    Ok(monitor) => usage = monitor,
+                    Err(e) => usage.warning(format!("Cannot reopen usage.csv. {e}")),
+                }
+            }
+            process
+        }
+        None if requests.stopped() => {
+            spec.discard_inputs(&inputs)?;
+            return Ok(End { stopped: true, ..Default::default() });
+        }
+        None => {
+            usage = usage::Monitor::open(spec)?;
+            Some(spec.launch(&mut requests)?)
+        }
+    };
+    let exit = if process.is_none() { recovery::restore(spec)? } else { None };
+    let mut end = monitor(spec, process, usage, &mut requests, controls, send)?;
+    end.exit = end.exit.or(exit);
+    if let Err(e) = collect::finish(spec, &inputs, &mut end, &mut requests, controls) {
+        end.error = Some(format!("Cannot collect {}. {e}", spec.id));
+    }
+    Ok(end)
+}

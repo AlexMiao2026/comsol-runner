@@ -1,0 +1,15 @@
+[package]
+name = "comsolq"
+description = "The command line of the COMSOL runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+comsolq-pages.workspace = true
+comsolq-shared.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
