@@ -356,3 +356,19 @@ fn without_an_engine_the_window_says_so_and_offers_to_start_it() {
     let lost = view.lost.unwrap();
     assert_eq!((&*lost.text, &*lost.start), ("The engine is not running.", "Start it"));
 }
+
+#[test]
+fn hidden_windows_accept_intents_and_only_deliver_the_latest_page_on_return() {
+    let seen = Seen::open(Source::Example);
+    seen.until(|view| view.page.is_some());
+    seen.window.set_visible(false);
+    seen.window.send(Intent::Show { page: PageName::Files });
+    seen.window.send(Intent::Files(FilesIntent::Sort { order: Order::Name }));
+    seen.window.redraw();
+    assert!(matches!(seen.views.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)));
+    seen.window.set_visible(true);
+    let view = seen.views.recv_timeout(Duration::from_secs(3)).unwrap();
+    let Some(Page::Files(files)) = view.page else { panic!("expected Files") };
+    assert_eq!(files.sort, Order::Name);
+    assert!(matches!(seen.views.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)));
+}

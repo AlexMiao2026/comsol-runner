@@ -663,11 +663,15 @@ version = "0.1.0"
 dependencies = [
  "comsolq-pages",
  "comsolq-shared",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "ts-rs",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

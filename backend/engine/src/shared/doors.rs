@@ -48,13 +48,13 @@ pub fn accept(listener: &Listener) -> Connection {
 
 fn serve<T>(mut connection: Connection, orders: &Sender<Order<T>>) -> io::Result<()> {
     while let Some(call) = connection.receive::<Call>()? {
-        if call.request == Request::Watch {
+        if matches!(call.request, Request::Watch | Request::Notify) {
             let (states, news) = mpsc::sync_channel(1);
             if orders.send(Order::Watch { states }).is_err() {
                 break;
             }
             for state in news {
-                connection.send(&state)?;
+                connection.send(if call.request == Request::Notify { &Answer::Notice } else { &state })?;
             }
             break;
         }

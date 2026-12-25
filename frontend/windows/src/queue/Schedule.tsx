@@ -1,5 +1,5 @@
-import { type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Lane, Mark, TimelineOptions, Schedule as View } from "../shared/contract";
+import { memo, type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { Lane, Mark, RamBar, TimelineOptions, Schedule as View } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { useWidth } from "../shared/useWidth";
 import { act } from "../shared/jobAction";
@@ -93,9 +93,9 @@ export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: bool
         <span className="computer-heading">Computer</span>
         <button type="button" id="axis" ref={axis} title="Click to focus on a time. Scroll to zoom in or out." aria-label="Zoom in on the time axis"
           onClick={(event) => act({ focus: { at: event.detail ? position(event.currentTarget, event.clientX) : 0.5 } })}>
-          {marks.map((mark) => historyEnd(mark)
-            ? <span key={mark.at} className="history-end">{mark.text}</span>
-            : <span key={mark.at} style={{ left: percent(mark.at) }}>{mark.text}</span>)}
+          {marks.map((mark, index) => historyEnd(mark)
+            ? <span key={index} className="history-end">{mark.text}</span>
+            : <span key={index} style={{ left: percent(mark.at) }}>{mark.text}</span>)}
         </button>
         <b title={clock}>{clock}</b>
         {options.showNext && <span className="next-heading">Next up</span>}
@@ -144,9 +144,9 @@ function Track({ lane, schedule, height, width, options, column, hover, children
       </div>
       <div className="plot" role="group" aria-label={`Runs on ${lane.name}`}>
         <div className="history-grid">
-          {schedule.marks.map((mark) => !historyEnd(mark) && <i key={mark.at} className="tick" style={{ left: percent(mark.at) }} />)}
-          {schedule.gaps.map((gap) => (
-            <div key={gap.left} className="idle-band" title={gap.about} style={{ left: percent(gap.left), width: percent(gap.width) }}>
+          {schedule.marks.map((mark, index) => !historyEnd(mark) && <i key={index} className="tick" style={{ left: percent(mark.at) }} />)}
+          {schedule.gaps.map((gap, index) => (
+            <div key={index} className="idle-band" title={gap.about} style={{ left: percent(gap.left), width: percent(gap.width) }}>
               <span>{gap.label}</span><span aria-hidden="true">//</span>
             </div>
           ))}
@@ -162,10 +162,9 @@ function Track({ lane, schedule, height, width, options, column, hover, children
         <div className="ram-strip" aria-label={sample.about} role="img">
           <div className="ram-history" onPointerLeave={() => hover()}>
             {lane.bars.map((bar, index) => (
-              <i key={index} className={bar.reading.tone} title={bar.reading.about} data-picked={column === index}
-                style={{ left: percent(bar.left), width: percent(bar.width) }} onPointerEnter={() => hover(index)}>
-                <span style={{ height: percent(bar.height) }} />
-              </i>
+              <Column key={index} index={index} tone={bar.reading.tone} height={bar.height}
+                left={bar.left} width={bar.width} hover={hover}
+                title={column === index ? bar.reading.about : undefined} />
             ))}
           </div>
           <b>{sample.percent}</b>
@@ -176,6 +175,17 @@ function Track({ lane, schedule, height, width, options, column, hover, children
     </div>
   );
 }
+
+// Time labels move with the axis. Only the hovered column needs a tooltip.
+const Column = memo(function Column({ index, title, tone, height, left, width, hover }: {
+  index: number; title: string | undefined; tone: RamBar["reading"]["tone"];
+  height: number; left: number; width: number; hover: (index: number) => void;
+}) {
+  return <i className={tone} title={title} data-picked={title !== undefined}
+    style={{ left: percent(left), width: percent(width) }} onPointerEnter={() => hover(index)}>
+    <span style={{ height: percent(height) }} />
+  </i>;
+});
 
 function Resource({ name, value, fill }: { name: string; value: string; fill: number }) {
   return <div className="resource" title={name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization"}>

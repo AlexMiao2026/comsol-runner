@@ -84,6 +84,7 @@ fn selection_and_history_match_exact_roots_and_run_numbers() {
         let history = ask(
             &mut db,
             Action::History {
+                before: None,
                 last_seconds: None,
                 project: Some(project),
                 state: Some("done".into()),
@@ -93,7 +94,7 @@ fn selection_and_history_match_exact_roots_and_run_numbers() {
         assert_eq!(history.data["jobs"].as_array().unwrap().len(), total);
     }
     assert!(
-        ask(&mut db, Action::History { last_seconds: Some(1), project: None, state: None, search: None })
+        ask(&mut db, Action::History { before: None, last_seconds: Some(1), project: None, state: None, search: None })
             .message
             .contains("No ended")
     );
@@ -111,6 +112,7 @@ fn history_keeps_live_siblings_and_only_includes_an_old_run_by_its_number() {
         let report = ask(
             &mut db,
             Action::History {
+                before: None,
                 last_seconds: Some(60),
                 project: None,
                 state: Some("failed".into()),

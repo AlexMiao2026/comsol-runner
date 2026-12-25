@@ -1,6 +1,7 @@
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { memo, type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import type { QueueFieldKind, QueueView, Row } from "../shared/contract";
 import { Icon } from "../shared/Icon";
+import { Windowed } from "../shared/Windowed";
 import { Tick } from "../shared/Tick";
 import { act } from "../shared/jobAction";
 import { Commands, Field, PriorityMenu } from "../shared/JobControls";
@@ -11,17 +12,18 @@ import { inspect, useJobMenu } from "./useJobMenu";
 /** Keep active, queued and finished rows on one grid, including while a drag scrolls it. */
 export function List({ view }: { view: QueueView }) {
   return (
-    <div id="list" className="table" role="table" aria-label="Job queue">
+    <div id="list" className="table" role="table" aria-label="Job queue"
+      aria-rowcount={1 + view.active.length + view.rows.length + (view.collapsed ? 0 : view.finished.length)}>
       <Header tickAll={view.tickAll} />
-      <div id="active" role="rowgroup">{view.active.map(row => <JobRow key={row.id} row={row} />)}</div>
-      <div id="rows" role="rowgroup">{view.rows.map(row => <JobRow key={row.id} row={row} />)}</div>
+      <div id="active" role="rowgroup">{view.active.map((row, i) => <JobRow key={row.id} row={row} index={i + 2} />)}</div>
+      <div id="rows" role="rowgroup"><Rows entries={view.rows} start={view.active.length + 2} /></div>
       {!view.active.length && view.nothing && <p className="none">{view.nothing}</p>}
       <div className="finished-heading">
         <button type="button" className="small plain" aria-expanded={!view.collapsed} aria-controls="ended"
           onClick={() => act("toggleFinished")}><Icon shape="chevron" />{view.finishedTitle}</button>
       </div>
       <div id="ended" role="rowgroup" hidden={view.collapsed}>
-        {!view.collapsed && view.finished.map(row => <JobRow key={row.id} row={row} />)}
+        {!view.collapsed && <Rows entries={view.finished} start={view.active.length + view.rows.length + 2} />}
         {!view.finished.length && <p className="none">No finished jobs.</p>}
         {view.timeline.more && <button type="button" className="small" id="older-runs" onClick={() => act("olderRuns")}>{view.timeline.more}</button>}
       </div>
@@ -29,9 +31,20 @@ export function List({ view }: { view: QueueView }) {
   );
 }
 
+const rowKey = (row: Row) => row.id;
+const narrow = matchMedia("(max-width: 710px)");
+const rowHeight = () => narrow.matches ? 47 : 36;
+
+const Rows = memo(function Rows({ entries, start }: { entries: Row[]; start: number }) {
+  const selected = entries.find(row => row.preview.length)?.id;
+  return <Windowed rowGroup items={entries} itemKey={rowKey} estimate={rowHeight} selected={selected}>
+    {(row, i) => <JobRow row={row} index={start + i} />}
+  </Windowed>;
+});
+
 function Header({ tickAll }: Pick<QueueView, "tickAll">) {
   return (
-    <div className="cells head" role="row">
+    <div className="cells head" role="row" aria-rowindex={1}>
       <div role="columnheader" />
       <div className="c-tick" role="columnheader">
         {<Tick aria-label="Tick all shown queued jobs" disabled={!tickAll} checked={tickAll?.checked ?? false}
@@ -54,7 +67,7 @@ function Header({ tickAll }: Pick<QueueView, "tickAll">) {
   );
 }
 
-function JobRow({ row }: { row: Row }) {
+const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number }) {
   const { id, look, preview, controls, movable } = row;
   const [gripMenu, setGripMenu] = useState<{ x: number; y: number }>();
   const priority = controls.fields.find((field) => field.kind === "priority");
@@ -72,7 +85,7 @@ function JobRow({ row }: { row: Row }) {
   };
   const classes = ["row", `hue-${row.hue}`, look, opened && "opened", row.ticked && "ticked", row.boundary && "boundary"];
   return (
-    <div ref={element} className={classes.filter(Boolean).join(" ")} role="row" data-entry={id} data-movable={movable} {...triggers}>
+    <div ref={element} className={classes.filter(Boolean).join(" ")} role="row" aria-rowindex={index} data-entry={id} data-movable={movable} {...triggers}>
       <div className="cells" onClick={(event) => { if (!(event.target as Element).closest("button, select, input")) open(); }}>
         <div role="cell">
           {movable ? (
@@ -136,7 +149,7 @@ function JobRow({ row }: { row: Row }) {
       {gripMenu && priority && <PriorityMenu field={priority} target={controls.target ?? id} at={gripMenu} close={() => setGripMenu(undefined)} />}
     </div>
   );
-}
+});
 
 function ProgressCell({ row }: { row: Row }) {
   const { parts, percent, text, remark } = row.progress;

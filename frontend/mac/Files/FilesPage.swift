@@ -144,7 +144,7 @@ private struct TreeLine: View {
             .buttonStyle(.plain).foregroundStyle(Palette.dim).help("Show in folder · \(path)")
             .accessibilityLabel("Show in folder · \(key)")
         }
-        .frame(height: depth == 0 ? 41 : 33)
+        .frame(height: depth == 0 ? Metrics.folderHeight - 1 : Metrics.fileHeight - 1)
         .padding(.horizontal, 16).background(background)
         .overlay(alignment: .bottom) { if depth == 0 { Palette.line.frame(height: 1) } }
         .overlay(alignment: .leading) { if depth == 0 && expanded { Palette.accent.frame(width: 3) } }

@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Cleaning, CleanPreview, File, FilesIntent, FilesView, FolderRow, Order } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { send } from "../shared/runner";
 import { Search } from "../shared/Search";
 import { Tick } from "../shared/Tick";
+import { Windowed } from "../shared/Windowed";
 import "./files.css";
 
 const act = (intent: FilesIntent) => send({ files: intent });
@@ -39,9 +40,9 @@ export function Files({ view }: { view: FilesView }) {
           {sort("all", "Size")}
           <span>Show in folder</span>
         </div>
-        {view.rows.map((row) => <Folder key={row.id} row={row} />)}
+        <Tree rows={view.rows} />
         {view.unfinishedHead && <p className="file-note"><small>{view.unfinishedHead}</small></p>}
-        {view.unfinished.map((row) => <Folder key={row.id} row={row} />)}
+        <Tree rows={view.unfinished} />
         {view.nothing && <p className="none">{view.nothing}</p>}
       </div>
       {cleaning.preview && <Preview key={cleaning.preview.confirmation} preview={cleaning.preview} />}
@@ -115,11 +116,28 @@ function Reveal({ id, path }: { id: string; path: string }) {
     onClick={() => act({ reveal: { folder: id } })}><Glyph name="reveal" /></button>;
 }
 
+type Node = File | FolderRow;
+const nodeKey = (node: Node) => "key" in node ? node.key : node.id;
+const nodeHeight = (node: Node) => "key" in node ? 35 : 42;
+const Tree = memo(function Tree({ rows }: { rows: FolderRow[] }) {
+  const nodes = useMemo(() => {
+    const result: Node[] = [];
+    for (const row of rows) {
+      result.push(row);
+      for (const kind of row.inside?.kinds ?? []) for (const file of kind.files) result.push(file);
+    }
+    return result;
+  }, [rows]);
+  return <Windowed items={nodes} itemKey={nodeKey} estimate={nodeHeight}>
+    {node => "key" in node ? <Entry file={node} /> : <Folder row={node} />}
+  </Windowed>;
+});
+
 function Folder({ row }: { row: FolderRow }) {
   const line = useRef<HTMLDivElement>(null);
   const expanded = row.inside !== null;
   useLayoutEffect(() => {
-    if (expanded) line.current?.scrollIntoView({ block: "nearest" });
+    if (expanded && line.current?.matches(":focus-within")) line.current.scrollIntoView({ block: "nearest" });
   }, [expanded]);
   return <>
     <div ref={line} className={["file-node root", hues[row.hue], expanded && "open", row.ticked && "checked"].filter(Boolean).join(" ")}>
@@ -132,7 +150,6 @@ function Folder({ row }: { row: FolderRow }) {
       <span className="file-bytes">{row.all}</span><Reveal id={row.id} path={row.path} />
     </div>
     {row.inside?.message && <p className="file-note" role="status">{row.inside.message}</p>}
-    {row.inside?.kinds.map((kind) => kind.files.map((file) => <Entry key={file.key} file={file} />))}
   </>;
 }
 

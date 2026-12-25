@@ -98,6 +98,7 @@ def crates():
 
 
 def colours():
+    from design_tokens import stale
     def named(path):
         root = re.search(r":root \{(.*?)\n\}", read(path), re.S)[1]
         return dict(re.findall(r"--([\w-]+): #([0-9a-f]{6});", root))
@@ -105,17 +106,17 @@ def colours():
     def hues(path, name):
         return re.findall(rf"(?m)^\.{name}-\w+ \{{ --hue: #([0-9a-f]{{6}}); \}}", read(path))
 
-    palette = read("frontend/mac/Shared/Palette.swift")
+    palette = read("frontend/mac/Shared/Tokens.swift")
     swift = {re.sub("([A-Z])", r"-\1", name).lower(): value for name, value in re.findall(r"let (\w+) = Color\(hex: 0x([0-9a-f]{6})\)", palette)}
     swift_hues = re.findall(r"0x([0-9a-f]{6})", re.search(r"let hues = \[(.*?)\]", palette)[1])
     design, design_hues = named("design/shared/look.css"), hues("design/shared/look.css", "hue")
-    found = []
-    for what, theirs in (("Windows", named("frontend/windows/src/shared/look.css")), ("the Mac", swift)):
+    found = stale()
+    for what, theirs in (("Windows", named("frontend/windows/src/shared/tokens.css")), ("the Mac", swift)):
         for name in sorted(design.keys() | theirs.keys()):
             if design.get(name) != theirs.get(name):
                 found.append(f"{name} is {design.get(name)} in the design and {theirs.get(name)} on {what}")
     lists = {
-        "projects on Windows": hues("frontend/windows/src/shared/look.css", "hue"),
+        "projects on Windows": hues("frontend/windows/src/shared/tokens.css", "hue"),
         "projects on the Mac": swift_hues,
         "kinds of files in the design, with the last": hues("design/files/files.css", "kind") + design_hues[-1:],
         "kinds of files on Windows, with the last": hues("frontend/windows/src/files/files.css", "kind") + design_hues[-1:],

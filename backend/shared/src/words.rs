@@ -56,6 +56,10 @@ fn local(time: f64) -> DateTime<Local> {
     DateTime::from_timestamp(time as i64, 0).unwrap_or_default().with_timezone(&Local)
 }
 
+pub fn day(time: f64) -> chrono::NaiveDate {
+    local(time).date_naive()
+}
+
 /// `14:05`
 pub fn clock(time: f64) -> String {
     local(time).format("%H:%M").to_string()

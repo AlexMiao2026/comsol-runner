@@ -19,6 +19,31 @@ fn state(answer: Answer) -> Box<State> {
     state
 }
 
+fn observer(news: &std::sync::mpsc::Receiver<Answer>) -> impl FnMut() -> Box<State> {
+    let mut current = Box::<State>::default();
+    move || {
+        match news.try_recv().unwrap() {
+            Answer::State(snapshot) => current = snapshot,
+            Answer::Pulse(update) => update.apply(&mut current),
+            _ => panic!("unexpected watch message"),
+        }
+        current.clone()
+    }
+}
+
+#[test]
+fn a_slow_reader_resumes_with_a_snapshot() {
+    let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
+    let (states, news) = sync_channel(1);
+    engine.watch(states).unwrap();
+    ask(&mut engine, Pause { paused: true });
+    assert!(!state(news.try_recv().unwrap()).paused);
+    engine.pulse().unwrap();
+    assert_eq!(*state(news.try_recv().unwrap()), engine.state);
+    engine.pulse().unwrap();
+    assert!(matches!(news.try_recv().unwrap(), Answer::Pulse(_)));
+}
+
 #[test]
 fn reads_pulses_and_changes_leave_jobs_and_folders_alone() {
     let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
@@ -30,7 +55,7 @@ fn reads_pulses_and_changes_leave_jobs_and_folders_alone() {
     engine.pulse().unwrap();
     let (states, news) = sync_channel(1);
     engine.watch(states).unwrap();
-    let next = || state(news.try_recv().unwrap());
+    let mut next = observer(&news);
     let first = next();
     assert_eq!((first.jobs.len(), first.folders.len()), (4, 2));
     let (second, other) = sync_channel(1);
@@ -47,7 +72,8 @@ fn reads_pulses_and_changes_leave_jobs_and_folders_alone() {
 
     engine.state.machines[0].others.memory = 0.0;
     engine.pulse().unwrap();
-    assert!(next().machines[0].others.memory > 0.0);
+    let Answer::Pulse(pulse) = news.try_recv().unwrap() else { panic!("expected resource readings") };
+    assert!(pulse.machines[0].others.memory > 0.0);
     assert_eq!(engine.watchers.len(), 1);
     let pause = Pause { paused: true };
     let Answer::Done { undo: Some(number), .. } = ask(&mut engine, pause.clone()) else { panic!("not paused") };
@@ -97,7 +123,8 @@ fn only_job_changes_and_their_undo_reach_the_watchers() {
     engine.db.execute_batch("CREATE TEMP VIEW file AS SELECT * FROM unexpected_read").unwrap();
     let (states, news) = sync_channel(1);
     engine.watch(states).unwrap();
-    let next = || state(news.try_recv().unwrap()).jobs.pop().unwrap();
+    let mut snapshot = observer(&news);
+    let mut next = || snapshot().jobs.pop().unwrap();
     assert!(!next().paused);
     let mut request = work(Action::Pause { jobs: vec!["J2.3".into()], paused: true });
     request.context.dry_run = true;
@@ -185,7 +212,9 @@ fn timeline_import_publishes_only_history_and_pulses_use_the_cache() -> Result<(
     engine.db.execute_batch("CREATE TEMP VIEW timeline AS SELECT * FROM unexpected_read")?;
     assert!(queue::timeline::page(&engine.db, 0).is_err());
     engine.pulse()?;
-    let pulse = state(news.try_recv()?);
+    let mut pulse = after.clone();
+    let Answer::Pulse(update) = news.try_recv()? else { panic!("expected a pulse") };
+    update.apply(&mut pulse);
     assert_eq!(pulse.timeline, after.timeline);
     assert_eq!(pulse.run_counts, after.run_counts);
     assert_eq!(pulse.project_counts, after.project_counts);
@@ -273,7 +302,7 @@ fn the_engine_can_pause_while_the_preparation_queue_is_full() {
     };
     let request = work(Action::Measure(Measure::Unknowns { unknowns: 200_000, kind: ModelKind::Sweep }));
     let measured = submit(request.clone().into());
-    for _ in 0..7 {
+    for _ in 1..preparation::WAITING {
         pool.schedule(|| {}).unwrap();
     }
     assert!(matches!(submit(request.into()).try_recv(), Ok(Answer::Refused { .. })));
@@ -324,7 +353,8 @@ fn machine_edits_reach_watchers_only_after_the_worker_finishes() {
     let pool = Pool::new(updates);
     let (states, news) = sync_channel(1);
     engine.watch(states).unwrap();
-    let next = || state(news.try_recv().unwrap()).machines[0].name.clone();
+    let mut snapshot = observer(&news);
+    let mut next = || snapshot().machines[0].name.clone();
     assert_eq!(next(), "Windows");
     for dry_run in [true, false] {
         let mut request = work(Action::Machine(work::Machine::Edit {

@@ -22,6 +22,15 @@ const CLEAN_UNDO: Duration = Duration::from_secs(10 * 60);
 /// Draws the window.
 pub trait Screen: Send + 'static {
     fn show(&self, view: View);
+
+    fn compact(&self) -> bool {
+        false
+    }
+
+    /// A desktop can update the chrome without rebuilding a file tree.
+    fn files_status(&self, _title: String, _clock: String, _free: String) -> bool {
+        false
+    }
 }
 
 /// What the owner does.
@@ -118,6 +127,8 @@ pub struct Note {
 
 pub(crate) enum Event {
     State(Box<State>),
+    Pulse(Box<comsolq_shared::updates::Pulse>),
+    Visible(bool),
     Lost(Unreachable),
     Answer(Question, Answer),
     Started(u64, Result<(), String>),
@@ -148,6 +159,10 @@ impl Window {
         self.tell(Event::Redraw);
     }
 
+    pub fn set_visible(&self, visible: bool) {
+        self.tell(Event::Visible(visible));
+    }
+
     fn tell(&self, event: Event) {
         // Nobody listens any more only while the program ends.
         let _ = self.events.send(event);
@@ -162,6 +177,7 @@ impl Drop for Window {
 
 struct Desk {
     link: Link,
+    compact: bool,
     page: PageName,
     queue: queue::Memory,
     jobs: jobs::Memory,
@@ -188,6 +204,7 @@ impl Desk {
             queue: queue::Memory::for_window(link.home()),
             jobs: jobs::Memory::default(),
             link,
+            compact: false,
             page: PageName::default(),
             files: files::Memory::default(),
             settings: settings::Memory::default(),
@@ -199,7 +216,13 @@ impl Desk {
     }
 
     fn work(mut self, inbox: &Receiver<Event>, screen: &impl Screen) {
+        self.compact = screen.compact();
+        let mut visible = true;
+        let mut status = None;
+        let mut lists = queue::Lists::default();
         loop {
+            let mut draw = false;
+            let mut readings_only = self.compact && self.page == PageName::Queue;
             let first = match self.notes.last() {
                 Some(posted) => inbox.recv_timeout(posted.until.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -211,14 +234,66 @@ impl Desk {
                         if matches!(event, Event::Close) {
                             return;
                         }
+                        readings_only &= matches!(&event, Event::Pulse(pulse)
+                            if self.state.as_deref().is_some_and(|state| lists.unchanged(state, pulse)));
+                        if matches!(&event, Event::Redraw | Event::Visible(_) | Event::State(_)) {
+                            lists = queue::Lists::default();
+                        }
+                        match &event {
+                            Event::Visible(show) => {
+                                draw |= *show && !visible;
+                                visible = *show;
+                            }
+                            Event::Pulse(_) if self.page == PageName::Files => {}
+                            Event::Answer(q, _) if self.page == PageName::Files && q.read() && q.page != self.page => {}
+                            Event::Answer(q, _)
+                                if matches!(
+                                    q.request,
+                                    Request::Files(comsolq_shared::files::Request::Index { .. })
+                                ) => {}
+                            _ => draw = true,
+                        }
+                        let index = matches!(&event, Event::Answer(q, _) if matches!(q.request, Request::Files(comsolq_shared::files::Request::Index {..})));
                         self.take(event);
+                        draw |= index && self.page == PageName::Files && !self.files.reading();
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    draw = true;
+                    readings_only = false;
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+            let notes = self.notes.len();
             self.expire(Instant::now());
-            screen.show(self.view());
+            if !visible {
+                continue;
+            }
+            draw |= notes != self.notes.len();
+            if self.page == PageName::Files
+                && self.lost.is_none()
+                && let Some(state) = self.state.as_deref()
+            {
+                let current = (title(state), words::clock(state.now), files::free(state), words::day(state.now));
+                if !draw && status.as_ref() != Some(&current) {
+                    draw = status.as_ref().is_none_or(|old| old.3 != current.3)
+                        || !screen.files_status(current.0.clone(), current.1.clone(), current.2.clone());
+                }
+                status = Some(current);
+            } else {
+                status = None;
+            }
+            if draw {
+                let mut view = self.project(readings_only.then_some(&lists));
+                if self.compact
+                    && let Some(Page::Queue(queue)) = &mut view.page
+                {
+                    lists.compact(queue);
+                } else {
+                    lists = queue::Lists::default();
+                }
+                screen.show(view);
+            }
         }
     }
 
@@ -230,6 +305,14 @@ impl Desk {
                 (self.state, self.lost) = (Some(state), None);
                 self.go_on(PageName::Queue, queue);
                 self.go_on(PageName::Files, files);
+            }
+            Event::Visible(_) => {}
+            Event::Pulse(update) => {
+                if let Some(state) = self.state.as_deref_mut() {
+                    update.apply(state);
+                    let next = self.queue.refresh(state);
+                    self.go_on(PageName::Queue, next);
+                }
             }
             Event::Lost(why) => self.lost = Some(why),
             Event::Answer(question, answer) => self.answered(question, answer),
@@ -349,6 +432,10 @@ impl Desk {
             PageName::Files => self.files.answered(request, &answer),
             PageName::Settings => self.settings.answered(request, &answer),
         };
+        if matches!(request, Request::Files(comsolq_shared::files::Request::Index { .. })) {
+            let next = self.files.next_page();
+            self.go_on(PageName::Files, next);
+        }
         if handled
             && self.page == PageName::Queue
             && matches!(request, Request::Queue(comsolq_shared::queue::Request::Timeline { .. }))
@@ -369,7 +456,12 @@ impl Desk {
             Answer::Done { message, undo } => (message, false, undo),
             Answer::Report(report) => (report.message, report.code != 0, report.undo),
             Answer::Refused { message } => (message, true, None),
-            Answer::Inside { .. } | Answer::State(_) => return,
+            Answer::Inside { .. }
+            | Answer::Folder { .. }
+            | Answer::State(_)
+            | Answer::Pulse(_)
+            | Answer::Notice
+            | Answer::Index(_) => return,
         };
         let cleaning = cleaning && undo.is_some();
         if self.link.latest(change) {
@@ -395,10 +487,19 @@ impl Desk {
         self.notes.retain(|posted| now < posted.until);
     }
 
+    #[cfg(test)]
     fn view(&mut self) -> View {
+        self.project(None)
+    }
+
+    fn project(&mut self, cached: Option<&queue::Lists>) -> View {
         let state = self.state.as_deref();
         let page = state.map(|state| match self.page {
-            PageName::Queue => Page::Queue(self.queue.view(state)),
+            PageName::Queue => Page::Queue(if self.compact {
+                self.queue.desktop_update(state, cached)
+            } else {
+                self.queue.view(state)
+            }),
             PageName::Jobs => {
                 let (rows, more, stop) = self.queue.inspect(state);
                 let mut jobs = self.jobs.view(rows, more, stop);

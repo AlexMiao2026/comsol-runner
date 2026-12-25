@@ -260,7 +260,7 @@ export type QueueControls = {
 /**
  * Job, batch or run number. None for all ticked entries.
  */
-target: string | null, fields: Array<QueueField>, keep: QueueCheck | null, buttons: Array<QueueButton>, };
+target: string | null, fields: Array<QueueField>, group: number | null, keep: QueueCheck | null, buttons: Array<QueueButton>, };
 export type QueueEdit = { "machine": { id: string | null, } } | { "cores": { count: number | null, } } | { "memory": { gb: number | null, } } | { "gpu": { on: boolean | null, } } | "cutoff" | "high" | "medium" | "low" | { "keep": { keep: boolean, } };
 export type QueueField = { hint: string, kind: QueueFieldKind, label: string, options: Array<QueueOption>, };
 export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu";
@@ -274,7 +274,7 @@ export type QueueOption = { name: string, picked: boolean, hue: number | null,
  */
 edit: QueueEdit | null, };
 export type QueuePreview = { id: string, anchor: string, after: boolean, title: string, text: string, warning: string, ready: boolean, bad: boolean, };
-export type QueueView = { counts: Array<Count>,
+export type QueueView = { choices: Array<Array<QueueField>>, reuseLists: boolean, counts: Array<Count>,
 /**
  * Whether new starts are paused.
  */
@@ -397,12 +397,12 @@ export type SlotMark = {
  * Zero-based row. The text counts from one.
  */
 row: number, text: string, };
-export type SolverChart = { samples: string, batches: string,
+export type SolverChart = { cursor: number, samples: string, batches: string,
 /**
  * Vertical tick labels, from top to bottom.
  */
 times: Array<string>, counts: Array<string>, points: Array<SolverPoint>, };
-export type SolverPoint = {
+export type SolverPoint = { x: number,
 /**
  * Horizontal tick, empty between labelled batches.
  */

@@ -3,9 +3,9 @@
 use crate::shared::{Args, Failure, Runner, absolute, fields, job, table};
 use comsolq_pages::files::{FilesIntent, FilesView, FolderRow, Memory, Order};
 use comsolq_pages::shared::Next;
+use comsolq_shared::Answer;
 use comsolq_shared::files::Kind;
 use comsolq_shared::work::Action;
-use comsolq_shared::{Answer, State};
 use std::collections::HashMap;
 
 pub fn fetch(mut args: Args) -> Result<Action, Failure> {
@@ -75,13 +75,13 @@ pub fn files(runner: &Runner, mut args: Args) -> Result<String, Failure> {
     }
     let folder = args.word();
     args.done()?;
-    let mut state = runner.list_state(mine)?;
     if let Some(folder) = folder {
         if mine || !filters.is_empty() || older.is_some() {
             return Err(Failure::refused("Use filters on the list of folders, or name one folder."));
         }
-        return inside(runner, &state, folder);
+        return inside(runner, folder);
     }
+    let mut state = runner.list_state(mine)?;
     if let Some(seconds) = older {
         state.folders.retain(|folder| !folder.open && folder.ended_at < state.now - seconds as f64);
     }
@@ -90,9 +90,11 @@ pub fn files(runner: &Runner, mut args: Args) -> Result<String, Failure> {
     }
     let mut memory = Memory::default();
     for filter in filters {
-        if let Next::Ask(request) = memory.act(filter, &state).map_err(Failure::refused)? {
+        let mut next = memory.act(filter, &state).map_err(Failure::refused)?;
+        while let Next::Ask(request) = next {
             let answer = runner.ask(request.clone())?;
             memory.answered(&request, &answer);
+            next = memory.next_page();
         }
     }
     let view = memory.view(&state);
@@ -137,16 +139,11 @@ fn text(view: &FilesView) -> String {
     format!("{}\n{}", table(&rows, &right), view.free)
 }
 
-fn inside(runner: &Runner, state: &State, folder: String) -> Result<String, Failure> {
-    let mut memory = Memory::default();
-    let Next::Ask(request) = memory.arrive(&folder, state) else {
-        return Err(Failure::refused(format!("There is no folder \"{folder}\". `comsolq files` names them.")));
-    };
-    let answer = runner.ask(request.clone())?;
-    let Answer::Inside { files, .. } = &answer else {
+fn inside(runner: &Runner, folder: String) -> Result<String, Failure> {
+    let answer = runner.ask(comsolq_shared::files::Request::Details { folder: folder.clone() })?;
+    let Answer::Folder { files, path } = &answer else {
         return Err(Failure::refused("The engine did not name the files."));
     };
-    let path = state.folders.iter().find(|f| f.id == folder).map(|f| f.path.as_str()).unwrap_or_default();
     if runner.json {
         return Ok(serde_json::json!({ "folder": folder, "path": path, "files": files }).to_string());
     }

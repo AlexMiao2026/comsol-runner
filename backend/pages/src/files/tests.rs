@@ -44,7 +44,7 @@ fn preview(memory: &mut Memory, state: &State) -> Request {
             Request::Files(files::Request::Inside { folder }) => {
                 Answer::Inside { folder: folder.clone(), files: serde_json::from_value(data[folder].clone()).unwrap() }
             }
-            _ => Answer::Report(Box::new(Report { message: String::new(), data, code: 0, undo: None })),
+            _ => Answer::Index(serde_json::from_value(data).unwrap()),
         };
         memory.answered(&read, &reply);
     }
@@ -315,4 +315,30 @@ fn search_matches_can_be_folded_across_refreshes() {
     assert_eq!(visible(&memory, &state), 2);
     memory.act(run, &state).unwrap();
     assert_eq!(visible(&memory, &state), 3);
+}
+
+#[test]
+fn a_new_search_drops_pending_pages_and_keeps_path_and_project_terms() {
+    let mut state = example();
+    for folder in &mut state.folders {
+        folder.files = 6000;
+    }
+    let mut memory = Memory::default();
+    let stale = request(memory.act(Find { text: "old".into() }, &state).unwrap());
+    assert_eq!(memory.act(Find { text: "FAN-noise  results/J1.1/É".into() }, &state).unwrap(), Next::Draw);
+    memory.answered(&stale, &Answer::Index(Default::default()));
+    let first = request(memory.next_page());
+    let Request::Files(files::Request::Index { folders }) = &first else { panic!() };
+    assert_eq!(folders.len(), 1);
+    let file = Inside { category: files::Kind::Results, name: "J1.1/é.csv".into(), mb: 2., unfetched: false };
+    assert!(folders[0].accepts(&file));
+    memory.answered(&first, &Answer::Index([("J1".to_owned(), vec![file])].into()));
+    let second = request(memory.next_page());
+    let Request::Files(files::Request::Index { folders }) = &second else { panic!() };
+    assert_eq!(folders[0].id, "J2");
+    memory.act(Find { text: "".into() }, &state).unwrap();
+    memory.answered(&second, &Answer::Index(Default::default()));
+    assert_eq!(memory.next_page(), Next::Draw);
+    assert!(memory.index.is_empty());
+    assert_eq!(memory.view(&state).rows.len(), 2);
 }

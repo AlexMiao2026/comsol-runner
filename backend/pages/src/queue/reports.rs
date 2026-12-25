@@ -16,6 +16,7 @@ const LOG_LINES: u32 = 512;
 pub(super) struct Reports {
     history: Option<Request>,
     received: bool,
+    before: Option<(i64, i64)>,
     archive: Vec<Vec<Job>>,
     limit: usize,
     /// Only loaded local timeline rows outside the watch. None marks a replaced job.
@@ -105,9 +106,10 @@ impl Memory {
         Next::Ask(request)
     }
 
-    fn history_query(&self) -> Request {
+    fn history_query(&self, before: Option<(i64, i64)>) -> Request {
         owner_work(
             Action::History {
+                before,
                 project: self.project.clone(),
                 state: self.look.map(|look| look.word().into()),
                 search: (!self.find.trim().is_empty()).then(|| self.find.trim().into()),
@@ -119,11 +121,12 @@ impl Memory {
 
     pub(super) fn history(&mut self) -> Next {
         self.all_ended = true;
-        if self.reports.received {
+        if self.reports.received && self.reports.before.is_none() {
             self.reports.limit += PAGE;
             return Next::Draw;
         }
-        let request = self.history_query();
+        let request = self.history_query(self.reports.before.or(Some((i64::MAX, i64::MAX))));
+        self.reports.received = false;
         self.reports.history = Some(request.clone());
         Next::Ask(request)
     }
@@ -151,11 +154,16 @@ impl Reports {
     }
 
     pub fn filters_changed(&self, memory: &Memory) -> bool {
-        self.history.as_ref().is_some_and(|query| *query != memory.history_query())
+        self.history.as_ref().is_some_and(|query| {
+            let Request::Work(work) = query else { return true };
+            let Action::History { before, .. } = work.action else { return true };
+            *query != memory.history_query(before)
+        })
     }
 
     pub fn clear_history(&mut self) {
         self.history = None;
+        self.before = None;
         self.received = false;
         self.archive.clear();
         self.limit = 0;
@@ -174,7 +182,9 @@ impl Reports {
     pub fn more(&self, state: &State) -> String {
         match () {
             () if self.history.is_none() && !state.projects.is_empty() => "Show full history".into(),
-            () if self.received && self.groups(state).nth(self.limit).is_some() => "Show older jobs".into(),
+            () if self.received && (self.before.is_some() || self.groups(state).nth(self.limit).is_some()) => {
+                "Show older jobs".into()
+            }
             _ => String::new(),
         }
     }
@@ -222,9 +232,13 @@ impl Reports {
                     self.clear_history();
                     return false;
                 };
-                self.archive = groups(jobs);
+                let Answer::Report(report) = answer else { return false };
+                self.before = <(i64, i64)>::deserialize(&report.data["before"]).ok();
+                let mut known: HashSet<_> = self.archive.iter().map(|row| row[0].submission().to_string()).collect();
+                self.archive
+                    .extend(groups(jobs).into_iter().filter(|row| known.insert(row[0].submission().to_string())));
                 self.received = true;
-                self.limit = PAGE;
+                self.limit += PAGE;
                 true
             }
             Action::Again { jobs, .. } if data.is_some() => {

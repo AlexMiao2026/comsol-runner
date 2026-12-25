@@ -50,7 +50,10 @@ The engine's other folders follow a job from submission to collection.
    which button. It uses `backend/pages`, never the engine.
 5. **Types cross over by themselves.** `frontend/windows/src/shared/contract.ts` is written by a test, the
    Swift types by `frontend/mac/build.sh`. A field that is missing on one side does not compile.
-6. **The colours are those of the design,** in `design/shared/look.css`.
+6. **The HTML design owns the colours and dimensions.** Edit `design/shared/look.css` and run
+   `py -3 tools/design_tokens.py` on Windows or `python3 tools/design_tokens.py` on a Mac. It writes
+   `frontend/windows/src/shared/tokens.css` and `frontend/mac/Shared/Tokens.swift`. Both windows keep their
+   native font choices and controls.
 
 `tools/check.py` checks 1, 4 and 6. On the Mac each page is a module of its own as well, and the compiler
 refuses to let it see another one.
@@ -62,15 +65,25 @@ refuses to let it see another one.
  +-----------+  <------------  +------------------+  <-----------  +------------------+
  |  engine   |                 |  pages::Window   |                |  Windows or Mac  |
  |           |  ------------>  |                  |  ----------->  |                  |
- +-----------+     State       +------------------+      View      +------------------+
+ +-----------+  State / Pulse  +------------------+      View      +------------------+
        ^                                |
        |  Request                       | the same View, printed as text
        +-------------- comsolq <--------+------------ AI agent
 ```
 
-- **`State`** is everything the engine knows that is shown somewhere: jobs, folders, computers. Whoever
-  watches gets it at once, after every change and at least every 2 seconds.
-- **`View`** is one page ready to be drawn: texts, colours by number, places from 0 to 1.
+- **`State`** starts each watch. A `Pulse` carries the clock, machines, changed job positions and the
+  new tail of each memory series. Structural changes and skipped messages restart the snapshot. Commands
+  waiting for a report subscribe to notices before reading their own report. Upgrade the queue, helper,
+  command and windows together when changing either protocol.
+- **`View`** holds the current page. On the desktop, Queen shares repeated choices and can reuse the
+  previous waiting and finished lists. Files can update its clock, title and free space separately.
+  On Windows, the queue table mounts visible rows, nearby rows, keyboard focus and the open preview.
+  Live updates replace only changed fields in the WebView. The channel owns its last compact frame.
+  Hiding the document or minimizing the native window stops page delivery. Returning to it requests a
+  fresh view. The engine keeps working.
+- **File search** splits work into pages of folders. The engine filters paths against words left after
+  checking the folder name and metadata. A new search replaces the pending pages. Preview and removal
+  still use the complete paths selected by the owner.
 - **`Intent`** is what the owner did, such as `pause`. The page answers it alone, or makes a `Request` of it.
 - **`Memory`** of a page is what the window remembers of it: the filter, the open job.
 - **Local clients** use a socket in `~/.comsol-runner` on both systems, with one line of JSON per message.

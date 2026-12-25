@@ -297,9 +297,9 @@ fn watch(name: &str, replies: Vec<(u8, &'static str, Value)>, timeout: bool, fol
     let (finished, stop) = std::sync::mpsc::channel();
     let engine = thread::spawn(move || {
         let mut stream = listener.accept().unwrap();
-        assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::Watch);
+        assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::Notify);
         for (code, message, data) in replies {
-            stream.send(&Answer::State(Box::default())).unwrap();
+            stream.send(&Answer::Notice).unwrap();
             let mut connection = listener.accept().unwrap();
             let call = connection.receive::<Call>().unwrap().unwrap();
             assert_eq!(call.who, "Codex");

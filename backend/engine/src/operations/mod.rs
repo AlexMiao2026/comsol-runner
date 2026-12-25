@@ -46,8 +46,8 @@ pub fn act(
         Action::Prefix => mail::inbox(db, ctx, false, delivery),
         Action::Receipt { token, json } => delivery.receipt(db, ctx, *token, *json),
         Action::Mine => reports::mine(db, ctx),
-        Action::History { last_seconds, project, state, search } => {
-            reports::history(db, ctx, *last_seconds, project.as_deref(), state.as_deref(), search.as_deref())
+        Action::History { last_seconds, project, state, search, before } => {
+            reports::history(db, ctx, *last_seconds, project.as_deref(), state.as_deref(), search.as_deref(), *before)
         }
         _ => edit::change(db, by, request, state, inputs),
     }?;

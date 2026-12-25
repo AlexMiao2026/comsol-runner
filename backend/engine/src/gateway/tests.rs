@@ -172,6 +172,7 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
         submission::prepare(submission::resolve(&db, &request)?, &submission::tests::local(jobs.path()))?;
     }
     let history = |root: &Path| Action::History {
+        before: None,
         project: Some(root.canonicalize().unwrap().display().to_string()),
         last_seconds: None,
         state: None,

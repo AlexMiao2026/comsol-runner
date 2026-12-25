@@ -188,9 +188,12 @@ fn follow(home: &Path, news: &Sender<Event>) -> Result<(), Unreachable> {
     engine.wait_at_most(Some(SILENCE))?;
     engine.send(&call(Request::Watch))?;
     while let Some(answer) = engine.receive()? {
-        if let Answer::State(state) = answer
-            && news.send(Event::State(state)).is_err()
-        {
+        let event = match answer {
+            Answer::State(state) => Event::State(state),
+            Answer::Pulse(update) => Event::Pulse(update),
+            _ => return Err(Unreachable::NotRunning),
+        };
+        if news.send(event).is_err() {
             return Ok(());
         }
     }
@@ -254,8 +257,10 @@ mod tests {
         let mut link = Link::new(Source::Example, news);
         assert!(matches!(inbox.try_recv(), Ok(Event::State(_))));
         let show = owner_work(Action::Show { jobs: vec!["J143.4".into()], lines: Some(80), follow: false }, false);
-        let history =
-            owner_work(Action::History { last_seconds: None, project: None, state: None, search: None }, false);
+        let history = owner_work(
+            Action::History { before: None, last_seconds: None, project: None, state: None, search: None },
+            false,
+        );
         for request in [&show, &history, &show] {
             link.ask(PageName::Queue, request.clone());
         }

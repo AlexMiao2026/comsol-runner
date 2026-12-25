@@ -93,9 +93,16 @@ struct JobList: View {
         .background(Palette.panel)
     }
 
+    private func resolved(_ entry: Row) -> Row {
+        guard let group = entry.controls.group else { return entry }
+        var row = entry
+        row.controls.fields = view.choices[Int(group)]
+        return row
+    }
+
     private func rows(_ entries: [Row]) -> some View {
         ForEach(entries, id: \.id) { row in
-            JobRow(row: row, columns: columns, highlighted: $hovered,
+            JobRow(row: resolved(row), columns: columns, highlighted: $hovered,
                    inspect: { jobs(.inspect(id: row.previewTarget)) }, act: act)
         }
     }

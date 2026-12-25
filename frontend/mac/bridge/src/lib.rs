@@ -10,13 +10,23 @@ uniffi::setup_scaffolding!("bridge");
 #[uniffi::export(with_foreign)]
 pub trait Drawing: Send + Sync {
     fn show(&self, view: View);
+    fn files_status(&self, title: String, clock: String, free: String);
 }
 
 struct Swift(Arc<dyn Drawing>);
 
 impl Screen for Swift {
+    fn compact(&self) -> bool {
+        true
+    }
+
     fn show(&self, view: View) {
         self.0.show(view);
+    }
+
+    fn files_status(&self, title: String, clock: String, free: String) -> bool {
+        self.0.files_status(title, clock, free);
+        true
     }
 }
 
@@ -33,6 +43,10 @@ impl Runner {
     pub fn new(example: bool, drawing: Arc<dyn Drawing>) -> Arc<Self> {
         let source = if example { Source::Example } else { Source::Engine { home: home() } };
         Arc::new(Self { window: Window::open(source, Swift(drawing)) })
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        self.window.set_visible(visible);
     }
 
     /// Returns at once. What comes of it is in the next view.

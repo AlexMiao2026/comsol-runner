@@ -423,7 +423,7 @@ impl<T> Access<T> {
     }
 
     fn ask(&self, peer: &Peer, call: Call, origin: Option<crate::gateway::Origin>) -> Reply<Answer> {
-        if matches!(call.request, Request::Quit | Request::Watch) {
+        if matches!(call.request, Request::Quit | Request::Watch | Request::Notify) {
             return Err("This request cannot be forwarded.".into());
         }
         let (answer, reply) = mpsc::channel();

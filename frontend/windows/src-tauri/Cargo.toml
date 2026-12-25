@@ -18,12 +18,18 @@ tauri-build.workspace = true
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 comsolq-pages.workspace = true
 comsolq-shared.workspace = true
 tauri.workspace = true
 # A second start brings the open window to the front.
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-window-state.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+webview2-com.workspace = true
+windows-core.workspace = true
 
 [dev-dependencies]
 comsolq-pages = { workspace = true, features = ["typescript"] }

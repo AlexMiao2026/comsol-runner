@@ -13,6 +13,7 @@ pub mod files;
 pub mod queue;
 pub mod settings;
 pub mod starting;
+pub mod updates;
 pub mod words;
 pub mod work;
 
@@ -37,6 +38,8 @@ pub enum Request {
     State,
     /// The state now and after every change, until the connection is closed.
     Watch,
+    /// Wake a command that reads its own scoped report.
+    Notify,
     Queue(queue::Request),
     Files(files::Request),
     Settings(settings::Request),
@@ -87,6 +90,13 @@ pub enum Answer {
         message: String,
     },
     State(Box<State>),
+    Pulse(Box<updates::Pulse>),
+    Notice,
+    Folder {
+        path: String,
+        files: Vec<files::Inside>,
+    },
+    Index(std::collections::HashMap<String, Vec<files::Inside>>),
     Report(Box<work::Report>),
     /// The files in the folder of a job.
     Inside {

@@ -29,7 +29,7 @@ pub fn list(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
         let last_seconds = args.seconds("--last")?;
         args.done()?;
         let project = if mine { Some(runner.context.project.clone()) } else { project };
-        return runner.work(Action::History { last_seconds, project, state, search });
+        return runner.work(Action::History { before: None, last_seconds, project, state, search });
     }
     filters.extend(project.map(|name| QueueIntent::Project { name }));
     filters.extend(search.map(|text| QueueIntent::Find { text }));

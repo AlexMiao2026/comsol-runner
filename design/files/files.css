@@ -23,8 +23,8 @@
 .file-head button { min-height: 28px; padding: 2px 4px; }
 .file-head > :nth-child(3), .file-bytes { text-align: right; }
 .file-head > :last-child, .file-node > :last-child { justify-self: center; }
-.file-node { min-height: 34px; font-size: 13px; }
-.file-node.root { min-height: 42px; border-bottom: 1px solid var(--line); }
+.file-node { min-height: var(--file-height); font-size: var(--body-size); }
+.file-node.root { min-height: var(--folder-height); border-bottom: 1px solid var(--line); }
 .file-node.open { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
 .file-node.checked { background: color-mix(in oklab, var(--accent) 7%, var(--page)); }
 .file-node:hover { background: var(--raised); }
@@ -36,7 +36,7 @@
 .file-label .file-icon, .file-label .file-id { color: color-mix(in oklab, var(--hue, var(--accent)) 68%, var(--text)); }
 .file-label .filename { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .file-label .file-count { margin-left: auto; white-space: nowrap; }
-.file-label .twig { flex: none; width: 15px; height: 35px; margin-left: 5px; border-left: 1px solid var(--edge); }
+.file-label .twig { flex: none; width: 15px; height: var(--tree-line); margin-left: 5px; border-left: 1px solid var(--edge); }
 .file-label .twig::after { content: ""; display: block; margin-top: 17px; border-top: 1px solid var(--edge); }
 .file-label .leaf { margin-left: 22px; }
 .file-bytes { color: var(--dim); }

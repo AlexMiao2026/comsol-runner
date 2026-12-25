@@ -92,6 +92,9 @@ impl Selection {
     }
 
     pub fn count(&self, id: &str) -> usize {
+        if self.checked.is_empty() {
+            return 0;
+        }
         let prefix = format!("{id}/");
         self.checked
             .range(prefix.clone()..)
@@ -101,7 +104,7 @@ impl Selection {
     }
 
     pub fn marked(&self, folder: &Folder, kind: Kind) -> f64 {
-        if !self.includes(kind) || folder.open {
+        if self.checked.is_empty() || !self.includes(kind) || folder.open {
             return 0.0;
         }
         let prefix = format!("{}/{}/", folder.id, kind.id());

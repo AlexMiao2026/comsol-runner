@@ -114,7 +114,7 @@ impl Runner {
         let follow = matches!(action, Action::Show { follow: true, .. });
         let reconnect = matches!(action, Action::Wait { wake: false, .. });
         let query = self.call(Request { context: self.context.clone(), action }.into());
-        let watch = self.call(Any::Watch);
+        let watch = self.call(Any::Notify);
         let home = self.home.clone();
         // A Windows socket can block past its timeout. Keep the deadline on the command thread,
         // including the handshake and the separate status query after each reconnect.
@@ -210,7 +210,7 @@ fn subscribe(
     loop {
         // Get a state before asking, including on reconnect, so a change cannot fall in a gap.
         let result = match stream.receive::<Answer>()?.ok_or(Unreachable::NotRunning)? {
-            Answer::State(_) => match connection::ask(home, query)? {
+            Answer::Notice => match connection::ask(home, query)? {
                 Answer::Report(report) => Ok(*report),
                 Answer::Refused { message } => Err(Failure::refused(message)),
                 _ => Err(Failure::refused("The engine did not give a report.")),
@@ -243,13 +243,13 @@ mod tests {
             let engine = thread::spawn(move || {
                 for round in 0..2 {
                     let mut stream = listener.accept().unwrap();
-                    assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Any::Watch);
+                    assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Any::Notify);
                     if round == 1 && !reconnect {
                         // Stall during registration. A fresh deadline on reconnect would wait too long.
                         ended.recv_timeout(Duration::from_secs(2)).unwrap();
                         break;
                     }
-                    stream.send(&Answer::State(Box::default())).unwrap();
+                    stream.send(&Answer::Notice).unwrap();
                     let mut status = listener.accept().unwrap();
                     let Any::Work(request) = status.receive::<Call>().unwrap().unwrap().request else { panic!() };
                     assert!(matches!(request.action, Action::Wait { wake: false, .. }));

@@ -88,6 +88,24 @@ fn push_and_pull_stream_multiple_files_and_leave_originals() {
 }
 
 #[test]
+fn short_files_share_a_bounded_request_and_still_verify_individually() {
+    let (_temp, root) = folder();
+    let names: Vec<_> = (0..70).map(|i| format!("{i}.csv")).collect();
+    for name in &names {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let files = manifest(&root, names).unwrap();
+    let (parts, next) = blocks(&files, Cursor::default()).unwrap();
+    assert_eq!((parts.len(), next.index), (32, 32));
+    let server = Transfers::default();
+    let (peer, _remote) = pair(&server);
+    let ticket = server.outgoing(&root, files.clone()).unwrap();
+    let received = root.join("received");
+    pull(&peer, &ticket, &received, &files).unwrap();
+    verify(&received, &files).unwrap();
+}
+
+#[test]
 fn interrupted_push_resumes_at_the_last_complete_block() {
     let (_temp, root) = folder();
     let path = root.join("J4");

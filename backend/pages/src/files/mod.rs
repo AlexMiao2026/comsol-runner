@@ -8,7 +8,7 @@ mod tests;
 use cleaning::Selection;
 pub use cleaning::{CleanChoice, CleanPreview, Cleaning};
 
-use crate::shared::{Choice, Next, matches};
+use crate::shared::{Choice, Next};
 use comsolq_shared::files::{self, Folder, Inside, Kind};
 use comsolq_shared::{Answer, Request, State, words};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,9 @@ pub struct Memory {
     descending: bool,
     project: Option<String>,
     find: String,
+    words: Vec<String>,
+    pending: std::collections::VecDeque<files::Search>,
+    reading: bool,
     order: Order,
     selection: Selection,
 }
@@ -247,6 +250,8 @@ fn words_for(kind: Kind) -> (&'static str, &'static str) {
 struct Listing {
     folder: Folder,
     files: Vec<Inside>,
+    whole: bool,
+    mb: f64,
     message: String,
 }
 
@@ -254,16 +259,25 @@ impl Memory {
     pub fn act(&mut self, intent: FilesIntent, state: &State) -> Result<Next, String> {
         match intent {
             FilesIntent::Find { text } => {
-                if self.find != text {
-                    self.folded_matches.clear();
+                if self.find == text {
+                    return Ok(Next::Draw);
                 }
+                self.folded_matches.clear();
+                self.words = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
                 self.find = text;
                 self.filter_selection();
-                if !self.find.trim().is_empty() {
-                    return Ok(
-                        self.load(state.folders.iter().filter(|f| !self.index.contains_key(&f.id)).cloned().collect())
-                    );
+                self.pending.clear();
+                self.index.retain(|id, list| self.open.contains(id) && list.whole && list.message.is_empty());
+                let mut need = Vec::new();
+                for f in &state.folders {
+                    if !self.words.is_empty() && !files::Search::new(f, &self.words).words.is_empty() {
+                        self.index.remove(&f.id);
+                        need.push(f.clone());
+                    } else if self.open.contains(&f.id) && !self.ready(f) {
+                        need.push(f.clone());
+                    }
                 }
+                return Ok(self.load(need));
             }
             FilesIntent::Project { name } => {
                 self.project = name;
@@ -368,10 +382,7 @@ impl Memory {
     fn tick(&mut self, f: &Folder, path: &str, picked: bool) {
         let whole = self.matches_folder(f);
         let list = &self.index[&f.id].files;
-        let chosen = list
-            .iter()
-            .filter(|file| (whole || self.matches_file(f, file)) && tree::under(&tree::key(f, file), path))
-            .collect::<Vec<_>>();
+        let chosen = list.iter().filter(|file| tree::under(&tree::key(f, file), path)).collect::<Vec<_>>();
         self.selection.tick(f, path, picked, &chosen, whole);
     }
 
@@ -379,6 +390,9 @@ impl Memory {
         self.open.clear();
         self.folded_matches.clear();
         self.find.clear();
+        self.words.clear();
+        self.pending.clear();
+        self.index.clear();
         self.project = None;
         self.filter_selection();
         self.open.insert(job.into());
@@ -389,30 +403,68 @@ impl Memory {
         if folders.is_empty() {
             return Next::Draw;
         }
-        let mut ids = vec![];
+        let single = folders.len() == 1 && self.pending.is_empty();
         for folder in folders {
-            ids.push(folder.id.clone());
-            self.index.insert(folder.id.clone(), Listing { folder, files: vec![], message: "Reading files…".into() });
+            let query = files::Search::new(&folder, &self.words);
+            self.index.insert(
+                folder.id.clone(),
+                Listing {
+                    folder,
+                    whole: query.words.is_empty(),
+                    files: vec![],
+                    mb: 0.,
+                    message: "Reading files…".into(),
+                },
+            );
+            if single {
+                return Next::Ask(files::Request::Inside { folder: query.id }.into());
+            }
+            self.pending.push_back(query);
         }
-        if ids.len() == 1 {
-            Next::Ask(files::Request::Inside { folder: ids.remove(0) }.into())
+        self.next_page()
+    }
+
+    /// Return to the command loop between pages. A new search discards unrequested pages.
+    pub fn next_page(&mut self) -> Next {
+        if self.reading || self.pending.is_empty() {
+            return Next::Draw;
+        }
+        let mut count = 0;
+        let mut folders = Vec::new();
+        while let Some(query) = self.pending.pop_front() {
+            if let Some(list) = self.index.get(&query.id) {
+                count += list.folder.files as usize;
+                folders.push(query);
+                if count >= 6000 || folders.len() >= 128 {
+                    break;
+                }
+            }
+        }
+        if folders.is_empty() {
+            Next::Draw
         } else {
-            let folders =
-                self.index.iter().filter(|(_, l)| l.message == "Reading files…").map(|(id, _)| id.clone()).collect();
+            self.reading = true;
             Next::Ask(files::Request::Index { folders }.into())
         }
     }
 
+    pub(crate) fn reading(&self) -> bool {
+        self.reading
+    }
+
     pub(crate) fn refresh(&mut self, state: &State) -> Next {
         self.selection.refresh(state);
+        let ids: HashSet<_> = state.folders.iter().map(|f| &f.id).collect();
+        self.index.retain(|id, _| ids.contains(id));
+        self.tick_on_read.retain(|id| ids.contains(id));
         let mut need = vec![];
         for f in &state.folders {
             if self.index.get(&f.id).is_some_and(|l| l.folder != *f)
-                || (!self.find.is_empty() && !self.index.contains_key(&f.id))
+                || (!self.words.is_empty() && !self.index.contains_key(&f.id) && !self.matches_folder(f))
             {
                 self.index.remove(&f.id);
                 self.tick_on_read.remove(&f.id);
-                if self.open.contains(&f.id) || !self.find.is_empty() {
+                if self.open.contains(&f.id) || !self.matches_folder(f) {
                     need.push(f.clone());
                 }
             }
@@ -423,6 +475,7 @@ impl Memory {
     fn received(&mut self, id: &str, answer: &Answer, files: Option<Vec<Inside>>) {
         let Some(list) = self.index.get_mut(id) else { return };
         if let Some(files) = files {
+            list.mb = files.iter().map(|file| file.mb).sum();
             list.files = files;
             list.message.clear();
             let folder = list.folder.clone();
@@ -443,18 +496,29 @@ impl Memory {
         match request {
             Request::Files(files::Request::Inside { folder }) => {
                 let files = match answer {
-                    Answer::Inside { folder: id, files } if folder == id => Some(files.clone()),
+                    Answer::Inside { folder: id, files } if folder == id => {
+                        let Some(list) = self.index.get(folder) else { return true };
+                        let query = files::Search::new(&list.folder, &self.words);
+                        Some(files.iter().filter(|file| query.accepts(file)).cloned().collect())
+                    }
                     _ => None,
                 };
                 self.received(folder, answer, files);
             }
             Request::Files(files::Request::Index { folders }) => {
-                let mut index: HashMap<String, Vec<Inside>> = match answer {
-                    Answer::Report(r) => HashMap::deserialize(&r.data).unwrap_or_default(),
-                    _ => HashMap::new(),
-                };
-                for id in folders {
-                    self.received(id, answer, index.remove(id));
+                self.reading = false;
+                for query in folders {
+                    if self
+                        .index
+                        .get(&query.id)
+                        .is_some_and(|list| files::Search::new(&list.folder, &self.words) == *query)
+                    {
+                        let files = match answer {
+                            Answer::Index(index) => index.get(&query.id).cloned(),
+                            _ => None,
+                        };
+                        self.received(&query.id, answer, files);
+                    }
                 }
             }
             _ => return self.selection.answered(request, answer),
@@ -481,11 +545,7 @@ impl Memory {
             folders: words::plural(shown.len() as i64, "job"),
             sort: self.order,
             descending: self.descending,
-            free: state
-                .machines
-                .iter()
-                .find(|m| m.address.is_none())
-                .map_or(String::new(), |m| format!("{} free on {}", words::gb(m.disk), m.name)),
+            free: free(state),
             find: self.find.clone(),
             projects: [Choice { name: "All projects".into(), picked: self.project.is_none() }]
                 .into_iter()
@@ -515,25 +575,20 @@ impl Memory {
     }
 
     fn matches_folder(&self, f: &Folder) -> bool {
-        self.find.trim().is_empty() || matches(&self.find, &format!("{} {} {} {}", f.id, f.name, f.project, f.agent))
+        self.words.is_empty()
+            || self
+                .index
+                .get(&f.id)
+                .map_or_else(|| files::Search::new(f, &self.words).words.is_empty(), |list| list.whole)
     }
-    fn matches_file(&self, f: &Folder, file: &Inside) -> bool {
-        matches(&self.find, &format!("{} {} {} {}", tree::key(f, file), f.name, f.project, f.agent))
-    }
-    fn visible<'a>(&'a self, f: &Folder) -> Vec<&'a Inside> {
-        let whole = self.matches_folder(f);
-        self.index
-            .get(&f.id)
-            .into_iter()
-            .flat_map(|l| &l.files)
-            .filter(|file| whole || self.matches_file(f, file))
-            .collect()
+    fn visible(&self, f: &Folder) -> &[Inside] {
+        self.index.get(&f.id).map_or(&[], |l| l.files.as_slice())
     }
     fn count(&self, f: &Folder) -> usize {
         if self.matches_folder(f) { f.files as usize } else { self.visible(f).len() }
     }
     fn mb(&self, f: &Folder) -> f64 {
-        if self.matches_folder(f) { f.sizes.all() } else { self.visible(f).iter().map(|f| f.mb).sum() }
+        if self.matches_folder(f) { f.sizes.all() } else { self.index.get(&f.id).map_or(0., |l| l.mb) }
     }
     fn fits(&self, f: &Folder) -> bool {
         self.project.as_ref().is_none_or(|project| f.project == *project)
@@ -599,6 +654,14 @@ impl Memory {
             inside: self.expanded(folder, &folder.id, 0).then(|| self.contents(folder)),
         }
     }
+}
+
+pub(crate) fn free(state: &State) -> String {
+    state
+        .machines
+        .iter()
+        .find(|m| m.address.is_none())
+        .map_or(String::new(), |m| format!("{} free on {}", words::gb(m.disk), m.name))
 }
 
 /// Shows a folder in the Explorer or Finder.

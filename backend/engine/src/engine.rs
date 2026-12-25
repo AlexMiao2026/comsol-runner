@@ -55,7 +55,8 @@ pub struct Engine {
     pending: Vec<execution::Notice>,
     saving: bool,
     changed: Changes,
-    watchers: Vec<SyncSender<Answer>>,
+    watchers: Vec<(SyncSender<Answer>, bool)>,
+    broadcast: Option<Box<State>>,
 }
 
 impl Engine {
@@ -87,7 +88,8 @@ impl Engine {
 
     fn load(db: Connection, computer: Computer) -> Result<Self> {
         execution::manifest::register(&db)?;
-        let mut state = State::default();
+        files::track(&db)?;
+        let mut state = State { folders: files::read(&db)?, ..State::default() };
         let recorder = telemetry::Recorder::load(&db, &mut state, now())?;
         let mut engine = Self {
             db,
@@ -102,8 +104,9 @@ impl Engine {
             decisions: Decisions::default(),
             pending: vec![],
             saving: false,
-            changed: Changes { jobs: true, folders: true, machines: true, ..Changes::default() },
+            changed: Changes { jobs: true, machines: true, ..Changes::default() },
             watchers: Vec::new(),
+            broadcast: None,
         };
         engine.refresh()?;
         Ok(engine)
@@ -301,7 +304,7 @@ impl Engine {
         let by = history::By { who: &who, command: command.as_deref() };
         // Only this thread writes. Each write names the part to read again after commit.
         let (answer, changed) = match request {
-            Request::State | Request::Watch => {
+            Request::State | Request::Watch | Request::Notify => {
                 self.refresh()?;
                 return Ok(Answer::State(Box::new(self.state.clone())));
             }
@@ -406,7 +409,7 @@ impl Engine {
             self.state.paused = queue::paused_by(&self.db)?.is_some();
         }
         if self.changed.folders {
-            self.state.folders = files::read(&self.db)?;
+            files::refresh(&self.db, &mut self.state.folders)?;
         }
         if self.changed.machines {
             self.state.recording = settings::recording::read(&self.db)?;
@@ -451,7 +454,9 @@ impl Engine {
     fn watch(&mut self, states: SyncSender<Answer>) -> Result<()> {
         self.refresh()?;
         if states.try_send(Answer::State(Box::new(self.state.clone()))).is_ok() {
-            self.watchers.push(states);
+            // A new reader may have joined between a command and the next broadcast.
+            let previous = self.broadcast.get_or_insert_with(|| Box::new(self.state.clone()));
+            self.watchers.push((states, **previous != self.state));
         }
         Ok(())
     }
@@ -467,12 +472,27 @@ impl Engine {
     fn tell(&mut self) -> Result<()> {
         if !self.watchers.is_empty() {
             self.refresh()?;
-            self.watchers.retain(|watcher| {
-                !matches!(
-                    watcher.try_send(Answer::State(Box::new(self.state.clone()))),
-                    Err(TrySendError::Disconnected(_))
-                )
+            let previous = self.broadcast.as_mut().expect("the first reader saved a snapshot");
+            let pulse = comsolq_shared::updates::Pulse::between(previous, &self.state);
+            self.watchers.retain_mut(|(watcher, reset)| {
+                let answer = match &pulse {
+                    Some(update) if !*reset => Answer::Pulse(Box::new(update.clone())),
+                    _ => Answer::State(Box::new(self.state.clone())),
+                };
+                *reset = match watcher.try_send(answer) {
+                    Ok(()) => false,
+                    Err(TrySendError::Full(_)) => true,
+                    Err(TrySendError::Disconnected(_)) => return false,
+                };
+                true
             });
+            if self.watchers.is_empty() {
+                self.broadcast = None;
+            } else if let Some(update) = pulse {
+                update.apply(previous);
+            } else {
+                **previous = self.state.clone();
+            }
         }
         Ok(())
     }

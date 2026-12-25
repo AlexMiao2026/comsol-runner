@@ -48,8 +48,16 @@ final class Model {
     #endif
 
     init() {
-        let drawing = Screen { [weak self] view in
+        let drawing = Screen { [weak self] incoming in
             guard let self else { return }
+            var view = incoming
+            if case .queue(var queue) = view.page, queue.reuseLists,
+               case .queue(let previous) = (latest ?? self.view)?.page {
+                queue.choices = previous.choices
+                queue.rows = previous.rows
+                queue.finished = previous.finished
+                view.page = .queue(queue)
+            }
             #if DEBUG
             if let capture {
                 self.view = view
@@ -58,12 +66,20 @@ final class Model {
             }
             #endif
             if visible { self.view = view } else { latest = view }
+        } status: { [weak self] title, clock, free in
+            guard let self, var current = self.view, case .files(var files) = current.page else { return }
+            current.title = title
+            current.clock = clock
+            files.free = free
+            current.page = .files(files)
+            view = current
         }
         runner = Runner(example: CommandLine.arguments.contains("--example"), drawing: drawing)
     }
 
     func watch(_ window: NSWindow?) {
         visible = window?.occlusionState.contains(.visible) == true
+        runner?.setVisible(visible: visible)
         if visible, let latest {
             self.latest = nil
             view = latest
@@ -79,8 +95,18 @@ final class Model {
 final class Screen: Drawing {
     private let draw: @MainActor (WindowView) -> Void
 
-    init(draw: @escaping @MainActor (WindowView) -> Void) {
+    private let status: @MainActor (String, String, String) -> Void
+
+    init(draw: @escaping @MainActor (WindowView) -> Void,
+         status: @escaping @MainActor (String, String, String) -> Void) {
         self.draw = draw
+        self.status = status
+    }
+
+    func filesStatus(title: String, clock: String, free: String) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.status(title, clock, free) }
+        }
     }
 
     func show(view: WindowView) {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { Detail, Facts, Runs, SolverChart, Tile } from "../shared/contract";
 import { act } from "../shared/jobAction";
 import { Actions } from "../shared/JobControls";
@@ -75,13 +75,14 @@ function SolverPlot({ chart }: { chart: SolverChart }) {
   const [mode, setMode] = useState("Batch time");
   const [cursor, setCursor] = useState<number>();
   const last = chart.points.length - 1;
-  const selected = Math.min(last, cursor ?? Math.floor(last * 2 / 3));
+  const selected = Math.min(last, cursor ?? chart.cursor);
   const counts = mode === "Samples";
   const at = chart.points[selected]!;
   const label = counts ? at.countLabel : at.timeLabel;
-  const x = (i: number) => 100 * i / last;
+  const x = (i: number) => 100 * chart.points[i]!.x;
   const y = (point: SolverChart["points"][number]) => 100 * (1 - (counts ? point.count : point.time));
-  const path = chart.points.map((point, index) => x(index) + "," + y(point)).join(" ");
+  const path = useMemo(() => chart.points.map(point =>
+    100 * point.x + "," + 100 * (1 - (counts ? point.count : point.time))).join(" "), [chart, counts]);
   return (
     <section>
       <div className="detail-title">

@@ -10,13 +10,47 @@ pub(super) type Bands = Vec<Range<u32>>;
 #[derive(Debug, Default)]
 pub(super) struct Assignments {
     runs: HashMap<(String, i64), Bands>,
+    tracks: Vec<Placement>,
+}
+
+#[derive(Debug)]
+struct Placement {
+    machine: String,
+    physical: u32,
+    limit: Option<u32>,
+    rows: u32,
+    intervals: Vec<(String, i64, i64, u32, Bands)>,
 }
 
 impl Assignments {
     pub(super) fn place(&mut self, tracks: &mut [Track<'_>]) {
+        for track in &mut *tracks {
+            track.runs.sort_unstable_by(|a, b| a.start.cmp(&b.start).then_with(|| a.key.cmp(&b.key)));
+        }
+        // A pan or zoom only changes clipping. Keep all reservations, even the off-screen ones.
+        if tracks.len() == self.tracks.len()
+            && tracks.iter().zip(&self.tracks).all(|(track, old)| {
+                old.machine == track.lane.id
+                    && old.physical == track.lane.rows
+                    && old.limit == track.limit
+                    && old.intervals.len() == track.runs.len()
+                    && old.intervals.iter().zip(&track.runs).all(|((key, start, end, cores, _), run)| {
+                        *key == run.key && *start == run.start && *end == run.until() && *cores == run.cores
+                    })
+            })
+        {
+            for (track, old) in tracks.iter_mut().zip(&self.tracks) {
+                track.lane.rows = old.rows;
+                for (run, (_, _, _, _, bands)) in track.runs.iter_mut().zip(&old.intervals) {
+                    run.slots.clone_from(bands);
+                }
+            }
+            return;
+        }
+        self.tracks.clear();
         let mut previous = std::mem::take(&mut self.runs);
         for track in tracks {
-            track.runs.sort_unstable_by(|a, b| a.start.cmp(&b.start).then_with(|| a.key.cmp(&b.key)));
+            let physical = track.lane.rows;
             let mut slots = Slots::default();
             for run in &mut track.runs {
                 if let Some(bands) = previous.remove(&run.identity())
@@ -35,6 +69,17 @@ impl Assignments {
                 self.runs.insert(run.identity(), run.slots.clone());
             }
             track.lane.rows = track.limit.unwrap_or_else(|| track.lane.rows.max(slots.rows.len() as u32));
+            self.tracks.push(Placement {
+                machine: track.lane.id.clone(),
+                physical,
+                limit: track.limit,
+                rows: track.lane.rows,
+                intervals: track
+                    .runs
+                    .iter()
+                    .map(|run| (run.key.clone(), run.start, run.until(), run.cores, run.slots.clone()))
+                    .collect(),
+            });
         }
     }
 }

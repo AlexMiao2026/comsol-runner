@@ -5,7 +5,11 @@ import { Priority } from "../shared/Priority";
 import { Search } from "../shared/Search";
 import { send } from "../shared/runner";
 import { JobDetail } from "./Detail";
+import { Windowed } from "../shared/Windowed";
 import "./jobs.css";
+
+const jobKey = (row: JobChoice) => row.id;
+const jobHeight = () => 55;
 
 const filters: Record<JobFilter, string> = {
   all: "All", running: "Running", queued: "Queued", finished: "Finished", failed: "Failed", stopped: "Stopped",
@@ -25,7 +29,9 @@ export function Jobs({ view }: { view: JobsView }) {
             onClick={() => send({ jobs: "reverse" })}>⇅ Reverse</button>
         </div>
         <div className="job-choices">
-          {view.rows.map(row => <Choice key={row.id} row={row} />)}
+          <Windowed items={view.rows} itemKey={jobKey} estimate={jobHeight} selected={view.selected?.id}>
+            {row => <Choice row={row} />}
+          </Windowed>
           {view.more && <button className="small" type="button" onClick={() => send({ queue: "olderRuns" })}>{view.more}</button>}
         </div>
       </aside>

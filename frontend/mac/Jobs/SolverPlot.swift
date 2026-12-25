@@ -8,7 +8,7 @@ struct SolverPlot: View {
     @State private var cursor: Int?
 
     private var last: Int { chart.points.count - 1 }
-    private var selected: Int { min(last, cursor ?? (last * 2 / 3)) }
+    private var selected: Int { min(last, cursor ?? Int(chart.cursor)) }
     private var label: String {
         let point = chart.points[selected]
         return counts ? point.countLabel : point.timeLabel
@@ -39,11 +39,11 @@ struct SolverPlot: View {
                     Canvas { context, size in draw(&context, size: size) }
                         .overlay(alignment: .topLeading) {
                             ForEach(chart.points.indices.filter { !chart.points[$0].tick.isEmpty }, id: \.self) { index in
-                                let x = box.size.width * CGFloat(index) / CGFloat(last)
+                                let x = box.size.width * chart.points[index].x
                                 Text(chart.points[index].tick)
                                     .position(x: x, y: box.size.height + 12)
                             }
-                            let x = box.size.width * CGFloat(selected) / CGFloat(last)
+                            let x = box.size.width * chart.points[selected].x
                             Text(label).fontWeight(.semibold).foregroundStyle(Palette.text)
                                 .padding(.horizontal, 6).padding(.vertical, 4)
                                 .background(Palette.raised, in: .rect(cornerRadius: 5))
@@ -87,7 +87,7 @@ struct SolverPlot: View {
         var path = Path()
         var marker = CGPoint.zero
         for (index, point) in chart.points.enumerated() {
-            let x = size.width * CGFloat(index) / CGFloat(last)
+            let x = size.width * point.x
             let y = size.height * (1 - (counts ? point.count : point.time))
             let position = CGPoint(x: x, y: y)
             if index == 0 { path.move(to: position) } else { path.addLine(to: position) }

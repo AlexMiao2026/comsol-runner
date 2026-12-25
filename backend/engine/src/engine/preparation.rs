@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 const WORKERS: usize = 2;
-const WAITING: usize = 8;
+pub(super) const WAITING: usize = 128;
 
 pub(super) struct Submission {
     pub who: String,

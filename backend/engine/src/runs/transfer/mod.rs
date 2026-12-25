@@ -50,6 +50,61 @@ struct Cursor {
     offset: u64,
 }
 
+/// Combine short files without changing the block limit or per-file verification.
+/// Both peers have already agreed on the manifest, so boundaries need no wire metadata.
+fn blocks(files: &Manifest, cursor: Cursor) -> io::Result<(Vec<(Cursor, usize)>, Cursor)> {
+    let mut next = cursor;
+    let mut room = CHUNK;
+    let mut parts = Vec::new();
+    while let Some(entry) = files.get(next.index) {
+        if next.offset > entry.bytes
+            || (next.offset > 0 && next.offset == entry.bytes)
+            || !next.offset.is_multiple_of(CHUNK)
+        {
+            return Err(io::Error::other("Invalid transfer offset."));
+        }
+        let len = (entry.bytes - next.offset).min(CHUNK);
+        if len > room {
+            break;
+        }
+        parts.push((next, len as usize));
+        room -= len;
+        next.offset += len;
+        if next.offset == entry.bytes {
+            next = Cursor { index: next.index + 1, offset: 0 };
+        }
+        if room == 0 || parts.len() == 32 {
+            break;
+        }
+    }
+    if parts.is_empty() {
+        return Err(io::Error::other("Unknown transfer file."));
+    }
+    Ok((parts, next))
+}
+
+fn read_block(source: &Source, files: &Manifest, cursor: Cursor) -> io::Result<(String, Cursor)> {
+    let (parts, next) = blocks(files, cursor)?;
+    let mut bytes = source.read(cursor.index, cursor.offset)?;
+    for (part, _) in &parts[1..] {
+        bytes.extend(source.read(part.index, part.offset)?);
+    }
+    Ok((BASE64_STANDARD.encode(bytes), next))
+}
+
+fn write_block(stage: &mut Stage, files: &Manifest, cursor: Cursor, data: &[u8]) -> io::Result<()> {
+    let (parts, _) = blocks(files, cursor)?;
+    if parts.iter().map(|p| p.1).sum::<usize>() != data.len() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Unexpected transfer block."));
+    }
+    let mut start = 0;
+    for (part, len) in parts {
+        stage.write(files, part, &data[start..start + len])?;
+        start += len;
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -61,7 +116,7 @@ struct Request {
 
 enum Direction {
     Incoming(Manifest, Box<Stage>),
-    Outgoing(Source),
+    Outgoing(Source, Manifest),
 }
 
 struct Transaction {
@@ -96,7 +151,7 @@ impl Transfers {
     pub fn outgoing(&self, source: &Path, files: Manifest) -> Result<String, String> {
         validate(&files)?;
         let source = Source::new(source, &files).map_err(|e| e.to_string())?;
-        self.register(Transaction { digest: digest(&files)?, direction: Direction::Outgoing(source) })
+        self.register(Transaction { digest: digest(&files)?, direction: Direction::Outgoing(source, files) })
     }
 
     pub fn revoke(&self, token: &str) {
@@ -119,17 +174,17 @@ impl Transfers {
         match (&mut transaction.direction, method, request.cursor, request.data) {
             (Direction::Incoming(_, stage), "transfer.position", None, None) => Ok(json!(stage.cursor)),
             (Direction::Incoming(files, stage), "transfer.write", Some(cursor), Some(data)) => {
-                stage.write(files, cursor, &decode(&data)?).map_err(|e| e.to_string())?;
+                write_block(stage, files, cursor, &decode(&data)?).map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
             (Direction::Incoming(files, stage), "transfer.commit", None, None) => {
                 stage.commit(files).map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
-            (Direction::Outgoing(_), "transfer.open", None, None) => Ok(Value::Null),
-            (Direction::Outgoing(source), "transfer.read", Some(cursor), None) => {
-                let bytes = source.read(cursor.index, cursor.offset).map_err(|e| e.to_string())?;
-                Ok(Value::String(BASE64_STANDARD.encode(bytes)))
+            (Direction::Outgoing(..), "transfer.open", None, None) => Ok(Value::Null),
+            (Direction::Outgoing(source, files), "transfer.read", Some(cursor), None) => {
+                let (data, _) = read_block(source, files, cursor).map_err(|e| e.to_string())?;
+                Ok(Value::String(data))
             }
             _ => Err("Invalid transfer request.".into()),
         }
@@ -145,15 +200,12 @@ pub fn push(peer: &Peer, token: &str, source: &Path, files: &Manifest) -> Result
     let mut cursor: Cursor = serde_json::from_value(position).map_err(|_| "Invalid transfer position.")?;
     if cursor.index < files.len() {
         let source = Source::new(source, files).map_err(|e| e.to_string())?;
-        while let Some(entry) = files.get(cursor.index) {
-            let bytes = source.read(cursor.index, cursor.offset).map_err(|e| e.to_string())?;
-            let request =
-                json!({ "token": token, "digest": digest, "cursor": cursor, "data": BASE64_STANDARD.encode(&bytes) });
+        while cursor.index < files.len() {
+            let (data, next) = read_block(&source, files, cursor).map_err(|e| e.to_string())?;
+            let mut request = json!({ "token": token, "digest": digest, "cursor": cursor });
+            request["data"] = Value::String(data);
             peer.call("transfer.write", request, TIMEOUT)?;
-            cursor.offset += bytes.len() as u64;
-            if cursor.offset == entry.bytes {
-                cursor = Cursor { index: cursor.index + 1, offset: 0 };
-            }
+            cursor = next;
         }
     }
     if cursor.index != files.len() || cursor.offset != 0 {
@@ -185,11 +237,12 @@ pub(crate) fn pull_checked(peer: &Peer, token: &str, destination: &Path, files: 
     peer.call_checked("transfer.open", json!({ "token": token, "digest": digest }), TIMEOUT).map_err(Relay)?;
     let mut stage = Stage::new(destination).map_err(Local)?;
     while stage.cursor.index < files.len() {
-        let request = json!({ "token": token, "digest": digest, "cursor": stage.cursor });
+        let cursor = stage.cursor;
+        let request = json!({ "token": token, "digest": digest, "cursor": cursor });
         let response = peer.call_checked("transfer.read", request, TIMEOUT).map_err(Relay)?;
         let block = response.as_str().ok_or_else(|| Invalid("Invalid transfer reply.".into()))?;
         let bytes = decode(block).map_err(Invalid)?;
-        stage.write(files, stage.cursor, &bytes).map_err(|error| match error.kind() {
+        write_block(&mut stage, files, cursor, &bytes).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidData => Invalid(error.to_string()),
             _ => Local(error),
         })?;

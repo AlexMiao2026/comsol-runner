@@ -5,6 +5,7 @@ mod controls;
 mod detail;
 mod drag;
 mod finished;
+pub mod labels;
 mod list;
 mod preferences;
 mod preview;
@@ -207,6 +208,8 @@ impl Look {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct QueueView {
+    pub choices: Vec<Vec<QueueField>>,
+    pub reuse_lists: bool,
     pub counts: Vec<Count>,
     /// Whether new starts are paused.
     pub finish: String,
@@ -232,6 +235,55 @@ pub struct QueueView {
     pub more: String,
     /// Why the list is empty, if it is.
     pub nothing: String,
+}
+
+/// Keep only one previous pair of lists. Full frames always restart the cache.
+#[derive(Default)]
+pub(crate) struct Lists {
+    waiting: Vec<Row>,
+    finished: Vec<Row>,
+    choices: Vec<Vec<QueueField>>,
+    nothing: String,
+}
+
+impl Lists {
+    /// Only the active rows and schedule use live readings. Labels on completed rows change at midnight.
+    pub fn unchanged(&self, state: &State, pulse: &comsolq_shared::updates::Pulse) -> bool {
+        (!self.waiting.is_empty() || !self.finished.is_empty())
+            && pulse.jobs.is_empty()
+            && pulse.next.is_none()
+            && comsolq_shared::words::day(state.now) == comsolq_shared::words::day(pulse.now)
+            && state.machines.len() == pulse.machines.len()
+            && state.machines.iter().zip(&pulse.machines).all(|(old, new)| {
+                old.id == new.id
+                    && old.name == new.name
+                    && old.system == new.system
+                    && old.core_limit == new.core_limit
+                    && old.memory_limit == new.memory_limit
+                    && old.online == new.online
+            })
+    }
+
+    pub fn compact(&mut self, view: &mut QueueView) {
+        if view.reuse_lists {
+            return;
+        }
+        self.nothing.clone_from(&view.nothing);
+        if self.waiting == view.rows && self.finished == view.finished && self.choices == view.choices {
+            if !self.waiting.is_empty() || !self.finished.is_empty() {
+                view.reuse_lists = true;
+                view.rows.clear();
+                view.finished.clear();
+                view.choices.clear();
+            }
+        } else if view.rows.len() + view.finished.len() <= 2048 {
+            self.waiting.clone_from(&view.rows);
+            self.finished.clone_from(&view.finished);
+            self.choices.clone_from(&view.choices);
+        } else {
+            *self = Self::default();
+        }
+    }
 }
 
 /// How many jobs are in a state. A click shows only those.
@@ -447,15 +499,42 @@ impl Memory {
     }
 
     pub fn view(&mut self, state: &State) -> QueueView {
-        self.project_view(state, false)
+        self.project_view(state, false, false, None)
     }
 
     /// Commands can list whole submissions, including running and ended jobs.
     pub fn list(&mut self, state: &State) -> QueueView {
-        self.project_view(state, true)
+        self.project_view(state, true, false, None)
     }
 
-    fn project_view(&mut self, state: &State, all_jobs: bool) -> QueueView {
+    pub fn desktop(&mut self, state: &State) -> QueueView {
+        self.desktop_update(state, None)
+    }
+
+    pub(crate) fn desktop_update(&mut self, state: &State, cached: Option<&Lists>) -> QueueView {
+        // An open preview can include live details even for an otherwise unchanged group.
+        let cached = cached.filter(|_| self.selected_id().is_none());
+        let mut page = self.project_view(state, false, true, cached);
+        for row in &mut page.rows {
+            let fields = &mut row.controls.fields;
+            if fields.is_empty() {
+                continue;
+            }
+            let index = page.choices.iter().position(|options| options == fields);
+            if index.is_none() && page.choices.len() >= 64 {
+                continue;
+            }
+            let index = index.unwrap_or_else(|| {
+                page.choices.push(std::mem::take(fields));
+                page.choices.len() - 1
+            });
+            fields.clear();
+            row.controls.group = Some(index as u32);
+        }
+        page
+    }
+
+    fn project_view(&mut self, state: &State, all_jobs: bool, desktop: bool, cached: Option<&Lists>) -> QueueView {
         self.timeline.refresh(state);
         let mut projects = state.projects.clone();
         if !all_jobs {
@@ -478,8 +557,14 @@ impl Memory {
         }
         self.reconcile(state);
         let data = list::Data::new(state);
-        let mut list = if all_jobs { list::all(self, &data) } else { list::waiting(self, &data) };
-        let mut finished = if all_jobs { Vec::new() } else { finished::rows(self, &data, true) };
+        let mut list = if let Some(previous) = cached {
+            list::List { rows: Vec::new(), more: String::new(), nothing: previous.nothing.clone() }
+        } else if all_jobs {
+            list::all(self, &data)
+        } else {
+            list::waiting(self, &data)
+        };
+        let mut finished = if all_jobs || cached.is_some() { Vec::new() } else { finished::rows(self, &data, true) };
         let mut active = if all_jobs { vec![] } else { list::active(self, &data, true) };
         if !all_jobs
             && let Some(id) = self.selected_id()
@@ -487,20 +572,27 @@ impl Memory {
         {
             row.preview = preview::facts(self, state, row, id);
         }
-        let waiting = list
-            .rows
+        let rows = cached.map_or(&list.rows, |previous| &previous.waiting);
+        let ended = cached.map_or(finished.len(), |previous| previous.finished.len());
+        let waiting = rows
             .iter()
             .flat_map(|r| &r.progress.parts)
             .filter(|part| matches!(part.look, Look::Waiting | Look::Paused))
             .map(|part| part.runs)
             .sum::<u32>();
         QueueView {
+            choices: Vec::new(),
+            reuse_lists: cached.is_some(),
             counts: self.counts(state, all_jobs),
             finish: if state.paused { "Paused, nothing new starts".into() } else { String::new() },
             paused: state.paused,
             spans: self.options().spans,
-            timeline: self.timeline.view(state, self.project.as_deref()),
-            schedule: schedule::view(self, &data, &list.rows),
+            timeline: if desktop {
+                RunTimeline { title: String::new(), tracks: vec![], more: self.timeline.more(state) }
+            } else {
+                self.timeline.view(state, self.project.as_deref())
+            },
+            schedule: schedule::view(self, &data, rows),
             projects: projects
                 .iter()
                 .map(|project| Project {
@@ -509,7 +601,7 @@ impl Memory {
                 })
                 .collect(),
             find: self.find.clone(),
-            tick_all: self.check_all(&list.rows),
+            tick_all: self.check_all(rows),
             bulk: self.bulk(&data).map(Box::new),
             stop: self.stop.as_ref().map(|stop| stop.prompt.clone()),
             preview: self.preview().map(Box::new),
@@ -518,7 +610,7 @@ impl Memory {
             collapsed: self.collapsed,
             waiting_title: format!("Waiting · {waiting}"),
             rows: list.rows,
-            finished_title: format!("Finished · {}", finished.len()),
+            finished_title: format!("Finished · {ended}"),
             finished,
             more: list.more,
             nothing: list.nothing,

@@ -57,6 +57,7 @@ pub fn history(
     project: Option<&str>,
     state: Option<&str>,
     search: Option<&str>,
+    before: Option<(i64, i64)>,
 ) -> Result<Report> {
     let since = last.map_or(0, |s| now().saturating_sub(i64::try_from(s.saturating_mul(1000)).unwrap_or(i64::MAX)));
     let mine = project == Some(ctx.project.as_str());
@@ -69,27 +70,50 @@ pub fn history(
            WHERE (j.latest=1 OR j.id=?5 COLLATE NOCASE)
              AND (?2 IS NULL OR (CASE WHEN ?3 THEN x.root ELSE s.project END)=?2)
            GROUP BY j.submission_id
-           HAVING last_end>=?1
+           HAVING last_end>=?1 AND (?6 IS NULL OR (last_end, j.submission_id) < (?6,?7))
              AND (?4 IS NULL OR max(j.state=?4 OR (?4='paused' AND j.paused_by IS NOT NULL)
                                    OR (?4='running' AND j.state='stopping')))
              AND (?5 IS NULL OR max(instr(lower(j.id||' '||j.name||' '||s.name||' '||j.script||' '||
                                               s.project||' '||j.params||' '||s.agent),lower(?5)))>0)
+           ORDER BY last_end DESC,j.submission_id DESC LIMIT ?8
          )
-         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb
+         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,shown.last_end
          FROM shown JOIN job j ON j.submission_id=shown.submission_id JOIN submission s ON s.id=j.submission_id
          LEFT JOIN attempt a ON a.id=(SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1)
               AND (a.ended_at IS NULL OR a.cutoff_id IS NULL)
          WHERE j.latest=1 OR j.id=?5 COLLATE NOCASE
          ORDER BY shown.last_end DESC,j.submission_id DESC,j.run"
     )?;
-    let mut rows = query.query(params![since, project, mine, state, search])?;
+    const GROUPS: usize = 60;
+    let limit = if before.is_some() { GROUPS as i64 + 1 } else { -1 };
+    let mut rows =
+        query.query(params![since, project, mine, state, search, before.map(|p| p.0), before.map(|p| p.1), limit])?;
+    let mut cursor = None;
+    let mut more = None;
+    let mut groups = 0;
     let mut jobs = vec![];
     let mut lines = vec![];
     while let Some(r) = rows.next()? {
+        if before.is_some() {
+            let key = (r.get::<_, i64>("last_end")?, r.get::<_, i64>("submission_id")?);
+            if cursor != Some(key) {
+                if groups == GROUPS {
+                    more = cursor;
+                    break;
+                }
+                groups += 1;
+                cursor = Some(key);
+            }
+            jobs.push(details(r)?);
+            continue;
+        }
         let job = details(r)?;
         let end = job["endedAt"].as_f64().map_or_else(|| "In progress".into(), words::stamp);
         lines.push(format!("{end}  {}", description(&job)));
         jobs.push(job);
+    }
+    if before.is_some() {
+        return Ok(Report { message: String::new(), data: json!({"jobs":jobs,"before":more}), code: 0, undo: None });
     }
     if jobs.is_empty() {
         lines.push("No ended jobs match.".into());

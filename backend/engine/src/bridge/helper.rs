@@ -329,14 +329,26 @@ fn forwarded_answer(value: Value) -> std::result::Result<Answer, String> {
 // Share a single upstream subscription between any number of local windows and agents.
 fn follow(watchers: Receiver<(Peer, SyncSender<Answer>)>) {
     while let Ok((peer, first)) = watchers.recv() {
-        let mut clients = vec![first];
-        let mut reset = true;
+        let mut clients = vec![(first, true)];
+        let mut latest = None;
         while !clients.is_empty() {
-            let Ok(value) = peer.call("queue.watch", json!(reset), TIMEOUT) else { break };
-            let Ok(answer @ Answer::State(_)) = forwarded_answer(value) else { break };
-            reset = false;
-            clients.extend(watchers.try_iter().map(|(_, sender)| sender));
-            clients.retain(|sender| !matches!(sender.try_send(answer.clone()), Err(TrySendError::Disconnected(_))));
+            let Ok(value) = peer.call("queue.watch", json!(latest.is_none()), TIMEOUT) else { break };
+            let Ok(answer) = forwarded_answer(value) else { break };
+            match (&answer, &mut latest) {
+                (Answer::State(state), _) => latest = Some(state.clone()),
+                (Answer::Pulse(update), Some(state)) => update.clone().apply(state),
+                _ => break,
+            }
+            clients.extend(watchers.try_iter().map(|(_, sender)| (sender, true)));
+            clients.retain_mut(|(sender, reset)| {
+                let value = if *reset { Answer::State(latest.as_ref().unwrap().clone()) } else { answer.clone() };
+                *reset = match sender.try_send(value) {
+                    Ok(()) => false,
+                    Err(TrySendError::Full(_)) => true,
+                    Err(TrySendError::Disconnected(_)) => return false,
+                };
+                true
+            });
         }
         let _ = peer.call("queue.unwatch", Value::Null, TIMEOUT);
     }

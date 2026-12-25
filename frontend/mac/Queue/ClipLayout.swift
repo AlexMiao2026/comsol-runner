@@ -46,35 +46,18 @@ struct ClipLayout {
             boxes.append(ClipBox(clip: clip, kind: kind, frame: frame, text: text, textWidth: measured))
             occupied.append(frame)
         }
-        for index in start..<boxes.count {
-            let box = boxes[index]
-            guard box.rotated, box.frame.width < 11 || box.frame.height < box.textWidth + 2 else { continue }
-            let label = Self.label(for: box, left: left, right: left + width, occupied: occupied)
-            boxes[index].callout = label
-            occupied.append(label)
-            height = max(height, label.maxY)
+        let frames = occupied.map { LabelBox(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
+        var widths = Array(repeating: 0.0, count: bands.count)
+        for box in boxes[start...] {
+            let outside = box.rotated && (box.frame.width < 11 || box.frame.height < box.textWidth + 2)
+            widths.append(outside ? box.textWidth + 6 : 0)
         }
-    }
-
-    /// Find the nearest free interval. A full track can grow a row of labels below the slots.
-    private static func label(for box: ClipBox, left: CGFloat, right: CGFloat, occupied: [CGRect]) -> CGRect {
-        let width = min(box.textWidth + 6, right - left)
-        let ideal = box.frame.midX - width / 2
-        var y = max(0, box.frame.midY - 7)
-        while true {
-            let across = occupied.filter { $0.maxY + 1 > y && $0.minY < y + 15 }.sorted { $0.minX < $1.minX }
-            var x = left
-            var best: CGFloat?
-            for end in 0...across.count {
-                let limit = end < across.count ? across[end].minX - 2 : right
-                if limit - x >= width {
-                    let candidate = min(limit - width, max(x, ideal))
-                    if best.map({ abs(candidate - ideal) < abs($0 - ideal) }) ?? true { best = candidate }
-                }
-                if end < across.count { x = max(x, across[end].maxX + 2) }
-            }
-            if let best { return CGRect(x: best, y: y, width: width, height: 14) }
-            y = (across.map(\.maxY).min() ?? y + 14) + 1
+        guard widths.contains(where: { $0 > 0 }) else { return }
+        let labels = placeLabels(boxes: frames, widths: widths, left: left, right: left + width, height: nil)
+        for index in start..<boxes.count {
+            guard let label = labels[bands.count + index - start] else { continue }
+            boxes[index].callout = CGRect(x: label.x, y: label.y, width: label.w, height: label.h)
+            height = max(height, label.y + label.h)
         }
     }
 }

@@ -47,6 +47,7 @@ pub struct QueueControls {
     /// Job, batch or run number. None for all ticked entries.
     pub target: Option<String>,
     pub fields: Vec<QueueField>,
+    pub group: Option<u32>,
     pub keep: Option<QueueCheck>,
     pub buttons: Vec<QueueButton>,
 }

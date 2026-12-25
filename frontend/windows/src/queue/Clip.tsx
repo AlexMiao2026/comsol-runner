@@ -1,4 +1,5 @@
-import { type CSSProperties, useMemo } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { memo, type CSSProperties, useEffect, useMemo, useState } from "react";
 import type { Clip } from "../shared/contract";
 import { act } from "../shared/jobAction";
 import { Priority } from "../shared/Priority";
@@ -16,59 +17,43 @@ function fit(id: string, w: number, h: number) {
   const depth = rotate ? w : h;
   const available = length > unit + 6 ? length - 6 : length * 0.92;
   const size = Math.min(12, depth * 0.87, available * 14 / unit);
-  return { rotate, full, tiny: size < 7, w: Math.min(available, unit * size / 12), h: size * 1.12 };
+  return { rotate, full, tiny: size < 11, w: Math.min(available, unit * size / 12), h: size * 1.12 };
 }
 
-// Sort occupied intervals across the label's height and choose the closest free gap.
-function nearby(box: Box, used: Box[], width: number, height: number, id: string): Label | undefined {
-  const cy = box.y + box.h / 2;
-  const y = Math.max(0, Math.min(height - 13, cy - 6.5));
-  const cx = box.x + box.w / 2;
-  const w = 7 * id.length + 5;
-  let start = 0;
-  let x: number | undefined;
-  function gap(end: number) {
-    if (end - start < w) return;
-    const left = Math.min(end - w, Math.max(start, cx - w / 2));
-    if (x === undefined || Math.abs(left + w / 2 - cx) < Math.abs(x + w / 2 - cx)) x = left;
-  }
-  for (const other of used) {
-    if (other.y + other.h < y - 1 || other.y > y + 14) continue;
-    gap(other.x - 2);
-    start = Math.max(start, other.x + other.w + 2);
-  }
-  gap(width);
-  if (x === undefined) return;
-  const end = x < cx ? x + w : x;
-  return { x, y, w, line: Math.min(cx, end), length: Math.abs(cx - end) };
-}
-
-export function HistoryClips({ clips, width, core, height }: {
+export const HistoryClips = memo(function HistoryClips({ clips, width, core, height }: {
   clips: Clip[]; width: number; core: number; height: number;
 }) {
-  const layout = useMemo(() => {
+  const [plan, setPlan] = useState<{ key: string; labels: Array<Box | null> }>();
+  const { boxes, marks, widths, key } = useMemo(() => {
     const boxes = clips.map(clip => ({
       x: Math.min(width - 2, clip.left * width), w: Math.max(2, clip.width * width),
       y: clip.top * core + 0.5, h: clip.rows * core - 1,
     }));
-    const used = [...boxes].sort((a, b) => a.x - b.x);
-    return clips.map((clip, index) => {
-      const box = boxes[index]!;
-      const id = clip.names.at(-1)!;
-      const mark = fit(id, box.w, box.h);
-      const label = mark.tiny && width ? nearby(box, used, width, height, id) : undefined;
-      if (label) {
-        const at = used.findIndex(other => other.x > label.x);
-        used.splice(at < 0 ? used.length : at, 0, { ...label, h: 13 });
-      }
-      return { clip, mark, label };
-    });
+    const marks = boxes.map((box, i) => fit(clips[i]!.names.at(-1)!, box.w, box.h));
+    const widths = marks.map((mark, i) => mark.tiny ? 7 * clips[i]!.names.at(-1)!.length + 5 : 0);
+    const key = width && widths.some(Boolean) ? JSON.stringify([width, height, boxes, widths]) : "";
+    return { boxes, marks, widths, key };
   }, [clips, width, core, height]);
-  return layout.map(item => <ClipButton key={item.clip.key} {...item} kind="actual" />);
-}
+  useEffect(() => {
+    if (!key || key === plan?.key) return;
+    let current = true;
+    void invoke<Array<Box | null>>("place_labels", { boxes, widths, width, height }).then(labels => {
+      if (current) setPlan({ key, labels });
+    });
+    return () => { current = false; };
+  }, [boxes, height, width, widths, key, plan]);
+  return clips.map((clip, i) => {
+    const box = boxes[i]!;
+    const tag = plan?.key === key ? plan.labels[i] : null;
+    const cx = box.x + box.w / 2;
+    const end = tag ? (tag.x < cx ? tag.x + tag.w : tag.x) : cx;
+    const label = tag ? { ...tag, line: Math.min(cx, end), length: Math.abs(cx - end) } : undefined;
+    return <ClipButton key={clip.key} clip={clip} mark={marks[i]!} label={label} kind="actual" />;
+  });
+});
 
-export function ClipButton({ clip, kind, mark, label }: {
-  clip: Clip; kind: Kind; mark?: ReturnType<typeof fit>; label?: Label;
+export const ClipButton = memo(function ClipButton({ clip, kind, mark, label }: {
+  clip: Clip; kind: Kind; mark?: ReturnType<typeof fit>; label?: Label | undefined;
 }) {
   const { triggers, menu } = useJobMenu(clip.job, clip.menu);
   const id = clip.names.at(-1)!;
@@ -107,4 +92,4 @@ export function ClipButton({ clip, kind, mark, label }: {
     </div>}
     {menu}
   </>;
-}
+});

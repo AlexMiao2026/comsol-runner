@@ -104,6 +104,9 @@ pub enum Action {
     Mine,
     /// The full list of ended jobs, including those no longer shown in the live state.
     History {
+        /// A window reads complete submissions before this (last end, submission id) pair.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<(i64, i64)>,
         last_seconds: Option<u64>,
         project: Option<String>,
         state: Option<String>,

@@ -10,7 +10,7 @@ use comsolq_engine::schedule::{Demand, Inputs};
 use comsolq_shared::State;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Read the proposed queue inside the caller's uncommitted transaction. Never dispatch its starts.
 pub(crate) fn preview(
@@ -67,13 +67,13 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
          JOIN attempt a ON a.job_id=j.id WHERE a.purpose='solve' AND a.request_mb IS NOT NULL
          GROUP BY j.submission_id,j.script,a.gpu",
     )?;
-    let mut batch = std::collections::HashMap::new();
+    let mut batch = HashMap::new();
     let mut ask = requests.query([])?;
     while let Some(r) = ask.next()? {
         batch.insert((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?), r.get::<_, f64>(3)?);
     }
     // A shared estimate is never written back as another model's observed mesh.
-    let mut sizes = std::collections::HashMap::new();
+    let mut sizes = HashMap::new();
     let mut measured = db.prepare_cached(
         "SELECT j.submission_id,j.script,max(coalesce(j.unknowns,m.unknowns))
          FROM mesh_endpoints e JOIN job j ON j.id=e.id
@@ -85,6 +85,8 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     while let Some(r) = rows.next()? {
         sizes.insert((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, i64>(2)?);
     }
+    let mut history = HashMap::<String, Vec<Observation>>::new();
+    let mut candidates = Vec::new();
     let mut jobs = db.prepare_cached(
         "SELECT j.id, j.kind, coalesce(j.unknowns,m.unknowns), i.min_memory_mb,
                 j.state='waiting' AND j.fingerprint IN (
@@ -92,7 +94,7 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
                 ),j.submission_id,j.script,j.fingerprint IN (SELECT fingerprint FROM live_mesh),
                 s.submitted_at,j.run,EXISTS (
                     SELECT 1 FROM attempt a WHERE a.job_id=j.id AND a.ended_at IS NULL AND a.stage IN ('collect','check')
-                )
+                ),j.setup
          FROM job j JOIN submission s ON j.submission_id=s.id JOIN job_input i ON i.job_id = j.id LEFT JOIN mesh m ON j.fingerprint=m.fingerprint
          WHERE j.ended_at IS NULL AND (j.latest = 1 OR j.state IN ('running', 'stopping'))",
     )?;
@@ -101,11 +103,20 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
         let id: String = row.get(0)?;
         let kind: String = row.get(1)?;
         let unknowns = row.get::<_, Option<i64>>(2)?.max(sizes.get(&(row.get(5)?, row.get(6)?)).copied());
-        let history = peaks(db, &id, unknowns)?;
+        // Share one ordered set of observations per study kind for this transaction only.
+        let observations = match history.entry(kind.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(observations(db, &kind)?),
+        };
+        let setup = row.get_ref(11)?.as_str()?;
+        let submission = row.get(5)?;
+        let script = row.get_ref(6)?.as_str()?;
+        candidates.clear();
+        candidates.extend(observations.iter().filter_map(|o| o.matching(setup, submission, script, unknowns)));
         let unknowns = unknowns.map(|n| n as u64);
         let mut demand = Demand {
-            cpu: memory::estimate(&kind, unknowns, false, &history),
-            gpu: memory::estimate(&kind, unknowns, true, &history),
+            cpu: memory::estimate(&kind, unknowns, false, &candidates),
+            gpu: memory::estimate(&kind, unknowns, true, &candidates),
             minimum: row.get::<_, Option<u32>>(3)?.unwrap_or_default().div_ceil(1024),
             replacing_active: row.get(4)?,
             measuring: row.get(7)?,
@@ -124,42 +135,56 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     Ok(inputs)
 }
 
-/// Each branch can use its own index. An exact match counts just once.
-fn peaks(db: &Connection, id: &str, unknowns: Option<i64>) -> Result<Vec<Peak>> {
-    let mut query = db.prepare_cached(
-        "WITH source AS (SELECT setup, submission_id, script, kind FROM job WHERE id = ?1),
-         candidates AS (
-           SELECT id FROM job WHERE state = 'done' AND setup = (SELECT setup FROM source)
-           UNION SELECT id FROM job WHERE state = 'done' AND submission_id = (SELECT submission_id FROM source)
-           UNION SELECT id FROM job WHERE state = 'done' AND ?2 IS NOT NULL AND unknowns IS NOT NULL
-                 AND script = (SELECT script FROM source) AND kind = (SELECT kind FROM source)
-           UNION SELECT id FROM job WHERE state = 'done' AND unknowns BETWEEN ?2 / 1.5 AND ?2 * 1.5
-         )
-         SELECT j.setup = s.setup, j.submission_id = s.submission_id, j.script = s.script, j.unknowns,
-                a.gpu, a.peak_memory_mb, coalesce(a.peak_reserved_mb, 0), coalesce(a.peak_gpu_memory_mb, 0),
-                (a.ended_at - a.started_at) / 1000.0 - a.frozen_s
-         FROM candidates c JOIN job j ON j.id = c.id JOIN source s ON j.kind = s.kind
-         JOIN attempt a ON a.job_id = j.id
-         WHERE a.purpose = 'solve' AND a.ended_at IS NOT NULL AND a.requeued_why IS NULL AND a.peak_memory_mb > 0",
-    )?;
-    let rows = query.query_map(params![id, unknowns], |row| {
-        let related = if row.get(0)? {
+struct Observation {
+    setup: String,
+    submission: i64,
+    script: String,
+    peak: Peak,
+}
+
+impl Observation {
+    fn matching(&self, setup: &str, submission: i64, script: &str, size: Option<i64>) -> Option<Peak> {
+        let same_script = script == self.script;
+        let related = if setup == self.setup {
             Match::Setup
-        } else if row.get::<_, bool>(1)? && row.get::<_, bool>(2)? {
+        } else if submission == self.submission && same_script {
             Match::Batch
-        } else if row.get(2)? {
+        } else if same_script && size.is_some() && self.peak.unknowns.is_some() {
             Match::Script
         } else {
+            let wanted = size? as f64;
+            if submission != self.submission && !(wanted / 1.5..=wanted * 1.5).contains(&(self.peak.unknowns? as f64)) {
+                return None;
+            }
             Match::Study
         };
-        Ok(Peak {
-            related,
-            unknowns: row.get::<_, Option<i64>>(3)?.map(|n| n as u64),
-            gpu: row.get(4)?,
-            gb: row.get::<_, f64>(5)? / 1024.,
-            reserved_gb: row.get::<_, f64>(6)? / 1024.,
-            gpu_gb: row.get::<_, f64>(7)? / 1024.,
-            seconds: row.get(8)?,
+        Some(Peak { related, ..self.peak.clone() })
+    }
+}
+
+fn observations(db: &Connection, kind: &str) -> Result<Vec<Observation>> {
+    let mut query = db.prepare_cached(
+        "SELECT j.setup, j.submission_id, j.script, j.unknowns,
+                a.gpu, a.peak_memory_mb, coalesce(a.peak_reserved_mb, 0), coalesce(a.peak_gpu_memory_mb, 0),
+                (a.ended_at - a.started_at) / 1000.0 - a.frozen_s
+         FROM job j JOIN attempt a ON a.job_id = j.id
+         WHERE j.state='done' AND j.kind=? AND a.purpose='solve' AND a.ended_at IS NOT NULL
+            AND a.requeued_why IS NULL AND a.peak_memory_mb > 0 ORDER BY j.id, a.id",
+    )?;
+    let rows = query.query_map([kind], |row| {
+        Ok(Observation {
+            setup: row.get(0)?,
+            submission: row.get(1)?,
+            script: row.get(2)?,
+            peak: Peak {
+                related: Match::Study,
+                unknowns: row.get::<_, Option<i64>>(3)?.map(|n| n as u64),
+                gpu: row.get(4)?,
+                gb: row.get::<_, f64>(5)? / 1024.,
+                reserved_gb: row.get::<_, f64>(6)? / 1024.,
+                gpu_gb: row.get::<_, f64>(7)? / 1024.,
+                seconds: row.get(8)?,
+            },
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

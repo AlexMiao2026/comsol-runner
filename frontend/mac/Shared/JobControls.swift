@@ -60,7 +60,7 @@ public struct FieldMenu: View {
         let caption = HStack(spacing: 3) {
             if let hue = option?.hue { PriorityMark(hue) }
             Text(selected).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 11)).foregroundStyle(Palette.dim)
+            Image(systemName: "chevron.down").font(.system(size: Metrics.labelSize)).foregroundStyle(Palette.dim)
         }
         .padding(.vertical, 4)
         .priorityTint(option?.hue)

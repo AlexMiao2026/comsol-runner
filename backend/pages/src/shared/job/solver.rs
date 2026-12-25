@@ -7,6 +7,7 @@ use serde::Serialize;
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct SolverChart {
+    pub cursor: u32,
     pub samples: String,
     pub batches: String,
     /// Vertical tick labels, from top to bottom.
@@ -20,6 +21,7 @@ pub struct SolverChart {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct SolverPoint {
+    pub x: f64,
     /// Horizontal tick, empty between labelled batches.
     pub tick: String,
     /// Fractions of the chart height measured from the bottom.
@@ -81,6 +83,7 @@ impl SolverChart {
                 let duration = (ms - pair[0].1) as f64 / 1000.0;
                 let batch = i + first;
                 SolverPoint {
+                    x: i as f64 / last as f64,
                     tick: if ticks.contains(&i) { batch.to_string() } else { String::new() },
                     time: duration / seconds,
                     count: f64::from(count) / ceiling as f64,
@@ -90,6 +93,7 @@ impl SolverChart {
             })
             .collect();
         Some(Self {
+            cursor: (last * 2 / 3) as u32,
             samples: words::grouped(total.into()),
             batches: format!("{batches} logged batches"),
             times: vec![format!("{seconds}s"), format!("{}s", seconds / 2.0), "0s".into()],

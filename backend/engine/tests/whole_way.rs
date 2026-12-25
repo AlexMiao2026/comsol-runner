@@ -90,7 +90,7 @@ fn a_window_hears_of_every_change_and_of_none() {
     while !next().paused {}
     assert!(from.elapsed() < Duration::from_secs(1), "the change came after {:?}", from.elapsed());
     let from = Instant::now();
-    next();
+    assert!(matches!(window.receive::<Answer>().unwrap(), Some(Answer::Pulse(_) | Answer::State(_))));
     assert!(from.elapsed() < PULSE + Duration::from_secs(1), "nothing was said for {:?}", from.elapsed());
     engine.quit();
 }

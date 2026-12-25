@@ -7,8 +7,33 @@ use serde::{Deserialize, Serialize};
 pub enum Request {
     /// The files in one folder.
     Inside { folder: String },
+    /// The command needs the path and contents together.
+    Details { folder: String },
     /// Read several folders together for search and bulk selection.
-    Index { folders: Vec<String> },
+    Index { folders: Vec<Search> },
+}
+
+/// Only words that were not found in the folder metadata still need to match a path.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Search {
+    pub id: String,
+    pub words: Vec<String>,
+}
+
+impl Search {
+    pub fn new(folder: &Folder, words: &[String]) -> Self {
+        let text = format!("{} {} {} {}", folder.id, folder.name, folder.project, folder.agent).to_lowercase();
+        let words = words.iter().filter(|word| !text.contains(word.as_str())).cloned().collect();
+        Self { id: folder.id.clone(), words }
+    }
+
+    pub fn accepts(&self, file: &Inside) -> bool {
+        if self.words.is_empty() {
+            return true;
+        }
+        let path = format!("{}/{}/{}", self.id, file.category.id(), file.name).to_lowercase();
+        self.words.iter().all(|word| path.contains(word))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

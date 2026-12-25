@@ -5,6 +5,8 @@ generate_module_map = false
 generate_immutable_records = true
 
 [crates.comsolq_pages.bindings.swift]
+# Reassemble compact sections in local value copies before publishing a view.
+generate_immutable_records = false
 ffi_module_filename = "pagesFFI"
 
 # SwiftUI and Foundation have types with these names.

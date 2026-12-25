@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension Font {
-    public static let page = Font.system(size: 13)
-    public static let small = Font.system(size: 12)
-    public static let strong = Font.system(size: 13, weight: .semibold)
-    public static let code = Font.system(size: 12, design: .monospaced)
+    public static let page = Font.system(size: Metrics.bodySize)
+    public static let small = Font.system(size: Metrics.smallSize)
+    public static let strong = Font.system(size: Metrics.bodySize, weight: .semibold)
+    public static let code = Font.system(size: Metrics.smallSize, design: .monospaced)
 }
 
 /// The usual button. A picked one stays lit.
