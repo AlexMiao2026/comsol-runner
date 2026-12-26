@@ -63,7 +63,7 @@ Needs Rust 1.95 or newer, on Windows also Node 22.12 or newer and Microsoft's C+
 ### With Builder
 
 If you use the shared Builder, choose **R** in Builder General or use the launcher in this
-repository. The launcher looks for `0_devControl/builder` under a parent folder. Set `BUILDER_HOME`
+repository. The launcher looks for `Rust_Tauri/builder_app/engine` under a parent folder. Set `BUILDER_HOME`
 to the Builder folder if it lives elsewhere.
 
 | Task | Windows | Mac |
