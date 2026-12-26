@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Files } from "./files/Files";
 import { Projects } from "./projects/Projects";
 import { Jobs } from "./jobs/Jobs";
@@ -27,13 +27,13 @@ export function Window() {
   );
 }
 
-function PageOf({ page, timelineOptions }: { page: Page; timelineOptions: TimelineOptions }) {
+const PageOf = memo(function PageOf({ page, timelineOptions }: { page: Page; timelineOptions: TimelineOptions }) {
   if ("queue" in page) return <Queue view={page.queue} options={timelineOptions} />;
   if ("jobs" in page) return <Jobs view={page.jobs} />;
   if ("projects" in page) return <Projects view={page.projects} />;
   if ("files" in page) return <Files view={page.files} />;
   return <Settings key={page.settings.visit} view={page.settings} timelineOptions={timelineOptions} />;
-}
+});
 
 function LostLine({ lost }: { lost: Lost }) {
   return (

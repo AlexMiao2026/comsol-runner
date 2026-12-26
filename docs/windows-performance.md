@@ -54,3 +54,30 @@ The Jobs window tree read 2,176,072 bytes and wrote 2,195,677 bytes. Projects ha
 of reads, with 6.661% CPU in the browser process alone. Board power changed substantially between
 pages. Treat the per-process CPU and GPU readings as short samples and compare repeated runs.
 The example hover test took 181.19 ms of script and 868.77 ms of task time for 288 moves.
+
+## Stage 1. Jobs and Projects
+
+A first prototype skipped idle lists. It missed the fixture's five running rows. The watch
+socket on the original baseline showed 281 live jobs, with no changed jobs or next-up lists in
+the next six pulses. Elapsed times still changed. That prototype was discarded.
+
+The Windows channel compares the rendered fields and sends only changes. A change to job choices,
+including their order or selection, sends a full frame. The window retains at most one comparison
+frame. The serialized job list is limited to 384 KiB and other inspector fields to 64 KiB before
+parsing. The size and count limits select a full update. They never truncate the displayed data.
+Switching pages discards the previous comparison. The refresh rate is unchanged.
+
+| Stage | Window | Seconds | CPU % | MiB | GPU ms | Package W | Board W | Engine CPU % | Engine MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Inspectors | Jobs | 21.35 | 1.610 | 113.85 | 11.63 | 24.63 | 29.00 | 0.073 | 12.20 |
+| Inspectors | Projects | 21.406 | 12.628 | 111.53 | 9.68 | 29.58 | 45.59 | 0.073 | 12.37 |
+
+Jobs read 148,872 bytes and wrote 153,669 bytes. The Projects sample used more CPU and GPU than
+the initial baseline. Its browser process alone used 5.110% and the window tree read 16,590,037
+bytes. Both inspector pages used less private memory in this run. These figures cannot establish
+a general saving across pages. In a separate test, changing a queued job's priority updated the
+selection. Project focus survived chart updates, navigation and a reload.
+
+The earlier 53457eb comparison gave Jobs 1.774% and 1.783% CPU and 107.85 and 106.84 MiB,
+against a repeated baseline of 2.598% and 111.07 MiB. Projects ranged from 4.538% to 6.253%
+against 5.517%. Those runs used the older engine and are excluded from this comparison.

@@ -7,6 +7,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod changes;
+mod snapshot;
+
+use snapshot::Snapshot;
 
 use comsolq_pages::queue::labels::{self, LabelBox};
 use comsolq_pages::shared::Sidebar;
@@ -33,21 +36,16 @@ struct Page(Arc<Mutex<Option<Listener>>>);
 
 struct Listener {
     channel: Channel<Frame>,
-    previous: Option<serde_json::Value>,
+    previous: Option<Snapshot>,
 }
 
 impl Listener {
-    fn show(&mut self, view: View) {
-        // Cache only a bounded live frame. Complete lists and file trees never enter this cache.
-        let live = matches!(&view.page, Some(comsolq_pages::Page::Queue(queue))
-            if (queue.reuse_lists || (queue.rows.is_empty() && queue.finished.is_empty()))
-                && queue.active.len() <= 32 && queue.selected.is_none()
-                && queue.schedule.lanes.iter().map(|lane| lane.clips.len()).sum::<usize>() <= 256);
-        let current = live.then(|| serde_json::to_value(&view).ok()).flatten();
+    fn show(&mut self, mut view: View) {
+        let current = Snapshot::capture(&mut view);
         let frame = if let (Some(old), Some(new)) = (&self.previous, &current)
-            && old["page"]["queue"]["reuseLists"] == new["page"]["queue"]["reuseLists"]
+            && old.matches(new)
         {
-            let Some(changes) = changes::between(old, new) else { return };
+            let Some(changes) = changes::between(&old.fields, &new.fields) else { return };
             Frame::Changes { changes }
         } else {
             Frame::View(Box::new(view))
