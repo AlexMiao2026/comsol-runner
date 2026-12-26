@@ -23,6 +23,7 @@ const LETTER: f64 = 8.0;
 #[derive(Debug, Default)]
 pub struct Memory {
     visited: bool,
+    suspended: bool,
     list: Option<list::List>,
     open: HashSet<String>,
     /// Search expands paths to matching files until the user folds them.
@@ -281,13 +282,16 @@ impl Memory {
                 self.list = list.then(list::List::default);
                 if list {
                     // Tree requests may contain just paths. Refresh their metadata for the list.
-                    self.index.clear();
-                    self.pending.clear();
+                    self.index.retain(|key, _| self.tick_on_read.contains(key));
+                    self.pending.retain(|query| self.tick_on_read.contains(&query.id));
                 } else {
+                    // A tree can immediately reuse full manifests from the list.
                     let need = state
                         .folders
                         .iter()
-                        .filter(|f| self.open.contains(&f.id) && !self.index.contains_key(&f.id))
+                        .filter(|f| {
+                            (self.open.contains(&f.id) || !self.matches_folder(f)) && !self.index.contains_key(&f.id)
+                        })
                         .cloned()
                         .collect();
                     return Ok(self.load(need));
@@ -443,6 +447,7 @@ impl Memory {
     pub fn arrive(&mut self, job: &str, state: &State) -> Next {
         self.list = None;
         self.visited = true;
+        self.suspended = false;
         self.open.clear();
         self.folded_matches.clear();
         self.find.clear();
@@ -510,6 +515,11 @@ impl Memory {
 
     pub(crate) fn refresh(&mut self, state: &State) -> Next {
         self.selection.refresh(state);
+        if self.suspended
+            || (self.list.is_none() && self.index.is_empty() && self.words.is_empty() && self.open.is_empty())
+        {
+            return Next::Draw;
+        }
         let ids: HashMap<_, _> = state.folders.iter().map(|f| (&f.id, f)).collect();
         self.index.retain(|id, _| ids.contains_key(id));
         self.tick_on_read.retain(|id| ids.contains_key(id));

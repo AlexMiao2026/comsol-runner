@@ -426,6 +426,15 @@ fn list_only_reads_the_first_page_until_a_global_sort_or_selection() {
     let last = memory.view(&state).list.unwrap();
     assert_eq!(last.lines[99].modified, "—");
     assert!(last.previous && !last.next);
+    memory.leave();
+    assert!(memory.index.is_empty());
+    assert_eq!(memory.refresh(&state), Next::Draw);
+    let reload = request(memory.enter(&state));
+    memory.answered(
+        &reload,
+        &Answer::Index([("J1".into(), sample(500.)), ("J2".into(), sample(300.)), ("J3".into(), sample(100.))].into()),
+    );
+    assert_eq!(memory.view(&state).list.unwrap().position, last.position);
     memory.act(Layout { list: false }, &state).unwrap();
     let tree = memory.view(&state);
     assert!(tree.list.is_none());

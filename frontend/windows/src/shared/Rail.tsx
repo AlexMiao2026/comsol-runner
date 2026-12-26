@@ -26,7 +26,7 @@ const Chart = memo(function Chart({ data }: { data: Sidebar }) {
   </button>;
 });
 
-export function Rail({ data, tabs, live, example }: { data: Sidebar; tabs: Tab[]; live: string; example: boolean }) {
+export const Rail = memo(function Rail({ data, tabs, live, example }: { data: Sidebar; tabs: Tab[]; live: string; example: boolean }) {
   const [folded, fold] = useState(false);
   return <header className={"rail" + (folded ? " folded" : "")}>
     <div className="brand"><svg viewBox="0 0 28 28" aria-hidden="true">
@@ -53,4 +53,4 @@ export function Rail({ data, tabs, live, example }: { data: Sidebar; tabs: Tab[]
     <Chart data={data} />
     <footer>{example ? "Preview · Sample data" : live}</footer>
   </header>;
-}
+});

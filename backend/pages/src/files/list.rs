@@ -136,7 +136,18 @@ impl Entry<'_> {
 }
 
 impl Memory {
+    /// Selections own their exact paths. A global sort can release its large manifest
+    /// when the page closes without losing a tick, a preview or the current position.
+    pub(crate) fn leave(&mut self) {
+        if self.list.is_some() && self.tick_on_read.is_empty() {
+            self.suspended = true;
+            self.index = Default::default();
+            self.pending = Default::default();
+        }
+    }
+
     pub(crate) fn enter(&mut self, state: &State) -> Next {
+        self.suspended = false;
         if !self.visited {
             self.visited = true;
             self.list = Some(List::default());
@@ -150,6 +161,9 @@ impl Memory {
         self.read_list(state)
     }
     pub(super) fn read_list(&mut self, state: &State) -> Next {
+        if self.suspended {
+            return Next::Draw;
+        }
         let Some(list) = &self.list else { return Next::Draw };
         let mut need = Vec::new();
         let mut count = 0;

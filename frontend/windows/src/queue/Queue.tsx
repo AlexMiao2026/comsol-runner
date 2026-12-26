@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import type { Count, QueueView, TimelineOptions } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { Search } from "../shared/Search";
@@ -12,31 +12,11 @@ import { Schedule, TimelineControls } from "./Schedule";
 /** Queue status and actual runs above the waiting and ended jobs. */
 export function Queue({ view, options }: { view: QueueView; options: TimelineOptions }) {
   useEffect(() => cancelGesture, []);
-  const project = view.projects.find(item => item.choice.picked)?.choice.name ?? "";
   return (
     <section className="page" id="queue" aria-label="Queen"
       onPointerOver={(event) => highlight(event.target)} onPointerLeave={() => highlight(null)}
       onFocus={(event) => highlight(event.target)} onBlur={() => highlight(null)}>
-      <div className="queue-heading tools">
-        <h2>Queen</h2>
-        <label className="projects">
-          <Icon shape="folder" />
-          <select aria-label="Project" title={project || "All projects"} value={project}
-            onChange={event => act({ project: { name: event.currentTarget.value } })}>
-            <option value="">All projects</option>
-            {view.projects.map(({ choice }) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
-          </select>
-        </label>
-        <button type="button" className="pause" aria-pressed={view.paused}
-          title={[view.finish, view.paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
-          onClick={() => act({ pause: { paused: !view.paused } })}>
-          <Icon shape={view.paused ? "running" : "paused"} />
-          {view.paused ? "Resume queue" : "Pause queue"}
-        </button>
-      </div>
-      <div id="counts" role="group" aria-label="Jobs by state">
-        {view.counts.map(count => <CountButton key={count.look} count={count} />)}
-      </div>
+      <Summary projects={view.projects} paused={view.paused} finish={view.finish} counts={view.counts} />
       <div className="timeline-card">
         <div className="timeline-heading"><h2>Run timeline</h2>
           <TimelineControls options={options} schedule={view.schedule} />
@@ -81,3 +61,31 @@ function CountButton({ count: { look, jobs, word, picked } }: { count: Count }) 
     </button>
   );
 }
+
+const Summary = memo(function Summary({ projects, paused, finish, counts }: Pick<QueueView, "projects" | "paused" | "finish" | "counts">) {
+  const project = projects.find(item => item.choice.picked)?.choice.name ?? "";
+  return (
+    <>
+      <div className="queue-heading tools">
+        <h2>Queen</h2>
+        <label className="projects">
+          <Icon shape="folder" />
+          <select aria-label="Project" title={project || "All projects"} value={project}
+            onChange={event => act({ project: { name: event.currentTarget.value } })}>
+            <option value="">All projects</option>
+            {projects.map(({ choice }) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
+          </select>
+        </label>
+        <button type="button" className="pause" aria-pressed={paused}
+          title={[finish, paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
+          onClick={() => act({ pause: { paused: !paused } })}>
+          <Icon shape={paused ? "running" : "paused"} />
+          {paused ? "Resume queue" : "Pause queue"}
+        </button>
+      </div>
+      <div id="counts" role="group" aria-label="Jobs by state">
+        {counts.map(count => <CountButton key={count.look} count={count} />)}
+      </div>
+    </>
+  );
+});

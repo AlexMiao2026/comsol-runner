@@ -21,7 +21,7 @@ struct WindowFrame: View {
             HStack(spacing: 0) {
                 if let view {
                     if !narrow {
-                        Rail(view: view, compact: compact || folded, locked: compact, toggle: { folded.toggle() }, send: send)
+                        Rail(view: view, compact: compact || folded, locked: compact, toggle: { folded.toggle() }, send: send).equatable()
                     }
                     VStack(spacing: 0) {
                         if narrow { top(view) }

@@ -291,14 +291,20 @@ impl Desk {
                 && self.lost.is_none()
                 && let Some(state) = self.state.as_deref()
             {
-                let current = (title(state), words::clock(state.now), files::free(state), words::day(state.now));
+                let current = (
+                    title(state),
+                    words::clock(state.now),
+                    files::free(state),
+                    words::day(state.now),
+                    Sidebar::from_state(state),
+                );
                 if !draw && status.as_ref() != Some(&current) {
                     draw = status.as_ref().is_none_or(|old| old.3 != current.3)
                         || !screen.files_status(
                             current.0.clone(),
                             current.1.clone(),
                             current.2.clone(),
-                            Sidebar::from_state(state),
+                            current.4.clone(),
                         );
                 }
                 status = Some(current);
@@ -443,6 +449,9 @@ impl Desk {
             && let Some(state) = self.state.as_deref()
         {
             self.queue.act(QueueIntent::CancelDrag, state);
+        }
+        if self.page == PageName::Files && page != PageName::Files {
+            self.files.leave();
         }
         self.page = page;
         if page == PageName::Settings {

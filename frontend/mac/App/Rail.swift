@@ -2,7 +2,14 @@ import Backend
 import Shared
 import SwiftUI
 
-struct Rail: View {
+struct Rail: View, Equatable {
+    // Timeline ticks do not change navigation or the ten-second history buckets.
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.compact == b.compact && a.locked == b.locked && a.view.tabs == b.view.tabs &&
+        a.view.sidebar == b.view.sidebar && a.view.clock == b.view.clock &&
+        a.view.example == b.view.example && a.view.lost == b.view.lost
+    }
+
     let view: WindowView
     let compact: Bool
     let locked: Bool

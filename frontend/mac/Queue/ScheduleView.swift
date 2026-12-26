@@ -137,19 +137,7 @@ struct ScheduleView: View {
         return HStack(spacing: 0) {
             Text("\(sample.label) \(sample.usage)")
                 .lineLimit(1).frame(width: labelWidth + slotsWidth, alignment: .leading)
-            Canvas { context, size in
-                for (index, bar) in lane.bars.enumerated() {
-                    let height = bar.height * size.height
-                    let box = CGRect(x: bar.left * size.width + 0.7, y: size.height - height,
-                                     width: max(1, bar.width * size.width - 1.4), height: height)
-                    let color = bar.reading.tone == .good ? Palette.accent : bar.reading.tone.color
-                    context.fill(Path(roundedRect: box, cornerRadius: 1), with: .color(color))
-                    if index == ramColumn {
-                        let target = CGRect(x: box.minX, y: 0, width: box.width, height: size.height)
-                        context.stroke(Path(target), with: .color(Palette.text), lineWidth: 1)
-                    }
-                }
-            }
+            MemoryStrip(bars: lane.bars, ramColumn: ramColumn).equatable()
             .frame(width: historyWidth, height: 16)
             .contentShape(.rect)
             .onContinuousHover { phase in
@@ -328,5 +316,38 @@ private struct IdleBand: View {
         .clipped()
         .accessibilityLabel(gap.about)
         .help(gap.about)
+    }
+}
+
+// Labels can move every second. Only heights, colours and the hover outline paint the strip.
+private struct MemoryStrip: View, Equatable {
+    let bars: [RamBar]
+    let ramColumn: Int?
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        guard a.ramColumn == b.ramColumn, a.bars.count == b.bars.count else { return false }
+        for (left, right) in zip(a.bars, b.bars) {
+            if left.left != right.left || left.width != right.width ||
+                left.height != right.height || left.reading.tone != right.reading.tone { return false }
+        }
+        return true
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            for (index, bar) in bars.enumerated() {
+                let height = bar.height * size.height
+                let box = CGRect(x: bar.left * size.width + 0.7, y: size.height - height,
+                                 width: max(1, bar.width * size.width - 1.4), height: height)
+                let color = bar.reading.tone == .good ? Palette.accent : bar.reading.tone.color
+                if height > 0 {
+                    context.fill(Path(roundedRect: box, cornerRadius: 1), with: .color(color))
+                }
+                if index == ramColumn {
+                    let target = CGRect(x: box.minX, y: 0, width: box.width, height: size.height)
+                    context.stroke(Path(target), with: .color(Palette.text), lineWidth: 1)
+                }
+            }
+        }
     }
 }

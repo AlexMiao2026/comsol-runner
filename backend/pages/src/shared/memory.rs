@@ -24,6 +24,20 @@ pub fn ram(state: &State, id: &str) -> RamReading {
 
 impl RamReading {
     pub(crate) fn new(label: String, sample: Option<Ram>) -> Self {
+        Self::reading(label, sample, None)
+    }
+
+    pub(crate) fn history(center: i64, sample: Option<Ram>) -> Self {
+        let Some(sample) = sample else {
+            return Self::new(words::clock_seconds(center as f64 / 1000.), None);
+        };
+        // The tooltip already includes the local time printed beside the chart.
+        let when = words::stamp(sample.at_ms as f64 / 1000.);
+        let label = when.rsplit_once(' ').unwrap().1.to_owned();
+        Self::reading(label, Some(sample), Some(when))
+    }
+
+    fn reading(label: String, sample: Option<Ram>, when: Option<String>) -> Self {
         let Some(sample) = sample else {
             return Self {
                 about: format!("{label} · No data"),
@@ -40,11 +54,26 @@ impl RamReading {
             Pressure::Freeze => ("Very high", Tone::Warn),
             Pressure::Stop => ("Critical", Tone::Bad),
         };
-        let when = words::stamp(sample.at_ms as f64 / 1000.);
+        let when = when.unwrap_or_else(|| words::stamp(sample.at_ms as f64 / 1000.));
         let total = words::gb(f64::from(sample.total_mb) / 1024.);
         let usage = format!("{:.1} / {total}", f64::from(sample.used_mb) / 1024.);
         let percent = format!("{:.0}%", sample.fraction() * 100.);
         let about = format!("{when} · {usage} used ({percent}) · {pressure} pressure");
         Self { label, usage, percent, pressure: pressure.into(), tone, about }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_history_keeps_local_time_down_to_the_second() {
+        for ms in [0, 86_399_000, 1_800_021_374_694] {
+            let bar = RamReading::history(ms, None);
+            let stamp = words::stamp(ms as f64 / 1000.);
+            assert!(stamp.ends_with(&bar.label));
+            assert_eq!(bar.about, format!("{} · No data", bar.label));
+        }
     }
 }

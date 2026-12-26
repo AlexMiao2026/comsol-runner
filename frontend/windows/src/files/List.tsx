@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Cleaning, FileList, FileOrder } from "../shared/contract";
 import { send } from "../shared/runner";
 import { Tick } from "../shared/Tick";
@@ -8,7 +9,7 @@ const columns: Record<FileOrder, string> = {
   size: "Size", created: "Created", modified: "Modified",
 };
 
-export function List({ data, cleaning }: { data: FileList; cleaning: Cleaning }) {
+export const List = memo(function List({ data, cleaning }: { data: FileList; cleaning: Cleaning }) {
   const tick = (folder: string, picked: boolean) => send({ files: { tick: { folder, picked } } });
   return <>
     <div className="table file-list" key={data.position} tabIndex={0} aria-label="File list">
@@ -44,4 +45,4 @@ export function List({ data, cleaning }: { data: FileList; cleaning: Cleaning })
       <button disabled={!data.next} aria-label="Next files" onClick={() => send({ files: { step: { forward: true } } })}>→</button>
     </div>
   </>;
-}
+});

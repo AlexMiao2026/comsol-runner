@@ -1,6 +1,6 @@
 //! Numbers, sizes and times in words, the same in the window, in the commands and in the engine's sentences.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, Timelike};
 
 /// `1 core`, `8 cores`
 pub fn plural(n: impl Into<i64>, word: &str) -> String {
@@ -62,7 +62,14 @@ pub fn day(time: f64) -> chrono::NaiveDate {
 
 /// `14:05`
 pub fn clock(time: f64) -> String {
-    local(time).format("%H:%M").to_string()
+    let t = local(time);
+    format!("{:02}:{:02}", t.hour(), t.minute())
+}
+
+/// Labels for the time axis keep seconds even when the RAM sample is missing.
+pub fn clock_seconds(time: f64) -> String {
+    let t = local(time);
+    format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second())
 }
 
 /// A time, with the date unless it is today: `14:05`, `21 Dec, 14:05`

@@ -32,7 +32,11 @@ function Get-DesktopReadings([bool]$Hidden) {
     $rows = foreach ($task in $tasks | Where-Object { $_.ProcessId -in ($group + $EngineId) }) {
         $stat = $stats | Where-Object IDProcess -eq $task.ProcessId
         if (!$stat) { throw 'Process set changed during measurement.' }
-        [pscustomobject]@{ id=$task.ProcessId; privateWS=$stat.WorkingSetPrivate
+        $role = if ($task.ProcessId -eq $WindowId) { 'window' }
+                elseif ($task.ProcessId -eq $EngineId) { 'engine' }
+                elseif ($task.CommandLine -match '--type=([a-z-]+)') { $Matches[1] }
+                else { 'browser' }
+        [pscustomobject]@{ role=$role; id=$task.ProcessId; privateWS=$stat.WorkingSetPrivate
             cpu=([double]$task.KernelModeTime + [double]$task.UserModeTime) / 1e4
             read=$task.ReadTransferCount; written=$task.WriteTransferCount }
     }
@@ -56,6 +60,12 @@ function Write-Interval([bool]$Hidden) {
         $ids = @($a.rows | Where-Object { ($_.id -eq $EngineId) -eq ($component -eq 'Engine') } | ForEach-Object id)
         $old = $a.rows | Where-Object id -in $ids
         $new = $b.rows | Where-Object id -in $ids
+        if ($env:DESKTOP_CPU_DETAIL -eq '1') {
+            foreach ($item in $new) {
+                $before = $old | Where-Object id -eq $item.id
+                '  {0} CPU {1:F3}%' -f $item.role, (($item.cpu - $before.cpu) / (10 * $elapsed))
+            }
+        }
         $totals = @{}
         foreach ($key in 'cpu','read','written','privateWS') {
             $u = ($old | Measure-Object -Property $key -Sum).Sum

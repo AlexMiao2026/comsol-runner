@@ -2,7 +2,6 @@
 
 use super::axis::Window;
 use crate::shared::{Ram, RamReading, Sample};
-use comsolq_shared::words;
 use serde::Serialize;
 
 const COLUMNS: usize = 72;
@@ -37,9 +36,8 @@ pub(super) fn bars(window: &Window, samples: &[Sample]) -> Vec<RamBar> {
         .enumerate()
         .map(|(index, sample)| {
             let left = index as f64 * width;
-            let time = sample.map_or_else(|| window.time(left + width / 2.), |r| r.at_ms);
-            let label = words::stamp(time as f64 / 1000.)[11..].to_owned();
-            RamBar { left, width, height: sample.map_or(0., Ram::fraction), reading: RamReading::new(label, sample) }
+            let reading = RamReading::history(window.time(left + width / 2.), sample);
+            RamBar { left, width, height: sample.map_or(0., Ram::fraction), reading }
         })
         .collect()
 }
