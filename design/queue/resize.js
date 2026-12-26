@@ -5,7 +5,7 @@
   const { $ } = panel;
   const queue = panel.page("queue");
   const lanes = $("lanes");
-  const key = "queen.plotHeights";
+  const key = "queen.dusk.plotHeights";
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   let saved = new Map();
   try {
@@ -72,11 +72,11 @@
     }
     plots = data;
     minimum = plots.map(({ rows }) => Math.max(64, rows * 4));
-    const defaults = plots.map(({ rows }) => Math.max(80, rows * 6));
+    const defaults = plots.map(({ rows }) => Math.max(72, rows * (innerHeight <= 925 ? 4 : 4.8)));
     // On small screens the page grows with its contents. Use the viewport in both layouts.
     const top = lanes.getBoundingClientRect().top + scrollY + $("page-queue").scrollTop;
     const controls = $("tools").offsetHeight + $("bulk").offsetHeight;
-    const footer = document.querySelector(".sample-status").offsetHeight;
+    const footer = 46; // Card gutters and room below the table.
     const stacked = matchMedia("(max-width: 560px)").matches;
     const labels = stacked ? sum([...lanes.querySelectorAll(".lane-name")].map((node) => node.offsetHeight)) : 0;
     const ram = panel.timeline.showRam ? (stacked ? 39 : 20) : 0;

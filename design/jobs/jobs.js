@@ -96,6 +96,9 @@
           metric("Progress", progress, stage),
           metric("Priority", priorityLabel(priority), ""),
         ]);
+        const progressCell = metrics.children[3];
+        progressCell.classList.toggle("live-metric", Boolean(entry.active.length));
+        if (entry.active.length) progressCell.style.setProperty("--done", progress);
         detail.update(entry);
       },
     };

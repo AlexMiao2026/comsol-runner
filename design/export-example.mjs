@@ -25,6 +25,13 @@ const inside = {};
 for (const { id } of state.folders) inside[id] = await window.sampleEngine.files(id);
 
 /* What only the simulation needs. */
+// The HTML preview models file times before the desktop file view has them.
+for (const files of Object.values(inside)) {
+  for (const file of files) {
+    delete file.createdAt;
+    delete file.modifiedAt;
+  }
+}
 for (const machine of state.machines) {
   delete machine.speed;
   if (machine.gpu) delete machine.gpu.speed;

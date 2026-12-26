@@ -114,6 +114,8 @@
       return el("div", { class: "c-" + key, role: "cell" }, field.wrapper || field.node, texts[key]);
     }),
     progress, ...times, el("div", { class: "c-act", role: "cell" }, act, inspect));
+    const headings = document.querySelectorAll("#list .head > div");
+    Array.from(cells.children).forEach((cell, i) => cell.dataset.label = headings[i].textContent);
     const node = el("div", { class: "row", role: "row", "data-id": id, on: { pointerenter: () => queue.light(id), pointerleave: () => queue.light(null) } }, cells, preview);
 
     return {

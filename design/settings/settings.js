@@ -163,10 +163,10 @@
     const [name, tone] = ram ? { normal: ["Normal", "good"], hold: ["High", "warn"],
       freeze: ["Very high", "warn"], stop: ["Critical", "bad"] }[ram.pressure] : ["", "plain"];
     return [
-      metric("CPU cores", `COMSOL ${cpu}`, `others ${Math.round(m.others.cores)}`, cpu / m.cores),
+      metric("COMSOL CPU use", m.online ? `${cpu} of ${m.cores} cores` : "No data", m.online ? `Other apps use ${plural(Math.round(m.others.cores), "core")}` : "—", cpu / m.cores),
       metric("RAM used", ram ? `${(ram.usedMb / 1024).toFixed(1)} / ${gb(ram.totalMb / 1024)}` : "No data",
         el("span", { class: tone }, ram ? `${Math.round(percent * 100)}% · ${name} pressure` : "—"), percent),
-      metric("Disk", `${gb(m.disk)} of ${gb(m.diskTotal)} free`, "Space in use", 1 - m.disk / m.diskTotal),
+      metric("Free disk space", `${gb(m.disk)} of ${gb(m.diskTotal)}`, `${Math.round(100 * m.disk / m.diskTotal)}% free`, m.disk / m.diskTotal),
     ];
   }
 

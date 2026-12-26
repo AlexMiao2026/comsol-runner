@@ -19,8 +19,10 @@ See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/ro
 
 ## Look at the design
 
-Open [`design/index.html`](design/index.html) in a browser. Nothing has to be installed. The jobs are invented.
-Time runs at normal speed. No new jobs arrive on their own.
+Open [`design/index.html`](design/index.html) in a browser. Nothing has to be installed.
+The V2 design previews a fifth page, Projects, and a new file list. The desktop apps still have four pages.
+Jobs and file times are simulated. Time runs at normal speed. No new jobs arrive on their own.
+See [screenshots of all five pages](design/previews/) for the layout at 1464 × 916.
 
 Queen starts with the last 15 minutes. Pick 15 minutes, 1 hour, 4 hours or 24 hours, or scroll
 over the timeline to zoom around the pointer. The window remembers custom ranges too.
@@ -42,7 +44,8 @@ before moving on to lower priorities.
 |---|---|
 | Queen | Choose a project to filter the counts, timeline and queue. Click a row or bar to toggle its preview. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
 | Jobs | Choose **Open in Jobs** on Queen to inspect a run. Search, filter by status, inspect parameters and logs, or change a queued job's settings. |
-| Files | Expand a job in the tree. Select a folder or individual files, copy their paths, then choose **Remove**. Review the exact paths in the confirmation dialog. Try Cancel, then remove and undo. |
+| [Projects](design/index.html#page=projects) | Search or filter the project list. Open a job, view storage by category or go to Queen or Files with the project selected. |
+| [Files](design/index.html#page=files) | Sort by type, creation time or last change. Select files and switch between **List** and **Tree**. Copy paths, choose **Remove**, review the exact paths and try undo. |
 | Settings | Show or hide RAM and Next up, change the recording interval, or drag the white line to limit cores or memory. On the Mac card, try **Stop helper**, cancel the stop while jobs run or reconnect later. |
 
 In [`#scene=offline`](design/index.html#scene=offline), click the yellow dot beside Mac to open
@@ -124,7 +127,7 @@ To open the live window, omit `--example` on Windows or `--args --example` on th
 |---|---|
 | [`backend/`](ARCHITECTURE.md) | Rust: the engine, what the pages show, the command `comsolq`, and what they share. In the engine also its [database](backend/engine/database/README.md), a COMSOL script that runs a model file, and one that measures how much memory models need |
 | [`frontend/`](ARCHITECTURE.md) | the windows: `windows/` with Tauri and React, `mac/` in SwiftUI |
-| [`design/`](design/index.html) | the four pages as plain HTML, CSS and JavaScript, with a simulated engine |
+| [`design/`](design/index.html) | five preview pages in plain HTML, CSS and JavaScript, with a simulated engine |
 | [`plan/`](plan/) | [requirements](plan/requirements.md) with the owner's words, [design](plan/design.md), [roadmap](plan/roadmap.md) |
 | [`docs/agents/`](docs/agents/README.md) | how an AI agent controls the runner: [guide](docs/agents/README.md), [commands](docs/agents/commands.md), [script rules](docs/agents/script.md), [memory](docs/agents/memory.md), [problems](docs/agents/problems.md), [example script](docs/agents/TipSweep.java) |
 | [`research/`](research/README.md) | what our own runs show, how much memory models need, how an AI agent can be told something, existing tools, COMSOL's licence, interfaces, Rust and Tauri |

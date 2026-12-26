@@ -210,7 +210,8 @@
         width: unit * size / 12, height: size * 1.12, preserveAspectRatio: "none" },
         panel.svg("text", { x: "50%", y: 11, "text-anchor": "middle", textLength: unit - 1,
           lengthAdjust: "spacingAndGlyphs" }, number)),
-      el("span", null, name), kind === "next" && panel.priorityMark(job.priority),
+      el("span", null, name), full && (width > 225 || kind === "next") && el("small", { class: "clip-cores" },
+        plural(kind === "next" ? panel.nextUp.get(job.id).cores : job.cores, "core")), kind === "next" && panel.priorityMark(job.priority),
     ]);
   }
 

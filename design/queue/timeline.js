@@ -106,7 +106,7 @@
 
   function tickMarks(start, end, x, width, duration, bands, detached) {
     const step = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 43200]
-      .find((n) => n * width >= duration * 95) || Math.ceil(duration / 4);
+      .find((n) => n * width >= duration * (duration < 60 ? 95 : 80)) || Math.ceil(duration / 4);
     const ticks = [];
     const inset = step < 1 ? 45 : 30;
     // Skip whole gaps even when zoomed down to milliseconds.

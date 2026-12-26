@@ -287,7 +287,7 @@
     let folder = sim.folders.find((f) => f.id === id);
     if (!folder) {
       const batch = sim.batches.find((b) => b.id === id);
-      folder = { id, name: batch ? batch.name : job.name, project: job.project, agent: job.agent, files: [] };
+      folder = { id, openedAt: sim.now, name: batch ? batch.name : job.name, project: job.project, agent: job.agent, files: [] };
       sim.folders.unshift(folder);
     }
     for (const [name, mb] of [[job.file, 0.02], ...job.inputs]) {
@@ -317,6 +317,18 @@
   const jobsOf = (folder) => sim.jobs.filter((j) => (j.batch || j.id) === folder.id);
   const isOpen = (folder) => jobsOf(folder).some((j) => !isEnded(j));
 
+  // Synthetic file events in the preview. Source files precede the run, while logs
+  // stay open during a solve. Archived folders have no live job object.
+  function fileTimes(folder, file) {
+    const job = file.run && sim.jobs.find(j => j.id === file.run);
+    const end = job?.endedAt ?? folder.endedAt ?? folder.openedAt;
+    const start = job?.run?.start ?? end - 1180;
+    const submitted = folder.openedAt ?? start - 90;
+    if (file.category === "original") return { createdAt: submitted, modifiedAt: submitted };
+    const createdAt = file.category === "logs" ? start : Math.max(start, end - 8);
+    return { createdAt, modifiedAt: Math.max(createdAt, end) };
+  }
+
   function publicFolder(folder) {
     const jobs = jobsOf(folder);
     const files = kept(folder);
@@ -335,7 +347,7 @@
   function filesIn(id) {
     const folder = sim.folders.find((f) => f.id === id);
     return folder ? kept(folder).map((f) => ({
-      category: f.category, name: relativeName(id, f), mb: f.mb, unfetched: f.category === "results" && !f.fetched,
+      ...fileTimes(folder, f), category: f.category, name: relativeName(id, f), mb: f.mb, unfetched: f.category === "results" && !f.fetched,
     })) : [];
   }
 
@@ -809,6 +821,8 @@
 
   /* Runs that began `ago` seconds before now, finished if their time is over. */
   function began(job, machine, ago, gpu) {
+    const folder = folderFor(job);
+    folder.openedAt = Math.min(folder.openedAt, sim.now - ago - 45);
     start(job, at(job, machine, gpu), sim.now - ago);
     advance(job, sim.now);
     return job;
@@ -846,8 +860,12 @@
     const mac = machineOf("mac");
     mac.coreLimit = 15;
     const layer = { ...STACK, file: "layer_stack.mph", inputs: [["layer_stack.mph", 34]] };
+    let submittedAt = sim.now - 30 * 60;
     function job(model, name, cores, fields, settings) {
       const sample = add({ ...model, name, ...fields });
+      // Space out the submissions already in the queue when the preview opens.
+      folderFor(sample).openedAt = submittedAt;
+      submittedAt += 125;
       Object.assign(sample.set, { cores }, settings);
       return sample;
     }

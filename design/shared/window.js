@@ -41,7 +41,7 @@
   }
 
   $("memory-settings").addEventListener("click", () => show("settings", { section: "recording" }));
-  $("zoom").addEventListener("change", () => changeTimeline({ minutes: Number($("zoom").value) }));
+
   Object.assign(panel, { timeline, timelineOptions, changeTimeline });
 
   // ------------------------------------------------------------------ pages
@@ -49,11 +49,16 @@
   /* Add a page. The object that comes back belongs to the files of its folder, which give it `draw()`,
    * called after every change while the page is shown, and `arrive(what)` if another page leads to it. */
   function addPage(id, name, html) {
-    const tab = button(name, "", () => show(id));
+    const tab = button([panel.icon("to" + id), el("span", null, name)], "", () => show(id));
+    tab.setAttribute("aria-label", name);
+    tab.title = name;
     tab.id = `to-${id}`;
     document.querySelector("nav").append(tab);
     const section = el("section", { id: `page-${id}`, class: "page", hidden: true, "aria-label": name });
     section.innerHTML = html;
+    if (id !== "queue") {
+      section.prepend(el("div", { class: "mast" }, el("h2", null, name)));
+    }
     document.querySelector("main").append(section);
     pages.set(id, { draw() {}, arrive() {} });
     return pages.get(id);
@@ -73,9 +78,9 @@
     }
     const running = [...panel.jobs.values()].filter((job) => isActive(job) && !job.lastSeen).length;
     const waiting = panel.state.jobs.filter(isWaiting).length;
-    document.title = running || waiting ? `${running} running, ${waiting} waiting` : "COMSOL runner";
+    document.title = "COMSOL runner · Sample data · " + running + " running, " + waiting + " waiting";
     const { enabled, interval } = panel.state.recording;
-    setText($("recording-summary"), enabled ? "Memory samples every " + interval + " s" : "Memory recording paused");
+    setText($("recording-summary"), enabled ? "Last 15 min · Every " + interval + " s" : "Recording paused");
     $("history").hidden = shown !== "queue";
     if (shown === "queue") {
       const { customSpan, spans } = timelineOptions();
@@ -85,6 +90,7 @@
       ]);
     }
     pages.get(shown).draw();
+    panel.drawRail();
   }
 
   /* The engine speaks at least every 2 seconds. After 5 silent seconds the window says so. */
@@ -113,7 +119,9 @@
   // ------------------------------------------------------------------ start
 
   function start(first) {
-    shown = first;
+    const target = query.get("page");
+    shown = pages.has(target) ? target : first;
+    $("zoom").addEventListener("change", () => changeTimeline({ minutes: Number($("zoom").value) }));
     $("start-engine").addEventListener("click", () => send({ action: "engine" }));
     addEventListener("resize", draw);
     window.sampleEngine.subscribe((state) => {

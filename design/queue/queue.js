@@ -6,6 +6,25 @@
   const STATES = [["running", "running", runningNow], ["waiting", "queued", isWaiting], ["done", "done", (j) => j.state === "done"], ["failed", "failed", (j) => j.state === "failed"], ["stopped", "stopped", (j) => j.state === "stopped"]];
 
   const queue = panel.addPage("queue", "Queen", `
+    <div class="queue-summary">
+      <div class="mast"><div class="intro"><h2>Queen</h2><label class="project-picker"><select id="projects" aria-label="Filter by project"></select></label></div><button type="button" id="pause-queue"></button></div>
+      <div id="counts" role="group" aria-label="Jobs by state"></div>
+    </div>
+    <div class="timeline-card">
+      <div class="timeline-top"><h2>Run timeline</h2><div id="history">
+    <button id="compress-idle" type="button" aria-pressed="false">Compress idle</button>
+    <div class="segments" role="group" aria-label="Zoom">
+      <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+      <select id="zoom" aria-label="Timeline range"></select>
+      <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+    </div>
+    <div class="segments">
+      <button type="button" id="earlier" title="Earlier" aria-label="Earlier">←</button>
+      <button type="button" id="later" title="Later" aria-label="Later">→</button>
+      <button type="button" id="live-time">Live</button>
+    </div>
+  </div>
+</div>
     <div id="tracks" role="group" aria-label="Run timeline">
       <div class="scale">
         <span class="computer-heading">Computer</span>
@@ -14,14 +33,13 @@
       </div>
       <div id="lanes"></div>
     </div>
+    </div>
     <div id="job-menu" class="priority-menu" role="menu" aria-label="Job actions" popover></div>
 
     <div class="tools" id="tools">
       <h2>Job queue</h2>
-      <div id="counts" role="group" aria-label="Jobs by state"></div>
-      <label class="project-picker"><select id="projects" aria-label="Filter by project"></select></label>
+      <button type="button" id="reset-filter" hidden></button>
       <label class="search-jobs"><input type="search" id="find" placeholder="Find jobs" aria-label="Find jobs by name, file or value"></label>
-      <button type="button" id="pause-queue"></button>
     </div>
     <div class="tools" id="bulk" hidden></div>
 
@@ -93,17 +111,32 @@
         if (["done", "failed", "stopped"].includes(view.state)) view.collapsed = false;
         panel.draw();
       });
-      node.append(icon(state), el("b", null, String(n)), word);
-      node.title = `Show only what is ${word}`;
+      const total = counts.reduce((sum, item) => sum + item[2], 0);
+      const bins = Math.min(30, total);
+      const lit = total ? Math.round(n * bins / total) : 0;
+      const title = word.charAt(0).toUpperCase() + word.slice(1);
+      const grid = el("span", { class: "matrix", "aria-hidden": "true" });
+      for (let i = 0; i < bins; i++) grid.append(el("i", { class: i < lit ? "filled" : "" }));
+      node.append(el("span", { class: "count-title" }, icon("stat" + state), title), el("b", null, String(n)), grid);
+      node.title = n + " of " + total + " jobs " + word + ". " + (view.state === state ? "Show all states" : "Filter by state");
       node.setAttribute("aria-pressed", String(view.state === state));
       return node;
     }));
     redraw($("pause-queue"), paused, () => [icon(paused ? "running" : "paused"), paused ? "Resume queue" : "Pause queue"]);
     $("pause-queue").title = paused ? "Let the queue go on" : "Start nothing new. Running jobs go on.";
+    $("reset-filter").hidden = !view.state;
+    if (view.state) panel.setText($("reset-filter"), panel.STATUS[view.state] + "  ×");
     queue.drawTracks();
     queue.drawList();
   }
 
+  $("reset-filter").onclick = () => { view.state = ""; panel.draw(); };
+  queue.arrive = ({ project }) => {
+    Object.assign(view, { project, state: "", text: "" });
+    $("find").value = "";
+    $("list").scrollTop = $("page-queue").scrollTop = 0;
+    draw();
+  };
   $("projects").before(icon("folder"));
   $("find").before(icon("search"));
   $("compress-idle").prepend(icon("compress"));
