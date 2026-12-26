@@ -253,6 +253,10 @@ fn help_is_available_without_the_engine() {
         ("clean", "--preview TOKEN"),
         ("clean", "--file PATH"),
         ("recording", "--interval 2|5|10"),
+        ("progress", "--all-projects"),
+        ("progress", "--batch JOB"),
+        ("progress", "--eta"),
+        ("watch", "watch [--project NAME]"),
     ] {
         assert!(HELP.contains(option));
         assert!(help(args(command), false).unwrap().text.contains(option));

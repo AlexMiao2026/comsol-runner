@@ -13,7 +13,7 @@ from .node import require
 
 def bridge_command(root):
     parent = r"(?:/Volumes/APFS/AI testing|/Users/[A-Za-z0-9_][A-Za-z0-9_.-]*/Code/0_temporary/testing)"
-    require(re.fullmatch(parent + r"/1_comsol_runner/cq48-[a-z0-9_]{8}", root), "Invalid temporary folder")
+    require(re.fullmatch(parent + r"/comsol-runner/cq48-[a-z0-9_]{8}", root), "Invalid temporary folder")
     return shlex.join(["env", f"COMSOLQ_HOME={root}/h", f"{root}/comsolq", "bridge"])
 
 

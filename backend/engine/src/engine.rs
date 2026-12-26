@@ -45,6 +45,7 @@ pub struct Engine {
     db: Connection,
     computer: Computer,
     recorder: telemetry::Recorder,
+    journal: queue::watch::Journal,
     state: State,
     inputs: Inputs,
     workers: execution::Workers,
@@ -95,6 +96,7 @@ impl Engine {
             db,
             computer,
             recorder,
+            journal: queue::watch::Journal::default(),
             state,
             inputs: Inputs::default(),
             workers: execution::Workers::default(),
@@ -312,10 +314,19 @@ impl Engine {
                 (queue::pause(&mut self.db, by, paused)?, &mut self.changed.pause)
             }
             Request::Queue(Queue::Timeline { offset }) => return queue::timeline::report(&self.db, offset),
+            Request::Queue(Queue::Progress { scope, eta }) => {
+                self.refresh()?;
+                return queue::progress::report(&self.db, &self.state, &self.inputs, &scope, eta);
+            }
+            Request::Queue(Queue::Changes { project, after }) => {
+                self.refresh()?;
+                return self.journal.read(&self.db, &self.state, project.as_deref(), after.as_deref());
+            }
             Request::Queue(Queue::ImportTimeline { source, timeline }) => {
                 let (answer, page) = queue::timeline::import(&mut self.db, by, source, timeline)?;
                 if let Some(page) = page {
                     self.update_history(page)?;
+                    self.journal.record(&mut self.db, &self.state)?;
                     self.tell()?;
                 }
                 return Ok(answer);
@@ -438,6 +449,7 @@ impl Engine {
             self.workers.account(&mut self.state, &mut self.inputs, &self.computer);
             self.recorder.observe(&mut self.state);
             self.plan_with_sizing();
+            self.journal.record(&mut self.db, &self.state)?;
             self.changed = Changes::default();
         }
         Ok(())

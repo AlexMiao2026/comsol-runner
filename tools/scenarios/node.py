@@ -85,7 +85,7 @@ class Node:
     def __init__(self, role, mode, parent=None):
         require(role in ("q", "h") and mode in ("solver", "replay"), "Invalid lab mode")
         self.mode = mode
-        self.root = parent if parent is not None else Path(scratch("1_comsol_runner", "cq48-", create=tempfile.mkdtemp))
+        self.root = parent if parent is not None else Path(scratch("comsol-runner", "cq48-", create=tempfile.mkdtemp))
         self.created = self.root.lstat() if parent is None else None
         # The Rust lab checks this exact parent against the child process's temp directory.
         self.temp = self.root.parent

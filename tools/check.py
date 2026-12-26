@@ -154,7 +154,7 @@ def links():
 
 def example():
     """The example of the windows is one moment of the simulated engine in the design."""
-    with scratch("1_comsol_runner", "example-") as folder:
+    with scratch("comsol-runner", "example-") as folder:
         new = Path(folder) / "afternoon.json"
         done = subprocess.run(["node", "design/export-example.mjs", str(new)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         if done.returncode:
@@ -188,7 +188,7 @@ def test_env(directory):
 
 def replay_tests():
     # The replay_* tests return early in a normal cargo test so they never launch COMSOL.
-    with scratch("1_comsol_runner", "cq-") as directory:
+    with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
         env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
         run("Rust: worker, sizing and submission with replay", "cargo", "test", "-p", "comsolq-engine",
@@ -196,7 +196,7 @@ def replay_tests():
 
 
 def live_pages():
-    with scratch("1_comsol_runner", "cq-") as directory:
+    with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
         env["COMSOLQ_TEST_BIN_DIR"] = str(DEBUG.resolve(strict=True))
         env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
@@ -208,7 +208,7 @@ def by_command():
     """The engine, started, used and ended by command, in a folder of its own."""
     found = []
     comsolq = DEBUG / f"comsolq{EXE}"
-    with scratch("1_comsol_runner", "cq-") as directory:
+    with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
 
         def ask(code, *words):
@@ -263,7 +263,7 @@ def main():
     here = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
     run("Rust: format", "cargo", "fmt", "--all", "--check")
     run("Rust: lints", "cargo", "clippy", *here, "--all-targets", "--", "-D", "warnings")
-    with scratch("1_comsol_runner", "cq-") as directory:
+    with scratch("comsol-runner", "cq-") as directory:
         run("Rust: tests", "cargo", "test", *here, env=test_env(directory))
     replay = run("Rust: replay", "cargo", "build", "-p", "comsolq-engine", "--example", "replay")
     if replay:

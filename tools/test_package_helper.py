@@ -1,9 +1,11 @@
-"""Offline tests only. No SSH, service registration, or real program execution."""
+"""Offline tests only. No SSH, service registration, or runner execution."""
 
 import io
 import os
 import plistlib
 import struct
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +16,7 @@ from scratch import scratch
 
 class Package(unittest.TestCase):
     def setUp(self):
-        work = scratch("1_comsol_runner", "pkg-")
+        work = scratch("comsol-runner", "pkg-")
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
         self.bundle = self.root / "lab.cqh"
@@ -103,6 +105,35 @@ class Package(unittest.TestCase):
             (self.home / ".comsol-runner").symlink_to(self.root / "missing")
             with self.assertRaises(ValueError):
                 helper.empty_destination(self.home)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Uses the system plist tools on macOS")
+class Login(unittest.TestCase):
+    def test_login_arguments_for_queue_and_existing_helper(self):
+        installer = Path(__file__).with_name("login.zsh").resolve()
+        for is_helper in (False, True):
+            with self.subTest(helper=is_helper), scratch("comsol-runner", "pkg-") as temp:
+                home = Path(temp).resolve() / "test home"
+                runner = home / ".comsol-runner"
+                runner.mkdir(parents=True)
+                if is_helper:
+                    (runner / "helper.json").write_text("{}")
+                source = home / "Runner.app/Contents/MacOS"
+                source.mkdir(parents=True)
+                for name in ("COMSOLRunner", "comsolq", "comsolq-engine"):
+                    (source / name).touch(mode=0o700)
+                # Intercept service lookups even when a real login agent is running.
+                command = 'launchctl() { [[ "$1" == print ]] || exit 70; return 1; }; source "$1"'
+                subprocess.run(["/bin/zsh", "-f", "-c", command, "login-test", installer], check=True,
+                               env={"HOME": str(home), "RUNNER_HOME": str(runner), "RUNNER_ACTION": "install",
+                                    "RUNNER_CLI": str(source / "comsolq"), "RUNNER_WINDOW": str(source.parent.parent)})
+                plist = home / "Library/LaunchAgents/org.comsolq.engine.plist"
+                job = plistlib.loads(plist.read_bytes())
+                args = [str(runner / "bin/comsolq-engine"), "--login"]
+                if is_helper:
+                    args.append("--helper")
+                self.assertEqual(job["ProgramArguments"], args)
+                self.assertTrue(job["RunAtLoad"])
 
 
 if __name__ == "__main__":

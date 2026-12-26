@@ -269,7 +269,7 @@ def run(root, restart):
 
 
 def test_queue(restart):
-    root = Path(scratch("1_comsol_runner", "cq-live-", create=tempfile.mkdtemp))
+    root = Path(scratch("comsol-runner", "cq-live-", create=tempfile.mkdtemp))
     created = root.lstat()
     print(f"Local COMSOL test folder {root}", flush=True)
     try:

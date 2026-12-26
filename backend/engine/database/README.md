@@ -105,6 +105,12 @@ of observations, saving a batch every 30 seconds and on shutdown. An unexpected 
 last batch. On each computer the chart keeps the most severe observation in each time interval,
 breaking ties by the highest share of RAM used. Windows pressure includes the commit limit.
 
+Version 8 adds `watch_event`. The queue saves a snapshot at startup and appends changes to
+job status and progress even while no client is connected. The last 4,096 publications share
+one sequence across all projects. A random cursor identifies each position across restarts
+and backup restores. Insertion and expiry commit together. Machine samples and predictions
+alone leave the log unchanged.
+
 ## Tried out on 2026-12-22
 
 Windows machine, 12,000 jobs in 1,600 folders, 480,000 steps, 92,000 files:

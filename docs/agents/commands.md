@@ -4,11 +4,14 @@ Run `comsolq help` for the installed command list, `comsolq help submit` for one
 or `comsolq help agent` for the [guide](README.md). Run `comsolq --version` for the CLI version.
 Examples use sample times and job numbers. See [testing](../testing.md) for the difference
 between local solves and helper replay.
+For another app, see the [JSON reference and working examples](cli-api.md), including
+[how to resume a subscription](cli-api.md#reconnect-and-replay).
 
 | Page | Commands |
 |---|---|
-| [Queen](#page-queen) | [submit](#submit), [measure](#measure), [wait](#wait), [inbox](#inbox), [list](#list), [timeline](#timeline), [move](#move), [pause and resume](#pause-and-resume) |
+| [Queen](#page-queen) | [submit](#submit), [measure](#measure), [wait](#wait), [inbox](#inbox), [list](#list), [progress](#progress), [watch](#watch), [timeline](#timeline), [move](#move), [pause and resume](#pause-and-resume) |
 | [Jobs](#page-jobs) | [list](#list), [show](#show), [set](#set), [pause and resume](#pause-and-resume), [stop](#stop), [again](#again), [undo](#undo) |
+| [Projects](#page-projects) | [projects](#projects), [progress](#progress) |
 | [Files](#page-files) | [files](#files), [fetch](#fetch), [clean](#clean) |
 | [Settings](#page-settings), for the owner | [recording](#recording), [machine](#machine), [engine](#engine) |
 
@@ -154,7 +157,7 @@ Read unread messages for this session and project on this computer. A helper ses
 its own inbox even if the session ID matches one on the queue computer. Without a session
 ID you share the untagged inbox for this project. `--all` includes messages read in the last
 seven days. A command with a session ID can also print unread messages before its result
-(`messages` in JSON). This excludes previews, help, engine commands, timeline, wait and inbox. An active
+(`messages` in JSON). This excludes previews, help, engine commands, progress, watch, timeline, wait and inbox. An active
 wait reserves its own messages.
 
 After 30 minutes without activity from a Codex or Claude Code session, another such session in
@@ -192,6 +195,107 @@ $ comsolq
   1  J145  Mount transmissibility    version=v2                                          Waiting
   2  J146  Fan cover, full mesh      mesh=full ribs=on                                   Waiting
 ```
+
+### progress
+
+```text
+comsolq progress [--project NAME|--all-projects|--batch JOB] [--eta] [--json]
+comsolq progress --batch J142 --eta --json
+comsolq progress --all-projects --eta --json
+comsolq progress --project fan-noise --eta --json
+comsolq progress --eta --json
+```
+
+Read overall progress once. Choose one scope or omit it for the whole queue.
+An unknown project or batch exits with code 2. Neither `progress` nor `watch` reads inbox messages.
+
+- `--project NAME` matches the displayed name exactly across folders.
+- `--all-projects` returns a JSON array sorted by project name. All entries use the same
+  queue snapshot and clock. Projects with only saved history are included. An empty list is `[]`.
+- `--batch J142` returns one object with `batch` and `project`. Use the submission number,
+  including for a single run. Like `show`, it follows replacements and counts only the latest
+  run of each member. Old batches are available after they leave the live list.
+
+```json
+{"now":1790000000,"project":"fan-noise","queuePaused":false,"percent":37.5,"total":4,"remaining":2,"running":1,"stopping":0,"offline":0,"waiting":1,"paused":0,"done":1,"failed":1,"stopped":0}
+```
+
+Each run in a batch has equal weight. Queue and project totals include the full saved history,
+including previous runs and imports, even when older jobs have left the live list.
+
+- `percent` is the sum of 100 for each success and the latest percentage of each active run,
+  divided by `total` and rounded down to two decimal places. Waiting, paused, failed and stopped
+  runs contribute zero. In the example the running job is at 50%. New runs and failures can lower
+  the average. An empty queue has `percent: null`.
+- `remaining` adds the five separate counts `running`, `stopping`, `offline`, `waiting` and `paused`.
+  An offline run uses its last reported progress. `queuePaused` applies to the whole queue.
+  When `remaining` is zero, check `failed` and `stopped` before treating the result as successful.
+- `now` is the engine time in seconds since the Unix epoch. `project` is null for the whole queue.
+
+Add `--eta` to any scope for three extra fields. The expected finish is the last projected end
+among the remaining runs. Concurrent runs can finish together.
+
+| `etaStatus` | `remainingSeconds` | `estimatedFinishAt` |
+|---|---|---|
+| `estimated` | Seconds left, rounded up | Unix seconds, on the same clock as `now` |
+| `provisional` | Rough seconds left | Unix seconds, with at least one default duration in the forecast |
+| `unavailable` | null | null, at least one run has no reliable placement or end |
+| `finished` | 0 | null, no future finish |
+| `empty` | null | null, no runs |
+
+The estimate uses active end times and projects queued runs in priority order across all projects.
+It uses current computer limits, reservations and expected durations. Without timing history, a
+queued run can use the average projected duration of active members of its batch that have made
+progress on the same file, computer, core count and GPU setting. The scheduler otherwise starts
+with a rough ten-minute duration. This also makes dependent estimates provisional. It assumes current
+resources stay available and no new work arrives. It makes no bookings and does not simulate
+future interruptions. A paused waiting run, an offline solve or a run that is stopping can make
+the estimate unavailable. Check `remaining`, `failed` and `stopped` for the actual outcome.
+
+### watch
+
+```text
+comsolq watch [--project NAME] [--reconnect] [--after CURSOR] [--json]
+comsolq watch --json
+comsolq watch --reconnect --json
+comsolq watch --project fan-noise --reconnect --json
+comsolq watch --after CURSOR --json
+```
+
+Keep one process open to follow all jobs or one named project. With `--json`, read one complete
+JSON object per line from standard output. Each line carries the latest [progress](#progress)
+as `progress`. The stream stays open when the queue is empty.
+
+1. On `type: "snapshot"`, replace your job map with `jobs`, keyed by `id`. This covers every
+   active or waiting run and the recent submissions in [list](#list). Use `list --ended --json`
+   for older results.
+2. On `type: "update"`, replace or add each entry in `jobs` and drop the IDs in `removed`.
+   A job leaving the live list can still be in history. A queue pause or history change can
+   update just the summary.
+3. Each job has its own `state`, `paused`, `offline`, `percent`, `step`, `stage`, `machine`,
+   `priority`, `warning` and `error`. A paused job has `state: "waiting"` and `paused: true`.
+   A batch member has its own ID, such as `J142.4`, and the parent ID in `batch`.
+
+No lines are sent for clock ticks, resource samples or estimate changes alone. Stop the process
+to unsubscribe. By default a slow reader can see several transitions combined. A disconnect
+ends this default watch with code 5 and a JSON object with `error` and `code` in JSON mode.
+
+Use `--reconnect` to keep the same command running across a lost connection, including when
+the engine is initially unavailable. Retries start at 250 ms and back off to 5 seconds.
+The command reads the queue's saved changes in order, including changes made with no clients
+connected. The queue and helper must use the same protocol as the command.
+
+- Each JSON line includes an opaque `cursor`. Apply the change and save that cursor with the
+  job map. On an app restart pass it as `--after CURSOR` with the same queue and project filter.
+  This enables reconnect and starts strictly after that change. With no new events the command
+  waits silently. Do not compare or increment cursor strings.
+- During catch-up `replayed: true` marks saved events. Each uses the progress and clock from
+  when it happened. A queue engine restart adds a snapshot with `reset: "engineRestart"`
+  after any retained earlier changes. Replace the map when you receive a snapshot.
+- The queue keeps the last 4,096 events across all projects. If the cursor has expired or
+  belongs to a different queue, a fresh snapshot with `reset: "cursorUnavailable"` signals
+  that some intermediate changes may be missing. Watching continues from its new cursor.
+  An invalid cursor format or unknown initial project exits with code 2.
 
 ### timeline
 
@@ -388,6 +492,19 @@ project names or folders separately.
 |---|---|
 | `set`, `move`, `pause`, the removal of a waiting job | until the job starts |
 | `clean` | for 10 minutes, always as a whole |
+
+## Page Projects
+
+### projects
+
+```text
+comsolq projects --json
+comsolq projects fan-noise --json
+```
+
+Without a name, get an array of project names, summaries and issues. Give the exact display name
+for one project's counts, visible rows and storage. See the [project fields](cli-api.md#projects).
+Use `comsolq progress --all-projects --eta --json` for numeric progress and time left.
 
 ## Page Files
 

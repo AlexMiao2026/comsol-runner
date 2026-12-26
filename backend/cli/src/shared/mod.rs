@@ -7,6 +7,7 @@ mod work;
 pub use args::{Args, absolute, job};
 pub use table::table;
 pub use work::Output;
+pub(crate) use work::transient;
 
 use comsolq_shared::connection::{self, Unreachable};
 use comsolq_shared::work::Context;
@@ -61,7 +62,7 @@ impl Runner {
         Ok(Self { home: connection::home(), json, who, command, context, receipt: Cell::new(None) })
     }
 
-    fn call(&self, request: Request) -> Call {
+    pub(crate) fn call(&self, request: Request) -> Call {
         Call { who: self.who.clone(), command: Some(self.command.clone()), request }
     }
 

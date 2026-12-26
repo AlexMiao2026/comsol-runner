@@ -380,7 +380,12 @@ impl<T> Access<T> {
                 if !matches!(
                     &call.request,
                     Request::State
-                        | Request::Queue(queue::Request::Pause { .. } | queue::Request::Timeline { .. })
+                        | Request::Queue(
+                            queue::Request::Pause { .. }
+                                | queue::Request::Timeline { .. }
+                                | queue::Request::Progress { .. }
+                                | queue::Request::Changes { .. }
+                        )
                         | Request::Settings(Settings::Change { .. } | Settings::Record { .. })
                         | Request::Files(_)
                 ) {

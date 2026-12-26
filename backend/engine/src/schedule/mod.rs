@@ -5,8 +5,11 @@
 //!                             + live room    -> immediate starts or selective Cutoff stops
 //! ```
 
+mod forecast;
 mod machine;
 mod resources;
+
+pub use forecast::forecast;
 
 use crate::memory::Estimate;
 use comsolq_shared::State;
@@ -151,21 +154,37 @@ pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
     plan(state, inputs, Some(&Demand::default()))
 }
 
+fn computers<'a>(machines: &'a [comsolq_shared::settings::Machine], now: f64, inputs: &Inputs) -> Vec<Computer<'a>> {
+    machines
+        .iter()
+        .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
+        .map(|m| Computer::new(m, now, inputs))
+        .collect()
+}
+
+fn hold_reason(job: &Job, demand: &Demand, paused: bool, probes: u32) -> Option<String> {
+    if job.paused {
+        Some(if job.why.is_empty() { "Paused.".into() } else { job.why.clone() })
+    } else if paused {
+        Some("The queue is paused.".into())
+    } else if let Some(cutoff) = &job.restart_after {
+        Some(format!("Restarts after {cutoff}."))
+    } else if probes > 0 && demand.measuring {
+        Some("Being measured. COMSOL is building the mesh.".into())
+    } else if demand.replacing_active {
+        Some("Waits for the previous run to stop.".into())
+    } else {
+        None
+    }
+}
+
 fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisions {
     state.next_up.clear();
     if inputs.jobs.is_empty() && default.is_none() {
         return Decisions::default();
     }
     let now = state.now;
-    let computers = || {
-        state
-            .machines
-            .iter()
-            .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
-            .map(|m| Computer::new(m, now, inputs))
-            .collect::<Vec<_>>()
-    };
-    let mut live = computers();
+    let mut live = computers(&state.machines, now, inputs);
     let mut waiting = Vec::new();
     for job in &mut state.jobs {
         if job.is_ended() {
@@ -179,18 +198,8 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         } else if job.is_waiting() {
             clear(job);
             job.restart_after = inputs.cutoff_holds.get(&job.id).cloned();
-            if job.paused {
-                if job.why.is_empty() {
-                    job.why = "Paused.".into();
-                }
-            } else if state.paused {
-                job.why = "The queue is paused.".into();
-            } else if let Some(cutoff) = &job.restart_after {
-                job.why = format!("Restarts after {cutoff}.");
-            } else if inputs.probes > 0 && demand.measuring {
-                job.why = "Being measured. COMSOL is building the mesh.".into();
-            } else if demand.replacing_active {
-                job.why = "Waits for the previous run to stop.".into();
+            if let Some(reason) = hold_reason(job, demand, state.paused, inputs.probes) {
+                job.why = reason;
             } else {
                 waiting.push((job, demand));
             }
@@ -200,7 +209,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         return Decisions::default();
     }
     waiting.sort_by_key(|(job, _)| (job.priority, job.order));
-    next_up(&waiting, computers(), &mut state.next_up);
+    next_up(&waiting, computers(&state.machines, now, inputs), &mut state.next_up);
     for computer in &mut live {
         computer.reserve_probes(inputs.probes, &inputs.mesh_usage);
         computer.count_live_use();

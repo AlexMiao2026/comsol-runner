@@ -1,9 +1,13 @@
 //! The commands of the page Queue.
 
 mod commands;
+mod progress;
 mod timeline;
+mod watch;
 pub use commands::{change, inbox, measure, move_jobs, pause, show, stop, submit, wait};
+pub use progress::progress;
 pub use timeline::timeline;
+pub use watch::watch;
 
 use crate::shared::{Args, Failure, Output, Runner, fields, table};
 use comsolq_pages::queue::{Look, Memory, QueueIntent, QueueView, Row};
@@ -105,9 +109,55 @@ mod tests {
     use comsolq_shared::queue::{Candidate, JobState, Priority};
     use serde_json::{Value, json};
 
-    fn example() -> State {
+    pub(super) fn example() -> State {
         let mut example: Value = serde_json::from_str(include_str!("../../../pages/example/afternoon.json")).unwrap();
         serde_json::from_value(example["state"].take()).unwrap()
+    }
+
+    #[test]
+    fn overall_progress_includes_older_runs_once_and_weights_each_batch_member_equally() {
+        use super::progress::Scope;
+        use comsolq_shared::queue::RunCounts;
+
+        let all = Scope::parse(Args::new(vec![])).unwrap();
+        let project = Scope::parse(Args::new(vec!["--project".into(), "fan-noise".into()])).unwrap();
+        assert_eq!(json!(all.progress(&State::default()))["percent"], Value::Null);
+        assert!(project.check(&State::default()).is_err());
+        assert!(Scope::parse(Args::new(vec!["--project".into()])).is_err());
+
+        let mut state = example();
+        state.jobs.retain(|j| matches!(j.id.as_str(), "J142.1" | "J142.13" | "J142.14" | "J144"));
+        state.run_counts = Some(RunCounts { done: 100, failed: 2, stopped: 1 });
+        state.project_counts.insert("fan-noise".into(), RunCounts { done: 1, failed: 1, stopped: 0 });
+        for job in &mut state.jobs {
+            match job.id.as_str() {
+                "J142.1" => job.state = JobState::Done,
+                "J142.13" => job.percent = 50,
+                "J142.14" => job.paused = true,
+                "J144" => {
+                    job.state = JobState::Stopping;
+                    job.percent = 25;
+                }
+                _ => unreachable!(),
+            }
+        }
+        let summary = json!(all.progress(&state));
+        assert_eq!(summary["total"], 106);
+        assert_eq!(summary["remaining"], 3);
+        assert_eq!(summary["stopping"], 1);
+        assert_eq!(summary["percent"], 95.04);
+        assert_eq!(
+            json!(project.progress(&state)),
+            json!({
+                "now": state.now, "project": "fan-noise", "queuePaused": state.paused, "total": 4,
+                "remaining": 2, "percent": 37.5, "done": 1, "failed": 1, "stopped": 0,
+                "running": 1, "stopping": 0, "offline": 0, "waiting": 0, "paused": 1
+            })
+        );
+        state.jobs.clear();
+        state.projects.clear();
+        project.check(&state).unwrap();
+        assert_eq!(json!(project.progress(&state))["percent"], 50.);
     }
 
     #[test]

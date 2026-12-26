@@ -5,9 +5,9 @@ dependencies installed. Use a new empty local folder as `COMSOLQ_HOME` for each 
 Keep that setting for every client and for `comsolq engine stop`. Never use the normal queue.
 
 The [test directory helper](../tools/scratch.py) creates private queues under
-`/Volumes/APFS/AI testing/1_comsol_runner/` on a Mac, falling back to
-`~/Code/0_temporary/testing/1_comsol_runner/`. On Windows it uses
-`D:\Code\0_temporary\testing\1_comsol_runner\`, then `%LOCALAPPDATA%\AI testing\1_comsol_runner\`.
+`/Volumes/APFS/AI testing/comsol-runner/` on a Mac, falling back to
+`~/Code/0_temporary/testing/comsol-runner/`. On Windows it uses
+`D:\Code\0_temporary\testing\comsol-runner\`, then `%LOCALAPPDATA%\AI testing\comsol-runner\`.
 Each computer chooses its own folder. The scheduled restart probe requires the Windows
 temporary folder. Build targets and saved scenario reports keep their existing locations.
 

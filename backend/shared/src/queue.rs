@@ -2,11 +2,18 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod progress;
+pub mod watch;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
     /// The whole queue: start nothing new, or go on.
     Pause { paused: bool },
+    /// One consistent set of totals, optionally including the scheduler's forecast.
+    Progress { scope: progress::Scope, eta: bool },
+    /// Initial job snapshot or a page of changes strictly after a saved cursor.
+    Changes { project: Option<String>, after: Option<String> },
     /// One page of ended runs, newest first.
     Timeline { offset: u64 },
     /// Copy another queue's local runs into history only.

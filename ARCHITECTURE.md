@@ -76,6 +76,9 @@ refuses to let it see another one.
   new tail of each memory series. Structural changes and skipped messages restart the snapshot. Commands
   waiting for a report subscribe to notices before reading their own report. Upgrade the queue, helper,
   command and windows together when changing either protocol.
+- **Resumable job watches** subscribe to notices before querying the queue's ordered SQLite
+  log. A notice can wake a reader for many changes. The saved cursor, shared by direct and
+  helper connections, determines which changes to deliver next.
 - **`View`** holds the current page. On the desktop, Queen shares repeated choices and can reuse the
   previous waiting and finished lists. Files can update its clock, title and free space separately.
   On Windows, the queue table mounts visible rows, nearby rows, keyboard focus and the open preview.

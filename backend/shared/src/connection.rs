@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Goes up when an older program could misunderstand a newer one.
-const PROTOCOL: u32 = 7;
+const PROTOCOL: u32 = 9;
 const SOCKET: &str = "engine.sock";
 const LOCK: &str = "engine.lock";
 

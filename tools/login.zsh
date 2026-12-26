@@ -94,11 +94,12 @@ case $RUNNER_ACTION in
         plutil -create xml1 "$job"
         plutil -insert Label -string "$label" "$job"
         if [[ -f "$bin/.helper" || -f "$RUNNER_HOME/helper.json" ]]; then
-            plutil -insert ProgramArguments -json '["", "--login", "--helper"]' "$job"
+            plutil -insert ProgramArguments -json '["--login", "--helper"]' "$job"
         else
-            plutil -insert ProgramArguments -json '["", "--login"]' "$job"
+            plutil -insert ProgramArguments -json '["--login"]' "$job"
         fi
-        plutil -replace ProgramArguments.0 -string "$bin/comsolq-engine" "$job"
+        # Some plutil versions insert at an array index even with -replace.
+        plutil -insert ProgramArguments.0 -string "$bin/comsolq-engine" "$job"
         plutil -insert RunAtLoad -bool YES "$job"
         plutil -insert KeepAlive -dictionary "$job"
         plutil -insert KeepAlive.SuccessfulExit -bool NO "$job"

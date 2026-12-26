@@ -16,6 +16,8 @@ ran a script on CPU and GPU, ran its saved model and recovered a live solve afte
 restart. The helper tests use two processes on one computer with a stand-in for COMSOL. Real deployment,
 remote solves, login recovery and daily use still need checks. Ask before running COMSOL on another computer.
 See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/roadmap.md) for open checks.
+To integrate another app, use the [comsolq CLI and JSON reference](docs/agents/cli-api.md)
+for command examples, field definitions and a [resumable job subscription](docs/agents/cli-api.md#watch).
 
 ## Look at the design
 

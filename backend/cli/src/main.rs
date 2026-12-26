@@ -20,6 +20,8 @@ comsolq submit FILE ... [name=value ...] [--project NAME] [--name TITLE]
                    [--each name=a,b] [--runs CSV] [--tell end|first|each]
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
+comsolq progress [--project NAME|--all-projects|--batch JOB] [--eta] [--json]
+comsolq watch [--project NAME] [--reconnect] [--after CURSOR] [--json]
 comsolq timeline [--json]               or   timeline import FILE --source LABEL
 comsolq timeline --slots --json [--span MINUTES] [--compress-idle]
                                [--lane-height ID=PIXELS ...]
@@ -83,6 +85,8 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
     let command = command.as_deref();
     let mut output = match command {
         None | Some("list") => queue::list(&runner, args),
+        Some("progress") => queue::progress(&runner, args),
+        Some("watch") => return queue::watch(&runner, args),
         Some("timeline") => queue::timeline(&runner, args),
         Some("submit") => runner.work(queue::submit(args)?),
         Some("measure") => runner.work(queue::measure(args)?),
@@ -106,7 +110,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("help") => help(args, json),
         Some(other) => Err(Failure::refused(format!("There is no command \"{other}\". `comsolq help` names them."))),
     }?;
-    if !matches!(command, Some("wait" | "inbox" | "help" | "engine" | "timeline")) {
+    if !matches!(command, Some("wait" | "inbox" | "help" | "engine" | "timeline" | "progress")) {
         runner.prefix(&mut output);
     }
     runner.print(&output, command == Some("wait") && typed.iter().any(|word| word == "--wake"));

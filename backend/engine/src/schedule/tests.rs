@@ -89,6 +89,83 @@ fn next_ids(state: &State) -> Vec<&str> {
     state.next_up.iter().map(|c| c.id.as_str()).collect()
 }
 
+fn finish_times<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, f64> {
+    forecast(state, inputs).into_iter().map(|(id, end)| (id, end.at)).collect()
+}
+
+#[test]
+fn a_live_sibling_can_replace_a_default_but_other_files_cannot() {
+    let mut state = queue(4);
+    state.machines[0].core_limit = 8;
+    running(&mut state.jobs[0]);
+    let mut inputs = Inputs::default();
+    for j in &mut state.jobs {
+        j.batch = Some("J5".into());
+        j.set.cores = Some(8);
+        inputs.jobs.insert(j.id.clone(), Demand::default());
+    }
+    state.jobs[2].file = "Other.java".into();
+    assert!(forecast(&state, &inputs)["J2"].provisional);
+    state.jobs[0].percent = 33;
+    let ends = forecast(&state, &inputs);
+    assert!(!ends["J2"].provisional);
+    assert_eq!(ends["J2"].at, 350.);
+    assert!(ends["J3"].provisional);
+    assert!(ends["J4"].provisional);
+    assert_eq!(ends["J4"].at - ends["J3"].at, 150.);
+}
+
+#[test]
+fn forecast_shares_capacity_across_projects_without_changing_the_queue() {
+    let mut state = queue(5);
+    state.machines[0].core_limit = 8;
+    running(&mut state.jobs[0]);
+    state.jobs[0].project = "motor-mount".into();
+    let mut inputs = Inputs::default();
+    for job in &mut state.jobs[1..] {
+        job.set.cores = Some(4);
+        let mut demand = Demand::default();
+        demand.cpu.seconds = Some(20.);
+        inputs.jobs.insert(job.id.clone(), demand);
+    }
+    state.jobs[3].priority = Priority::High;
+    state.jobs[4].paused = true;
+    let before = state.clone();
+    let ends = finish_times(&state, &inputs);
+    assert_eq!(ends, HashMap::from([("J1", 200.), ("J2", 220.), ("J3", 240.), ("J4", 220.)]));
+    assert_eq!(state, before);
+    let project = Some("fan-noise");
+    let progress = |s: &State| {
+        let times = forecast(s, &inputs);
+        serde_json::json!(comsolq_shared::queue::progress::summary(s, project, Some(&times)))
+    };
+    assert_eq!(progress(&state)["etaStatus"], "unavailable");
+    state.jobs[4].paused = false;
+    let summary = progress(&state);
+    assert_eq!(summary["remainingSeconds"], 140);
+    assert_eq!(summary["estimatedFinishAt"], 240.);
+    state.machines[0].online = false;
+    assert!(forecast(&state, &inputs).is_empty());
+}
+
+#[test]
+fn a_free_machine_can_start_while_the_other_is_reserved() {
+    let mut state = queue(3);
+    state.machines[0].core_limit = 8;
+    state.machines.push(machine("other"));
+    running(&mut state.jobs[0]);
+    state.jobs[1].set.machine = Some("win".into());
+    let mut inputs = Inputs::default();
+    for job in &state.jobs[1..] {
+        let mut demand = Demand::default();
+        demand.cpu.seconds = Some(10.);
+        inputs.jobs.insert(job.id.clone(), demand);
+    }
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J1", 200.), ("J2", 210.), ("J3", 110.)]));
+    state.paused = true;
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J1", 200.)]));
+}
+
 #[test]
 fn one_group_fits_twelve_cores_while_dispatch_fills_the_live_gap() {
     let mut state = queue(6);

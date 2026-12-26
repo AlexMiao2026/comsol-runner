@@ -176,7 +176,7 @@ fn add_messages(output: &mut Output, report: &Report, json: bool) -> bool {
     true
 }
 
-fn transient(error: &Unreachable) -> bool {
+pub(crate) fn transient(error: &Unreachable) -> bool {
     match error {
         Unreachable::NotRunning => true,
         Unreachable::OtherVersion { .. } => false,
@@ -185,6 +185,7 @@ fn transient(error: &Unreachable) -> bool {
             io::ErrorKind::BrokenPipe
                 | io::ErrorKind::ConnectionReset
                 | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::NotConnected
                 | io::ErrorKind::UnexpectedEof
                 | io::ErrorKind::TimedOut
                 | io::ErrorKind::WouldBlock

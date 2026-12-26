@@ -405,3 +405,14 @@ CREATE TABLE memory_sample (
 ) STRICT, WITHOUT ROWID;
 
 PRAGMA user_version = 7;
+
+-- Upgrade from version 7
+-- One ordered change per publication. A cursor from a different queue or a
+-- discarded branch of a restored backup must never match by sequence alone.
+CREATE TABLE watch_event (
+  sequence INTEGER PRIMARY KEY,
+  cursor   TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+  payload  TEXT NOT NULL CHECK (json_valid(payload))
+) STRICT;
+
+PRAGMA user_version = 8;

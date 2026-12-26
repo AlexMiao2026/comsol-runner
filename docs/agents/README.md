@@ -105,6 +105,10 @@ See [inbox](commands.md#inbox) for how unread messages pass to another agent.
 | run a model file with another value | `comsolq submit plate.mph "gap=0.6[mm]"` |
 | know when a job would start, without submitting it | `comsolq submit Ring.java --dry-run` |
 | see the queue | `comsolq` |
+| read overall progress | `comsolq progress --json`, or add `--project fan-noise` |
+| check one batch or all projects with time left | [`comsolq progress --batch J142 --eta --json`](commands.md#progress) or `comsolq progress --all-projects --eta --json` |
+| keep a dashboard up to date | [`comsolq watch --json`](commands.md#watch) gives a snapshot and then one line per update |
+| catch up after losing the connection | [`comsolq watch --reconnect --json`](commands.md#watch) resumes automatically. Save the cursor for `--after` across app restarts |
 | see running, queued and finished jobs with the last hour of the timeline | `comsolq timeline --slots --json --span 60` |
 | see progress, time left and checks, or which run of a batch is which file | `comsolq show J146` |
 | change priority or cores while it waits | `comsolq set J146 --priority high --cores 8` |
@@ -122,8 +126,9 @@ See [inbox](commands.md#inbox) for how unread messages pass to another agent.
 | read again what the runner told you | `comsolq inbox --all` |
 | know what has ended while you were away | `comsolq list --ended --last 1d --mine` |
 
-All commands and options: [commands.md](commands.md). Every command also answers in JSON with
-`--json`. `comsolq help agent` prints this page.
+See the [command guide](commands.md) for options. The [CLI and JSON reference for apps](cli-api.md)
+covers response fields, exit codes and [reconnecting with a saved cursor](cli-api.md#reconnect-and-replay).
+`comsolq help agent` prints this page.
 
 ## For the owner
 

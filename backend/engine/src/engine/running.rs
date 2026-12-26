@@ -35,6 +35,11 @@ impl Engine {
                 self.workers.start(&mut self.db, &self.state, &self.inputs, &start, pool.receiver())?;
         }
         let manifest_changed = manifest_changed || self.changed.jobs;
+        // A start may be followed immediately by a worker update, even with
+        // no connected watcher. Publish it before taking the next order.
+        if self.changed.jobs && self.watchers.is_empty() {
+            self.refresh()?;
+        }
         if notify {
             self.tell()?;
         } else {

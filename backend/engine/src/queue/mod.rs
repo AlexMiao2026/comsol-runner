@@ -1,7 +1,9 @@
 //! The page Queue: the jobs that wait, run and have ended.
 
+pub mod progress;
 mod read;
 pub mod timeline;
+pub mod watch;
 
 pub use read::read;
 

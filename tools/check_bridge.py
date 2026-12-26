@@ -37,16 +37,16 @@ class Attempt(NamedTuple):
 class BridgeFolders(unittest.TestCase):
     def test_only_private_mac_folders_can_form_a_bridge_command(self):
         for parent in ("/Volumes/APFS/AI testing", "/Users/test/Code/0_temporary/testing"):
-            root = f"{parent}/1_comsol_runner/cq48-a1_b2_c3"
+            root = f"{parent}/comsol-runner/cq48-a1_b2_c3"
             self.assertEqual(shlex.split(bridge_command(root)),
                              ["env", f"COMSOLQ_HOME={root}/h", f"{root}/comsolq", "bridge"])
             for invalid in (root + "/..", root + ";exit", root.replace("cq48-", "other-"),
-                            root.replace("1_comsol_runner", "other")):
+                            root.replace("comsol-runner", "other")):
                 with self.assertRaises(AssertionError):
                     bridge_command(invalid)
 
     def test_helper_cannot_remove_the_queues_folder(self):
-        with scratch("1_comsol_runner", "cq48-") as folder:
+        with scratch("comsol-runner", "cq48-") as folder:
             helper = Node("h", "replay", parent=Path(folder))
             with self.assertRaisesRegex(AssertionError, "Not the original"):
                 helper.clean()
@@ -55,7 +55,7 @@ class BridgeFolders(unittest.TestCase):
 
 class Bridge(unittest.TestCase):
     def setUp(self):
-        temp = scratch("1_comsol_runner", "cq-")
+        temp = scratch("comsol-runner", "cq-")
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve(strict=True)
         self.queue, self.helper = root / "q", root / "h"
@@ -161,6 +161,43 @@ class Bridge(unittest.TestCase):
             if machine.get("helper") == expected:
                 return machine
             self.assertLess(time.monotonic(), deadline, machine)
+
+    def test_watch_reconnects_and_recovers_both_edges_of_a_pause(self):
+        home = self.helper
+        (self.project[self.queue] / "TipSweep.java").write_bytes(SCRIPT)
+        with self.running(self.queue), ThreadPoolExecutor(max_workers=1) as reader:
+            self.ask(self.queue, "pause")
+            self.ask(self.queue, "submit", "TipSweep.java", *CPU)
+            with subprocess.Popen(
+                [self.cli, "watch", "--reconnect", "--json"], env=self.env[home], cwd=self.project[home],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, encoding="utf-8"
+            ) as watch:
+                def receive():
+                    return json.loads(reader.submit(watch.stdout.readline).result(timeout=15))
+
+                try:
+                    with self.running(home):
+                        self.ask(self.queue, "machine", "add", "Lab", "--ssh", "lab")
+                        self.connected()
+                        first = receive()
+                        self.assertEqual(first["type"], "snapshot")
+                        self.assertFalse(first["jobs"][0]["paused"])
+                    # No client is connected. The final status alone would lose both changes.
+                    self.ask(self.queue, "pause", "J1")
+                    self.ask(self.queue, "resume", "J1")
+                    with self.running(home):
+                        self.connected()
+                        paused, resumed = receive(), receive()
+                        self.assertEqual([e["jobs"][0]["paused"] for e in (paused, resumed)], [True, False])
+                        self.assertEqual([e["progress"]["paused"] for e in (paused, resumed)], [1, 0])
+                        self.assertTrue(paused["replayed"] and resumed["replayed"])
+                        self.ask(self.queue, "pause", "J1")
+                        live = receive()
+                        self.assertTrue(live["jobs"][0]["paused"])
+                        self.assertNotIn("replayed", live)
+                        self.assertEqual(len({e["cursor"] for e in (first, paused, resumed, live)}), 4)
+                finally:
+                    watch.terminate()
 
     def test_helper_lifecycle(self):
         stop = ("machine", "Lab", "--stop-helper")

@@ -23,7 +23,7 @@ pub(super) struct Computer<'a> {
     candidates: Vec<Candidate>,
     stopping: HashMap<String, Stopping>,
     capacity: Resources,
-    active: Resources,
+    pub(super) active: Resources,
     measured_gb: f64,
     gpu_gb: f64,
     closed: String,
@@ -85,7 +85,7 @@ impl<'a> Computer<'a> {
         computer
     }
 
-    pub fn active(&mut self, job: &mut Job, now: f64, estimate: &Estimate, inputs: &Inputs) {
+    pub fn reserve_active(&mut self, job: &Job, estimate: &Estimate) -> Resources {
         let used = job.in_use.as_ref();
         self.measured_gb += used.map_or(0., |u| u.memory.max(0.));
         let memory = job.memory.unwrap_or(self.machine.memory).max(used.map_or(0, |u| u.memory.ceil() as u32));
@@ -96,6 +96,11 @@ impl<'a> Computer<'a> {
             gpu: u32::from(job.gpu),
         };
         self.active.add(need);
+        need
+    }
+
+    pub fn active(&mut self, job: &mut Job, now: f64, estimate: &Estimate, inputs: &Inputs) {
+        let need = self.reserve_active(job, estimate);
         let start = job.start.unwrap_or(now);
         let end = job
             .end

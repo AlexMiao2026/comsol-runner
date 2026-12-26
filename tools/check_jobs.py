@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -28,7 +29,7 @@ CPU = ("--cores", "1", "--memory", "2", "--gpu", "off")
 
 class Jobs(unittest.TestCase):
     def setUp(self):
-        temp = scratch("1_comsol_runner", "cq-")
+        temp = scratch("comsol-runner", "cq-")
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve(strict=True)
         self.home = root / "q"
@@ -113,6 +114,106 @@ class Jobs(unittest.TestCase):
         data = json.loads((self.home / "jobs" / job / "job.json").read_text("utf-8"))
         self.assertEqual(data["id"], job)
         return data
+
+    def test_watch_resumes_from_a_saved_cursor_across_app_and_queue_restarts(self):
+        @contextmanager
+        def watching(*args):
+            with ThreadPoolExecutor(max_workers=1) as reader, subprocess.Popen(
+                [self.cli, "watch", "--json", *args], env=self.env, cwd=self.project, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, encoding="utf-8"
+            ) as watch:
+                try:
+                    yield lambda: json.loads(reader.submit(watch.stdout.readline).result(timeout=10))
+                finally:
+                    watch.terminate()
+
+        self.ask("watch", "--after", "bad", code=2)
+        self.ask("watch", code=5)
+        scope = ("--project", "fan-noise")
+        with self.running():
+            self.ask("watch", "--reconnect", *scope, code=2)
+            self.ask("pause")
+            self.ask("submit", "TipSweep.java", *CPU)
+            with watching("--reconnect", *scope) as receive:
+                cursor = receive()["cursor"]
+            self.ask("submit", "TipSweep.java", "--project", "snap-clip", *CPU)
+            self.ask("pause", "J1")
+            self.ask("resume", "J1")
+        with self.running():
+            with watching("--after", cursor, *scope) as receive:
+                paused, resumed, restart = receive(), receive(), receive()
+                self.assertEqual([e["jobs"][0]["paused"] for e in (paused, resumed)], [True, False])
+                self.assertTrue(all(e["replayed"] for e in (paused, resumed, restart)))
+                self.assertEqual((restart["type"], restart["reset"]), ("snapshot", "engineRestart"))
+                self.assertEqual([j["id"] for j in restart["jobs"]], ["J1"])
+                self.ask("pause", "J1")
+                live = receive()
+                self.assertNotIn("replayed", live)
+                self.assertEqual(live["progress"]["paused"], 1)
+            with watching("--after", "0" * 32) as receive:
+                reset = receive()
+                self.assertEqual((reset["type"], reset["reset"]), ("snapshot", "cursorUnavailable"))
+                self.assertEqual(reset["progress"]["total"], 2)
+
+    def test_progress_and_live_job_changes(self):
+        with self.running():
+            self.assertIsNone(self.ask("progress")["percent"])
+            self.assertEqual(self.ask("progress", "--all-projects", "--eta"), [])
+            self.assertEqual(self.ask("progress", "--eta")["etaStatus"], "empty")
+            self.ask("progress", "--project", "fan-noise", code=2)
+            self.ask("progress", "--batch", "J99", code=2)
+            self.ask("progress", "--batch", "J1", "--all-projects", code=2)
+            self.ask("pause")
+            with ThreadPoolExecutor(max_workers=1) as reader, subprocess.Popen(
+                [self.cli, "watch", "--json"], env=self.env, cwd=self.project, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, encoding="utf-8"
+            ) as watch:
+                def receive():
+                    return json.loads(reader.submit(watch.stdout.readline).result(timeout=8))
+
+                try:
+                    first = receive()
+                    self.assertEqual((first["type"], first["jobs"], first["progress"]["total"]), ("snapshot", [], 0))
+                    self.ask("submit", "TipSweep.java", "--each", "length=60[mm],70[mm]", *CPU)
+                    added = receive()
+                    self.assertEqual(added["type"], "update")
+                    self.assertCountEqual([j["id"] for j in added["jobs"]], ["J1.1", "J1.2"])
+                    self.assertEqual(added["progress"]["waiting"], 2)
+                    self.ask("pause", "J1.2")
+                    paused = receive()
+                    self.assertEqual([(j["id"], j["paused"]) for j in paused["jobs"]], [("J1.2", True)])
+                    self.ask("resume")
+                    self.ask("wait", "J1.1", "--for", "15s")
+                    progress = self.ask("progress", "--project", "fan-noise")
+                    self.assertEqual((progress["percent"], progress["done"], progress["paused"]), (50, 1, 1))
+                    batch = self.ask("progress", "--batch", "J1", "--eta")
+                    self.assertEqual((batch["batch"], batch["project"], batch["percent"]), ("J1", "fan-noise", 50))
+                    self.assertEqual(batch["etaStatus"], "unavailable")
+                    self.assertIsNone(batch["remainingSeconds"])
+                    self.assertIsNone(batch["estimatedFinishAt"])
+                    self.ask("resume", "J1.2")
+                    self.ask("wait", "J1", "--for", "15s")
+                    for _ in range(100):
+                        frame = receive()
+                        if frame["progress"]["remaining"] == 0:
+                            break
+                    self.assertEqual(frame["progress"]["percent"], 100)
+                    self.assertEqual(self.ask("progress")["done"], 2)
+                finally:
+                    watch.terminate()
+            self.ask("pause")
+            self.ask("again", "J1.1")
+            self.ask("submit", "TipSweep.java", "--project", "snap-clip", *CPU)
+            batch = self.ask("progress", "--batch", "J1")
+            self.assertEqual((batch["total"], batch["done"], batch["waiting"]), (2, 1, 1))
+            self.assertNotIn("remainingSeconds", batch)
+            rows = self.ask("progress", "--all-projects", "--eta")
+            self.assertEqual([item["project"] for item in rows], ["fan-noise", "snap-clip"])
+            self.assertEqual(rows[0]["now"], rows[1]["now"])
+            self.assertEqual([item["total"] for item in rows], [3, 1])
+            self.ask("resume")
+            self.ask("wait", "J2", "J3", "--for", "15s")
+            self.assertEqual(self.ask("progress", "--batch", "J1", "--eta")["etaStatus"], "finished")
 
     def test_batch(self):
         batch = ("submit", "TipSweep.java", "--each", "length=60[mm],70[mm]", "--keep-model", *CPU)

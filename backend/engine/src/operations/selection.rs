@@ -30,7 +30,7 @@ pub fn select_folders(db: &Connection, jobs: &[String], context: &Context) -> Re
     expand(db, jobs, (!context.any).then_some(context.project.as_str()), Replacements::Ignore)
 }
 
-pub(super) fn members(db: &Connection, label: &str) -> Result<Vec<String>> {
+pub(crate) fn members(db: &Connection, label: &str) -> Result<Vec<String>> {
     Ok(expand(db, &[label.to_owned()], None, Replacements::Follow)?.ids)
 }
 
