@@ -6,7 +6,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 
-pub use manifest::{Entry, Manifest, manifest, validate, verify};
+pub use manifest::{Entry, Manifest, copy_stable, manifest, validate, verify};
 
 use crate::relay::Peer;
 use base64::{Engine, prelude::BASE64_STANDARD};

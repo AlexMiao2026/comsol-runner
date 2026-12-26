@@ -113,6 +113,13 @@ Allow tens of seconds per integration check with local processes and temporary f
 - **Helper jobs and transfers.** Run `py -3 tools/check_bridge.py` after changes to routing,
   recovery or files. The [test](../tools/check_bridge.py) connects a queue and a helper in
   separate temporary homes through a local bridge. Only the queue may create a database.
+  With solving paused, 33 CLI clients submit at once from both ends. All must succeed on
+  the first try. Both `list` and the Queen view from `timeline --slots --json` must show the
+  same 33 distinct waiting jobs on both clients, with no solve attempts.
+  The engine tests also hold both workers busy, fill all 128 waiting slots, check that excess
+  work is refused while pause still responds, then release the workers and retry.
+  Replay changes or removes a script, its inputs, a CSV and a model after capture. Local checks
+  and helper transfers must use the captured bytes and keep the original source paths.
   A pending helper wait must survive a queue restart with the same solver attempt. Check
   submission in both directions, separate `--mine` results, stop with a partial model and
   cleanup after acknowledgement. A destination conflict must leave the existing file intact

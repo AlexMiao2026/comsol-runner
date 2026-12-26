@@ -17,6 +17,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Barrier
 from typing import NamedTuple
 
 from check_jobs import CPU, DEBUG, EXE, SCRIPT
@@ -198,6 +199,34 @@ class Bridge(unittest.TestCase):
                         self.assertEqual(len({e["cursor"] for e in (first, paused, resumed, live)}), 4)
                 finally:
                     watch.terminate()
+
+    def test_concurrent_submissions(self):
+        with self.running(self.helper), self.running(self.queue):
+            self.ask(self.queue, "machine", "add", "Lab", "--ssh", "lab")
+            self.connected()
+            self.ask(self.queue, "pause")
+            for home in (self.queue, self.helper):
+                (self.project[home] / "TipSweep.java").write_bytes(SCRIPT)
+
+            start = Barrier(33, timeout=15)
+
+            def submit(i):
+                home = self.helper if i % 2 == 0 else self.queue
+                start.wait()
+                report = self.ask(home, "submit", "TipSweep.java", f"length={60 + i}[mm]", *CPU)
+                job, = report["data"]["jobs"]
+                return job
+
+            with ThreadPoolExecutor(max_workers=start.parties) as clients:
+                jobs = list(clients.map(submit, range(start.parties)))
+            self.assertEqual(len(set(jobs)), start.parties)
+            for home in (self.queue, self.helper):
+                listed = self.ask(home, "list")["jobs"]
+                self.assertCountEqual([j["id"] for j in listed], jobs)
+                self.assertTrue(all(j["state"] == "waiting" for j in listed))
+                page = self.ask(home, "timeline", "--slots")
+                self.assertCountEqual([row["id"] for row in page["rows"]], jobs)
+            self.assertEqual(self.query("SELECT id FROM attempt"), [])
 
     def test_helper_lifecycle(self):
         stop = ("machine", "Lab", "--stop-helper")

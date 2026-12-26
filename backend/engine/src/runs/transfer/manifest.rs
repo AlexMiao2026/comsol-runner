@@ -144,15 +144,38 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
     open_regular(path)
 }
 
-pub(super) fn measure(root: &Path, name: String) -> io::Result<Entry> {
-    let path = local(root, &name);
-    let file = open(&path)?;
+pub(super) fn read_stable(
+    path: &Path,
+    name: impl std::fmt::Display,
+    read: impl FnOnce(&mut io::Take<File>) -> io::Result<u64>,
+) -> io::Result<u64> {
+    let file = open(path)?;
     let stamp = Stamp::of(&file)?;
-    let mut hash = Sha256::new();
-    let bytes = io::copy(&mut file.take(stamp.bytes), &mut hash)?;
-    if bytes != stamp.bytes || stamp != Stamp::of(&open(&path)?)? {
+    let mut source = file.take(stamp.bytes);
+    let bytes = read(&mut source)?;
+    // Reopen the path while holding the original handle to catch a replacement during the read.
+    if bytes != stamp.bytes || stamp != Stamp::of(&open(path)?)? {
         return Err(io::Error::other(format!("{name} changed during the transfer.")));
     }
+    Ok(bytes)
+}
+
+/// The caller owns the private staging directory and discards it on failure.
+pub fn copy_stable(input: &Path, target: &Path) -> io::Result<()> {
+    check_folder(target.parent().ok_or_else(|| io::Error::other("Missing snapshot folder."))?)?;
+    read_stable(input, input.display(), |source| {
+        let mut output = File::create_new(target)?;
+        let bytes = io::copy(source, &mut output)?;
+        output.sync_all()?;
+        Ok(bytes)
+    })?;
+    Ok(())
+}
+
+pub(super) fn measure(root: &Path, name: String) -> io::Result<Entry> {
+    let path = local(root, &name);
+    let mut hash = Sha256::new();
+    let bytes = read_stable(&path, &name, |source| io::copy(source, &mut hash))?;
     Ok(Entry { path: name, bytes, sha256: format!("{:x}", hash.finalize()) })
 }
 

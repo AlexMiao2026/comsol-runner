@@ -122,7 +122,9 @@ def numeric_checks(lab):
         return table(Path(folder["folder"]) / "results" / ("tbl1.csv" if n == 14 else "tip.csv"))
 
     reference = values(11)
-    for n in (12, 13, 14):
+    # Only the independently built CPU reference on the other host has the wider tolerance.
+    compare(reference, values(12), "Case 12", rel_tol=1e-5)
+    for n in (13, 14):
         compare(reference, values(n), f"Case {n}")
     require(lab.attempts(13)[0]["used_cudss"], "GPU run did not use cuDSS")
     lab.trace("Matched CPU, GPU, saved model and helper at all eight frequencies")

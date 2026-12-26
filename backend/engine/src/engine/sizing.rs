@@ -136,12 +136,17 @@ impl Engine {
         }
     }
 
-    pub(super) fn measure_file(&self, pool: &Pool, request: Submission, machine: Machine) -> Result<()> {
+    pub(super) fn measure_file(
+        &self,
+        pool: &Pool,
+        request: Submission,
+        machine: Machine,
+        intake: crate::gateway::Intake,
+    ) -> Result<()> {
         let send = pool.sized();
         pool.schedule(move || {
-            let result = Probe::check_from(&request.request, &machine, request.origin.as_ref())
-                .map(Box::new)
-                .map_err(|e| e.to_string());
+            let result =
+                Probe::check_from(&request.request, &machine, &intake).map(Box::new).map_err(|e| e.to_string());
             send(Outcome::Checked(request, result));
         })
     }

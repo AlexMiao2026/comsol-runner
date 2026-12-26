@@ -503,6 +503,23 @@ fn any_cutoff_protects_higher_priority_then_older_work_across_hosts() {
 }
 
 #[test]
+fn cutoff_releases_only_as_many_jobs_as_its_memory_booking_needs() {
+    let mut state = queue(7);
+    let mut inputs = Inputs::default();
+    for (i, job) in state.jobs[..6].iter_mut().enumerate() {
+        running(job);
+        job.cores = Some(1);
+        job.memory = Some(8);
+        inputs.jobs.entry(job.id.clone()).or_default().submitted = (50 + i as i64, 0, 0);
+    }
+    cutoff(&mut state.jobs[6], 1);
+    // A 52 GB limit leaves 4 GB free. Five 8 GB bookings must yield, but the oldest can stay.
+    state.jobs[6].set.memory = Some(44);
+    let chosen = plan_with(&mut state, &inputs);
+    assert_eq!(chosen.preemptions[0].victims, ["J6", "J5", "J4", "J3", "J2"]);
+}
+
+#[test]
 fn only_the_required_gpu_run_is_interrupted() {
     let mut state = queue(3);
     running(&mut state.jobs[0]);

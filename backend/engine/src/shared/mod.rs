@@ -4,6 +4,7 @@ pub mod database;
 pub mod doors;
 pub mod history;
 pub mod log;
+pub mod preparation;
 
 #[cfg(test)]
 pub mod example;

@@ -1,10 +1,10 @@
-//! Only the worker copies and hashes the inputs or starts COMSOL's compiler and model reader.
+//! The worker hashes captured inputs and starts the compiler or model reader.
 
 use super::{
     batch::{Item, Project},
     check::{self, Settings},
 };
-use crate::gateway::Origin;
+use crate::gateway::Intake;
 use crate::shared::Result;
 use comsolq_engine::runs::{
     command::{Comsol, Invocation, RUN_MODEL, SCRIPT_LOG},
@@ -59,7 +59,7 @@ pub(crate) fn leaf(path: &Path) -> Result<&str> {
     Ok(name)
 }
 
-fn snapshot(batch: &mut Batch, item: &Item, input: &Path, origin: Option<&Origin>) -> Result<String> {
+fn snapshot(batch: &mut Batch, item: &Item, input: &Path, intake: &Intake) -> Result<String> {
     let name = leaf(input)?;
     let saved = item
         .originals
@@ -69,12 +69,10 @@ fn snapshot(batch: &mut Batch, item: &Item, input: &Path, origin: Option<&Origin
     let expected = saved.map(|file| &file.hash);
     let (mut path, source) = if let Some(saved) = saved {
         (saved.path.clone(), &*saved.source)
-    } else if let Some(origin) = origin {
-        let received = origin.inputs.as_ref().ok_or("Missing helper inputs.")?;
-        let source = received.sources.get(name).ok_or_else(|| format!("Missing helper input {name}."))?;
-        (received.folder.path().join("received").join("input").join(name), Path::new(source))
     } else {
-        (input.to_owned(), input)
+        let captured = intake.snapshot.as_ref().ok_or("Missing submission inputs.")?;
+        let source = captured.sources.get(name).ok_or_else(|| format!("Missing input {name}."))?;
+        (captured.root().join("input").join(name), Path::new(source))
     };
     let key = name.to_lowercase();
     if let Some(prior) = batch.originals.get(&key) {
@@ -86,7 +84,9 @@ fn snapshot(batch: &mut Batch, item: &Item, input: &Path, origin: Option<&Origin
     let restored;
     if let Some(saved) = saved.filter(|file| file.cleaned) {
         if batch.project.root.starts_with("helper:") {
-            let origin = origin
+            let origin = intake
+                .origin
+                .as_ref()
                 .filter(|o| batch.project.root.starts_with(&format!("helper:{}:", o.machine)))
                 .ok_or("Run again from the original computer and project to restore the cleaned inputs.")?;
             restored = origin.restore(source, name, &saved.hash)?;
@@ -178,7 +178,7 @@ impl Compiler {
         Ok(&self.models[file])
     }
 
-    fn load(&mut self, batch: &mut Batch, item: &Item, origin: Option<&Origin>) -> Result<usize> {
+    fn load(&mut self, batch: &mut Batch, item: &Item, intake: &Intake) -> Result<usize> {
         let key = (item.file.clone(), item.study.clone());
         if let Some(index) = self.scripts.get(&key) {
             return Ok(*index);
@@ -202,7 +202,7 @@ impl Compiler {
                 if !seen.insert(filename.to_lowercase()) || filename.eq_ignore_ascii_case(name) {
                     return Err(format!("Two inputs have the name {filename}.").into());
                 }
-                snapshot(batch, item, &source, origin)?;
+                snapshot(batch, item, &source, intake)?;
                 if filename.ends_with(".java") {
                     fs::copy(original.join(filename), work.join(filename))?;
                     helpers.push(filename.to_owned());
@@ -248,17 +248,9 @@ fn digest(value: impl serde::Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
 
-pub fn prepare(mut project: Project, machine: &Machine, items: Vec<Item>, origin: Option<&Origin>) -> Result<Batch> {
+pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &Intake) -> Result<Batch> {
     if machine.address.is_some() || !Path::new(&machine.folder).is_absolute() {
         return Err("Set the local job folder first.".into());
-    }
-    let rerun = items.first().is_some_and(|item| item.previous.is_some());
-    if !rerun && origin.is_none() {
-        let root = Path::new(&project.root);
-        if !root.is_absolute() || !root.is_dir() {
-            return Err("The project must be an existing folder.".into());
-        }
-        project.root = root.canonicalize()?.to_str().ok_or("Invalid project path.")?.to_owned();
     }
     let comsol = Comsol::new(Path::new(&machine.comsol))?;
     ensure_folder(Path::new(&machine.folder))?;
@@ -277,15 +269,15 @@ pub fn prepare(mut project: Project, machine: &Machine, items: Vec<Item>, origin
     let mut batch = Batch {
         project,
         folder,
-        machine: origin.map_or_else(|| machine.id.clone(), |o| o.machine.clone()),
+        machine: intake.origin.as_ref().map_or_else(|| machine.id.clone(), |o| o.machine.clone()),
         originals: BTreeMap::new(),
         scripts: Vec::new(),
         runs: Vec::new(),
     };
     let identity = batch.project.identity();
     for item in items {
-        let primary = snapshot(&mut batch, &item, &item.file, origin)?;
-        let index = compiler.load(&mut batch, &item, origin).map_err(|e| format!("{}: {e}", item.file.display()))?;
+        let primary = snapshot(&mut batch, &item, &item.file, intake)?;
+        let index = compiler.load(&mut batch, &item, intake).map_err(|e| format!("{}: {e}", item.file.display()))?;
         let script = &batch.scripts[index];
         script.settings.validate(&item.params, item.keep)?;
         let mut files = BTreeMap::new();

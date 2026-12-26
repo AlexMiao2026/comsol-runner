@@ -1,4 +1,4 @@
-//! The engine resolves references, a worker prepares a snapshot, then the engine publishes it.
+//! A worker prepares the captured inputs. Only the engine can publish the result.
 
 mod batch;
 mod check;
@@ -8,7 +8,7 @@ mod stage;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::gateway::Origin;
+use crate::gateway::Intake;
 use crate::shared::{Result, history};
 pub(crate) use check::{file_name as input_name, script as inspect_script};
 use comsolq_shared::{
@@ -23,7 +23,7 @@ pub struct Source {
     action: Action,
     project: batch::Project,
     previous: Vec<batch::Item>,
-    origin: Option<Origin>,
+    intake: Intake,
 }
 
 pub enum Prepared {
@@ -33,17 +33,23 @@ pub enum Prepared {
 
 #[cfg(test)]
 pub fn resolve(db: &Connection, request: &work::Request) -> Result<Source> {
-    resolve_from(db, request, None)
+    let mut request = request.clone();
+    let intake = if matches!(request.action, Action::Submit(_)) {
+        crate::gateway::capture_work(&mut request)?
+    } else {
+        Intake::default()
+    };
+    resolve_from(db, &request, intake)
 }
 
-pub fn resolve_from(db: &Connection, request: &work::Request, origin: Option<&Origin>) -> Result<Source> {
+pub fn resolve_from(db: &Connection, request: &work::Request, intake: Intake) -> Result<Source> {
     let (project, previous) = match &request.action {
         Action::Again { jobs, .. } => batch::previous(db, jobs, &request.context)?,
         Action::Submit(submit) => (batch::Project::new(&request.context, submit.project.as_deref())?, Vec::new()),
         Action::Measure(_) => (batch::Project::new(&request.context, None)?, Vec::new()),
         _ => return Err("Expected submit, again or measure.".into()),
     };
-    Ok(Source { action: request.action.clone(), project, previous, origin: origin.cloned() })
+    Ok(Source { action: request.action.clone(), project, previous, intake })
 }
 
 pub fn prepare(source: Source, machine: &Machine) -> Result<Prepared> {
@@ -60,7 +66,7 @@ pub fn prepare(source: Source, machine: &Machine) -> Result<Prepared> {
             item.keep = keep;
         }
     }
-    Ok(Prepared::Submit(stage::prepare(source.project, machine, items, source.origin.as_ref())?))
+    Ok(Prepared::Submit(stage::prepare(source.project, machine, items, &source.intake)?))
 }
 
 pub fn commit(

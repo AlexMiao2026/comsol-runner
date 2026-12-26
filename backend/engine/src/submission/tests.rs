@@ -352,6 +352,13 @@ fn replay_model() -> Result<()> {
         params: s.params.clone(),
         study: s.study.clone(),
     });
+    let mut queued = request.clone();
+    let intake = crate::gateway::capture_work(&mut queued)?;
+    let model = fs::read(&file)?;
+    fs::remove_file(&file)?;
+    let probe = measure::Probe::check_from(&queued, &machine, &intake)?;
+    assert_eq!(probe.cached(&db, true)?.unwrap().data["study"], "std2");
+    fs::write(&file, model)?;
     let measured = perform(&mut db, &machine, &request)?;
     assert_eq!(measured.data["measurement"], "mesh");
     assert_eq!(measured.data["kind"], "eigen");

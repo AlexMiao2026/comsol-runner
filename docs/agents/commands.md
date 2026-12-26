@@ -70,6 +70,11 @@ have is refused. `comsolq show J142` says which run is which.
 | `--again` | Runs it even if exactly the same work is already done. |
 
 The runner [checks and compiles scripts](script.md#what-submit-checks) and inspects model files.
+The local engine or helper copies the script or model, declared inputs and any runs CSV before
+queueing the check. Keep these files unchanged until the command replies. Two workers can check
+or transfer files at once, with room for 128 waiting requests. If the queue is full, retry later.
+Checks can finish out of order. Once a check passes, the job appears in both windows and in `list`.
+The [priority rules](#priorities) then decide which jobs run first.
 Use the number returned by submit in [wait](#wait). See [Being told](README.md#being-told)
 for optional notices.
 

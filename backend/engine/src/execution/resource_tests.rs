@@ -140,6 +140,30 @@ fn preemption_survives_restart_and_the_owner_can_still_stop() -> Result<()> {
 }
 
 #[test]
+fn small_overruns_still_raise_the_booking_without_warning() -> Result<()> {
+    for (extra_mb, warnings) in [(819, 0), (1024, 0), (1025, 1)] {
+        let mut db = database()?;
+        let run = start(&mut db, false)?;
+        let attempt = run.attempt;
+        let (mut active, controls) = active(run);
+        active.monitor.first_over = true;
+        let sample = Sample { memory_mb: 8 * 1024 + extra_mb, ..Sample::default() };
+        active.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
+        let job = crate::queue::read(&db)?.jobs.pop().unwrap();
+        assert!(active.evaluate(&mut db, attempt, &job, room(), false, true)?);
+        let updated = crate::queue::read(&db)?.jobs.pop().unwrap();
+        assert_eq!(updated.memory, Some(sample.memory_mb.div_ceil(1024) as u32));
+        let count =
+            db.query_row("SELECT count(*) FROM warning WHERE attempt_id=? AND code='memory'", [attempt], |r| {
+                r.get::<_, u32>(0)
+            })?;
+        assert_eq!(count, warnings);
+        assert!(controls.try_recv().is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn every_warning_is_recorded_once_and_freezing_waits_for_confirmation() -> Result<()> {
     let mut db = database()?;
     db.execute_batch(

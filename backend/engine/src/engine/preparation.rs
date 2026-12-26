@@ -1,21 +1,17 @@
-//! Snapshots and compiles run outside the database thread. A full queue never blocks that thread.
+//! Snapshots and compiles run outside the database thread.
 
 use crate::shared::Result;
 use crate::shared::doors::Order;
+use crate::shared::preparation::PreparationQueue;
 use crate::{execution, files, operations, settings, submission};
 use comsolq_shared::{Answer, work};
-use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::Sender;
 use std::thread;
-
-const WORKERS: usize = 2;
-pub(super) const WAITING: usize = 128;
 
 pub(super) struct Submission {
     pub who: String,
     pub command: Option<String>,
     pub request: Box<work::Request>,
-    pub origin: Option<crate::gateway::Origin>,
     pub answer: Sender<Answer>,
 }
 
@@ -33,28 +29,14 @@ pub(super) enum Finished {
     Manifest(execution::manifest::Saved),
 }
 
-type Task = Box<dyn FnOnce() + Send>;
-
 pub(super) struct Pool {
-    tasks: SyncSender<Task>,
+    tasks: PreparationQueue,
     orders: Sender<Order<Finished>>,
 }
 
 impl Pool {
     pub fn new(orders: Sender<Order<Finished>>) -> Self {
-        let (tasks, queue) = mpsc::sync_channel::<Task>(WAITING);
-        let queue = Arc::new(Mutex::new(queue));
-        for _ in 0..WORKERS {
-            let queue = Arc::clone(&queue);
-            thread::spawn(move || {
-                // Drop the lock before working so the other worker can take the next task.
-                let next = || queue.lock().unwrap().recv();
-                while let Ok(task) = next() {
-                    task();
-                }
-            });
-        }
-        Self { tasks, orders }
+        Self { tasks: PreparationQueue::new(), orders }
     }
 
     pub fn prepare(
@@ -98,10 +80,6 @@ impl Pool {
     }
 
     pub(super) fn schedule(&self, task: impl FnOnce() + Send + 'static) -> Result<()> {
-        match self.tasks.try_send(Box::new(task)) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err("Too many jobs are being checked. Try again shortly.".into()),
-            Err(TrySendError::Disconnected(_)) => Err("The workers that check submissions have stopped.".into()),
-        }
+        self.tasks.schedule(task)
     }
 }

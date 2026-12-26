@@ -107,12 +107,14 @@ def table(path):
     return rows
 
 
-def compare(reference, actual, name):
+def compare(reference, actual, name, *, rel_tol=1e-6):
     largest = 0.
-    for expected, row in zip(reference, actual, strict=True):
-        for column, (a, b) in enumerate(zip(expected, row, strict=True), 1):
-            check(math.isclose(a, b, rel_tol=1e-6),
-                  f"{name} disagrees at {row[0]} Hz, column {column}. CPU {a}, got {b}.")
+    check(len(reference) == len(actual), f"{name} has a different number of rows.")
+    for expected, row in zip(reference, actual):
+        check(len(expected) == len(row), f"{name} has a different number of columns at {expected[0]} Hz.")
+        for column, (a, b) in enumerate(zip(expected, row), 1):
+            check(math.isclose(a, b, rel_tol=rel_tol),
+                  f"{name} disagrees at {row[0]} Hz, column {column}. CPU {a}, got {b}, tolerance {rel_tol:g}.")
             largest = max(largest, abs(a - b) / a)
     print(f"{name} matches CPU at all eight frequencies. Largest relative difference {largest:.3g}.", flush=True)
 

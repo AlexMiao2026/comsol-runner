@@ -75,6 +75,10 @@ Use one `--group` per invocation. It cannot be combined with `--full`.
 | 42–44 | Give the helper more room, inject a late allocation error twice, then reach 90% of a task cap beside another run. | 42 retries on the helper. 43 starts at 4 GB and retries once at 6 GB. 44 freezes and resumes with its original PID. 44 runs beside 39 before the limits change. |
 | 45–48 | Exit zero without a completion marker, write an empty table, request a gentle stop and a forced stop. | Two failures. Only the gentle stop returns a partial model. No stray processes. |
 
+The interruption counts above apply to the fixed eight-core setup. With other limits and workloads,
+a Cutoff can interrupt several lower-priority jobs on one computer if needed to fit. It must use
+idle capacity first and leave other Cutoffs running.
+
 The standard run has 23 fixed queue targets, 11 fixed helper targets and 14 automatic targets.
 It includes 5 Cutoff, 11 High, 21 Medium and 11 Low jobs. Expect 42 successes, 4 planned failures
 and 2 requested stops. Four interrupted solves and two memory retries bring the total to 54 solve
@@ -110,6 +114,12 @@ or relative to the login folder. Use a path without spaces. No files are install
 runner home. The supervisor uses a separate SSH session so that dropping the test bridge does not
 cut off cleanup.
 
+If the alias needs a separate OpenSSH configuration, set `COMSOLQ_LAB_SSH_CONFIG` on the queue
+computer to a trusted local file. The driver resolves relative paths from the launch directory
+and passes the absolute path with `-F` to the supervisor and every bridge connection, including
+reconnects. Leave it unset to use the normal SSH configuration. Both sessions require a known
+host key and run without interactive prompts.
+
 ### T5 SSH replay
 
 Run this on the queue computer for all 48 replay jobs over real SSH. Add `--group link` for
@@ -135,7 +145,9 @@ The real phase creates Java cases from the repository's [standard models](../bac
 and [sweep](agents/TipSweep.java). Jobs 01–10 use model fixtures in replay and Java in the real
 phase. Check one static result, six modes or the full frequency series per model. Job 15 checks
 the displacement against six increasing loads. Job 14 solves a saved model. Compare the reference tables at
-eight frequencies with relative tolerance `1e-6`. Some scripts use `//RUN java-io` to wait for a
+eight frequencies. Use relative tolerance `1e-5` for the independent CPU solves on the two hosts
+(11 and 12) and `1e-6` for the GPU (13) and saved model (14) against 11.
+Some scripts use `//RUN java-io` to wait for a
 release file in the private test directory after solving or to produce a multi-block test export.
 Waiting there exercises a live COMSOL process and is excluded from numerical performance claims.
 The fault cases use replay only. Choose `mix`, `link` or `cutoff` for a single real group.

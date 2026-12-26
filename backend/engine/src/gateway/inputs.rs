@@ -45,9 +45,15 @@ impl Drop for Sent {
     }
 }
 
-pub struct Received {
-    pub folder: TempDir,
+pub struct Snapshot {
+    folder: TempDir,
     pub sources: BTreeMap<String, String>,
+}
+
+impl Snapshot {
+    pub fn root(&self) -> PathBuf {
+        self.folder.path().join("received")
+    }
 }
 
 fn text(path: &Path) -> Result<String> {
@@ -76,14 +82,6 @@ fn local(path: &Path) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn copy(input: &Path, target: &Path) -> Result<()> {
-    let mut source = regular(input)?;
-    let mut output = File::create_new(target)?;
-    io::copy(&mut source, &mut output)?;
-    output.sync_all()?;
-    Ok(())
-}
-
 fn add(folder: &Path, sources: &mut BTreeMap<String, String>, input: &Path) -> Result<String> {
     let path = local(input)?;
     let name = submission::leaf(&path)?.to_owned();
@@ -93,7 +91,7 @@ fn add(folder: &Path, sources: &mut BTreeMap<String, String>, input: &Path) -> R
             return Err(format!("Two inputs have the name {name}.").into());
         }
     } else {
-        copy(&path, &folder.join(&name))?;
+        transfer::copy_stable(&path, &folder.join(&name))?;
         sources.insert(name.clone(), source);
     }
     Ok(name)
@@ -104,16 +102,16 @@ fn receipt(project: &str, path: &str, hash: &str) -> Result<PathBuf> {
     Ok(connection::home().join("input-receipts").join(format!("{key:x}")))
 }
 
-pub(super) fn send(transfers: &Transfers, req: &mut work::Request) -> Result<Sent> {
-    let submit = matches!(req.action, Action::Submit(_));
-    let (files, runs) = match &mut req.action {
+pub(super) fn capture(action: &mut Action) -> Result<Snapshot> {
+    let (files, runs) = match action {
         Action::Submit(s) => (&mut s.files[..], s.runs.as_mut()),
         Action::Measure(Measure::File { file, .. }) => (std::slice::from_mut(file), None),
         _ => return Err("Expected script or model files.".into()),
     };
     let folder = tempfile::tempdir_in(connection::home())?;
-    let inputs = folder.path().join("input");
-    fs::create_dir(&inputs)?;
+    let root = folder.path().join("received");
+    let inputs = root.join("input");
+    fs::create_dir_all(&inputs)?;
     let mut sources = BTreeMap::new();
     for file in files {
         let path = local(Path::new(file))?;
@@ -124,14 +122,26 @@ pub(super) fn send(transfers: &Transfers, req: &mut work::Request) -> Result<Sen
             }
         }
     }
-    let mut names: Vec<_> = sources.keys().map(|name| format!("input/{name}")).collect();
     if let Some(csv) = runs {
-        copy(&local(Path::new(csv))?, &folder.path().join("runs.csv"))?;
+        let saved = root.join("runs.csv");
+        transfer::copy_stable(&local(Path::new(csv))?, &saved)?;
+        *csv = text(&saved)?;
+    }
+    Ok(Snapshot { folder, sources })
+}
+
+pub(super) fn send(transfers: &Transfers, req: &mut work::Request, snapshot: Snapshot) -> Result<Sent> {
+    let root = snapshot.root();
+    let Snapshot { folder, sources } = snapshot;
+    let mut names: Vec<_> = sources.keys().map(|name| format!("input/{name}")).collect();
+    if let Action::Submit(submit) = &mut req.action
+        && let Some(csv) = &mut submit.runs
+    {
         *csv = "runs.csv".into();
         names.push(csv.clone());
     }
-    let manifest = transfer::manifest(folder.path(), names)?;
-    if submit && !req.context.dry_run {
+    let manifest = transfer::manifest(&root, names)?;
+    if matches!(req.action, Action::Submit(_)) && !req.context.dry_run {
         // An empty local receipt binds the project, path and submitted bytes. Only this exact
         // combination can be used for an explicit rerun after originals have been cleaned.
         worker::ensure_folder(&connection::home().join("input-receipts"))?;
@@ -148,11 +158,11 @@ pub(super) fn send(transfers: &Transfers, req: &mut work::Request) -> Result<Sen
             }
         }
     }
-    let token = transfers.outgoing(folder.path(), manifest.clone())?;
+    let token = transfers.outgoing(&root, manifest.clone())?;
     Ok(Sent { upload: Upload { token, manifest, sources }, transfers: transfers.clone(), _folder: folder })
 }
 
-pub(super) fn receive(peer: &Peer, action: &mut Action, upload: Upload) -> Result<Received> {
+pub(super) fn receive(peer: &Peer, action: &mut Action, upload: Upload) -> Result<Snapshot> {
     let (files, runs) = match action {
         Action::Submit(s) => (&mut s.files[..], s.runs.as_mut()),
         Action::Measure(Measure::File { file, .. }) => (std::slice::from_mut(file), None),
@@ -185,7 +195,7 @@ pub(super) fn receive(peer: &Peer, action: &mut Action, upload: Upload) -> Resul
         *csv = text(&root.join("runs.csv"))?;
     }
     transfer::pull(peer, &token, &root, &manifest)?;
-    Ok(Received { folder, sources })
+    Ok(Snapshot { folder, sources })
 }
 
 pub(super) fn restore(transfers: &Transfers, project: &str, body: &Value) -> Result<Sent> {
@@ -195,7 +205,7 @@ pub(super) fn restore(transfers: &Transfers, project: &str, body: &Value) -> Res
     let name = submission::leaf(path)?;
     // Never expose the live source between checking its checksum and starting the transfer.
     let folder = tempfile::tempdir_in(connection::home())?;
-    copy(path, &folder.path().join(name))?;
+    transfer::copy_stable(path, &folder.path().join(name))?;
     let manifest = transfer::manifest(folder.path(), vec![name.to_owned()])?;
     if manifest[0].sha256 != hash {
         return Err("The input changed since the earlier submission.".into());

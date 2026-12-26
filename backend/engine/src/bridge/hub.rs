@@ -391,7 +391,7 @@ impl<T> Access<T> {
                 ) {
                     return Err("Make this request on the computer with the queue.".into());
                 }
-                Ok(json!(self.ask(peer, call, None)?))
+                Ok(json!(self.ask(peer, call, Default::default())?))
             }
             "queue.watch" => {
                 let mut watcher = self.watcher.lock().unwrap();
@@ -408,7 +408,7 @@ impl<T> Access<T> {
                 Ok(Value::Null)
             }
             m if m.starts_with("gateway.") => {
-                crate::gateway::receive(peer, &self.machine, method, body, |call, origin| self.ask(peer, call, origin))
+                crate::gateway::receive(peer, &self.machine, method, body, |call, intake| self.ask(peer, call, intake))
             }
             _ => Err("Unknown queue request.".into()),
         }
@@ -427,12 +427,12 @@ impl<T> Access<T> {
         self.orders.send(order).map_err(|_| disconnect(peer))
     }
 
-    fn ask(&self, peer: &Peer, call: Call, origin: Option<crate::gateway::Origin>) -> Reply<Answer> {
+    fn ask(&self, peer: &Peer, call: Call, intake: crate::gateway::Intake) -> Reply<Answer> {
         if matches!(call.request, Request::Quit | Request::Watch | Request::Notify) {
             return Err("This request cannot be forwarded.".into());
         }
         let (answer, reply) = mpsc::channel();
-        self.send(peer, Order::Ask { call, answer, origin })?;
+        self.send(peer, Order::Ask { call, answer, intake })?;
         receive(peer, &reply, COMMAND, "No response from the queue.")
     }
 }

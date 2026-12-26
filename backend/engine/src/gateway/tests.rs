@@ -22,21 +22,21 @@ use std::{
 
 const AUTHOR: history::By = history::By { who: "test", command: None };
 
-fn execute(db: &mut Connection, machine: &settings::Machine, call: Call, origin: Option<Origin>) -> Result<Answer> {
+fn execute(db: &mut Connection, machine: &settings::Machine, call: Call, intake: Intake) -> Result<Answer> {
     let Request::Work(request) = call.request else { return Err("Expected work.".into()) };
     let state = State { machines: vec![machine.clone()], ..Default::default() };
     let report = match &request.action {
         Action::Submit(_) | Action::Again { .. } => {
-            let source = submission::resolve_from(db, &request, origin.as_ref())?;
+            let source = submission::resolve_from(db, &request, intake)?;
             let prepared = submission::prepare(source, machine)?;
             submission::commit(db, AUTHOR, &request, prepared, &state, &Default::default())?
         }
         Action::Measure(Measure::File { .. }) => {
-            let checked = submission::measure::Probe::check_from(&request, machine, origin.as_ref())?;
+            let checked = submission::measure::Probe::check_from(&request, machine, &intake)?;
             checked.cached(db, true)?.unwrap()
         }
         Action::Fetch { .. } | Action::Clean { .. } => {
-            let source = files::resolve_from(db, &request, origin.as_ref())?;
+            let source = files::resolve_from(db, &request, intake.origin.as_ref())?;
             files::commit(db, AUTHOR, &request, files::prepare(source)?)?
         }
         _ => operations::act(db, AUTHOR, &request, &state, &Default::default(), &mut Default::default())?,
@@ -67,8 +67,8 @@ impl Pair {
         let machine = submission::tests::local(jobs);
         let remote = thread::spawn(move || {
             Peer::accept(listener.accept().unwrap(), true, move |peer, m, b| {
-                receive(peer, "lab", m, b, |call, origin| {
-                    execute(&mut queue.lock().unwrap(), &machine, call, origin).map_err(|e| e.to_string())
+                receive(peer, "lab", m, b, |call, intake| {
+                    execute(&mut queue.lock().unwrap(), &machine, call, intake).map_err(|e| e.to_string())
                 })
             })
             .unwrap()
@@ -93,10 +93,70 @@ impl Pair {
     fn run(&self, project: &Path, action: Action, dry_run: bool, any: bool) -> Result<Value> {
         let context =
             Context { project: project.display().to_string(), session: Some("codex:test".into()), dry_run, any };
-        let call = Call { who: "test".into(), command: None, request: work::Request { action, context }.into() };
-        let Answer::Report(report) = forward(&self.peer, &self.transfers, call)? else { panic!("Expected a report") };
+        let mut call = Call { who: "test".into(), command: None, request: work::Request { action, context }.into() };
+        let intake = capture(&mut call)?;
+        let Answer::Report(report) = forward(&self.peer, &self.transfers, call, intake)? else {
+            panic!("Expected a report")
+        };
         Ok(report.data)
     }
+}
+
+#[test]
+fn replay_queued_inputs_survive_edits_before_preparation_or_transfer() -> Result<()> {
+    let Some(home) = replay_home()? else { return Ok(()) };
+    for helper in [false, true] {
+        let temp = tempfile::tempdir_in(&home)?;
+        let root = temp.path().canonicalize()?;
+        let project = root.join("fan-noise");
+        fs::create_dir(&project)?;
+        let jobs = root.join("jobs");
+        let file = project.join("TipSweep.java");
+        let curve = root.join("curve.txt");
+        let csv = project.join("cases.csv");
+        let script = format!("//RUN in ../curve.txt\n{}", include_str!("../../../../docs/agents/TipSweep.java"));
+        fs::write(&file, &script)?;
+        fs::write(&curve, "original")?;
+        fs::write(&csv, "length\n20\n40\n")?;
+        let action = Action::Submit(Submit {
+            files: vec![file.display().to_string()],
+            runs: Some(csv.display().to_string()),
+            name: None,
+            project: None,
+            params: vec![],
+            each: vec![],
+            study: None,
+            tell: Tell::End,
+            again: false,
+            change: Default::default(),
+        });
+        let context = Context { project: project.display().to_string(), ..Context::owner() };
+        let mut call = Call { who: "test".into(), command: None, request: work::Request { action, context }.into() };
+        let intake = capture(&mut call)?;
+        let saved = intake.snapshot.as_ref().unwrap().root();
+        // Hold the request at the worker boundary. No timing assumptions about the compiler.
+        fs::write(&file, "changed")?;
+        fs::remove_file(&curve)?;
+        fs::write(&csv, "length\n80\n")?;
+        let pair = Pair::new(&jobs)?;
+        let result = if helper {
+            forward(&pair.peer, &pair.transfers, call, intake)?
+        } else {
+            execute(&mut pair.db.lock().unwrap(), &submission::tests::local(&jobs), call, intake)?
+        };
+        let Answer::Report(report) = result else { panic!("Expected a report") };
+        assert_eq!(report.data["jobs"], json!(["J3.1", "J3.2"]));
+        assert_eq!(fs::read_to_string(jobs.join("J3/original/TipSweep.java"))?, script);
+        assert_eq!(fs::read_to_string(jobs.join("J3/original/curve.txt"))?, "original");
+        let source: String = pair.db.lock().unwrap().query_row(
+            "SELECT source FROM file WHERE submission_id=3 AND category='original' AND path='curve.txt'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(Path::new(&source), curve);
+        assert!(!saved.exists());
+    }
+    Ok(())
 }
 
 fn clean(job: &str, kind: Kind) -> Action {

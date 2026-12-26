@@ -58,16 +58,18 @@ pub struct Reading {
 impl Probe {
     #[cfg(test)]
     pub fn check(request: &Request, machine: &Machine) -> Result<Self> {
-        Self::check_from(request, machine, None)
+        let mut request = request.clone();
+        let intake = crate::gateway::capture_work(&mut request)?;
+        Self::check_from(&request, machine, &intake)
     }
 
-    pub fn check_from(request: &Request, machine: &Machine, origin: Option<&crate::gateway::Origin>) -> Result<Self> {
+    pub fn check_from(request: &Request, machine: &Machine, intake: &crate::gateway::Intake) -> Result<Self> {
         let Action::Measure(Measure::File { file, params, study }) = &request.action else {
             return Err("Give a model to measure.".into());
         };
         let item = batch::single(file, params, study.clone())?;
         let project = batch::Project::new(&request.context, None)?;
-        let batch = stage::prepare(project, machine, vec![item], origin)?;
+        let batch = stage::prepare(project, machine, vec![item], intake)?;
         let script = &batch.scripts[0];
         let folder = batch.folder.path().to_owned();
         Ok(Self {

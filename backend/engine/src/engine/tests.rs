@@ -5,7 +5,7 @@ use comsolq_shared::queue::Request::Pause;
 use comsolq_shared::queue::RunCounts;
 use comsolq_shared::settings::{Change, Request::Change as Set};
 use comsolq_shared::work::{Context, Measure, ModelKind};
-use std::sync::mpsc::{TryRecvError, channel, sync_channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel, sync_channel};
 use std::time::Duration;
 
 fn ask(engine: &mut Engine, request: impl Into<Request>) -> Answer {
@@ -19,7 +19,7 @@ fn state(answer: Answer) -> Box<State> {
     state
 }
 
-fn observer(news: &std::sync::mpsc::Receiver<Answer>) -> impl FnMut() -> Box<State> {
+fn observer(news: &Receiver<Answer>) -> impl FnMut() -> Box<State> {
     let mut current = Box::<State>::default();
     move || {
         match news.try_recv().unwrap() {
@@ -274,45 +274,69 @@ fn retries_raise_the_booking_or_leave_the_gpu_free() {
     assert!(!demand.alone);
 }
 
+const MAX_PENDING_CHECKS: u64 = 128;
+
 #[test]
-fn the_engine_can_pause_while_the_preparation_queue_is_full() {
+fn a_burst_waits_for_preparation_without_blocking_pause() {
+    check_preparation_burst(33);
+}
+
+#[test]
+fn a_full_preparation_queue_refuses_only_excess_work_and_recovers() {
+    check_preparation_burst(MAX_PENDING_CHECKS);
+}
+
+fn check_preparation_burst(count: u64) {
     let home = tempfile::tempdir().unwrap();
     let log = Log::of(home.path());
     let mut engine = Engine::load(example::database(), Computer::read().unwrap()).unwrap();
     let (updates, inbox) = channel();
     let pool = Pool::new(updates);
-    let (began, ready) = channel();
     let mut release = vec![];
     for _ in 0..2 {
-        let (go, wait) = channel::<()>();
+        let (began, ready) = channel();
+        let (go, wait) = sync_channel::<()>(0);
         release.push(go);
-        let began = began.clone();
         pool.schedule(move || {
-            began.send(()).unwrap();
-            let _ = wait.recv();
+            let _ = began.send(());
+            // Bound the wait in case a regression makes submission block on a full queue.
+            let _ = wait.recv_timeout(Duration::from_secs(30));
         })
         .unwrap();
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
     }
-    let mut submit = |request| {
+    let submit = |engine: &mut Engine, request| {
         let (answer, reply) = channel();
         let call = Call { who: "owner".into(), command: None, request };
-        engine.handle(Order::Ask { call, answer, origin: None }, &pool, &log).unwrap();
+        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log).unwrap();
         reply
     };
-    let request = work(Action::Measure(Measure::Unknowns { unknowns: 200_000, kind: ModelKind::Sweep }));
-    let measured = submit(request.clone().into());
-    for _ in 1..preparation::WAITING {
-        pool.schedule(|| {}).unwrap();
+    let measure = |unknowns| work(Action::Measure(Measure::Unknowns { unknowns, kind: ModelKind::Sweep })).into();
+    let pending: Vec<_> =
+        (200_000..200_000 + count).map(|unknowns| (unknowns, submit(&mut engine, measure(unknowns)))).collect();
+    if count == MAX_PENDING_CHECKS {
+        let overflow = submit(&mut engine, measure(300_000));
+        assert!(matches!(overflow.try_recv(), Ok(Answer::Refused { message }) if message.contains("Too many pending")));
     }
-    assert!(matches!(submit(request.into()).try_recv(), Ok(Answer::Refused { .. })));
-    assert!(matches!(submit(Pause { paused: true }.into()).try_recv(), Ok(Answer::Done { .. })));
-    assert_eq!(measured.try_recv(), Err(TryRecvError::Empty));
-    drop(release);
-    let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
-    engine.handle(completed, &pool, &log).unwrap();
-    let Answer::Report(report) = measured.try_recv().unwrap() else { panic!("no estimate") };
-    assert_eq!(report.data["unknowns"], 200_000);
+    let paused = submit(&mut engine, Pause { paused: true }.into());
+    assert!(matches!(paused.try_recv(), Ok(Answer::Done { .. })));
+    for (_, reply) in &pending {
+        assert_eq!(reply.try_recv(), Err(TryRecvError::Empty));
+    }
+    let complete = |engine: &mut Engine, unknowns: u64, reply: Receiver<Answer>| {
+        let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+        engine.handle(completed, &pool, &log).unwrap();
+        let Answer::Report(report) = reply.try_recv().unwrap() else { panic!("no estimate") };
+        assert_eq!(report.data["unknowns"], unknowns);
+    };
+    // With one worker available, replies must follow the order of the requests.
+    release.pop().unwrap().send(()).unwrap();
+    for (unknowns, reply) in pending {
+        complete(&mut engine, unknowns, reply);
+    }
+    release.pop().unwrap().send(()).unwrap();
+    let retried = submit(&mut engine, measure(300_000));
+    complete(&mut engine, 300_000, retried);
     assert!(state(ask(&mut engine, Request::State)).paused);
 }
 
@@ -368,7 +392,7 @@ fn machine_edits_reach_watchers_only_after_the_worker_finishes() {
         request.context.dry_run = dry_run;
         let call = Call { who: "owner".into(), command: None, request: request.into() };
         let (answer, reply) = channel();
-        engine.handle(Order::Ask { call, answer, origin: None }, &pool, &log).unwrap();
+        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log).unwrap();
         assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
         let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
         engine.handle(completed, &pool, &log).unwrap();

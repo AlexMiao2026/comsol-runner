@@ -2,6 +2,7 @@
 import json
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from contextlib import closing, contextmanager
@@ -80,16 +81,21 @@ class Lab:
                     "A job folder is outside the private test homes")
         self.trace("Both clients connected", machines=self.q.ask("machine")["machines"])
 
-    def pump(self):
-        # Each call uses a fresh read-only snapshot. A live client call advances the wait.
+    def check_progress(self):
+        # Each call uses a fresh read-only snapshot.
         current = self.rows("SELECT id,percent FROM attempt WHERE purpose='solve' "
                             "AND ended_at IS NULL AND percent IS NOT NULL")
         for row in current:
             require(row["percent"] >= self.progress.get(row["id"], 0), f"Progress fell: {row}")
             self.progress[row["id"]] = row["percent"]
+
+    def pump(self):
+        self.check_progress()
         active = self.rows("SELECT job_id FROM attempt WHERE ended_at IS NULL AND purpose='solve' LIMIT 1")
         if active:
-            done = self.q.command(["wait", active[0]["job_id"], "--for", "1s"], timeout=8)
+            # The CLI deadline includes the initial subscription and its first status reply.
+            interval = "4s" if self.options.mode == "solver" else "1s"
+            done = self.q.command(["wait", active[0]["job_id"], "--for", interval], timeout=10)
             require(done.returncode in (0, 1, 3, 4, 6), done.stdout)
         else:
             self.q.ask("engine")
@@ -104,10 +110,32 @@ class Lab:
                 raise TimeoutError(f"{reason}: {self.rows('SELECT id,state,error_title FROM job ORDER BY rowid DESC LIMIT 8')}")
             self.pump()
 
-    def online(self, expected):
-        self.until(f"Helper online={expected}",
-                   lambda: self.q.ask("machine", "Lab")["online"] == expected, 45 if expected else 15)
+    def online(self, expected, *, started=None):
+        if expected:
+            self.until("Helper online=True", lambda: self.q.ask("machine", "Lab")["online"])
+        else:
+            self.wait_offline(time.monotonic() if started is None else started)
         self.trace("Link restored" if expected else "Link offline")
+
+    def wait_offline(self, started):
+        # A job subscription can block for four seconds even after the link goes down.
+        deadline = started + 15
+        while (remaining := deadline - time.monotonic()) > 0:
+            state = self.q.ask("machine", "Lab", timeout=remaining)
+            if time.monotonic() > deadline:
+                break
+            if not state["online"]:
+                return
+            self.check_progress()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                code = self.q.proc.wait(timeout=min(0.25, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+            raise RuntimeError(f"Queue engine exited during disconnect with code {code}")
+        raise TimeoutError("Helper was not reported offline within 15 seconds")
 
     def reconnect(self):
         (self.root / "offline").unlink(missing_ok=True)

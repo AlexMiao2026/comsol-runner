@@ -425,7 +425,8 @@ impl Active {
               memory_most_mb=CASE WHEN memory_most_mb>=?1 THEN memory_most_mb END WHERE id=?3 AND ended_at IS NULL",
                 params![i64::from(new) * 1024, why, attempt],
             )?;
-            if m.first_over && used > f64::from(booked) {
+            // Bookings grow in whole GB. A single extra unit needs no warning.
+            if m.first_over && used > f64::from(booked) + 1.0 {
                 Checks { attempt, job: &job.id }.memory(&tx, used, booked)?;
             }
             record(&tx, &job.id, "memory", &format!("{} now books {new} GB {why}.", job.id))?;

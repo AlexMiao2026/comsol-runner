@@ -27,9 +27,43 @@ const COMMAND: Duration = Duration::from_secs(3600);
 #[derive(Clone)]
 pub struct Origin {
     pub machine: String,
-    pub inputs: Option<Arc<inputs::Received>>,
     peer: Peer,
     ticket: String,
+}
+
+/// Private to this process. A client can supply paths, never its own trusted snapshot.
+#[derive(Default)]
+pub struct Intake {
+    pub origin: Option<Origin>,
+    pub snapshot: Option<Box<inputs::Snapshot>>,
+}
+
+pub fn needs_snapshot(call: &Call) -> bool {
+    matches!(&call.request, Request::Work(req)
+        if matches!(req.action, Action::Submit(_) | Action::Measure(Measure::File { .. })))
+}
+
+fn project(ctx: &mut Context) -> Result<()> {
+    let root = std::path::Path::new(&ctx.project);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("Choose an existing project.".into());
+    }
+    ctx.project = root.canonicalize()?.to_str().ok_or("Invalid project name.")?.into();
+    Ok(())
+}
+
+pub fn capture(call: &mut Call) -> Result<Intake> {
+    if !needs_snapshot(call) {
+        return Ok(Intake::default());
+    }
+    let Request::Work(req) = &mut call.request else { unreachable!() };
+    capture_work(req)
+}
+
+pub fn capture_work(req: &mut comsolq_shared::work::Request) -> Result<Intake> {
+    project(&mut req.context)?;
+    let snapshot = inputs::capture(&mut req.action)?;
+    Ok(Intake { origin: None, snapshot: Some(Box::new(snapshot)) })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,18 +90,14 @@ fn context(call: &mut Call) -> Result<&mut Context> {
     }
 }
 
-pub fn forward(peer: &Peer, transfers: &Transfers, call: Call) -> Reply<Answer> {
-    send(peer, transfers, call).map_err(|e| e.to_string())
+pub fn forward(peer: &Peer, transfers: &Transfers, call: Call, intake: Intake) -> Reply<Answer> {
+    send(peer, transfers, call, intake).map_err(|e| e.to_string())
 }
 
-fn send(peer: &Peer, transfers: &Transfers, mut call: Call) -> Result<Answer> {
+fn send(peer: &Peer, transfers: &Transfers, mut call: Call, intake: Intake) -> Result<Answer> {
     let ctx = context(&mut call)?;
-    if !ctx.project.is_empty() {
-        let root = std::path::Path::new(&ctx.project);
-        if !root.is_absolute() || !root.is_dir() {
-            return Err("Choose an existing project.".into());
-        }
-        ctx.project = root.canonicalize()?.to_str().ok_or("Invalid project name.")?.into();
+    if intake.snapshot.is_none() && !ctx.project.is_empty() {
+        project(ctx)?;
     }
     let mut id = [0; 32];
     getrandom::fill(&mut id).map_err(|e| e.to_string())?;
@@ -81,7 +111,8 @@ fn send(peer: &Peer, transfers: &Transfers, mut call: Call) -> Result<Answer> {
             }
             Action::Again { .. } => Some(Grant::Again(req.context.project.clone(), None)),
             Action::Submit(_) | Action::Measure(Measure::File { .. }) => {
-                sent = Some(inputs::send(transfers, req)?);
+                let snapshot = intake.snapshot.ok_or("Missing local inputs.")?;
+                sent = Some(inputs::send(transfers, req, *snapshot)?);
                 None
             }
             _ => None,
@@ -105,7 +136,7 @@ pub fn receive(
     machine: &str,
     method: &str,
     body: Value,
-    ask: impl Fn(Call, Option<Origin>) -> Reply<Answer>,
+    ask: impl Fn(Call, Intake) -> Reply<Answer>,
 ) -> Reply<Value> {
     if method != "gateway.ask" {
         return Err("Unknown queue request.".into());
@@ -144,14 +175,13 @@ pub fn receive(
                 return Err("Choose a project.".into());
             }
             let upload = inputs.ok_or("Missing helper inputs.")?;
-            Some(Arc::new(inputs::receive(peer, &mut req.action, upload).map_err(|e| e.to_string())?))
+            Some(Box::new(inputs::receive(peer, &mut req.action, upload).map_err(|e| e.to_string())?))
         }
         _ if inputs.is_some() => return Err("Unexpected file transfer.".into()),
         _ => None,
     };
-    let origin = Origin { machine: machine.into(), inputs, peer: peer.clone(), ticket };
-    // Keep ownership of the received files here until the writer sends its reply.
-    Ok(json!(ask(call, Some(origin.clone()))?))
+    let origin = Origin { machine: machine.into(), peer: peer.clone(), ticket };
+    Ok(json!(ask(call, Intake { origin: Some(origin), snapshot: inputs })?))
 }
 
 impl Origin {

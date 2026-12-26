@@ -3,6 +3,7 @@
 use super::{COMMAND, GpuLoad, Helper, Pin, Sample, TIMEOUT};
 use crate::settings::{Computer, probe};
 use crate::shared::doors::{self, Order};
+use crate::shared::preparation::{self, PreparationQueue};
 use crate::shared::{Result, job_folder, log::Log};
 use comsolq_engine::relay::Peer;
 use comsolq_engine::runs::{
@@ -76,6 +77,7 @@ struct Stop {
 struct Commands {
     active: Arc<()>,
     stop: Option<Stop>,
+    stopping: bool,
 }
 
 impl Commands {
@@ -90,18 +92,22 @@ impl Commands {
         self.stop.as_ref()
     }
 
+    fn uses_gateway(request: &Request) -> bool {
+        matches!(request, Request::Work(_) | Request::Undo { .. })
+    }
+
     fn admit(&mut self, request: &Request) -> Result<Option<Arc<()>>> {
-        if !matches!(request, Request::Work(_) | Request::Undo { .. }) {
+        if !Self::uses_gateway(request) {
             return Ok(None);
         }
-        if self.pending().is_some() {
+        if self.stopping || self.pending().is_some() {
             return Err("The helper is stopping. Reconnect it before starting another command.".into());
         }
         Ok(Some(self.active.clone()))
     }
 
     fn prepare(&mut self, peer: &Peer) -> std::result::Result<Value, String> {
-        if !self.idle() || !peer.alive() || self.pending().is_some() {
+        if self.stopping || !self.idle() || !peer.alive() || self.pending().is_some() {
             return Ok(Value::Null);
         }
         let mut bytes = [0; 16];
@@ -124,7 +130,7 @@ impl Commands {
 
 struct Service {
     queue: Queue,
-    commands: Mutex<Commands>,
+    commands: Arc<Mutex<Commands>>,
     helper: Helper,
     orders: mpsc::Sender<Order<SyncSender<Sample>>>,
     server: Server,
@@ -137,15 +143,17 @@ impl Service {
     }
 
     fn stop(&self, home: &Path, token: &str) -> Result<()> {
-        if !self.commands.lock().unwrap().confirm(token) {
+        let mut commands = self.commands.lock().unwrap();
+        if !commands.confirm(token) {
             return Err("Only the attached queue can request a stop.".into());
         }
-        if !self.idle() || read_pin(home)? != self.helper.pin {
+        if !commands.idle() || !self.server.idle() || read_pin(home)? != self.helper.pin {
             return Err("The helper is busy or its connection changed.".into());
         }
         if !self.helper.pin.replay && std::env::var_os("COMSOLQ_HOME").is_none() {
             starting::login(home, starting::Login::Disable)?;
         }
+        commands.stopping = true;
         Ok(())
     }
 
@@ -250,11 +258,13 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
     let transfers = Transfers::default();
     let server = Server::new(folder, info.comsol.clone().into(), transfers.clone())?;
     let queue: Queue = Arc::default();
-    let (orders, inbox) = doors::open(listener);
+    let commands = Arc::new(Mutex::new(Commands::default()));
+    let admission = commands.clone();
+    let (orders, inbox) = doors::open(listener, move |request| admission.lock().unwrap().admit(request));
     let disk = job_folder();
     let service = Arc::new(Service {
         queue: queue.clone(),
-        commands: Mutex::default(),
+        commands,
         helper: Helper { pin, info },
         orders,
         server,
@@ -267,6 +277,7 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
     log.write("Helper started.");
     let (watch, watchers) = mpsc::channel();
     thread::Builder::new().spawn(move || follow(watchers))?;
+    let submissions = PreparationQueue::new();
     for order in inbox {
         if let Order::Finished(reply) = &order {
             let _ = reply.try_send(service.sample(&mut computer, &disk));
@@ -290,25 +301,31 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
             continue;
         };
         match order {
-            Order::Ask { call, answer, .. } => {
+            Order::Ask { call, answer, intake } => {
                 let transfers = transfers.clone();
-                let command = match service.commands.lock().unwrap().admit(&call.request) {
-                    Ok(command) => command,
-                    Err(error) => {
-                        let _ = answer.send(Answer::refused(error.to_string()));
-                        continue;
+                // Queue before opening transfers, leaving relay capacity for state and control messages.
+                let prepare = matches!(&call.request, Request::Work(req) if preparation::needed(&req.action));
+                let refused = answer.clone();
+                let forward = move || {
+                    if !peer.alive() {
+                        return;
                     }
-                };
-                thread::Builder::new().spawn(move || {
-                    let result = if command.is_some() {
-                        crate::gateway::forward(&peer, &transfers, call)
+                    let result = if Commands::uses_gateway(&call.request) {
+                        crate::gateway::forward(&peer, &transfers, call, intake)
                     } else {
                         peer.call("queue.ask", json!(call), COMMAND).and_then(forwarded_answer)
                     };
                     if result.is_ok() || peer.alive() {
                         let _ = answer.send(result.unwrap_or_else(Answer::refused));
                     }
-                })?;
+                };
+                if prepare {
+                    if let Err(error) = submissions.schedule(forward) {
+                        let _ = refused.send(Answer::refused(error.to_string()));
+                    }
+                } else {
+                    thread::Builder::new().spawn(forward)?;
+                }
             }
             Order::Watch { states } => watch.send((peer, states))?,
             _ => unreachable!(),

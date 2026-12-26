@@ -255,6 +255,7 @@ def main():
         return
 
     run("Mac helper package", sys.executable, "-B", "tools/test_package_helper.py")
+    run("scenario timing, solver tolerances and SSH routes", sys.executable, "-B", "tools/test_scenarios.py")
     if WINDOWS:
         if not (ROOT / "frontend/windows/node_modules").exists():
             sys.exit("First `npm ci` in frontend/windows.")

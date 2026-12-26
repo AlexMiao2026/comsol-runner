@@ -612,6 +612,14 @@ finds the size. Allow up to ten minutes plus input preparation. Here is a file r
 Examples use the [sample script](TipSweep.java). Replace input and job names with your own.
 Submitting or rerunning can start real work. Use `--dry-run` to inspect the proposed queue first.
 
+Use regular files on local storage. Avoid hard links, symbolic links and directory junctions.
+Keep source files stable until the CLI replies. For `submit` and file-based `measure`, the local
+engine or helper copies all inputs, including `//RUN in` files and any `--runs` table, before
+queueing a check or transfer. Later edits do not change the queued copy. A full queue returns
+`Too many pending checks or transfers. Try again shortly.` Retry that refusal after a delay.
+If the connection drops without a reply, check existing jobs before resubmitting. Disconnecting
+does not cancel an accepted request.
+
 ```text
 comsolq submit TipSweep.java "length=60[mm]" --machine win --dry-run --json
 comsolq submit TipSweep.java --project fan-noise --name "Tip sweep" --each "length=60[mm],70[mm]" --machine win --json

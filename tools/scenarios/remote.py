@@ -23,7 +23,10 @@ class Remote:
         require(re.fullmatch(r"[a-zA-Z0-9_./-]+", checkout) and ".." not in checkout.split("/"), "Invalid checkout")
         ssh = shutil.which("ssh")
         require(ssh, "SSH client missing")
-        self.base = [ssh, "-T", "-a", "-x", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+        # The supervisor and reconnecting bridge need the same route, even without local DNS.
+        config = os.environ.get("COMSOLQ_LAB_SSH_CONFIG")
+        route = ["-F", os.path.abspath(config)] if config else []
+        self.base = [ssh, *route, "-T", "-a", "-x", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
                      "-oUpdateHostKeys=no", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no",
                      "-oConnectTimeout=8", "-oServerAliveInterval=15", "-oServerAliveCountMax=3", "--", alias]
         command = f"cd {shlex.quote(checkout)} && exec python3 -I -u tools/scenarios/node.py {mode}"
@@ -52,7 +55,8 @@ class Remote:
         return result
 
     def link(self):
-        client = {k: os.environ[k] for k in ("HOME", "USERPROFILE", "SSH_AUTH_SOCK") if k in os.environ}
+        # Windows OpenSSH exits with code 255 before printing errors without ProgramData.
+        client = {k: os.environ[k] for k in ("HOME", "USERPROFILE", "SSH_AUTH_SOCK", "PROGRAMDATA") if k in os.environ}
         # The bridge only opens the private helper socket. It cannot start another queue.
         return {"ssh": [*self.base, self.bridge], "client": client}
 

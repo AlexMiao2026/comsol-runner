@@ -132,7 +132,7 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     assert!(inputs.jobs["J3.2"].cpu.gb > engine.inputs.jobs["J3.2"].cpu.gb);
 
     let ask = |engine: &mut Engine, length: &str| -> Result<_> {
-        let request = Box::new(Request {
+        let mut request = Box::new(Request {
             context: context.clone(),
             action: Action::Measure(Measure::File {
                 file: file.display().to_string(),
@@ -141,7 +141,8 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
             }),
         });
         let (answer, reply) = channel();
-        engine.prepare(&pool, Submission { request, origin: None, who: "owner".into(), command: None, answer })?;
+        let intake = crate::gateway::capture_work(&mut request)?;
+        engine.prepare(&pool, Submission { request, who: "owner".into(), command: None, answer }, intake)?;
         finish(engine)?;
         Ok(reply)
     };

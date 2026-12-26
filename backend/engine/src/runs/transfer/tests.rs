@@ -18,6 +18,41 @@ fn entry(name: &str, bytes: &[u8]) -> Entry {
 }
 
 #[test]
+fn snapshot_is_independent_and_never_overwrites_an_existing_file() {
+    let (_temp, root) = folder();
+    let input = root.join("model.mph");
+    let target = root.join("copy.mph");
+    fs::write(&input, b"first").unwrap();
+    copy_stable(&input, &target).unwrap();
+    fs::write(&input, b"second").unwrap();
+    assert_eq!(copy_stable(&input, &target).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&target).unwrap(), b"first");
+}
+
+#[test]
+fn stable_read_limits_growth_and_rejects_a_replacement_with_the_same_size_and_time() {
+    let (_temp, root) = folder();
+    let input = root.join("runs.csv");
+    fs::write(&input, b"1").unwrap();
+    let mut bytes = Vec::new();
+    let result = manifest::read_stable(&input, "runs.csv", |source| {
+        fs::write(&input, b"1\n2")?;
+        io::copy(source, &mut bytes)
+    });
+    assert_eq!(bytes, b"1");
+    assert!(result.unwrap_err().to_string().contains("changed"));
+
+    let modified = input.metadata().unwrap().modified().unwrap();
+    let result = manifest::read_stable(&input, "runs.csv", |source| {
+        fs::rename(&input, root.join("old.csv"))?;
+        fs::write(&input, b"3\n4")?;
+        fs::File::options().write(true).open(&input)?.set_modified(modified)?;
+        io::copy(source, &mut io::sink())
+    });
+    assert!(result.unwrap_err().to_string().contains("changed"));
+}
+
+#[test]
 fn checks_names_before_access_on_either_system() {
     for path in [
         "",

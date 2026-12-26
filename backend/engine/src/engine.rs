@@ -116,7 +116,7 @@ impl Engine {
 
     /// Goes on until somebody asks it to end.
     pub fn work(mut self, listener: Listener, log: &Log) -> Result<()> {
-        let (updates, orders) = doors::open(listener);
+        let (updates, orders) = doors::open(listener, |_| Ok(()));
         bridge::lifecycle::recover(&self.db)?;
         self.hub = Some(bridge::Hub::new(updates.clone())?);
         self.changed.machines = true;
@@ -191,19 +191,11 @@ impl Engine {
 
     fn handle(&mut self, order: Order<Finished>, pool: &Pool, log: &Log) -> Result<()> {
         match order {
-            Order::Ask { call: Call { who, command, request: Request::Work(request) }, answer, origin }
-                if matches!(
-                    request.action,
-                    Action::Submit(_)
-                        | Action::Again { .. }
-                        | Action::Measure(_)
-                        | Action::Fetch { .. }
-                        | Action::Clean { .. }
-                        | Action::Machine(_)
-                ) =>
+            Order::Ask { call: Call { who, command, request: Request::Work(request) }, answer, intake }
+                if crate::shared::preparation::needed(&request.action) =>
             {
-                let submission = Submission { who, command, request, origin, answer: answer.clone() };
-                if let Err(error) = self.prepare(pool, submission) {
+                let submission = Submission { who, command, request, answer: answer.clone() };
+                if let Err(error) = self.prepare(pool, submission, intake) {
                     reply(answer, Err(error), log);
                 }
                 return Ok(());
@@ -244,23 +236,23 @@ impl Engine {
         Ok(())
     }
 
-    fn prepare(&mut self, pool: &Pool, submission: Submission) -> Result<()> {
+    fn prepare(&mut self, pool: &Pool, submission: Submission, intake: crate::gateway::Intake) -> Result<()> {
         self.refresh()?;
         if matches!(submission.request.action, Action::Machine(_)) {
             let source: settings::Source = settings::resolve(&self.db, &submission.request)?;
-            let local_owner = submission.origin.is_none() && submission.who == comsolq_shared::OWNER;
+            let local_owner = intake.origin.is_none() && submission.who == comsolq_shared::OWNER;
             return pool
                 .prepare(submission, move || Ok(Prepared::Machine(Box::new(settings::prepare(source, local_owner)?))));
         }
         if matches!(submission.request.action, Action::Fetch { .. } | Action::Clean { .. }) {
-            let source: files::Source = files::resolve_from(&self.db, &submission.request, submission.origin.as_ref())?;
+            let source: files::Source = files::resolve_from(&self.db, &submission.request, intake.origin.as_ref())?;
             return pool.prepare(submission, move || Ok(Prepared::Files(Box::new(files::prepare(source)?))));
         }
         let machine = self.state.machines.iter().find(|m| m.address.is_none()).ok_or("No local computer.")?.clone();
         if matches!(submission.request.action, Action::Measure(work::Measure::File { .. })) {
-            return self.measure_file(pool, submission, machine);
+            return self.measure_file(pool, submission, machine, intake);
         }
-        let source = submission::resolve_from(&self.db, &submission.request, submission.origin.as_ref())?;
+        let source = submission::resolve_from(&self.db, &submission.request, intake)?;
         pool.prepare(submission, move || Ok(Prepared::Submission(Box::new(submission::prepare(source, &machine)?))))
     }
 
