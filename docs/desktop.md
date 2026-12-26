@@ -34,8 +34,14 @@ The last column reports the window separately from the engine.
 | Base 4f98e52 | Windows 11 | Visible | 11.186 | 1.397 | 112.46 | 0.419 | 11.65 | 2.47 ms |
 | Base repeat | Windows 11 | Visible | 10.976 | 1.139 | 109.31 | 0.142 | 11.95 | 10.09 ms |
 | Base repeat | Windows 11 | Minimized | 10.914 | 0.143 | 93.38 | 0.000 | 11.95 | 0 ms |
+| 1. Frame and Queen | Windows 11 | Visible | 10.957 | 0.428 | 105.80 | 0.000 | 11.64 | 4.44 ms |
+| 1. Frame and Queen | Windows 11 | Minimized | 10.946 | 0.285 | 81.59 | 0.000 | 11.64 | 0 ms |
 | 1. Frame and Queen | macOS 27.4 | Visible | 20.005 | 1.897 | 98.96 | 0.019 | 16.40 | 401.278 mJ |
 | 1. Frame and Queen | macOS 27.4 | Hidden | 20.005 | 0.024 | 114.31 | 0.025 | 16.45 | 0.810 mJ |
+| 2. Projects | Windows 11 | Visible | 11.156 | 0.700 | 106.78 | 0.140 | 11.66 | 4.74 ms |
+| 2. Projects | Windows 11 | Minimized | 11.136 | 0.421 | 92.58 | 0.421 | 11.67 | 0 ms |
+| 2. Projects | macOS 27.4 | Visible | 20.005 | 2.078 | 99.52 | 0.024 | 16.20 | 397.116 mJ |
+| 2. Projects | macOS 27.4 | Hidden | 20.003 | 0.024 | 114.64 | 0.022 | 16.16 | 2.028 mJ |
 
 Use `--seconds 10` on Windows and the 20 second default on macOS. Collection overhead is
 included in elapsed time. The first Windows minimized interval and a first pass of stage 1

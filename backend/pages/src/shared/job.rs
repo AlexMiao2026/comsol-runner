@@ -275,3 +275,13 @@ pub enum Look {
     Failed,
     Stopped,
 }
+
+use comsolq_shared::{State, queue::Job};
+/// An offline job is still on the queue, but only its last report is confirmed.
+pub(crate) fn last_seen(state: &State, job: &Job) -> Option<f64> {
+    if !job.is_active() {
+        return None;
+    }
+    let machine = state.machine(job.machine.as_deref()?)?;
+    (!machine.online).then(|| machine.last_seen.min(state.now))
+}

@@ -3,6 +3,7 @@
 use crate::files::{self, FilesIntent, FilesView};
 use crate::jobs::{self, JobsIntent, JobsView};
 use crate::link::{Link, Question, Source};
+use crate::projects::{self, ProjectsIntent, ProjectsView};
 use crate::queue::{self, QueueIntent, QueueView};
 use crate::settings::{self, SettingsIntent, SettingsView};
 use crate::shared::{Choice, Next, Sidebar};
@@ -48,6 +49,13 @@ pub enum Intent {
     },
     Queue(QueueIntent),
     Jobs(JobsIntent),
+    Projects(ProjectsIntent),
+    ProjectQueue {
+        name: String,
+    },
+    ProjectFiles {
+        name: String,
+    },
     Files(FilesIntent),
     Settings(SettingsIntent),
     /// Takes back the change that the note is about.
@@ -65,6 +73,7 @@ pub enum PageName {
     #[default]
     Queue,
     Jobs,
+    Projects,
     Files,
     Settings,
 }
@@ -105,6 +114,7 @@ pub struct Tab {
 pub enum Page {
     Queue(QueueView),
     Jobs(JobsView),
+    Projects(ProjectsView),
     Files(FilesView),
     Settings(SettingsView),
 }
@@ -186,6 +196,7 @@ struct Desk {
     page: PageName,
     queue: queue::Memory,
     jobs: jobs::Memory,
+    projects: projects::Memory,
     files: files::Memory,
     settings: settings::Memory,
     state: Option<Box<State>>,
@@ -208,6 +219,7 @@ impl Desk {
         Self {
             queue: queue::Memory::for_window(link.home()),
             jobs: jobs::Memory::default(),
+            projects: projects::Memory::default(),
             link,
             compact: false,
             page: PageName::default(),
@@ -361,6 +373,17 @@ impl Desk {
                 }
                 self.go_on(PageName::Queue, next);
             }
+            Intent::Projects(intent) => self.projects.act(intent),
+            Intent::ProjectQueue { name } => {
+                let next = self.queue.enter_project(name, state);
+                self.show(PageName::Queue, None);
+                self.go_on(PageName::Queue, next);
+            }
+            Intent::ProjectFiles { name } => {
+                self.show(PageName::Files, None);
+                self.act(Intent::Files(FilesIntent::Find { text: String::new() }));
+                self.act(Intent::Files(FilesIntent::Project { name: Some(name) }));
+            }
             Intent::Jobs(intent) => {
                 let selected = self.jobs.act(intent, self.page != PageName::Jobs);
                 self.show(PageName::Jobs, selected);
@@ -445,6 +468,7 @@ impl Desk {
         let Question { page, ref request, change } = question;
         let handled = match page {
             PageName::Queue | PageName::Jobs => self.queue.answered(request, &answer),
+            PageName::Projects => false,
             PageName::Files => self.files.answered(request, &answer),
             PageName::Settings => self.settings.answered(request, &answer),
         };
@@ -531,6 +555,10 @@ impl Desk {
                 }
                 Page::Jobs(jobs)
             }
+            PageName::Projects => {
+                let (rows, more, _) = self.queue.inspect(state);
+                Page::Projects(self.projects.view(state, rows, more))
+            }
             PageName::Files => Page::Files(self.files.view(state)),
             PageName::Settings => Page::Settings(self.settings.view(state)),
         });
@@ -541,6 +569,7 @@ impl Desk {
             tabs: [
                 (PageName::Queue, "Queen"),
                 (PageName::Jobs, "Jobs"),
+                (PageName::Projects, "Projects"),
                 (PageName::Files, "Files"),
                 (PageName::Settings, "Settings"),
             ]
@@ -589,6 +618,25 @@ mod tests {
         let mut desk = Desk::new(Link::new(Source::Example, news));
         desk.take(inbox.try_recv().unwrap());
         (desk, inbox)
+    }
+
+    #[test]
+    fn projects_open_the_same_queue_filter_twice_and_scope_files() {
+        let (mut desk, _inbox) = example();
+        desk.act(Intent::Show { page: PageName::Projects });
+        let Some(Page::Projects(view)) = desk.view().page else { panic!() };
+        let detail = view.selected.unwrap();
+        assert!(!detail.runs.is_empty());
+        let name = detail.name;
+        for _ in 0..2 {
+            desk.act(Intent::ProjectQueue { name: name.clone() });
+            let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+            assert!(queue.projects.iter().any(|p| p.choice.picked && p.choice.name == name));
+            desk.act(Intent::Show { page: PageName::Projects });
+        }
+        desk.act(Intent::ProjectFiles { name: name.clone() });
+        let Some(Page::Files(files)) = desk.view().page else { panic!() };
+        assert!(files.projects.iter().any(|p| p.picked && p.name == name));
     }
 
     #[test]

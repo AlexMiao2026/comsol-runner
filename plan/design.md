@@ -30,7 +30,7 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
 |---|---|---|
 | `comsolq-engine` | Rust, without a window, started by the system | everything: queue, placing jobs, starting COMSOL, measuring, checking, files, database |
 | `comsolq` | Rust, a command | sends one request to the engine and prints the answer |
-| window | on Windows React in Tauri, on the Mac SwiftUI, with the [four pages](#pages) | shows the state and sends the same requests |
+| window | on Windows React in Tauri, on the Mac SwiftUI, with the [five pages](#pages) | shows the state and sends the same requests |
 
 - **All logic is in Rust, once.** The engine decides and says why ("Waiting for the GPU on Windows.").
   How a page words and arranges the rest is a library that both windows and the command use. So all
@@ -711,7 +711,7 @@ SQLite, opened only by the engine: tables, decisions and test results are in its
 
 ## Pages
 
-The desktop windows currently have four pages. The [V2 design](../design/index.html) adds Projects
+Both desktop windows follow the [V2 design](../design/index.html) with Projects
 between Jobs and Files. The sidebar lists pages and computers. Individual projects appear inside
 Projects. Every page has a plain dark header without artwork.
 

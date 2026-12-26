@@ -1,6 +1,9 @@
 //! What more than one page uses.
 
 pub mod job;
+pub use comsolq_shared::queue::RunCounts;
+mod storage;
+pub use storage::{Storage, StoragePart};
 mod sidebar;
 pub use sidebar::{SideComputer, Sidebar};
 mod memory;

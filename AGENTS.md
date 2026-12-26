@@ -15,7 +15,7 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
 - **A page never uses the folder of another page.** What two of them need goes into `shared`.
 - **Logic goes into `backend/`.** A front end that needs an `if` about jobs, files or computers needs another
   field in its view.
-- **Keep the four approved pages** Queen (`queue` in code), Jobs, Files and Settings.
+- **Keep the five approved pages** Queen (`queue` in code), Jobs, Projects, Files and Settings.
   The [current design](plan/design.md#pages) supersedes the original three-page limit.
 - **Nothing unfinished is shown.** No button without an effect, and no text about something that does not exist.
 - **Everything on a page has a command.** Agents work with commands only.

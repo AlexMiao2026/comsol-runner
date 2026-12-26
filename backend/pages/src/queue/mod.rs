@@ -464,7 +464,14 @@ impl Memory {
     }
 
     /// Jobs has its own filters, but uses the same batch grouping and history as the timeline.
-    pub(crate) fn inspect(&mut self, state: &State) -> (Vec<Row>, String, Option<StopPrompt>) {
+    pub(crate) fn enter_project(&mut self, name: String, state: &State) -> Next {
+        self.find.clear();
+        self.look = None;
+        self.project = None;
+        self.act(QueueIntent::Project { name }, state)
+    }
+
+    pub fn inspect(&mut self, state: &State) -> (Vec<Row>, String, Option<StopPrompt>) {
         self.timeline.refresh(state);
         self.reconcile(state);
         let data = list::Data::new(state);
@@ -651,15 +658,6 @@ impl Memory {
         })
         .collect()
     }
-}
-
-/// An offline job is still on the queue, but only its last report is confirmed.
-pub(crate) fn last_seen(state: &State, job: &Job) -> Option<f64> {
-    if !job.is_active() {
-        return None;
-    }
-    let machine = state.machine(job.machine.as_deref()?)?;
-    (!machine.online).then(|| machine.last_seen.min(state.now))
 }
 
 /// Paused jobs count as waiting.

@@ -164,7 +164,7 @@ export type HelperControl = { label: string, hint: string, connect: boolean, ena
 /**
  * What the owner does.
  */
-export type Intent = { "show": { page: PageName, } } | { "preferences": { machine: string | null, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
+export type Intent = { "show": { page: PageName, } } | { "preferences": { machine: string | null, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "projects": ProjectsIntent } | { "projectQueue": { name: string, } } | { "projectFiles": { name: string, } } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
 export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, progress: string, cores: string, picked: boolean, };
 export type JobFilter = "all" | "running" | "queued" | "finished" | "failed" | "stopped";
 export type JobMetric = { title: string, value: string, context: string, priority: number | null, };
@@ -233,8 +233,8 @@ undo: string | null, };
  * What stands on top: the newest folder, or the one with the most of a kind or of all.
  */
 export type Order = "newest" | "name" | "original" | "results" | "model" | "logs" | "other" | "all";
-export type Page = { "queue": QueueView } | { "jobs": JobsView } | { "files": FilesView } | { "settings": SettingsView };
-export type PageName = "queue" | "jobs" | "files" | "settings";
+export type Page = { "queue": QueueView } | { "jobs": JobsView } | { "projects": ProjectsView } | { "files": FilesView } | { "settings": SettingsView };
+export type PageName = "queue" | "jobs" | "projects" | "files" | "settings";
 export type Param = { name: string, value: string,
 /**
  * The runs of the batch have different ones.
@@ -252,6 +252,14 @@ parts: Array<Part>,
  */
 percent: string, text: string, more: string, remark: Remark | null, };
 export type Project = { hue: number, choice: Choice, };
+export type ProjectChoice = { name: string, hue: number, summary: string, issue: string, };
+export type ProjectCount = { label: string, value: string, look: Look, };
+export type ProjectDetail = { name: string, hue: number, about: string, counts: Array<ProjectCount>, mode: ProjectMode, runs: Array<ProjectRun>, more: string, storage: Storage, };
+export type ProjectFilter = "all" | "running" | "queued" | "failed" | "idle";
+export type ProjectMode = "all" | "active" | "queued" | "finished";
+export type ProjectRun = { id: string, badge: string, name: string, hue: number, machine: string, cpu: string, priority: string, priorityHue: number, status: string, look: Look, elapsed: string, about: string, };
+export type ProjectsIntent = { "find": { text: string, } } | { "pick": { name: string, } } | "sort" | { "filter": { filter: ProjectFilter, } } | { "runs": { mode: ProjectMode, } };
+export type ProjectsView = { query: string, filter: ProjectFilter, sort: string, choices: Array<ProjectChoice>, selected: ProjectDetail | null, };
 export type QueueBulk = { text: string, controls: QueueControls, };
 export type QueueButton = { label: string, command: QueueCommand, danger: boolean, };
 export type QueueCheck = { checked: boolean, mixed: boolean, };
@@ -419,6 +427,8 @@ tick: string,
 time: number, count: number, timeLabel: string, countLabel: string, };
 export type Span = { minutes: number, choice: Choice, };
 export type StopPrompt = { title: string, text: string, label: string, };
+export type Storage = { about: string, total: string, parts: Array<StoragePart>, };
+export type StoragePart = { label: string, size: string, fraction: number, hue: number, };
 /**
  * Which picture stands for a computer.
  */

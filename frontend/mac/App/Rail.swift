@@ -10,7 +10,7 @@ struct Rail: View {
     let send: (Intent) -> Void
 
     private var symbols: [PageName: String] {
-        [.queue: "square.grid.2x2", .jobs: "list.bullet", .files: "folder", .settings: "gearshape"]
+        [.queue: "square.grid.2x2", .jobs: "list.bullet", .projects: "folder.badge.gearshape", .files: "folder", .settings: "gearshape"]
     }
 
     var body: some View {

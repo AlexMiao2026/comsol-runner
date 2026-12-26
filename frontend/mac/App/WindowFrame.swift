@@ -2,6 +2,7 @@ import Backend
 import Files
 import Queue
 import Jobs
+import Projects
 import Settings
 import Shared
 import SwiftUI
@@ -78,6 +79,8 @@ struct WindowFrame: View {
         switch page {
         case .queue(let view):
             QueuePage(view: view, options: options, jobs: { send(.jobs($0)) }) { send(.queue($0)) }
+        case .projects(let view):
+            ProjectsPage(view: view, send: send)
         case .jobs(let view):
             JobsPage(view: view, send: send)
         case .files(let view): FilesPage(view: view) { send(.files($0)) }

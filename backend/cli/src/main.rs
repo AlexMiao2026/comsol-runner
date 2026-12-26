@@ -4,6 +4,7 @@
 
 mod bridge;
 mod files;
+mod projects;
 mod queue;
 mod settings;
 mod shared;
@@ -33,6 +34,7 @@ comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
                      [--priority cutoff|high|medium|low]
 comsolq pause|resume [JOB ...]          without jobs this controls the whole queue
 comsolq stop JOB ...|--mine [--waiting-only] [--kill] [--note TEXT]
+comsolq projects [NAME] [--json]
 comsolq files [JOB] [--mine|--project NAME] [--older 30d] [--search TEXT] [--sort KIND]
 comsolq fetch JOB ... [KIND ...] --to DIR [--replace]
 comsolq clean JOB ...|--older 30d KIND ... [--unfetched] [--preview TOKEN]
@@ -93,6 +95,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("inbox") => runner.work(queue::inbox(args)?),
         Some("pause") => queue::pause(&runner, args, true),
         Some("resume") => queue::pause(&runner, args, false),
+        Some("projects") => projects::projects(&runner, args).map(Output::success),
         Some("files") => files::files(&runner, args).map(Output::success),
         Some("fetch") => runner.work(files::fetch(args)?),
         Some("clean") => runner.work(files::clean(args)?),

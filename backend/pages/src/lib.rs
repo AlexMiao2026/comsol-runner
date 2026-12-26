@@ -1,4 +1,4 @@
-//! The four pages: what they show and what can be done on them.
+//! The five pages: what they show and what can be done on them.
 //!
 //! ```text
 //!  engine ---- State ---> Window ---- View ---> a front end draws it
@@ -11,6 +11,7 @@
 
 pub mod files;
 pub mod jobs;
+pub mod projects;
 pub mod queue;
 pub mod settings;
 pub mod shared;

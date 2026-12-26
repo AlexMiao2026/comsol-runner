@@ -2,7 +2,7 @@
 
 Submit Java scripts or COMSOL model files with `comsolq`. The engine starts each run when it fits,
 watches its logs and checks the output files. Use `wait` to learn how a batch ended and `fetch` to copy
-results into your project. The owner manages the same queue from Queen, Jobs, Files and Settings.
+results into your project. The owner manages the same queue from Queen, Jobs, Projects, Files and Settings.
 
 ```text
  comsolq or window --> queue engine --> local COMSOL
@@ -20,7 +20,7 @@ See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/ro
 ## Look at the design
 
 Open [`design/index.html`](design/index.html) in a browser. Nothing has to be installed.
-The V2 design previews a fifth page, Projects, and a new file list. The desktop apps still have four pages.
+Both desktop apps include Projects. Use `comsolq projects [NAME]` to browse from a terminal.
 Jobs and file times are simulated. Time runs at normal speed. No new jobs arrive on their own.
 See [screenshots of all five pages](design/previews/) for the layout at 1464 × 916.
 

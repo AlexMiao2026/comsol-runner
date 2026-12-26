@@ -22,7 +22,7 @@ EXE = ".exe" if WINDOWS else ""
 
 # Queen and Jobs use the same queue commands and engine operations.
 DOMAINS = ("queue", "files", "settings")
-PAGES = ("queue", "jobs", "files", "settings")
+PAGES = ("queue", "jobs", "projects", "files", "settings")
 BLOCKS = {
     "backend/engine/src": DOMAINS,
     "backend/cli/src": DOMAINS,
@@ -241,7 +241,7 @@ def by_command():
 
 
 def main():
-    say("Queen, Jobs, Files and Settings keep their code separate", pages_apart())
+    say("Queen, Jobs, Projects, Files and Settings keep their code separate", pages_apart())
     say("nobody but the engine uses the engine", crates())
     say("the design and both windows have the same colours", colours())
     say("the documents' links", links())
