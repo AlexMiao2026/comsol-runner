@@ -160,13 +160,7 @@ function Track({ lane, schedule, height, width, options, column, hover, children
       {options.showRam && <>
         <div className="ram-label" title={sample.about}>{sample.label} <b>{sample.usage}</b></div>
         <div className="ram-strip" aria-label={sample.about} role="img">
-          <div className="ram-history" onPointerLeave={() => hover()}>
-            {lane.bars.map((bar, index) => (
-              <Column key={index} index={index} tone={bar.reading.tone} height={bar.height}
-                left={bar.left} width={bar.width} hover={hover}
-                title={column === index ? bar.reading.about : undefined} />
-            ))}
-          </div>
+          <RamHistory bars={lane.bars} hover={hover} column={column} />
           <b>{sample.percent}</b>
           {options.showNext && sample.pressure && <span>Pressure <strong className={sample.tone}>● {sample.pressure}</strong></span>}
         </div>
@@ -176,16 +170,22 @@ function Track({ lane, schedule, height, width, options, column, hover, children
   );
 }
 
-// Time labels move with the axis. Only the hovered column needs a tooltip.
-const Column = memo(function Column({ index, title, tone, height, left, width, hover }: {
-  index: number; title: string | undefined; tone: RamBar["reading"]["tone"];
-  height: number; left: number; width: number; hover: (index: number) => void;
-}) {
-  return <i className={tone} title={title} data-picked={title !== undefined}
-    style={{ left: percent(left), width: percent(width) }} onPointerEnter={() => hover(index)}>
-    <span style={{ height: percent(height) }} />
-  </i>;
-});
+// Only one tooltip is visible. A tick may move every other label without changing a pixel.
+type BarProps = { bars: RamBar[]; column: number | undefined; hover: (column?: number) => void };
+const RamHistory = memo(function RamHistory({ bars, column, hover }: BarProps) {
+  return <div className="ram-history" onPointerLeave={() => hover()}>
+    {bars.map(({ reading, left, width, height }, index) => (
+      <i key={index} className={reading.tone} title={column === index ? reading.about : undefined}
+        data-picked={column === index} style={{ left: percent(left), width: percent(width) }}
+        onPointerEnter={() => hover(index)}><span style={{ height: percent(height) }} /></i>
+    ))}
+  </div>;
+}, (a, b) => a.column === b.column && a.hover === b.hover && a.bars.length === b.bars.length &&
+  a.bars.every((prev, i) => {
+    const curr = b.bars[i]!;
+    return prev === curr || (prev.height === curr.height && prev.left === curr.left && prev.width === curr.width &&
+      prev.reading.tone === curr.reading.tone && (i !== b.column || prev.reading.about === curr.reading.about));
+  }));
 
 function Resource({ name, value, fill }: { name: string; value: string; fill: number }) {
   return <div className="resource" title={name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization"}>

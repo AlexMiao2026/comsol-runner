@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Files } from "./files/Files";
 import { Jobs } from "./jobs/Jobs";
 import { Queue } from "./queue/Queue";
-import { TimelineControls } from "./queue/Schedule";
+import { Rail } from "./shared/Rail";
 import { Settings } from "./settings/Settings";
 import type { Lost, Note, Page, View, TimelineOptions } from "./shared/contract";
 import { attach, send } from "./shared/runner";
@@ -12,38 +12,16 @@ export function Window() {
   const [view, setView] = useState<View>();
   useEffect(() => attach(setView), []);
   if (!view) return null;
-  const queen = view.page && "queue" in view.page ? view.page.queue : null;
+  const tab = view.tabs.find(t => t.choice.picked);
   return (
     <>
-      <header className="top">
-        <h1>
-          <svg viewBox="0 0 20 16" aria-hidden="true">
-            <rect x="0" y="1" width="12" height="6" rx="1.5" />
-            <rect x="13.5" y="1" width="6.5" height="6" rx="1.5" />
-            <rect x="0" y="9" width="6.5" height="6" rx="1.5" />
-            <rect x="8" y="9" width="12" height="6" rx="1.5" />
-          </svg>
-          COMSOL runner
-        </h1>
-        <nav aria-label="Pages">
-          {view.tabs.map(({ page, choice }) => (
-            <button key={page} type="button" aria-current={choice.picked ? "page" : undefined} onClick={() => {
-              if (!choice.picked) window.scrollTo(0, 0);
-              send({ show: { page } });
-            }}>
-              {choice.name}
-            </button>
-          ))}
-        </nav>
-        {queen ? <TimelineControls options={view.timelineOptions} schedule={queen.schedule} /> : <>
-          {view.example && <p className="example">Example</p>}
-          <p id="live" className={view.lost ? "lost" : ""}>{view.clock}</p>
-        </>}
-      </header>
-      {view.lost && <LostLine lost={view.lost} />}
-      <main>{view.page && <PageOf page={view.page} timelineOptions={view.timelineOptions} />}</main>
-      {queen && view.example && <footer className="sample-data"><b>Preview</b> Sample data</footer>}
-      <div id="toast" role="status">{view.note && <NoteLine note={view.note} />}</div>
+      <Rail data={view.sidebar} tabs={view.tabs} live={view.clock} example={view.example} />
+      <div className="workspace">
+        {tab && tab.page !== "queue" && <h2>{tab.choice.name}</h2>}
+        {view.lost && <LostLine lost={view.lost} />}
+        <main>{view.page && <PageOf page={view.page} timelineOptions={view.timelineOptions} />}</main>
+        <div id="toast" role="status">{view.note && <NoteLine note={view.note} />}</div>
+      </div>
     </>
   );
 }
@@ -52,7 +30,7 @@ function PageOf({ page, timelineOptions }: { page: Page; timelineOptions: Timeli
   if ("queue" in page) return <Queue view={page.queue} options={timelineOptions} />;
   if ("jobs" in page) return <Jobs view={page.jobs} />;
   if ("files" in page) return <Files view={page.files} />;
-  return <Settings view={page.settings} timelineOptions={timelineOptions} />;
+  return <Settings key={page.settings.visit} view={page.settings} timelineOptions={timelineOptions} />;
 }
 
 function LostLine({ lost }: { lost: Lost }) {

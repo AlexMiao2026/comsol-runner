@@ -164,7 +164,7 @@ export type HelperControl = { label: string, hint: string, connect: boolean, ena
 /**
  * What the owner does.
  */
-export type Intent = { "show": { page: PageName, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
+export type Intent = { "show": { page: PageName, } } | { "preferences": { machine: string | null, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
 export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, progress: string, cores: string, picked: boolean, };
 export type JobFilter = "all" | "running" | "queued" | "finished" | "failed" | "stopped";
 export type JobMetric = { title: string, value: string, context: string, priority: number | null, };
@@ -382,7 +382,13 @@ export type SettingsView = { cards: Array<Card>,
 /**
  * The card requested from Queen. A normal visit opens the full list at the top.
  */
-focus: string | null, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
+focus: string | null, recordingFocus: boolean, visit: number, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
+export type SideComputer = { id: string, name: string, system: System, connection: string, online: boolean, usage: string,
+/**
+ * One peak per ten seconds. Gaps between samples stay empty.
+ */
+peaks: Array<number | null>, };
+export type Sidebar = { computers: Array<SideComputer>, recording: string, };
 export type Size = { marked: boolean,
 /**
  * Empty: there is nothing of this kind.
@@ -432,7 +438,7 @@ export type View = {
 /**
  * For the bar of the window: how much runs and waits.
  */
-title: string, tabs: Array<Tab>, timelineOptions: TimelineOptions,
+title: string, tabs: Array<Tab>, sidebar: Sidebar, timelineOptions: TimelineOptions,
 /**
  * Nothing until the engine has answered for the first time.
  */

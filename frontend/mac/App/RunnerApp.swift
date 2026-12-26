@@ -66,10 +66,11 @@ final class Model {
             }
             #endif
             if visible { self.view = view } else { latest = view }
-        } status: { [weak self] title, clock, free in
+        } status: { [weak self] title, clock, free, sidebar in
             guard let self, var current = self.view, case .files(var files) = current.page else { return }
             current.title = title
             current.clock = clock
+            current.sidebar = sidebar
             files.free = free
             current.page = .files(files)
             view = current
@@ -95,17 +96,17 @@ final class Model {
 final class Screen: Drawing {
     private let draw: @MainActor (WindowView) -> Void
 
-    private let status: @MainActor (String, String, String) -> Void
+    private let status: @MainActor (String, String, String, Sidebar) -> Void
 
     init(draw: @escaping @MainActor (WindowView) -> Void,
-         status: @escaping @MainActor (String, String, String) -> Void) {
+         status: @escaping @MainActor (String, String, String, Sidebar) -> Void) {
         self.draw = draw
         self.status = status
     }
 
-    func filesStatus(title: String, clock: String, free: String) {
+    func filesStatus(title: String, clock: String, free: String, sidebar: Sidebar) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.status(title, clock, free) }
+            MainActor.assumeIsolated { self.status(title, clock, free, sidebar) }
         }
     }
 

@@ -1,6 +1,8 @@
 //! What more than one page uses.
 
 pub mod job;
+mod sidebar;
+pub use sidebar::{SideComputer, Sidebar};
 mod memory;
 mod resources;
 pub use memory::{RamReading, ram};

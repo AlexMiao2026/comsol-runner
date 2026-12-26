@@ -32,7 +32,13 @@ The last column reports the window separately from the engine.
 | Base 4f98e52 | macOS 27.4 | Visible | 20.005 | 2.124 | 96.60 | 0.024 | 16.18 | 384.848 mJ |
 | Base 4f98e52 | macOS 27.4 | Hidden | 20.002 | 0.022 | 112.06 | 0.020 | 16.13 | 1.231 mJ |
 | Base 4f98e52 | Windows 11 | Visible | 11.186 | 1.397 | 112.46 | 0.419 | 11.65 | 2.47 ms |
+| Base repeat | Windows 11 | Visible | 10.976 | 1.139 | 109.31 | 0.142 | 11.95 | 10.09 ms |
+| Base repeat | Windows 11 | Minimized | 10.914 | 0.143 | 93.38 | 0.000 | 11.95 | 0 ms |
+| 1. Frame and Queen | macOS 27.4 | Visible | 20.005 | 1.897 | 98.96 | 0.019 | 16.40 | 401.278 mJ |
+| 1. Frame and Queen | macOS 27.4 | Hidden | 20.005 | 0.024 | 114.31 | 0.025 | 16.45 | 0.810 mJ |
 
 Use `--seconds 10` on Windows and the 20 second default on macOS. Collection overhead is
-included in elapsed time. The initial Windows visible interval completed before another build
-started. The minimized interval was rejected. The original Dist binaries are retained for a repeat.
+included in elapsed time. The first Windows minimized interval and a first pass of stage 1
+overlapped other builds. The Windows base repeat used the saved original binaries.
+The new sidebar caps each trace at 90 points. The Mac sample shows an extra 2.36 MiB
+and 16.43 mJ in front despite lower CPU. Retain the live data and check again after tuning.

@@ -5,24 +5,28 @@
 
 :root {
   color-scheme: dark;
-  --page: #19191e;
-  --panel: #24232b;
-  --raised: #35343c;
-  --hover: #414047;
-  --line: #46444c;
-  --edge: #55545c;
-  --text: #f5f5fa;
-  --dim: #c2c2cc;
-  --accent: #8fb9ff;
-  --ok: #58e2cb;
-  --warn: #ffd066;
-  --bad: #ff989b;
+  --page: #050506;
+  --sidebar: #0d0d0e;
+  --rail: 222px;
+  --radius: 16px;
+  --gap-page: 14px;
+  --panel: #141416;
+  --raised: #202022;
+  --hover: #303034;
+  --line: #2a2a2d;
+  --edge: #414146;
+  --text: #f7f7f8;
+  --dim: #b0b0b8;
+  --accent: #ffc3a5;
+  --ok: #68dfa7;
+  --warn: #ffca67;
+  --bad: #ff827f;
   --bad-fill: #45191f;
-  --priority-low: #b7c3d4;
-  --priority-mid: #7dd2fb;
-  --priority-high: #c5a1ff;
+  --priority-low: #c1c1c7;
+  --priority-mid: #aacbfb;
+  --priority-high: #d0b4ff;
   --priority-cutoff: #ff90ca;
-  --side: 18px;
+  --side: 20px;
   --body-size: 13px;
   --small-size: 12px;
   --label-size: 11px;
@@ -31,18 +35,18 @@
   --tree-line: 35px;
   --control-radius: 6px;
   --focus-width: 2px;
-  font: 12.5px/1.35 "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", system-ui, sans-serif;
+  font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
 /* Job colours repeat every five jobs. Red and amber stay reserved for failures and warnings. */
 
-.hue-0 { --hue: #2ea3f2; }
-.hue-1 { --hue: #10967a; }
-.hue-2 { --hue: #8a63dd; }
-.hue-3 { --hue: #e96bb2; }
-.hue-4 { --hue: #a8981f; }
-.hue-5 { --hue: #7c899c; }
+.hue-0 { --hue: #76b5fd; }
+.hue-1 { --hue: #75d7b4; }
+.hue-2 { --hue: #b5a3ff; }
+.hue-3 { --hue: #e79ec3; }
+.hue-4 { --hue: #77d4e4; }
+.hue-5 { --hue: #c2c3ca; }
 
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
@@ -52,7 +56,7 @@ main { flex: 1; min-height: 0; }
 h1, h2, h3, h4 { font-weight: 600; }
 small { font-size: 12px; color: var(--dim); }
 ul { list-style: none; padding: 0; }
-code, pre { font: 12.5px/1.5 "Cascadia Mono", "SF Mono", Consolas, monospace; }
+code, pre { font: 13px/1.5 "Cascadia Mono", "SF Mono", Consolas, monospace; }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 button, input, select { font: inherit; color: inherit; }

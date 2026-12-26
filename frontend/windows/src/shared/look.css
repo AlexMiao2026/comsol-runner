@@ -17,8 +17,8 @@ button:disabled { color: var(--dim); border-color: var(--line); cursor: default;
 button.small { padding: 2px 10px; min-height: 26px; font-size: 12px; }
 button.plain { background: none; border-color: transparent; color: var(--dim); }
 button.plain:hover:enabled { color: var(--text); background: var(--hover); }
-button.solid:enabled { background: #1b66b0; border-color: #2f7fce; color: #fff; }
-button.solid:hover:enabled { background: #2174c6; }
+button.solid:enabled { background: #fafafa; color: #161617; border-color: #fafafa; }
+button.solid:hover:enabled { background: #dedee1; }
 button.danger:enabled { color: var(--bad); border-color: #7c3a41; }
 button.danger:hover:enabled { background: var(--bad-fill); border-color: #b3525b; }
 button.danger.solid:enabled { background: #a92b38; border-color: #cf4a57; color: #fff; }
@@ -34,14 +34,6 @@ input[type="checkbox"]:disabled { cursor: default; }
 
 /* ---------------------------------------------------------------- frame */
 
-.top { display: flex; align-items: center; gap: 14px; padding: 8px var(--side); min-height: 48px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
-.top h1 { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.top h1 svg { width: 18px; fill: var(--accent); }
-.top nav { display: flex; gap: 1px; margin-right: auto; }
-.top nav button { background: none; border: 0; border-radius: 7px; padding: 0 10px; min-height: 29px; color: var(--dim); font-size: 13px; font-weight: 500; }
-.top nav button:hover { color: var(--text); background: var(--raised); }
-.top nav button[aria-current="page"] { color: var(--text); font-weight: 600; background: var(--hover); }
-.top nav button:focus-visible { outline-offset: -3px; }
 select[aria-label="Timeline range"] {
   appearance: none; min-height: 28px; padding: 3px 26px 3px 30px; font-size: 12px; font-weight: 600; cursor: pointer;
   border: 1px solid var(--line); border-radius: 16px; background: var(--raised); background-repeat: no-repeat; background-size: 15px;
@@ -96,28 +88,10 @@ select[aria-label="Timeline range"]:hover { background-color: var(--hover); }
   html { scroll-padding-top: 48px; }
   html, body { height: auto; }
   body { overflow: visible; display: block; }
-  .top { position: sticky; top: 0; z-index: 12; }
   #toast { position: sticky; bottom: 0; }
   .page { height: auto; }
   .table { overflow: visible; }
   .head { top: 48px; }
-}
-
-@media (max-width: 860px) {
-  .top { gap: 10px; }
-  .top h1 { display: none; }
-}
-
-@media (max-width: 640px) {
-  .top { gap: 6px; flex-wrap: wrap; }
-  .top nav button { padding-inline: 8px; }
-  #live { gap: 5px; font-size: 12px; }
-}
-
-@media (max-width: 520px) {
-  .top:has(select:not([hidden])) nav { flex-basis: 100%; }
-  .top:has(select:not([hidden])) nav button { flex: 1; }
-  .top select { margin-right: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

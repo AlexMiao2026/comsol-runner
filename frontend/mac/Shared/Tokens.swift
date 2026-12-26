@@ -2,29 +2,33 @@
 import SwiftUI
 
 public enum Palette {
-    public static let page = Color(hex: 0x19191e)
-    public static let panel = Color(hex: 0x24232b)
-    public static let raised = Color(hex: 0x35343c)
-    public static let hover = Color(hex: 0x414047)
-    public static let line = Color(hex: 0x46444c)
-    public static let edge = Color(hex: 0x55545c)
-    public static let text = Color(hex: 0xf5f5fa)
-    public static let dim = Color(hex: 0xc2c2cc)
-    public static let accent = Color(hex: 0x8fb9ff)
-    public static let ok = Color(hex: 0x58e2cb)
-    public static let warn = Color(hex: 0xffd066)
-    public static let bad = Color(hex: 0xff989b)
+    public static let page = Color(hex: 0x050506)
+    public static let sidebar = Color(hex: 0x0d0d0e)
+    public static let panel = Color(hex: 0x141416)
+    public static let raised = Color(hex: 0x202022)
+    public static let hover = Color(hex: 0x303034)
+    public static let line = Color(hex: 0x2a2a2d)
+    public static let edge = Color(hex: 0x414146)
+    public static let text = Color(hex: 0xf7f7f8)
+    public static let dim = Color(hex: 0xb0b0b8)
+    public static let accent = Color(hex: 0xffc3a5)
+    public static let ok = Color(hex: 0x68dfa7)
+    public static let warn = Color(hex: 0xffca67)
+    public static let bad = Color(hex: 0xff827f)
     public static let badFill = Color(hex: 0x45191f)
-    public static let priorityLow = Color(hex: 0xb7c3d4)
-    public static let priorityMid = Color(hex: 0x7dd2fb)
-    public static let priorityHigh = Color(hex: 0xc5a1ff)
+    public static let priorityLow = Color(hex: 0xc1c1c7)
+    public static let priorityMid = Color(hex: 0xaacbfb)
+    public static let priorityHigh = Color(hex: 0xd0b4ff)
     public static let priorityCutoff = Color(hex: 0xff90ca)
 
-    public static let hues = [0x2ea3f2, 0x10967a, 0x8a63dd, 0xe96bb2, 0xa8981f, 0x7c899c].map(Color.init(hex:))
+    public static let hues = [0x76b5fd, 0x75d7b4, 0xb5a3ff, 0xe79ec3, 0x77d4e4, 0xc2c3ca].map(Color.init(hex:))
 }
 
 public enum Metrics {
-    public static let side: CGFloat = 18
+    public static let rail: CGFloat = 222
+    public static let radius: CGFloat = 16
+    public static let gapPage: CGFloat = 14
+    public static let side: CGFloat = 20
     public static let bodySize: CGFloat = 13
     public static let smallSize: CGFloat = 12
     public static let labelSize: CGFloat = 11

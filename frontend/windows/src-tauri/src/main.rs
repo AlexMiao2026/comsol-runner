@@ -9,6 +9,7 @@
 mod changes;
 
 use comsolq_pages::queue::labels::{self, LabelBox};
+use comsolq_pages::shared::Sidebar;
 use comsolq_pages::{Intent, Screen, Source, View, Window};
 use comsolq_shared::connection::home;
 use std::cell::RefCell;
@@ -23,7 +24,7 @@ const WINDOW: &str = "main";
 enum Frame {
     View(Box<View>),
     Changes { changes: serde_json::Value },
-    Files { title: String, clock: String, free: String },
+    Files { title: String, clock: String, free: String, sidebar: Sidebar },
 }
 
 /// Where the page listens. It asks again when it is loaded again.
@@ -85,10 +86,10 @@ impl Screen for WebView {
         }
     }
 
-    fn files_status(&self, title: String, clock: String, free: String) -> bool {
+    fn files_status(&self, title: String, clock: String, free: String, sidebar: Sidebar) -> bool {
         self.title(&title);
         if let Some(page) = &*self.page.0.lock().unwrap_or_else(PoisonError::into_inner) {
-            return page.channel.send(Frame::Files { title, clock, free }).is_ok();
+            return page.channel.send(Frame::Files { title, clock, free, sidebar }).is_ok();
         }
         false
     }

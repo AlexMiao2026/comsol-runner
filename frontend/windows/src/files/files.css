@@ -1,8 +1,8 @@
-.kind-original { --hue: #2ea3f2; }
-.kind-results { --hue: #10967a; }
-.kind-model { --hue: #8a63dd; }
-.kind-logs { --hue: #e96bb2; }
-.kind-other { --hue: #a8981f; }
+.kind-original { --hue: #76b5fd; }
+.kind-results { --hue: #75d7b4; }
+.kind-model { --hue: #b5a3ff; }
+.kind-logs { --hue: #e79ec3; }
+.kind-other { --hue: #77d4e4; }
 .file-tools, .file-actions, .file-info, .file-head, .file-node, .file-label, .file-note, .file-review h2 {
   display: flex; align-items: center; gap: 10px;
 }

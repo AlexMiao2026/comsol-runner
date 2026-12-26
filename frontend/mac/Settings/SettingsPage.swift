@@ -19,7 +19,7 @@ public struct SettingsPage: View {
         self.timelineOptions = timelineOptions
         self.timeline = timeline
         self.act = act
-        _selection = State(initialValue: view.focus.map(Selection.computer))
+        _selection = State(initialValue: view.recordingFocus ? .recording : view.focus.map(Selection.computer))
     }
 
     private var selected: Selection {
@@ -31,9 +31,9 @@ public struct SettingsPage: View {
 
     public var body: some View {
         GeometryReader { box in
-            HStack(spacing: 0) {
+            HStack(spacing: Metrics.gapPage) {
                 sidebar.frame(width: min(350, max(270, box.size.width * 0.30)))
-                Palette.line.frame(width: 1)
+                    .clipShape(.rect(cornerRadius: Metrics.radius))
                 ScrollView {
                     if let form = view.add {
                         AddComputer(form: form, act: act).padding(18)
@@ -42,6 +42,7 @@ public struct SettingsPage: View {
                     }
                 }
                 .id(selected)
+                    .background(Palette.panel).clipShape(.rect(cornerRadius: Metrics.radius))
                 .frame(maxWidth: .infinity)
             }
         }

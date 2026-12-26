@@ -1,7 +1,4 @@
-/* Timeline controls in the window header */
-.top:has(#history) { flex-wrap: wrap; gap: 6px 12px; background: color-mix(in srgb, var(--panel), var(--hover) 24%); }
-.top:has(#history) h1 { display: flex; white-space: nowrap; }
-.top:has(#history) h1::after { content: ""; height: 14px; width: 1px; margin-left: 3px; background: var(--line); }
+/* Timeline controls */
 #history { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; }
 #history button { display: flex; align-items: center; justify-content: center; font-size: 12px; padding: 0 7px;
   min-height: 27px; border-radius: 6px; gap: 6px; color: var(--dim); background: none; border: none; }
@@ -14,14 +11,9 @@
 #history button:enabled:hover { background: var(--hover); color: var(--text); }
 #history .segments button:disabled { cursor: default; color: var(--dim); background: var(--panel); }
 #history #live-time { padding-inline: 11px; }
-#live-time::before, .sample-data b::before { content: ""; height: 7px; width: 7px; border-radius: 50%; background: currentColor; }
+#live-time::before { content: ""; height: 7px; width: 7px; border-radius: 50%; background: currentColor; }
 #history select { border-radius: 0; padding: 0 21px 0 9px; border-block: 0; min-height: 27px; margin: 0;
   background-position: -30px center, right 4px center; max-width: 115px; }
-.sample-data { display: flex; padding: 8px var(--side); font-size: 11.5px; gap: 12px; background: var(--panel);
-  border-top: 1px solid var(--line); color: var(--dim); }
-.sample-data b { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; }
-.sample-data b::before { color: var(--ok); }
-
 /* The scale and all lanes share the same left inset and history width. */
 #tracks {
   --label: 122px; --slots: 34px; --inset: calc(var(--label) + var(--slots));
@@ -151,7 +143,6 @@
 }
 @media (max-width: 860px) {
   #history { flex-basis: 100%; justify-content: space-between; }
-  .top:has(#history) nav button { padding-inline: 7px; }
 }
 @media (max-width: 620px) {
   #tracks { --label: 0px; --slots: 25px; --progress: 40px; --gap: 10px; }
@@ -166,7 +157,6 @@
   .ram-strip strong { font-size: 11px; margin: 0; }
 }
 @media (max-width: 520px) {
-  .top:has(#history) h1 { display: none; }
   #history { gap: 4px; }
   #history button { padding-inline: 4px; }
   #history .segments button:not(#live-time) { width: 22px; }

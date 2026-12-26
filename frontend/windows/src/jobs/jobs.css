@@ -22,14 +22,14 @@
 .tile.warned { border-color: var(--warn); }
 .tile.warned.running span { color: #ffe0a0; }
 .tile[data-lit], .tile.picked { border-color: #fff; }
-#jobs { display: grid; grid-template-columns: clamp(290px, 30%, 440px) minmax(0, 1fr); height: calc(100dvh - 46px); max-height: 100%; }
-#jobs aside { display: flex; flex-direction: column; gap: 8px; min-height: 0; background: var(--panel); border-right: 1px solid var(--edge); padding: 12px 9px; }
+#jobs { display: grid; grid-template-columns: clamp(290px, 30%, 440px) minmax(0, 1fr); gap: var(--gap-page); height: calc(100dvh - 116px); max-height: 100%; }
+#jobs aside { display: flex; flex-direction: column; gap: 8px; min-height: 0; background: var(--panel); border-radius: var(--radius); padding: 12px 9px; }
 .job-filters { display: flex; align-items: center; gap: 6px; }
 .job-filters select { flex: 1; }
 .job-filters button[aria-pressed="true"] { color: var(--accent); }
 .job-choices, .inspector { overflow: auto; min-width: 0; }
 .job-choice, .job-heading { display: flex; align-items: center; gap: 10px; text-align: left; }
-.job-choice { width: 100%; padding: 9px 7px; border: 1px solid transparent; background: none; }
+.job-choice { border-radius: 9px; width: 100%; padding: 9px 7px; border: 1px solid transparent; background: none; }
 .job-choice[aria-pressed="true"] { background: color-mix(in oklab, var(--hue) 14%, var(--panel)); border-color: color-mix(in oklab, var(--hue) 48%, var(--panel)); }
 .job-choice:focus-visible { outline-offset: -2px; }
 .job-tile { display: grid; place-items: center; flex: none; padding: 0 5px; min-height: 32px; min-width: 40px; background: color-mix(in oklab, var(--hue) 16%, var(--panel)); border-radius: 5px; color: color-mix(in oklab, var(--hue) 58%, white); font-size: 11px; font-weight: 650; }
@@ -40,7 +40,7 @@
 #jobs small.running { color: var(--ok); }
 #jobs small.failed { color: var(--bad); }
 #jobs small.paused { color: var(--warn); }
-.inspector { --inset: clamp(10px, 1.4vw, 18px); padding: 0 var(--inset); container-type: inline-size; }
+.inspector { background: var(--panel); border-radius: var(--radius); --inset: clamp(10px, 1.4vw, 18px); padding: 0 var(--inset); container-type: inline-size; }
 .job-heading { padding-block: 12px; }
 .job-heading h2 { font-size: 17px; }
 .job-heading h2 small { display: inline-block; padding: 1px 7px; background: var(--raised); border-radius: 12px; font-weight: 500; }

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default)]
 pub struct Memory {
     pub(crate) focus: Option<String>,
+    pub(crate) recording_focus: bool,
+    pub(crate) visit: u32,
     /// The limit under the mouse. It counts when the mouse lets go.
     dragged: Option<Dragged>,
     adding: bool,
@@ -125,6 +127,9 @@ pub struct SettingsView {
     pub cards: Vec<Card>,
     /// The card requested from Queen. A normal visit opens the full list at the top.
     pub focus: Option<String>,
+    #[serde(rename = "recordingFocus")]
+    pub recording_focus: bool,
+    pub visit: u32,
     pub add: Option<NewComputer>,
     pub recording: bool,
     pub interval: u8,
@@ -312,6 +317,8 @@ impl Memory {
     pub fn view(&self, state: &State) -> SettingsView {
         let Recording { enabled, interval } = state.recording;
         SettingsView {
+            recording_focus: self.recording_focus,
+            visit: self.visit,
             focus: self.focus.as_ref().filter(|id| state.machine(id).is_some()).cloned(),
             recording: enabled,
             interval,

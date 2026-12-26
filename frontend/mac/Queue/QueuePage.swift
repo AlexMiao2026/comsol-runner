@@ -14,6 +14,7 @@ public struct QueuePage: View {
     @State private var moving = false
     @State private var waitingPosition = ScrollPosition(idType: String.self)
     @State private var headerHeight: CGFloat = 0
+    @State private var summaryHeight: CGFloat = 0
     @State private var toolbarHeight: CGFloat = 0
     @State private var pagePosition = ScrollPosition(edge: .top)
     @State private var pageOffset: CGFloat = 0
@@ -35,8 +36,32 @@ public struct QueuePage: View {
             ScrollView {
                 let columns = JobColumns(width: area.size.width)
                 VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: area.size.height < 740 ? 6 : 10) {
+                        HStack {
+                            Text("Queen").font(.system(size: 24, weight: .semibold))
+                            projects.frame(width: 162)
+                            Spacer()
+                            Button(view.paused ? "Resume queue" : "Pause queue",
+                                   systemImage: view.paused ? "play.fill" : "pause.fill") {
+                                act(.pause(paused: !view.paused))
+                            }
+                            .buttonStyle(PlainButton())
+                            .foregroundStyle(view.paused ? Palette.warn : Palette.text)
+                            .help(view.paused ? view.finish : "Start nothing new. Running jobs go on.")
+                        }
+                        counts(compact: area.size.height < 740)
+                        HStack {
+                            Text("Run timeline").font(.system(size: 15, weight: .semibold))
+                            Spacer()
+                            TimelineControls(schedule: view.schedule, options: options, act: act)
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 9)
+                        .background(Palette.panel, in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
+                    }
+                    .padding(.top, 12)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { summaryHeight = $0 }
                     ScheduleView(schedule: view.schedule, options: options, hovered: $hovered, width: area.size.width,
-                                 available: area.size.height - toolbarHeight - minimumListHeight,
+                                 available: area.size.height - toolbarHeight - summaryHeight - minimumListHeight - 12,
                                  inspect: { jobs(.inspect(id: $0)) }, act: act) { delta in
                         let overflow = headerHeight + minimumListHeight - area.size.height
                         guard overflow > 0 else { return false }
@@ -44,14 +69,18 @@ public struct QueuePage: View {
                         return true
                     }
                     .padding(.horizontal, 20)
+                    .background(Palette.panel, in: .rect(bottomLeadingRadius: 16, bottomTrailingRadius: 16))
+                    .padding(.bottom, 12)
                     toolbar(compact: area.size.width < 1100)
                         .padding(.horizontal, 16).padding(.vertical, 7)
-                        .background(Palette.panel)
+                        .background(Palette.panel, in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { toolbarHeight = $0 }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
                 JobList(view: view, columns: columns, hovered: $hovered, position: $waitingPosition, jobs: jobs, act: act)
+                    .equatable()
                     .frame(height: max(minimumListHeight, area.size.height - headerHeight))
+                    .background(Palette.panel)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollPosition($pagePosition)
@@ -68,17 +97,8 @@ public struct QueuePage: View {
             HStack(spacing: compact ? 6 : 10) {
                 Text("Job queue").font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader).fixedSize()
-                Palette.line.frame(width: 1, height: 16)
-                counts
                 Spacer(minLength: 0)
-                projects.frame(width: compact ? 124 : 164)
                 SearchField(text: view.find, hint: "Find jobs", width: compact ? 116 : 180) { act(.find(text: $0)) }
-                Button(view.paused ? "Resume queue" : "Pause queue", systemImage: view.paused ? "play.fill" : "pause.fill") {
-                    act(.pause(paused: !view.paused))
-                }
-                .buttonStyle(PlainButton())
-                .foregroundStyle(view.paused ? Palette.warn : Palette.text)
-                .help(view.paused ? view.finish : "Start nothing new. Running jobs go on.")
             }
             if let bulk = view.bulk {
                 Flow(gap: 8) {
@@ -90,21 +110,24 @@ public struct QueuePage: View {
         }
     }
 
-    private var counts: some View {
-        HStack(spacing: 2) {
+    private func counts(compact: Bool) -> some View {
+        HStack(spacing: 10) {
             ForEach(view.counts, id: \.look) { count in
                 Button { act(.look(look: count.look)) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: count.look.queueSymbol).foregroundStyle(count.look.queueColor)
-                        Text("\(count.jobs)").bold()
-                        Text(count.word).foregroundStyle(count.picked ? Palette.text : Palette.dim)
+                    let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    layout {
+                        HStack {
+                            Text(count.word.capitalized).foregroundStyle(Palette.dim)
+                            Spacer()
+                            Image(systemName: count.look.queueSymbol).foregroundStyle(count.look.queueColor)
+                        }
+                        Text("\(count.jobs)").font(.system(size: compact ? 16 : 23, weight: .semibold).monospacedDigit())
                     }
-                    .font(.small.monospacedDigit())
                     .lineLimit(1)
-                    .padding(.horizontal, 5)
-                    .frame(height: 28)
-                    .background(count.picked ? Palette.raised : .clear, in: .rect(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(count.picked ? Palette.accent : .clear))
+                    .padding(.horizontal, 14).padding(.vertical, compact ? 6 : 10)
+                    .frame(maxWidth: .infinity)
+                    .background(count.picked ? Palette.raised : Palette.panel, in: .rect(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(count.picked ? Palette.accent : .clear))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

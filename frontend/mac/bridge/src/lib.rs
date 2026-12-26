@@ -1,5 +1,6 @@
 //! The way from the pages to Swift: views go out, intents come in. All types are those of `comsolq-pages`.
 
+use comsolq_pages::shared::Sidebar;
 use comsolq_pages::{Intent, Screen, Source, View, Window};
 use comsolq_shared::connection::home;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ uniffi::setup_scaffolding!("bridge");
 #[uniffi::export(with_foreign)]
 pub trait Drawing: Send + Sync {
     fn show(&self, view: View);
-    fn files_status(&self, title: String, clock: String, free: String);
+    fn files_status(&self, title: String, clock: String, free: String, sidebar: Sidebar);
 }
 
 struct Swift(Arc<dyn Drawing>);
@@ -24,8 +25,8 @@ impl Screen for Swift {
         self.0.show(view);
     }
 
-    fn files_status(&self, title: String, clock: String, free: String) -> bool {
-        self.0.files_status(title, clock, free);
+    fn files_status(&self, title: String, clock: String, free: String, sidebar: Sidebar) -> bool {
+        self.0.files_status(title, clock, free, sidebar);
         true
     }
 }

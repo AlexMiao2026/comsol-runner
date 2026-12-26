@@ -17,11 +17,12 @@ public struct JobsPage: View {
 
     public var body: some View {
         GeometryReader { box in
-            HStack(spacing: 0) {
+            HStack(spacing: Metrics.gapPage) {
                 library.frame(width: min(440, max(290, box.size.width * 0.30)))
-                Palette.edge.frame(width: 1)
+                    .clipShape(.rect(cornerRadius: Metrics.radius))
                 if let row = view.selected {
                     inspector(row, compact: box.size.width < 840).id(row.id)
+                    .background(Palette.panel).clipShape(.rect(cornerRadius: Metrics.radius))
                 } else {
                     Text("No jobs match this selection.").foregroundStyle(Palette.dim).frame(maxWidth: .infinity)
                 }

@@ -5,7 +5,7 @@ use crate::jobs::{self, JobsIntent, JobsView};
 use crate::link::{Link, Question, Source};
 use crate::queue::{self, QueueIntent, QueueView};
 use crate::settings::{self, SettingsIntent, SettingsView};
-use crate::shared::{Choice, Next};
+use crate::shared::{Choice, Next, Sidebar};
 use comsolq_shared::connection::Unreachable;
 use comsolq_shared::work::{Action, Context};
 use comsolq_shared::{Answer, Request, State, words};
@@ -28,7 +28,7 @@ pub trait Screen: Send + 'static {
     }
 
     /// A desktop can update the chrome without rebuilding a file tree.
-    fn files_status(&self, _title: String, _clock: String, _free: String) -> bool {
+    fn files_status(&self, _title: String, _clock: String, _free: String, _sidebar: Sidebar) -> bool {
         false
     }
 }
@@ -41,6 +41,10 @@ pub trait Screen: Send + 'static {
 pub enum Intent {
     Show {
         page: PageName,
+    },
+    /// A sidebar shortcut to a computer or the memory recorder.
+    Preferences {
+        machine: Option<String>,
     },
     Queue(QueueIntent),
     Jobs(JobsIntent),
@@ -73,6 +77,7 @@ pub struct View {
     /// For the bar of the window: how much runs and waits.
     pub title: String,
     pub tabs: Vec<Tab>,
+    pub sidebar: Sidebar,
     #[serde(rename = "timelineOptions")]
     pub timeline_options: queue::TimelineOptions,
     /// Nothing until the engine has answered for the first time.
@@ -277,7 +282,12 @@ impl Desk {
                 let current = (title(state), words::clock(state.now), files::free(state), words::day(state.now));
                 if !draw && status.as_ref() != Some(&current) {
                     draw = status.as_ref().is_none_or(|old| old.3 != current.3)
-                        || !screen.files_status(current.0.clone(), current.1.clone(), current.2.clone());
+                        || !screen.files_status(
+                            current.0.clone(),
+                            current.1.clone(),
+                            current.2.clone(),
+                            Sidebar::from_state(state),
+                        );
                 }
                 status = Some(current);
             } else {
@@ -332,6 +342,11 @@ impl Desk {
         let state = self.state.as_deref().unwrap_or(&nothing);
         match intent {
             Intent::Show { page } => self.show(page, None),
+            Intent::Preferences { machine } => {
+                self.show(PageName::Settings, machine.clone());
+                self.settings.recording_focus = machine.is_none();
+                self.settings.visit = self.settings.visit.wrapping_add(1);
+            }
             Intent::Queue(intent) => {
                 let before = self.queue.timeline_view();
                 let next = self.queue.act(intent, state);
@@ -397,6 +412,7 @@ impl Desk {
         self.page = page;
         if page == PageName::Settings {
             self.settings.focus = inspect;
+            self.settings.recording_focus = false;
             return;
         }
         if matches!(page, PageName::Jobs | PageName::Queue) {
@@ -521,6 +537,7 @@ impl Desk {
         View {
             title: state.map_or("COMSOL runner".into(), title),
             timeline_options: self.queue.options(),
+            sidebar: state.map(Sidebar::from_state).unwrap_or_default(),
             tabs: [
                 (PageName::Queue, "Queen"),
                 (PageName::Jobs, "Jobs"),

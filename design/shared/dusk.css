@@ -1,9 +1,5 @@
 /* The V2 preview uses a plain dark header on every page. */
 :root {
-  --page:#09090a; --panel:#141416; --raised:#202022; --line:#2a2a2d; --hover:#303034; --edge:#414146;
-  --text:#f7f7f8; --dim:#b0b0b8; --accent:#ffc3a5; --ok:#68dfa7; --bad:#ff827f; --warn:#ffca67;
-  --priority-high:#d0b4ff; --priority-mid:#aacbfb; --priority-low:#c1c1c7;
-  --gap-page:14px; --side:20px; --radius:16px; --rail:222px;
   font-size:13px; font-family:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,Arial,sans-serif;
   scrollbar-color:#414146 transparent; scrollbar-width:thin;
 }
@@ -27,12 +23,6 @@ input[type=checkbox]:indeterminate:before { content:""; width:7px; height:2px; b
 input[type=checkbox]:disabled { border-color:var(--line); }
 * { scrollbar-width:thin; }
 ::selection { color:#111; background:#ffd4bf; }
-.hue-0,.kind-original { --hue:#76b5fd; }
-.hue-1,.kind-results { --hue:#75d7b4; }
-.hue-2,.kind-model { --hue:#b5a3ff; }
-.hue-3,.kind-logs { --hue:#e79ec3; }
-.hue-4,.kind-other { --hue:#77d4e4; }
-.hue-5 { --hue:#c2c3ca; }
 .rail {
   display:flex; flex-direction:column; padding:16px 13px 14px; gap:23px; min-height:0; background:#0d0d0e;
   border-right:1px solid #1f1f22; container-type:inline-size;

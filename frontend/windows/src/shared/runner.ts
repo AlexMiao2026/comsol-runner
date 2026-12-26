@@ -21,7 +21,7 @@ function applyChanges(previous: unknown, changes: unknown): unknown {
 
 /** From now on every new view is shown with this. The present one comes at once. */
 export function attach(show: (view: View) => void) {
-  const screen = new Channel<View | { changes: unknown } | { title: string; clock: string; free: string }>();
+  const screen = new Channel<View | { changes: unknown } | { title: string; clock: string; free: string; sidebar: View["sidebar"] }>();
   let current: View | undefined;
   // WebView2 may continue delivering updates while hidden. Keep only the newest frame.
   let latest: View | undefined;
@@ -41,8 +41,8 @@ export function attach(show: (view: View) => void) {
       current = applyChanges(current, view.changes) as View;
     } else if ("free" in view) {
       if (!current?.page || !("files" in current.page)) return;
-      const { title, clock, free } = view;
-      current = { ...current, title, clock, page: { files: { ...current.page.files, free } } };
+      const { title, clock, free, sidebar } = view;
+      current = { ...current, title, clock, sidebar, page: { files: { ...current.page.files, free } } };
     } else {
       if (view.page && "queue" in view.page) {
         const queue = view.page.queue;

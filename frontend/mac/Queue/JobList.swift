@@ -3,7 +3,7 @@ import Shared
 import SwiftUI
 
 /// One grid aligns start and end times for running, queued and finished rows.
-struct JobColumns {
+struct JobColumns: Equatable {
     let gap: CGFloat
     let widths: [CGFloat]
     let action: CGFloat = 56
@@ -27,7 +27,16 @@ private extension Row {
     var previewTarget: String { detail?.controls.target ?? id }
 }
 
-struct JobList: View {
+struct JobList: View, Equatable {
+    // Reused rows retain their array buffers. A new clock or RAM sample only affects the timeline.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.view, b = rhs.view
+        return lhs.columns == rhs.columns && a.active == b.active && a.rows == b.rows &&
+            a.finished == b.finished && a.choices == b.choices && a.tickAll == b.tickAll &&
+            a.nothing == b.nothing && a.collapsed == b.collapsed &&
+            a.finishedTitle == b.finishedTitle && a.timeline.more == b.timeline.more
+    }
+
     let view: QueueView
     let columns: JobColumns
     @Binding var hovered: String?

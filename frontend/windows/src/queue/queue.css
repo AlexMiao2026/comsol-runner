@@ -1,21 +1,16 @@
 /* The graph stays above the list unless the window is too short to fit both. */
-#queue { overflow: auto; background: radial-gradient(450px at 23% 28%, #ffac7611, transparent),
-  radial-gradient(490px at 100% 0, #c5a0ff0b, transparent), linear-gradient(#232328, #17171b 50%, #121317); }
+#queue { overflow: auto; }
 #queue > * { flex-shrink: 0; }
-#queue #list { flex: 1 0 170px; padding-bottom: 0; background: none; scrollbar-width: thin; }
+#queue #list { flex: 1 0 170px; padding-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); scrollbar-width: thin; }
 #queue :is(.row,.clip,.callout) { --tint: color-mix(in srgb, var(--hue) 57%, white); }
 #queue .none { padding: 14px; }
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; }
 
 /* Filters and controls */
 #queue .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 8px var(--side);
-  border-top: 1px solid var(--line); background: #c2c2cc0c; font-size: 12px; }
-#queue .tools h2 { font-size: 14px; padding-right: 9px; border-right: 1px solid var(--line); line-height: 14px; }
+  border-top: 1px solid var(--line); background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; font-size: 12px; }
+#queue .tools h2 { font-size: 14px; padding-right: 9px; margin-right: auto; line-height: 1.3; }
 #queue .tools button { display: flex; align-items: center; gap: 5px; border-radius: 7px; white-space: nowrap; }
-#counts { display: flex; flex-wrap: wrap; gap: 3px; margin-right: auto; }
-.count { padding: 2px 6px; background: none; border-color: transparent; color: var(--dim); min-height: 26px; }
-.count b { font-weight: 600; margin-right: -2px; color: var(--text); }
-.count[aria-pressed="true"] { background: color-mix(in srgb, var(--state) 12%, transparent); border-color: var(--state); color: var(--text); }
 #queue .running { --state: var(--accent); }
 #queue .waiting { --state: var(--priority-high); }
 #queue .done { --state: var(--ok); }
@@ -44,7 +39,7 @@
   column-gap: 6px;
 }
 #queue .cells > * { min-width: 0; }
-#queue .table > .head { background: var(--page); min-height: 30px; font-size: 11.5px; }
+#queue .table > .head { background: var(--raised); min-height: 30px; font-size: 11.5px; }
 #queue .row > .cells { min-height: 35px; padding-block: 3px; }
 #queue .row { border-color: color-mix(in srgb, var(--line) 75%, transparent); }
 #queue .row:hover > .cells { background: #c2c2cc17; }
@@ -69,7 +64,7 @@
 .job-preview { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 var(--side) 7px calc(var(--side) + 41px);
   font-size: 12px; line-height: 18px; }
 .job-preview small { margin-right: 5px; }
-.finished-heading { padding: 2px var(--side); border-block: 1px solid var(--line); background: #c2c2cc0c; }
+.finished-heading { padding: 2px var(--side); border-block: 1px solid var(--line); background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; }
 .finished-heading button.plain { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text); padding-inline: 0; width: 100%; border-radius: 3px; }
 .finished-heading .icon { width: 13px; height: 13px; }
 .finished-heading [aria-expanded=true] .icon { transform: rotate(90deg); }
@@ -143,15 +138,13 @@ dialog p, dialog label { color: var(--dim); }
 dialog label { display: grid; gap: 5px; }
 dialog .buttons { justify-content: flex-end; }
 
-@media (max-width: 1040px) {
+@media (max-width: 1110px) {
   #queue .cells { grid-template-columns: 13px 14px 46px minmax(80px,1.4fr) 80px 76px 47px 45px 29px 72px minmax(132px,1fr) 55px 55px 48px 37px;
     column-gap: 5px; font-size: 12px; }
   #queue .tools { column-gap: 6px; }
-  #queue .count { padding-inline: 4px; }
 }
-@media (max-width: 945px) {
+@media (max-width: 970px) {
   #queue .tools h2 { border: 0; margin-right: auto; }
-  #counts { order: 1; width: 100%; justify-content: space-between; }
   #queue .cells { grid-template-columns: 12px 14px 44px minmax(74px,1.35fr) 70px 56px 45px 41px 27px 65px minmax(106px,1fr) 53px 53px 36px;
     column-gap: 4px; }
   #queue .c-machine .icon, #queue .elapsed { display: none; }
@@ -160,7 +153,7 @@ dialog .buttons { justify-content: flex-end; }
   #queue .status { gap: 3px; }
   .job-preview { padding-inline: var(--side); gap: 4px 10px; }
 }
-@media (max-width: 810px) {
+@media (max-width: 840px) {
   #queue .cells { grid-template-columns: 11px 13px 42px minmax(67px,1.15fr) 63px 49px 41px 36px 25px 60px minmax(80px,1fr) 48px 48px 34px;
     column-gap: 3px; }
   #queue .cells, #queue .table > .head, #queue .c-project, #queue .row .progress, #queue .status :is(b,small),
@@ -196,5 +189,46 @@ dialog .buttons { justify-content: flex-end; }
   #queue .tools :is(label,input,select) { flex: 1; min-width: 0; }
   #queue .tools :is(input,select) { width: 100%; }
   #queue .tools .pause { padding-inline: 6px; }
-  #queue .count { padding-inline: 1px; gap: 3px; font-size: 11px; }
+}
+
+#queue .queue-heading { background: none; border: 0; padding: 13px 4px; gap: 10px; }
+#queue .queue-heading h2 { margin: 0; border: 0; padding: 0; font-size: 24px; }
+#queue .queue-heading label { flex: none; }
+#queue .queue-heading select { width: 158px; border-radius: 20px; min-height: 32px; }
+#queue .queue-heading .pause { margin-left: auto; background: var(--raised); border-radius: 20px; padding: 0 13px; min-height: 32px; }
+#queue #counts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); margin-bottom: 13px; gap: 10px; }
+#queue .count { border-radius: 14px; display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 11px 15px;
+  background: var(--panel); border: 1px solid transparent; color: var(--dim); text-align: left; text-transform: capitalize; }
+#queue .count:hover { background: var(--raised); }
+#queue .count b { grid-column: 1 / -1; font-size: 23px; font-weight: 600; color: var(--text); }
+#queue .count .icon { grid-column: 2; grid-row: 1; align-self: center; }
+#queue .count[aria-pressed=true] { border-color: var(--state); background: var(--raised); }
+#queue .timeline-card { background: var(--panel); border-radius: var(--radius); margin-bottom: 12px; }
+.timeline-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding: 13px var(--side) 0; }
+.timeline-heading h2 { font-size: 15px; }
+#queue .tools .find input { width: 220px; }
+@media (max-width: 800px) {
+  #queue .count { font-size: 11px; padding: 8px; }
+  #queue .count b { font-size: 18px; }
+  #queue #counts { gap: 5px; }
+}
+@media (max-width: 680px) {
+  #queue .queue-heading { justify-content: space-between; gap: 5px; }
+  #queue .queue-heading h2 { font-size: 18px; flex-basis: auto; }
+  #queue .queue-heading .pause { padding: 0 6px; }
+  #queue .queue-heading select { width: 127px; }
+  #queue .count .icon { display: none; }
+  #queue .count { padding: 7px 2px; border-radius: 8px; text-align: center; }
+  #queue .tools:not(.queue-heading) h2 { flex: none; }
+  #queue .tools .find input { width: 100%; }
+}
+
+@media (max-height: 740px) and (min-width: 760px) {
+  #queue .queue-heading { padding: 6px; }
+  #queue .queue-heading h2 { font-size: 20px; }
+  #queue #counts { margin-bottom: 8px; }
+  #queue .count { display: flex; gap: 7px; align-items: center; padding: 7px 10px; border-radius: 10px; }
+  #queue .count b { font-size: 16px; margin-left: auto; }
+  .timeline-heading { padding-top: 7px; }
+  #queue .timeline-card { margin-bottom: 7px; }
 }

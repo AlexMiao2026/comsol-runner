@@ -10,7 +10,7 @@ const act = (intent: SettingsIntent) => send({ settings: intent });
 type Props = { view: SettingsView; timelineOptions: TimelineOptions };
 
 export function Settings({ view, timelineOptions }: Props) {
-  const [section, setSection] = useState(view.focus ? `computer:${view.focus}` : "");
+  const [section, setSection] = useState(view.recordingFocus ? "recording" : view.focus ? `computer:${view.focus}` : "");
   const card = view.cards.find(item => section === `computer:${item.id}`)
     ?? (section === "recording" || section === "timeline" ? undefined : view.cards[0]);
   const current = card ? `computer:${card.id}` : section === "timeline" ? "timeline" : "recording";

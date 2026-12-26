@@ -1,9 +1,9 @@
 /* Settings has one inspector. The section picker replaces the sidebar on smaller windows. */
-#page-settings { display: grid; grid-template-columns: clamp(270px, 30%, 350px) minmax(0, 1fr); overflow-wrap: anywhere; }
-.settings-nav { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
+#page-settings { display: grid; gap: var(--gap-page); grid-template-columns: clamp(270px, 30%, 350px) minmax(0, 1fr); overflow-wrap: anywhere; }
+.settings-nav { background: var(--panel); border-radius: var(--radius); padding: 10px; overflow: auto; }
 .settings-nav h3 { padding: 10px 14px; font-size: 12px; color: var(--dim); }
 .settings-nav select { display: none; }
-.settings-nav button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 14px; min-height: 42px; border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; }
+.settings-nav button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 14px; min-height: 42px; border-radius: 9px; border: 0; background: transparent; }
 .settings-nav button:hover:enabled { background: var(--raised); }
 .settings-nav button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--ok); background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .settings-nav button:focus-visible { outline-offset: -3px; }
@@ -15,7 +15,7 @@
 .pref-icon { width: 16px; height: 12px; color: var(--dim); flex: none; border-radius: 2px; }
 .pref-icon.recording { border: 1.5px solid currentColor; background: repeating-linear-gradient(to right, currentColor 0 2px, transparent 2px 4px) 2px center / 10px 5px no-repeat; }
 .pref-icon.timeline { background: linear-gradient(currentColor,currentColor) left top / 10px 2px, linear-gradient(currentColor,currentColor) right center / 10px 2px, linear-gradient(currentColor,currentColor) left bottom / 12px 2px; background-repeat: no-repeat; }
-.settings-detail { overflow: auto; min-width: 0; }
+.settings-detail { background: var(--panel); border-radius: var(--radius); overflow: auto; min-width: 0; }
 #page-settings .card { display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: 14px; }
 .card header { padding: 16px var(--side); display: flex; align-items: center; gap: 12px; }
 .card header:not(:has(.icon)) { display: grid; gap: 3px; }
@@ -80,7 +80,7 @@
 #add-form .buttons { justify-content: flex-end; }
 
 @media (max-width: 860px), (max-height: 620px) {
-  .settings-detail { overflow: visible; }
+  .settings-detail { background: var(--panel); border-radius: var(--radius); overflow: visible; }
 }
 
 @media (max-width: 760px) {
