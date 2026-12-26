@@ -1,10 +1,11 @@
-param([int]$WindowId, [int]$EngineId, [int]$Seconds)
+param([int]$WindowId, [int]$EngineId, [int]$Seconds, [switch]$Pages)
 $ErrorActionPreference = 'Stop'
 Add-Type -Name Desktop -Namespace Runner -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr handle);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr handle);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr handle, int command);
 "@
+Add-Type -Path (Join-Path $PSScriptRoot 'Energy.cs')
 $window = Get-Process -Id $WindowId
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
@@ -46,16 +47,35 @@ function Get-DesktopReadings([bool]$Hidden) {
     $watts = if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
         nvidia-smi --query-gpu=power.draw --format=csv,noheader,nounits
     }
-    return @{ rows=$rows; gpu=$gpu; seconds=$elapsed; boardWatts=$watts }
+    # The package includes its cores. Summing every RAPL channel would double count them.
+    $meters = [Runner.Energy]::Boards()
+    Get-CimInstance Win32_PerfRawData_PowerMeterCounter_EnergyMeter -ErrorAction SilentlyContinue |
+        Where-Object Name -Match '^RAPL_Package\d+_PKG$' |
+        ForEach-Object { $meters[$_.Name] = [double]$_.Energy * 3.6e-9 }
+    return @{ rows=$rows; gpu=$gpu; seconds=$elapsed; boardWatts=$watts
+        meters=$meters; stamp=$clock.Elapsed.TotalSeconds }
 }
 
 function Write-Interval([bool]$Hidden) {
     $a = Get-DesktopReadings $Hidden
     Wait-ForSample $Seconds
     $b = Get-DesktopReadings $Hidden
-    if (Compare-Object $a.rows.id $b.rows.id) { throw 'Process set changed.' }
+    if (Compare-Object $a.rows.id $b.rows.id) {
+        # WebView2 may retire a utility process. Discard the entire interval in that case.
+        'Process set changed. Repeating this interval once.'
+        $a = $b
+        Wait-ForSample $Seconds
+        $b = Get-DesktopReadings $Hidden
+        if (Compare-Object $a.rows.id $b.rows.id) { throw 'Process set changed again.' }
+    }
     $elapsed = $b.seconds - $a.seconds
     "Minimized=$Hidden  $([math]::Round($elapsed,3)) s  Board watts at endpoints (all apps): $($a.boardWatts), $($b.boardWatts)"
+    foreach ($meter in $b.meters.Keys | Sort-Object) {
+        if (!$a.meters.ContainsKey($meter)) { continue }
+        $joules = $b.meters[$meter] - $a.meters[$meter]
+        if ($joules -le 0) { continue }
+        '  {0} (all apps) {1:F2} J, {2:F2} W' -f $meter, $joules, ($joules / ($b.stamp - $a.stamp))
+    }
     foreach ($component in 'Window','Engine') {
         $ids = @($a.rows | Where-Object { ($_.id -eq $EngineId) -eq ($component -eq 'Engine') } | ForEach-Object id)
         $old = $a.rows | Where-Object id -in $ids
@@ -93,10 +113,20 @@ if (!$handle) { throw 'No test window.' }
 if ([Runner.Desktop]::IsIconic($handle)) { [void][Runner.Desktop]::ShowWindow($handle,9) }
 Wait-ForSample 2
 try {
-    Write-Interval $false
-    [void][Runner.Desktop]::ShowWindow($handle,6)
-    Wait-ForSample 6
-    Write-Interval $true
+    if ($Pages) {
+        foreach ($name in 'Jobs','Projects') {
+            $name
+            node (Join-Path $PSScriptRoot 'page.mjs') $name
+            if ($LASTEXITCODE) { throw "Could not open $name." }
+            Wait-ForSample 6
+            Write-Interval $false
+        }
+    } else {
+        Write-Interval $false
+        [void][Runner.Desktop]::ShowWindow($handle,6)
+        Wait-ForSample 6
+        Write-Interval $true
+    }
 } finally {
     [void][Runner.Desktop]::ShowWindow($handle,9)
     $children = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$WindowId"

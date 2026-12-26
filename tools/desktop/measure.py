@@ -32,7 +32,7 @@ def prepare(home):
         print("Jobs, files:", db.execute("SELECT (SELECT count(*) FROM job), (SELECT count(*) FROM file)").fetchone(), flush=True)
 
 
-def measure(app, seconds, home):
+def measure(app, seconds, home, pages=False):
     folder = app.parent if WINDOWS else app / "Contents/MacOS"
     suffix = ".exe" if WINDOWS else ""
     ui = app if WINDOWS else folder / "COMSOLRunner"
@@ -44,6 +44,8 @@ def measure(app, seconds, home):
     env["COMSOLQ_HOME"] = str(home)
     if WINDOWS:
         env["WEBVIEW2_USER_DATA_FOLDER"] = str(home / "webview")
+        if pages:
+            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1"
         probe = [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-File", str(HERE / "sample.ps1")]
     else:
         probe = [str(home / "measure")]
@@ -66,7 +68,10 @@ def measure(app, seconds, home):
                 raise RuntimeError("The test queue is missing its sample files.")
             with sp.Popen([ui], env=env) as window:
                 try:
-                    sp.run([*probe, str(window.pid), str(service.pid), str(seconds)], check=True, timeout=4 * seconds + 60)
+                    args = [*probe, str(window.pid), str(service.pid), str(seconds)]
+                    if pages:
+                        args.append("-Pages")
+                    sp.run(args, check=True, timeout=4 * seconds + 90, env=env)
                 finally:
                     if window.poll() is None:
                         window.terminate()
@@ -83,12 +88,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path, help="Path to the Dist .exe or .app")
     parser.add_argument("--seconds", type=int, default=20, help="Seconds in each state")
+    parser.add_argument("--windows-inspectors", action="store_true",
+                        help="Measure Jobs and Projects instead of Queen in a temporary debug profile (Windows, Node 22+)")
     args = parser.parse_args()
+    if args.windows_inspectors and not WINDOWS:
+        parser.error("--windows-inspectors requires Windows.")
     if args.seconds < 5 or sys.platform not in ("win32", "darwin"):
         parser.error("Run on Windows or macOS with at least five seconds per state.")
     app = args.app.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="cq-b-") as temp:
-        measure(app, args.seconds, Path(temp).resolve())
+        measure(app, args.seconds, Path(temp).resolve(), args.windows_inspectors)
 
 
 if __name__ == "__main__":
