@@ -10,10 +10,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 from pathlib import Path
+
+from scratch import scratch
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
@@ -153,7 +154,7 @@ def links():
 
 def example():
     """The example of the windows is one moment of the simulated engine in the design."""
-    with tempfile.TemporaryDirectory() as folder:
+    with scratch("1_comsol_runner", "example-") as folder:
         new = Path(folder) / "afternoon.json"
         done = subprocess.run(["node", "design/export-example.mjs", str(new)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         if done.returncode:
@@ -176,24 +177,27 @@ def run(what, *command, cwd=".", env=None, show_output=False):
     return done.returncode == 0
 
 
-def test_env(home):
+def test_env(directory):
     env = {key: value for key, value in os.environ.items() if not key.startswith("COMSOLQ_")}
-    env["COMSOLQ_HOME"] = str(Path(home).resolve(strict=True))
+    # Replay requires the home to be a strict descendant of the child process's temp directory.
+    home = Path(directory) / "q"
+    home.mkdir()
+    env.update(COMSOLQ_HOME=str(home), TMPDIR=directory, TEMP=directory, TMP=directory)
     return env
 
 
 def replay_tests():
     # The replay_* tests return early in a normal cargo test so they never launch COMSOL.
-    with tempfile.TemporaryDirectory(prefix="cq-") as home:
-        env = test_env(home)
+    with scratch("1_comsol_runner", "cq-") as directory:
+        env = test_env(directory)
         env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
         run("Rust: worker, sizing and submission with replay", "cargo", "test", "-p", "comsolq-engine",
             "--lib", "--bin", "comsolq-engine", "--", "::replay_", env=env)
 
 
 def live_pages():
-    with tempfile.TemporaryDirectory(prefix="cq-") as home:
-        env = test_env(home)
+    with scratch("1_comsol_runner", "cq-") as directory:
+        env = test_env(directory)
         env["COMSOLQ_TEST_BIN_DIR"] = str(DEBUG.resolve(strict=True))
         env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
         run("Rust: live pages and commands with replay", "cargo", "test", "-p", "comsolq-pages",
@@ -204,8 +208,8 @@ def by_command():
     """The engine, started, used and ended by command, in a folder of its own."""
     found = []
     comsolq = DEBUG / f"comsolq{EXE}"
-    with tempfile.TemporaryDirectory(prefix="cq-") as home:
-        env = test_env(home)
+    with scratch("1_comsol_runner", "cq-") as directory:
+        env = test_env(directory)
 
         def ask(code, *words):
             try:
@@ -259,8 +263,8 @@ def main():
     here = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
     run("Rust: format", "cargo", "fmt", "--all", "--check")
     run("Rust: lints", "cargo", "clippy", *here, "--all-targets", "--", "-D", "warnings")
-    with tempfile.TemporaryDirectory(prefix="cq-") as home:
-        run("Rust: tests", "cargo", "test", *here, env=test_env(home))
+    with scratch("1_comsol_runner", "cq-") as directory:
+        run("Rust: tests", "cargo", "test", *here, env=test_env(directory))
     replay = run("Rust: replay", "cargo", "build", "-p", "comsolq-engine", "--example", "replay")
     if replay:
         replay_tests()

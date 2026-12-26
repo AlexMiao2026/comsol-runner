@@ -11,6 +11,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":
+    # The SSH supervisor uses python -I, which omits the checkout from the search path.
+    sys.path.insert(0, str(ROOT / "tools"))
+from scratch import scratch
+
 TARGET = ROOT / os.getenv("CARGO_TARGET_DIR", "target") / "test-lab"
 DEBUG = TARGET / "debug"
 EXE = ".exe" if os.name == "nt" else ""
@@ -80,8 +85,10 @@ class Node:
     def __init__(self, role, mode, parent=None):
         require(role in ("q", "h") and mode in ("solver", "replay"), "Invalid lab mode")
         self.mode = mode
-        self.temp = Path(tempfile.gettempdir() if os.name == "nt" else "/tmp").resolve()
-        self.root = parent or Path(tempfile.mkdtemp(prefix="cq48-", dir=self.temp)).resolve()
+        self.root = parent if parent is not None else Path(scratch("1_comsol_runner", "cq48-", create=tempfile.mkdtemp))
+        self.created = self.root.lstat() if parent is None else None
+        # The Rust lab checks this exact parent against the child process's temp directory.
+        self.temp = self.root.parent
         self.home = self.root / role
         self.home.mkdir()
         self.project = self.root / ("fan-noise" if role == "q" else "snap-clip")
@@ -206,6 +213,7 @@ class Node:
     def clean(self):
         root = self.root.resolve(strict=True)
         require(root == self.root and root.parent == self.temp and root.name.startswith("cq48-"), root)
+        require(self.created is not None and os.path.samestat(self.created, root.lstat()), "Not the original test folder")
         require(self.proc is None and not self.root.is_symlink(), "Still in use")
         shutil.rmtree(root)
 

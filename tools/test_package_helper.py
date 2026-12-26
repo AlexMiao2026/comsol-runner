@@ -4,17 +4,17 @@ import io
 import os
 import plistlib
 import struct
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import package_helper as helper
+from scratch import scratch
 
 
 class Package(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory()
+        work = scratch("1_comsol_runner", "pkg-")
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
         self.bundle = self.root / "lab.cqh"

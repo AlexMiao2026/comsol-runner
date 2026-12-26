@@ -11,6 +11,12 @@ import threading
 from .node import require
 
 
+def bridge_command(root):
+    parent = r"(?:/Volumes/APFS/AI testing|/Users/[A-Za-z0-9_][A-Za-z0-9_.-]*/Code/0_temporary/testing)"
+    require(re.fullmatch(parent + r"/1_comsol_runner/cq48-[a-z0-9_]{8}", root), "Invalid temporary folder")
+    return shlex.join(["env", f"COMSOLQ_HOME={root}/h", f"{root}/comsolq", "bridge"])
+
+
 class Remote:
     def __init__(self, alias, checkout, mode):
         require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", alias), "Use a trusted SSH alias")
@@ -27,7 +33,7 @@ class Remote:
         threading.Thread(target=self.read, daemon=True).start()
         try:
             self.root = self.response(60)["root"]
-            require(re.fullmatch(r"/(?:private/)?tmp/cq48-[a-z0-9_]+", self.root), "Invalid temporary folder")
+            self.bridge = bridge_command(self.root)
         except BaseException:
             self.process.kill()
             self.process.wait()
@@ -48,8 +54,7 @@ class Remote:
     def link(self):
         client = {k: os.environ[k] for k in ("HOME", "USERPROFILE", "SSH_AUTH_SOCK") if k in os.environ}
         # The bridge only opens the private helper socket. It cannot start another queue.
-        bridge = f"env COMSOLQ_HOME={self.root}/h {self.root}/comsolq bridge"
-        return {"ssh": [*self.base, bridge], "client": client}
+        return {"ssh": [*self.base, self.bridge], "client": client}
 
     def call(self, action, *args, **opts):
         self.process.stdin.write(json.dumps([action, args, opts]) + "\n")

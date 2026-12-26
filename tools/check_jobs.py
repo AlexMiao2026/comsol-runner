@@ -12,11 +12,12 @@ import os
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import time
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
+
+from scratch import scratch
 
 ROOT = Path(__file__).resolve().parent.parent
 DEBUG = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
@@ -27,7 +28,7 @@ CPU = ("--cores", "1", "--memory", "2", "--gpu", "off")
 
 class Jobs(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="cq-")
+        temp = scratch("1_comsol_runner", "cq-")
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve(strict=True)
         self.home = root / "q"

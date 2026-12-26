@@ -8,10 +8,10 @@ Only private copies, local sockets and temporary job folders are used.
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +20,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from check_jobs import CPU, DEBUG, EXE, SCRIPT
+from scenarios.node import Node
+from scenarios.remote import bridge_command
+from scratch import scratch
 
 SLOW = b"//REPLAY slow\n" + SCRIPT
 ATTEMPT = "SELECT id,pid,pid_started_at,heard FROM attempt WHERE job_id=?"
@@ -31,9 +34,28 @@ class Attempt(NamedTuple):
     folder: Path
 
 
+class BridgeFolders(unittest.TestCase):
+    def test_only_private_mac_folders_can_form_a_bridge_command(self):
+        for parent in ("/Volumes/APFS/AI testing", "/Users/test/Code/0_temporary/testing"):
+            root = f"{parent}/1_comsol_runner/cq48-a1_b2_c3"
+            self.assertEqual(shlex.split(bridge_command(root)),
+                             ["env", f"COMSOLQ_HOME={root}/h", f"{root}/comsolq", "bridge"])
+            for invalid in (root + "/..", root + ";exit", root.replace("cq48-", "other-"),
+                            root.replace("1_comsol_runner", "other")):
+                with self.assertRaises(AssertionError):
+                    bridge_command(invalid)
+
+    def test_helper_cannot_remove_the_queues_folder(self):
+        with scratch("1_comsol_runner", "cq48-") as folder:
+            helper = Node("h", "replay", parent=Path(folder))
+            with self.assertRaisesRegex(AssertionError, "Not the original"):
+                helper.clean()
+            self.assertTrue(helper.home.is_dir())
+
+
 class Bridge(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="cq-")
+        temp = scratch("1_comsol_runner", "cq-")
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve(strict=True)
         self.queue, self.helper = root / "q", root / "h"

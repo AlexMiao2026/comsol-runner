@@ -20,6 +20,8 @@ import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
+from scratch import scratch
+
 ROOT = Path(__file__).resolve().parent.parent
 DEBUG = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
 COMSOL = Path("C:/Program Files/COMSOL/COMSOL64/Multiphysics")
@@ -267,14 +269,15 @@ def run(root, restart):
 
 
 def test_queue(restart):
-    root = Path(tempfile.mkdtemp(prefix="cq-live-")).resolve(strict=True)
+    root = Path(scratch("1_comsol_runner", "cq-live-", create=tempfile.mkdtemp))
+    created = root.lstat()
     print(f"Local COMSOL test folder {root}", flush=True)
     try:
         run(root, restart)
     except BaseException:
         print(f"Check failed. Kept {root} for diagnosis.")
         raise
-    check(root.parent == Path(tempfile.gettempdir()).resolve() and root.resolve() == root, "Test folder moved.")
+    check(root.resolve(strict=True) == root and os.path.samestat(created, root.lstat()), "Test folder moved.")
     shutil.rmtree(root)
 
 
