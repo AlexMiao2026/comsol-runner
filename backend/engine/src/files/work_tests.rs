@@ -535,3 +535,22 @@ fn exact_clean_requires_a_preview_and_cannot_reach_a_sibling_or_a_different_run(
     c.restore(report.undo.unwrap()).unwrap();
     assert!(c.root.join("jobs").join(a).exists());
 }
+
+#[test]
+fn listing_uses_real_timestamps_and_keeps_missing_paths_unknown() {
+    let case = Case::new();
+    let path = case.root.join("jobs/J1/results/a.csv");
+    let info = fs::metadata(&path).unwrap();
+    let stamp = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let listing = || {
+        let answer = super::act(&case.db, comsolq_shared::files::Request::Details { folder: "J1".into() }).unwrap();
+        let comsolq_shared::Answer::Folder { mut files, .. } = answer else { panic!() };
+        files.remove(0)
+    };
+    let file = listing();
+    assert_eq!(file.modified_at, Some(stamp(info.modified().unwrap())));
+    assert_eq!(file.created_at, info.created().ok().map(stamp));
+    fs::remove_file(path).unwrap();
+    let missing = listing();
+    assert_eq!((missing.created_at, missing.modified_at), (None, None));
+}

@@ -97,11 +97,14 @@ export type Facts = { title: string, params: Array<Param>, run: Array<Fact>, rem
  */
 log: string, events: Array<string>, };
 export type File = { name: string, key: string, path: string, label: string, count: string, depth: number, directory: boolean, expanded: boolean, mixed: boolean, ticked: boolean, hue: number, size: string, };
+export type FileLine = { key: string, path: string, ticked: boolean, hue: number, name: string, fileType: string, project: string, job: string, category: string, size: string, created: string, modified: string, };
+export type FileList = { order: FileOrder, descending: boolean, lines: Array<FileLine>, position: string, previous: boolean, next: boolean, message: string, };
+export type FileOrder = "name" | "type" | "project" | "job" | "category" | "size" | "created" | "modified";
 /**
  * What the owner does on this page.
  */
-export type FilesIntent = { "find": { text: string, } } | { "project": { name: string | null, } } | { "sort": { order: Order, } } | { "open": { folder: string, } } | { "reveal": { folder: string, } } | { "tick": { folder: string, picked: boolean, } } | { "tickAll": { picked: boolean, } } | { "kind": { order: Order, picked: boolean, } } | { "unfetched": { include: boolean, } } | "preview" | "cancel" | { "delete": { confirmation: string, } };
-export type FilesView = {
+export type FilesIntent = { "layout": { list: boolean, } } | { "by": { order: FileOrder, } } | { "step": { forward: boolean, } } | { "find": { text: string, } } | { "project": { name: string | null, } } | { "sort": { order: Order, } } | { "open": { folder: string, } } | { "reveal": { folder: string, } } | { "tick": { folder: string, picked: boolean, } } | { "tickAll": { picked: boolean, } } | { "kind": { order: Order, picked: boolean, } } | { "unfetched": { include: boolean, } } | "preview" | "cancel" | { "delete": { confirmation: string, } };
+export type FilesView = { list: FileList | null, storage: Storage,
 /**
  * The size of everything, and in how many folders.
  */

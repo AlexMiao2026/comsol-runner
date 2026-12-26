@@ -1,6 +1,8 @@
 //! The page Files: a row for each folder with the size of every kind of file.
 
 mod cleaning;
+mod list;
+pub use list::{FileLine, FileList, FileOrder};
 mod tree;
 use std::collections::{HashMap, HashSet};
 #[cfg(test)]
@@ -20,6 +22,8 @@ const LETTER: f64 = 8.0;
 /// What the window remembers of this page.
 #[derive(Debug, Default)]
 pub struct Memory {
+    visited: bool,
+    list: Option<list::List>,
     open: HashSet<String>,
     /// Search expands paths to matching files until the user folds them.
     folded_matches: HashSet<String>,
@@ -41,6 +45,15 @@ pub struct Memory {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Enum))]
 pub enum FilesIntent {
+    Layout {
+        list: bool,
+    },
+    By {
+        order: FileOrder,
+    },
+    Step {
+        forward: bool,
+    },
     Find {
         text: String,
     },
@@ -126,6 +139,8 @@ impl Order {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct FilesView {
+    pub list: Option<FileList>,
+    pub storage: crate::shared::Storage,
     /// The size of everything, and in how many folders.
     pub total: String,
     pub folders: String,
@@ -258,6 +273,32 @@ struct Listing {
 impl Memory {
     pub fn act(&mut self, intent: FilesIntent, state: &State) -> Result<Next, String> {
         match intent {
+            FilesIntent::Layout { list } => {
+                self.visited = true;
+                if list == self.list.is_some() {
+                    return Ok(Next::Draw);
+                }
+                self.list = list.then(list::List::default);
+                if list {
+                    // Tree requests may contain just paths. Refresh their metadata for the list.
+                    self.index.clear();
+                    self.pending.clear();
+                } else {
+                    let need = state
+                        .folders
+                        .iter()
+                        .filter(|f| self.open.contains(&f.id) && !self.index.contains_key(&f.id))
+                        .cloned()
+                        .collect();
+                    return Ok(self.load(need));
+                }
+                return Ok(self.read_list(state));
+            }
+            FilesIntent::By { order } => {
+                self.list.get_or_insert_default().sort(order);
+                return Ok(self.read_list(state));
+            }
+            FilesIntent::Step { forward } => return Ok(self.step(forward, state)),
             FilesIntent::Find { text } => {
                 if self.find == text {
                     return Ok(Next::Draw);
@@ -265,6 +306,13 @@ impl Memory {
                 self.folded_matches.clear();
                 self.words = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
                 self.find = text;
+                if let Some(list) = &mut self.list {
+                    list.offset = 0;
+                    self.pending.clear();
+                    self.index.clear();
+                    self.filter_selection();
+                    return Ok(self.read_list(state));
+                }
                 self.filter_selection();
                 self.pending.clear();
                 self.index.retain(|id, list| self.open.contains(id) && list.whole && list.message.is_empty());
@@ -282,14 +330,20 @@ impl Memory {
             FilesIntent::Project { name } => {
                 self.project = name;
                 self.filter_selection();
+                if let Some(list) = &mut self.list {
+                    list.offset = 0;
+                    return Ok(self.read_list(state));
+                }
             }
             FilesIntent::Sort { order } => {
+                let next = self.act(FilesIntent::Layout { list: false }, state)?;
                 self.descending = if self.order == order && matches!(order, Order::All | Order::Name) {
                     !self.descending
                 } else {
                     order != Order::Name
                 };
                 self.order = order;
+                return Ok(next);
             }
             FilesIntent::Open { folder } => {
                 let found = self.resolve(state, &folder)?;
@@ -387,6 +441,8 @@ impl Memory {
     }
 
     pub fn arrive(&mut self, job: &str, state: &State) -> Next {
+        self.list = None;
+        self.visited = true;
         self.open.clear();
         self.folded_matches.clear();
         self.find.clear();
@@ -403,7 +459,7 @@ impl Memory {
         if folders.is_empty() {
             return Next::Draw;
         }
-        let single = folders.len() == 1 && self.pending.is_empty();
+        let single = self.list.is_none() && folders.len() == 1 && self.pending.is_empty();
         for folder in folders {
             let query = files::Search::new(&folder, &self.words);
             self.index.insert(
@@ -454,9 +510,13 @@ impl Memory {
 
     pub(crate) fn refresh(&mut self, state: &State) -> Next {
         self.selection.refresh(state);
-        let ids: HashSet<_> = state.folders.iter().map(|f| &f.id).collect();
-        self.index.retain(|id, _| ids.contains(id));
-        self.tick_on_read.retain(|id| ids.contains(id));
+        let ids: HashMap<_, _> = state.folders.iter().map(|f| (&f.id, f)).collect();
+        self.index.retain(|id, _| ids.contains_key(id));
+        self.tick_on_read.retain(|id| ids.contains_key(id));
+        if self.list.is_some() {
+            self.index.retain(|id, l| ids.get(id).copied() == Some(&l.folder));
+            return self.read_list(state);
+        }
         let mut need = vec![];
         for f in &state.folders {
             if self.index.get(&f.id).is_some_and(|l| l.folder != *f)
@@ -528,19 +588,28 @@ impl Memory {
 
     pub fn view(&self, state: &State) -> FilesView {
         let mut shown: Vec<&Folder> = state.folders.iter().filter(|f| self.fits(f)).collect();
-        shown.sort_by(|a, b| {
-            let cmp = if self.order == Order::Name {
-                a.name.cmp(&b.name)
-            } else {
-                self.order.value(a).total_cmp(&self.order.value(b))
-            };
-            if self.order == Order::Newest || self.descending { cmp.reverse() } else { cmp }
-        });
+        if self.list.is_none() {
+            shown.sort_by(|a, b| {
+                let cmp = if self.order == Order::Name {
+                    a.name.cmp(&b.name)
+                } else {
+                    self.order.value(a).total_cmp(&self.order.value(b))
+                };
+                if self.order == Order::Newest || self.descending { cmp.reverse() } else { cmp }
+            });
+        }
         let most = shown.iter().flat_map(|f| Kind::ALL.map(|kind| f.sizes.of(kind))).fold(0.0, f64::max);
         let (unfinished, ended): (Vec<&Folder>, Vec<&Folder>) = shown.iter().partition(|f| f.open);
-        let rows =
-            |folders: Vec<&Folder>| folders.into_iter().map(|f| self.row(f, most, state.now)).collect::<Vec<_>>();
+        let rows = |folders: Vec<&Folder>| {
+            if self.list.is_some() {
+                Vec::new()
+            } else {
+                folders.into_iter().map(|f| self.row(f, most, state.now)).collect::<Vec<_>>()
+            }
+        };
         FilesView {
+            list: self.list.as_ref().map(|list| self.file_list(&shown, list)),
+            storage: crate::shared::Storage::of(shown.iter().copied()),
             total: words::size(state.folders.iter().map(|f| f.sizes.all()).sum()),
             folders: words::plural(shown.len() as i64, "job"),
             sort: self.order,

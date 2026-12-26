@@ -71,6 +71,8 @@ fn only_ended_visible_folders_are_selected_and_uncollected_results_need_consent(
         &Answer::Inside {
             folder: "J3".into(),
             files: vec![Inside {
+                created_at: None,
+                modified_at: None,
                 category: files::Kind::Original,
                 name: "Clip.java".into(),
                 mb: 1.0,
@@ -183,7 +185,14 @@ fn inside_follows_clean_and_undo_but_ignores_the_clock_and_other_folders() {
     let mut state = example();
     let mut memory = Memory::default();
     let read = request(memory.arrive("J1", &state));
-    let file = Inside { category: files::Kind::Results, name: "a.csv".into(), mb: 2.0, unfetched: true };
+    let file = Inside {
+        created_at: None,
+        modified_at: None,
+        category: files::Kind::Results,
+        name: "a.csv".into(),
+        mb: 2.0,
+        unfetched: true,
+    };
     let answer = Answer::Inside { folder: "J1".into(), files: vec![file] };
     assert!(memory.answered(&read, &answer));
     state.now += 2.0;
@@ -211,7 +220,14 @@ fn nested_checks_are_exact_and_a_cancelled_preview_is_spent() {
     let mut memory = Memory::default();
     let a = request(memory.act(Open { folder: "J1".into() }, &state).unwrap());
     let b = request(memory.act(Open { folder: "J2".into() }, &state).unwrap());
-    let file = |name: &str| Inside { category: files::Kind::Results, name: name.into(), mb: 1.0, unfetched: false };
+    let file = |name: &str| Inside {
+        created_at: None,
+        modified_at: None,
+        category: files::Kind::Results,
+        name: name.into(),
+        mb: 1.0,
+        unfetched: false,
+    };
     memory.answered(
         &b,
         &Answer::Inside { folder: "J2".into(), files: vec![file("J2.1/force.csv"), file("J2.10/force.csv")] },
@@ -259,12 +275,21 @@ fn partial_collection_invalidates_the_old_preview_and_refreshes_each_run() {
         folder: "J2".into(),
         files: vec![
             Inside {
+                created_at: None,
+                modified_at: None,
                 category: files::Kind::Results,
                 name: "J2.1/force.csv".into(),
                 mb: 1.0,
                 unfetched: first_unfetched,
             },
-            Inside { category: files::Kind::Results, name: "J2.2/force.csv".into(), mb: 1.0, unfetched: true },
+            Inside {
+                created_at: None,
+                modified_at: None,
+                category: files::Kind::Results,
+                name: "J2.2/force.csv".into(),
+                mb: 1.0,
+                unfetched: true,
+            },
         ],
     };
     memory.answered(&read, &listing(true));
@@ -298,7 +323,14 @@ fn search_matches_can_be_folded_across_refreshes() {
     state.folders.retain(|f| f.id == "J2");
     let mut memory = Memory::default();
     let read = request(memory.act(Find { text: "force.csv".into() }, &state).unwrap());
-    let file = Inside { category: files::Kind::Results, name: "J2.1/force.csv".into(), mb: 1.0, unfetched: false };
+    let file = Inside {
+        created_at: None,
+        modified_at: None,
+        category: files::Kind::Results,
+        name: "J2.1/force.csv".into(),
+        mb: 1.0,
+        unfetched: false,
+    };
     memory.answered(&read, &Answer::Inside { folder: "J2".into(), files: vec![file] });
     let visible =
         |memory: &Memory, state: &State| memory.view(state).rows[0].inside.as_ref().unwrap().kinds[1].files.len();
@@ -330,7 +362,14 @@ fn a_new_search_drops_pending_pages_and_keeps_path_and_project_terms() {
     let first = request(memory.next_page());
     let Request::Files(files::Request::Index { folders }) = &first else { panic!() };
     assert_eq!(folders.len(), 1);
-    let file = Inside { category: files::Kind::Results, name: "J1.1/é.csv".into(), mb: 2., unfetched: false };
+    let file = Inside {
+        created_at: None,
+        modified_at: None,
+        category: files::Kind::Results,
+        name: "J1.1/é.csv".into(),
+        mb: 2.,
+        unfetched: false,
+    };
     assert!(folders[0].accepts(&file));
     memory.answered(&first, &Answer::Index([("J1".to_owned(), vec![file])].into()));
     let second = request(memory.next_page());
@@ -341,4 +380,54 @@ fn a_new_search_drops_pending_pages_and_keeps_path_and_project_terms() {
     assert_eq!(memory.next_page(), Next::Draw);
     assert!(memory.index.is_empty());
     assert_eq!(memory.view(&state).rows.len(), 2);
+}
+
+#[test]
+fn list_only_reads_the_first_page_until_a_global_sort_or_selection() {
+    let mut state = example();
+    for f in &mut state.folders {
+        f.files = 100;
+    }
+    let mut memory = Memory::default();
+    let first = request(memory.enter(&state));
+    let Request::Files(files::Request::Index { folders }) = &first else { panic!() };
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, "J3");
+    let sample = |at: f64| {
+        (0..100)
+            .map(|n| Inside {
+                category: files::Kind::Results,
+                name: format!("part{n}.csv"),
+                mb: 0.25,
+                unfetched: false,
+                created_at: None,
+                modified_at: (n != 0).then_some(at + n as f64),
+            })
+            .collect::<Vec<_>>()
+    };
+    memory.answered(&first, &Answer::Index([("J3".into(), sample(100.))].into()));
+    let list = memory.view(&state).list.unwrap();
+    assert_eq!(list.position, "1–100 of 300");
+    assert_eq!(list.lines[0].created, "—");
+    assert_eq!(list.lines[0].file_type, "CSV");
+    assert!(list.next && !list.previous);
+    let by_time = By { order: super::FileOrder::Modified };
+    let all = request(memory.act(by_time.clone(), &state).unwrap());
+    memory.answered(&all, &Answer::Index([("J2".into(), sample(300.)), ("J1".into(), sample(500.))].into()));
+    let view = memory.view(&state).list.unwrap();
+    assert_eq!(view.lines[0].key, "J1/results/part99.csv");
+    memory.act(Tick { folder: view.lines[0].key.clone(), picked: true }, &state).unwrap();
+    assert!(memory.view(&state).list.unwrap().lines[0].ticked);
+    memory.act(by_time, &state).unwrap();
+    assert_eq!(memory.view(&state).list.unwrap().lines[0].key, "J3/results/part1.csv");
+    for _ in 0..2 {
+        memory.act(Step { forward: true }, &state).unwrap();
+    }
+    let last = memory.view(&state).list.unwrap();
+    assert_eq!(last.lines[99].modified, "—");
+    assert!(last.previous && !last.next);
+    memory.act(Layout { list: false }, &state).unwrap();
+    let tree = memory.view(&state);
+    assert!(tree.list.is_none());
+    assert!(!tree.cleaning.paths.is_empty());
 }

@@ -42,9 +42,20 @@ The last column reports the window separately from the engine.
 | 2. Projects | Windows 11 | Minimized | 11.136 | 0.421 | 92.58 | 0.421 | 11.67 | 0 ms |
 | 2. Projects | macOS 27.4 | Visible | 20.005 | 2.078 | 99.52 | 0.024 | 16.20 | 397.116 mJ |
 | 2. Projects | macOS 27.4 | Hidden | 20.003 | 0.024 | 114.64 | 0.022 | 16.16 | 2.028 mJ |
+| 3. Files | Windows 11 | Visible | 11.268 | 1.525 | 109.82 | 0.139 | 11.75 | 2.03 ms |
+| 3. Files | Windows 11 | Minimized | 11.176 | 0.419 | 92.85 | 0.000 | 11.75 | 0 ms |
+| 3. Files* | macOS 27.4 | Visible | 20.004 | 2.191 | 99.52 | 0.026 | 16.34 | 347.342 mJ |
+| 3. Files* | macOS 27.4 | Hidden | 20.003 | 0.022 | 114.68 | 0.022 | 16.34 | 1.807 mJ |
+
+\* Excluded from comparisons. A compiler was present at the end of the Mac run.
 
 Use `--seconds 10` on Windows and the 20 second default on macOS. Collection overhead is
 included in elapsed time. The first Windows minimized interval and a first pass of stage 1
 overlapped other builds. The Windows base repeat used the saved original binaries.
 The new sidebar caps each trace at 90 points. The Mac sample shows an extra 2.36 MiB
 and 16.43 mJ in front despite lower CPU. Retain the live data and check again after tuning.
+
+From stage 3 the Builder App selects the registered worktrees. These contain additional local
+engine changes. Treat engine and whole-system comparisons across this boundary with care.
+The Windows board samples rose from about 30 W at baseline to 55–66 W in stage 3 even though
+the process GPU counters measured 2.03 ms visible and zero minimized.

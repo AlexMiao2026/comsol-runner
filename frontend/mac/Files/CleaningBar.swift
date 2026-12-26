@@ -19,6 +19,12 @@ struct CleaningBar: View {
                 }
                 Spacer(minLength: 0)
                 SearchField(text: view.find, hint: "Find jobs or files") { act(.find(text: $0)) }
+                Picker("File view", selection: Binding(
+                    get: { view.list != nil }, set: { act(.layout(list: $0)) }
+                )) {
+                    Text("List").tag(true)
+                    Text("Tree").tag(false)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 options
                 Button {
                     let board = NSPasteboard.general
@@ -57,7 +63,7 @@ struct CleaningBar: View {
             )) {
                 ForEach(Array(view.projects.enumerated()), id: \.offset) { place, choice in Text(choice.name).tag(place) }
             }
-            Button("Newest first") { act(.sort(order: .newest)) }
+            Button("Tree · Newest first") { act(.sort(order: .newest)) }
             ForEach(view.columns, id: \.order) { column in
                 Button("Sort by \(column.name) · \(column.size)") { act(.sort(order: column.order)) }
             }

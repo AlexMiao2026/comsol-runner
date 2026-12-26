@@ -5,6 +5,8 @@ import { send } from "../shared/runner";
 import { Search } from "../shared/Search";
 import { Tick } from "../shared/Tick";
 import { Windowed } from "../shared/Windowed";
+import { Usage } from "../shared/Usage";
+import { List } from "./List";
 import "./files.css";
 
 const act = (intent: FilesIntent) => send({ files: intent });
@@ -30,8 +32,9 @@ export function Files({ view }: { view: FilesView }) {
   );
   return (
     <section className="page" id="files" aria-label="Files">
+      <Usage storage={view.storage} />
       <Tools view={view} />
-      <div className="table file-table">
+      {view.list ? <List data={view.list} cleaning={cleaning} /> : <div className="table file-table">
         <div className="head file-head">
           <Tick disabled={!cleaning.canTickAll} aria-label="Select all listed finished files"
             checked={cleaning.allTicked} mixed={cleaning.partlyTicked}
@@ -44,7 +47,7 @@ export function Files({ view }: { view: FilesView }) {
         {view.unfinishedHead && <p className="file-note"><small>{view.unfinishedHead}</small></p>}
         <Tree rows={view.unfinished} />
         {view.nothing && <p className="none">{view.nothing}</p>}
-      </div>
+      </div>}
       {cleaning.preview && <Preview key={cleaning.preview.confirmation} preview={cleaning.preview} />}
     </section>
   );
@@ -63,10 +66,15 @@ function Tools({ view }: { view: FilesView }) {
         onChange={(e) => act({ project: { name: Number(e.target.value) ? e.target.selectedOptions[0]?.text ?? null : null } })}>
         {view.projects.map((choice, i) => <option key={choice.name} value={i}>{choice.name}</option>)}
       </select>
+      <div role="group" aria-label="File view" className="file-layout">
+        <button aria-pressed={!!view.list} onClick={() => act({ layout: { list: true } })}>List</button>
+        <button aria-pressed={!view.list} onClick={() => act({ layout: { list: false } })}>Tree</button>
+      </div>
       <details className="file-options">
         <summary aria-label="File options" title="Storage, sorting and file kinds">•••</summary>
         <div>
           <b>{view.total} in job folders</b><small>{view.free}</small>
+          <b>Folder tree</b>
           <button className="plain" onClick={() => act({ sort: { order: "newest" } })}>Newest first</button>
           {view.columns.map((column) => <button key={column.order} className="plain" title={column.about}
             aria-pressed={column.sorted} onClick={() => act({ sort: { order: column.order } })}>

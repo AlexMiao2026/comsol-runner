@@ -21,6 +21,8 @@ use comsolq_shared::files::{Folder, Inside, Kind, Request, Sizes};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 /// Sizes are MB on the pages.
 const MB: f64 = 1024.0 * 1024.0;
@@ -38,13 +40,21 @@ pub fn act(db: &Connection, request: Request) -> Result<Answer> {
             let mut rows = query.query([id])?;
             let Some(row) = rows.next()? else { return Ok(missing()) };
             let path: String = row.get(0)?;
-            Ok(Answer::Folder { path, files: inside(db, &folder)? })
+            let mut files = inside(db, &folder)?;
+            file_times(Path::new(&path), &mut files);
+            Ok(Answer::Folder { path, files })
         }
         Request::Index { folders } => {
             let mut index = HashMap::new();
+            let mut roots = db.prepare_cached("SELECT folder FROM submission WHERE id=?")?;
             for search in folders {
                 let mut files = inside(db, &search.id)?;
                 files.retain(|file| search.accepts(file));
+                if !files.is_empty() {
+                    let id: i64 = search.id.trim_start_matches('J').parse()?;
+                    let root: String = roots.query_row([id], |r| r.get(0))?;
+                    file_times(Path::new(&root), &mut files);
+                }
                 index.insert(search.id, files);
             }
             Ok(Answer::Index(index))
@@ -151,9 +161,39 @@ fn inside(db: &Connection, folder: &str) -> Result<Vec<Inside>> {
     let number: i64 = folder.trim_start_matches('J').parse()?;
     let files = query.query_map([number], |row| {
         let AKind(category) = row.get(0)?;
-        Ok(Inside { category, name: row.get(1)?, mb: row.get::<_, f64>(2)? / MB, unfetched: row.get(3)? })
+        let name: String = row.get(1)?;
+        Ok(Inside {
+            category,
+            name,
+            created_at: None,
+            modified_at: None,
+            mb: row.get::<_, f64>(2)? / MB,
+            unfetched: row.get(3)?,
+        })
     })?;
     Ok(files.collect::<rusqlite::Result<_>>()?)
+}
+
+fn file_times(root: &Path, files: &mut [Inside]) {
+    let mut parents = HashMap::new();
+    for file in files {
+        // Check each parent once per listing, never follow a junction or a symbolic link.
+        if paths::relative(&file.name).is_ok() {
+            let path = root.join(file.category.id()).join(&file.name);
+            if let Some(dir) = path.parent()
+                && *parents
+                    .entry(dir.to_owned())
+                    .or_insert_with(|| paths::directory(dir).is_ok_and(|existing| existing == dir))
+                && let Ok(Some(info)) = paths::metadata(&path)
+                && info.is_file()
+            {
+                let seconds_since =
+                    |time: std::time::SystemTime| time.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
+                file.created_at = info.created().ok().and_then(seconds_since);
+                file.modified_at = info.modified().ok().and_then(seconds_since);
+            }
+        }
+    }
 }
 
 struct AKind(Kind);
@@ -206,9 +246,30 @@ mod tests {
         assert_eq!(
             files,
             [
-                Inside { category: Kind::Original, name: "Clip.java".into(), mb: 1.0, unfetched: false },
-                Inside { category: Kind::Results, name: "J2.1/force.csv".into(), mb: 1.0, unfetched: true },
-                Inside { category: Kind::Results, name: "J2.2/force.csv".into(), mb: 1.0, unfetched: true },
+                Inside {
+                    created_at: None,
+                    modified_at: None,
+                    category: Kind::Original,
+                    name: "Clip.java".into(),
+                    mb: 1.0,
+                    unfetched: false
+                },
+                Inside {
+                    created_at: None,
+                    modified_at: None,
+                    category: Kind::Results,
+                    name: "J2.1/force.csv".into(),
+                    mb: 1.0,
+                    unfetched: true
+                },
+                Inside {
+                    created_at: None,
+                    modified_at: None,
+                    category: Kind::Results,
+                    name: "J2.2/force.csv".into(),
+                    mb: 1.0,
+                    unfetched: true
+                },
             ]
         );
     }

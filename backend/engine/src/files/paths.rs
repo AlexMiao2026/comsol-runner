@@ -29,7 +29,7 @@ fn linked(info: &Metadata) -> bool {
     }
 }
 
-fn metadata(path: &Path) -> Result<Option<Metadata>> {
+pub(super) fn metadata(path: &Path) -> Result<Option<Metadata>> {
     match path.symlink_metadata() {
         Ok(info) if linked(&info) => Err(format!("Cannot follow a link at {}.", path.display()).into()),
         Ok(info) => Ok(Some(info)),

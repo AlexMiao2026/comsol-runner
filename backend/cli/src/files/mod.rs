@@ -147,9 +147,18 @@ fn inside(runner: &Runner, folder: String) -> Result<String, Failure> {
     if runner.json {
         return Ok(serde_json::json!({ "folder": folder, "path": path, "files": files }).to_string());
     }
+    let stamp = |at: Option<f64>| at.map_or_else(|| "—".to_string(), comsolq_shared::words::stamp);
     let rows = files
         .iter()
-        .map(|file| vec![file.category.id().into(), file.name.clone(), comsolq_shared::words::size(file.mb)])
+        .map(|file| {
+            vec![
+                file.category.id().into(),
+                file.name.clone(),
+                comsolq_shared::words::size(file.mb),
+                stamp(file.created_at),
+                stamp(file.modified_at),
+            ]
+        })
         .collect::<Vec<_>>();
     Ok(format!("{}\n{}", path, table(&rows, &[2])).trim_end().into())
 }

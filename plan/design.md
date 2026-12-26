@@ -720,9 +720,13 @@ Projects. Every page has a plain dark header without artwork.
 | Queen | A shared timeline, active jobs, queued jobs and a collapsible Finished section. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
 | Jobs | A searchable list with its own status filter. The selected job shows its parameters, resources, progress and log. | reverse the list, inspect a batch run, edit a waiting job, stop or retry a run, show its files |
 | [Projects](../design/previews/Projects.png) | A searchable list and a detail pane like Jobs. The selected project shows counts by status, jobs and storage by category. | filter and sort projects, inspect a job, open Queen or Files filtered to this project |
-| [Files](../design/previews/Files.png) | A list or tree with name, type, project, job, category, size, creation time and last change. File times are simulated in the preview. | search, sort by any column, switch views with the same selection, copy paths, show in folder, [remove and undo](#cleaning) |
+| [Files](../design/previews/Files.png) | A sortable file list with name, type, project, job, category, size, creation time and last change. Tree keeps the folder hierarchy and folder totals. | search, sort by any column, switch views with the same selection, copy paths, show in folder, [remove and undo](#cleaning) |
 | Settings | Timeline options, memory recording and a card for each computer with connection details, usage and limits. | choose a range and sample interval, change limits or folders, control the GPU and new jobs, connect or remove a helper |
 
+- **Files** opens a page of 100 files, starting with the newest job number. Global sorts and
+  searches can read more folders. Times come from the stored copy on the queue host when the
+  listing is read. A dash means the time is unavailable. Opening a folder from a job goes
+  directly to Tree. Switching between Tree and List keeps the selection.
 - **Project** shows the name given at submission with `--project`, or the project folder name by
   default. Choosing a project filters the counts, timeline and rows together. Ownership still
   follows the original project folder and computer.

@@ -1,0 +1,28 @@
+#files { gap:10px; }
+#files .storage-summary { padding-block:12px; }
+#files .storage-bar { margin-block:10px; }
+#files .file-tools { background:var(--panel); border-radius:var(--radius); }
+.file-layout { display:flex; gap:2px; padding:3px; border-radius:22px; background:var(--raised); }
+.file-layout button { border:0; border-radius:18px; background:transparent; color:var(--dim); }
+.file-layout button[aria-pressed=true] { background:var(--text); color:var(--page); }
+#files .file-list { overflow:auto; background:var(--panel); border:0; border-radius:var(--radius); min-height:140px; }
+.file-line-grid { display:grid; align-items:center; gap:8px; padding:0 14px; min-width:973px;
+  grid-template-columns:18px minmax(166px,2fr) minmax(60px,.61fr) minmax(83px,1fr) minmax(55px,.57fr) minmax(95px,1fr) minmax(75px,.8fr) minmax(135px,1.25fr) minmax(135px,1.25fr) 31px; }
+.file-line-grid.head { top:0; background:var(--raised); min-height:39px; }
+.file-line-grid button { min-width:0; padding:4px 0; text-align:left; font-size:12px; }
+.file-line-grid button[aria-pressed=true] { color:var(--text); }
+.file-line-grid > :last-child:not([aria-pressed]) { text-align:center; font-size:16px; }
+.file-line { min-height:41px; border-bottom:1px solid var(--line); font-size:12px; }
+.file-line > span,.file-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-line time { color:var(--dim); white-space:nowrap; }
+.file-line .file-title { display:flex; gap:9px; align-items:center; font-size:13px; color:var(--text); }
+.file-title .icon { flex:none; width:17px; height:17px; color:var(--hue); }
+.file-kind { color:var(--hue); }
+.file-line[data-picked=true] { background:color-mix(in srgb,var(--accent) 8%,var(--panel)); }
+.file-line:hover { background:var(--raised); }
+.file-pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; font-size:12px; color:var(--dim); }
+.file-pager button { padding:4px 11px; }
+@media (max-width:860px), (max-height:620px) {
+  #files .file-list { flex:auto; height:58vh; }
+  #files .storage-key { gap:6px 12px; }
+}

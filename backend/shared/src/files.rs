@@ -131,6 +131,11 @@ pub struct Inside {
     pub name: String,
     pub mb: f64,
     pub unfetched: bool,
+    /// Local file system times on the queue host, in seconds since the epoch.
+    #[serde(default, rename = "createdAt")]
+    pub created_at: Option<f64>,
+    #[serde(default, rename = "modifiedAt")]
+    pub modified_at: Option<f64>,
 }
 
 /// Exact cleaning uses the same labels as the preview, including a batch run when present.

@@ -13,26 +13,12 @@ public struct FilesPage: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            UsageCard(view.storage)
             CleaningBar(view: view, act: act)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
-                        Section {
-                            folders(view.rows)
-                            if !view.unfinishedHead.isEmpty {
-                                Text(view.unfinishedHead).font(.small).foregroundStyle(Palette.dim)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 8)
-                            }
-                            folders(view.unfinished)
-                            if !view.nothing.isEmpty { Text(view.nothing).foregroundStyle(Palette.dim).padding(40) }
-                        } header: { header }
-                    }
-                }
-                .onChange(of: expanded, initial: true) { old, new in
-                    if let id = new.first(where: { !old.contains($0) }) ?? (old == new ? new.first : nil) {
-                        scroll.scrollTo(id, anchor: .center)
-                    }
-                }
+            if let list = view.list {
+                FileTable(data: list, cleaning: view.cleaning, act: act)
+            } else {
+                tree
             }
         }
         .sheet(isPresented: Binding(
@@ -41,6 +27,29 @@ public struct FilesPage: View {
         )) {
             if let preview = view.cleaning.preview {
                 RemovalSheet(preview: preview, act: act).id(preview.confirmation)
+            }
+        }
+    }
+
+    private var tree: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
+                    Section {
+                        folders(view.rows)
+                        if !view.unfinishedHead.isEmpty {
+                            Text(view.unfinishedHead).font(.small).foregroundStyle(Palette.dim)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 8)
+                        }
+                        folders(view.unfinished)
+                        if !view.nothing.isEmpty { Text(view.nothing).foregroundStyle(Palette.dim).padding(40) }
+                    } header: { header }
+                }
+            }
+            .onChange(of: expanded, initial: true) { old, new in
+                if let id = new.first(where: { !old.contains($0) }) ?? (old == new ? new.first : nil) {
+                    scroll.scrollTo(id, anchor: .center)
+                }
             }
         }
     }

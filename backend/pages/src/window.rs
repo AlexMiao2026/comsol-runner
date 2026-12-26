@@ -353,7 +353,15 @@ impl Desk {
         let nothing = State::default();
         let state = self.state.as_deref().unwrap_or(&nothing);
         match intent {
-            Intent::Show { page } => self.show(page, None),
+            Intent::Show { page } => {
+                self.show(page, None);
+                if page == PageName::Files
+                    && let Some(state) = self.state.as_deref()
+                {
+                    let next = self.files.enter(state);
+                    self.go_on(page, next);
+                }
+            }
             Intent::Preferences { machine } => {
                 self.show(PageName::Settings, machine.clone());
                 self.settings.recording_focus = machine.is_none();
@@ -383,6 +391,10 @@ impl Desk {
                 self.show(PageName::Files, None);
                 self.act(Intent::Files(FilesIntent::Find { text: String::new() }));
                 self.act(Intent::Files(FilesIntent::Project { name: Some(name) }));
+                if let Some(state) = self.state.as_deref() {
+                    let next = self.files.enter(state);
+                    self.go_on(PageName::Files, next);
+                }
             }
             Intent::Jobs(intent) => {
                 let selected = self.jobs.act(intent, self.page != PageName::Jobs);
@@ -805,6 +817,8 @@ mod tests {
         let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
         assert_eq!(question.page, PageName::Files);
         let log = comsolq_shared::files::Inside {
+            created_at: None,
+            modified_at: None,
             category: comsolq_shared::files::Kind::Logs,
             name: "new.log".into(),
             mb: 1.0,
