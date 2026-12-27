@@ -37,7 +37,7 @@ class Attempt(NamedTuple):
 
 class BridgeFolders(unittest.TestCase):
     def test_only_private_mac_folders_can_form_a_bridge_command(self):
-        for parent in ("/Volumes/APFS/AI testing", "/Users/test/Code/0_temporary/testing"):
+        for parent in ("/Volumes/APFS/0_tmp/testing", "/Users/test/Code/0_tmp/testing"):
             root = f"{parent}/comsol-runner/cq48-a1_b2_c3"
             self.assertEqual(shlex.split(bridge_command(root)),
                              ["env", f"COMSOLQ_HOME={root}/h", f"{root}/comsolq", "bridge"])

@@ -105,7 +105,7 @@ class SshRoute(unittest.TestCase):
                 patch.object(remote.subprocess, "Popen") as start,
             ):
                 start.return_value.stdout = io.StringIO(
-                    '{"root":"/Volumes/APFS/AI testing/comsol-runner/cq48-12345678"}\n')
+                    '{"root":"/Volumes/APFS/0_tmp/testing/comsol-runner/cq48-12345678"}\n')
                 helper = remote.Remote("lab", "Code/Comsol/comsol-runner", "replay")
                 supervisor = start.call_args.args[0]
                 link = helper.link()

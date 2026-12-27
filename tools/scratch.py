@@ -41,21 +41,22 @@ def scratch(project, prefix, *, create=None, category="testing"):
         create = tempfile.TemporaryDirectory
     if sys.platform not in ("darwin", "win32"):
         return create(dir=Path(tempfile.gettempdir()).resolve(), prefix=prefix)
+    relative = Path("0_tmp") / category / project
     mac = sys.platform == "darwin"
     try:
         if mac:
             if APFS.is_symlink() or not os.path.ismount(APFS):
                 raise OSError(f"{APFS} is not mounted")
-            parent = APFS / "AI testing"
+            parent = APFS
         else:
             if not WINDOWS_DRIVE.is_dir():
                 raise OSError(f"{WINDOWS_DRIVE} is unavailable")
-            parent = WINDOWS_DRIVE / "Code/0_temporary" / category
-        return create(dir=physical_directory(parent / project), prefix=prefix)
+            parent = WINDOWS_DRIVE / "Code"
+        return create(dir=physical_directory(parent / relative), prefix=prefix)
     except OSError as error:
-        fallback = (Path.home() / "Code/0_temporary" / category if mac
-                    else Path(os.environ.get("LOCALAPPDATA", "")) / "AI testing")
+        fallback = (Path.home() / "Code" if mac
+                    else Path(os.environ.get("LOCALAPPDATA", "")))
         if not fallback.is_absolute():
             raise OSError("An absolute LOCALAPPDATA path is required") from error
-        print(f"Cannot allocate scratch ({error}). Trying {fallback / project}", file=sys.stderr)
-        return create(dir=physical_directory(fallback / project), prefix=prefix)
+        print(f"Cannot allocate scratch ({error}). Trying {fallback / relative}", file=sys.stderr)
+        return create(dir=physical_directory(fallback / relative), prefix=prefix)
