@@ -63,6 +63,14 @@ def main(argv=None):
     parser.add_argument("--node", choices=("edit", "commit", "push", "release"), default="edit")
     parser.add_argument("--json", action="store_true", help="JSON is also the default output")
     args = parser.parse_args(argv)
+    finish = None
+    if args.action == "run":
+        options = sys.argv[2:] if argv is None else argv[1:]
+        from runpy import run_path
+        helper = host.ROOT.parent.parent / "Rust_Tauri/builder_app" / "tools/project_queue.py"
+        helper = Path(os.environ.get("BUILDER_QUEUE_BRIDGE", helper))
+        if helper.is_file():
+            finish = run_path(str(helper))["enter"]("comsolrunner", __file__, options)
     if args.action == "list":
         print(json.dumps({"checks": CHECKS}))
         return 0
@@ -98,6 +106,9 @@ def main(argv=None):
                 code = int(status != "passed")
                 history.finish(status, exitCode=code)
                 result.update(status=status)
+        if finish:
+            outcome = {"review": "skipped", "incomplete": "blocked"}.get(result["status"], result["status"])
+            finish(outcome, result.get("runId"), review=result["status"] == "review")
     print(json.dumps(result, indent=2))
     return code
 

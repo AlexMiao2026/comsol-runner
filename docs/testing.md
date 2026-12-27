@@ -13,6 +13,8 @@ temporary folder. Build targets and saved scenario reports keep their existing l
 
 ## Daily selection
 
+When the shared Builder is installed, local `run` requests and `tools/check.py` join its machine queue. Selection happens when a worker is available. The project reports the outcome once, including skipped reviews and incomplete coverage. Plans and lists run locally.
+
 ```text
 Git changes or --paths -> tools/builder/test.py -> plan.py -> focused checks
 tools/check.py         -> tools/builder/test.py -> host.py for --rules or --full
