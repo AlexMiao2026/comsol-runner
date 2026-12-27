@@ -1,10 +1,11 @@
-import { memo, type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Lane, Mark, RamBar, TimelineOptions, Schedule as View } from "../shared/contract";
+import { type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef } from "react";
+import type { Lane, Mark, TimelineOptions, Schedule as View } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { useWidth } from "../shared/useWidth";
 import { act } from "../shared/jobAction";
 import { TimelineMenu } from "../shared/TimelineMenu";
 import { ClipButton, HistoryClips } from "./Clip";
+import { RamHover, RamStrip } from "./RamStrip";
 import { useLaneSizes } from "./useLaneSizes";
 import "./axis.css";
 
@@ -106,23 +107,19 @@ export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: bool
 }
 
 function Lanes({ schedule, options, width, hasBulk }: Props & { width: number; hasBulk: boolean }) {
-  const [column, setColumn] = useState<number>();
   const { ref, heights, divider } = useLaneSizes(schedule.lanes, options.showRam, hasBulk);
-  return <div id="lanes" ref={ref}>
+  return <RamHover><div id="lanes" ref={ref}>
     {schedule.lanes.map((lane, index) => (
-      <Track key={lane.id} lane={lane} schedule={schedule} options={options} column={column} hover={setColumn}
-        width={width} height={heights[index]!}>{divider(index)}</Track>
+      <Track key={lane.id} lane={lane} schedule={schedule} options={options} width={width} height={heights[index]!}>{divider(index)}</Track>
     ))}
-  </div>;
+  </div></RamHover>;
 }
 
-function Track({ lane, schedule, height, width, options, column, hover, children }: {
+function Track({ lane, schedule, height, width, options, children }: {
   lane: Lane; schedule: View; height: number; width: number; options: TimelineOptions; children: ReactNode;
-  column: number | undefined; hover: (column?: number) => void;
 }) {
   const { settings, resources } = lane;
   const core = height / lane.rows;
-  const sample = (column === undefined ? undefined : lane.bars[column]?.reading) ?? lane.ram;
   return (
     <div className="lane" style={{ "--core": `${core}px`, "--count": lane.rows } as CSSProperties}>
       <div className="lane-name">
@@ -157,35 +154,11 @@ function Track({ lane, schedule, height, width, options, column, hover, children
         {lane.progress.map((clip) => <ClipButton key={clip.key} clip={clip} kind="progress" />)}
         {options.showNext && lane.nextUp.map((clip) => <ClipButton key={clip.key} clip={clip} kind="next" />)}
       </div>
-      {options.showRam && <>
-        <div className="ram-label" title={sample.about}>{sample.label} <b>{sample.usage}</b></div>
-        <div className="ram-strip" aria-label={sample.about} role="img">
-          <RamHistory bars={lane.bars} hover={hover} column={column} />
-          <b>{sample.percent}</b>
-          {options.showNext && sample.pressure && <span>Pressure <strong className={sample.tone}>● {sample.pressure}</strong></span>}
-        </div>
-      </>}
+      {options.showRam && <RamStrip lane={lane} showNext={options.showNext} />}
       {children}
     </div>
   );
 }
-
-// Only one tooltip is visible. A tick may move every other label without changing a pixel.
-type BarProps = { bars: RamBar[]; column: number | undefined; hover: (column?: number) => void };
-const RamHistory = memo(function RamHistory({ bars, column, hover }: BarProps) {
-  return <div className="ram-history" onPointerLeave={() => hover()}>
-    {bars.map(({ reading, left, width, height }, index) => (
-      <i key={index} className={reading.tone} title={column === index ? reading.about : undefined}
-        data-picked={column === index} style={{ left: percent(left), width: percent(width) }}
-        onPointerEnter={() => hover(index)}><span style={{ height: percent(height) }} /></i>
-    ))}
-  </div>;
-}, (a, b) => a.column === b.column && a.hover === b.hover && a.bars.length === b.bars.length &&
-  a.bars.every((prev, i) => {
-    const curr = b.bars[i]!;
-    return prev === curr || (prev.height === curr.height && prev.left === curr.left && prev.width === curr.width &&
-      prev.reading.tone === curr.reading.tone && (i !== b.column || prev.reading.about === curr.reading.about));
-  }));
 
 function Resource({ name, value, fill }: { name: string; value: string; fill: number }) {
   return <div className="resource" title={name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization"}>

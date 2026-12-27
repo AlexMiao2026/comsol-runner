@@ -81,3 +81,80 @@ selection. Project focus survived chart updates, navigation and a reload.
 The earlier 53457eb comparison gave Jobs 1.774% and 1.783% CPU and 107.85 and 106.84 MiB,
 against a repeated baseline of 2.598% and 111.07 MiB. Projects ranged from 4.538% to 6.253%
 against 5.517%. Those runs used the older engine and are excluded from this comparison.
+
+### Repeat in reverse order
+
+Run the Stage 1 build before the base build with the same engine and a fresh profile per run.
+Discard interrupted runs. The two Jobs samples in this pair read 165,624 and 2,005,960 bytes
+and wrote 185,230 and 2,010,655 bytes, respectively.
+
+| Stage | Window | Seconds | CPU % | MiB | GPU ms | Package W | Board W | Engine CPU % | Engine MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Inspectors repeat | Jobs | 21.134 | 1.331 | 109.69 | 11.16 | 23.35 | 38.47 | 0.148 | 12.48 |
+| Inspectors repeat | Projects | 21.203 | 4.127 | 106.69 | 7.50 | 20.82 | 27.46 | 0.147 | 12.54 |
+| Base repeat | Jobs | 21.208 | 1.326 | 110.92 | 10.72 | 27.11 | 41.15 | 0.074 | 12.70 |
+| Base repeat | Projects | 21.115 | 5.106 | 108.13 | 7.30 | 22.27 | 27.05 | 0.000 | 12.87 |
+
+The Jobs read volume fell by 93% and 92% across the two comparisons. Private working set for
+both inspectors was 0.46 to 1.91 MiB lower. CPU did not consistently improve. Projects used
+6.94 and 0.20 ms more GPU time per interval. During the repeat its browser process accounted
+for 3.316% of one core on Stage 1 and 3.700% on Base. Avoid attributing that work to a specific
+page component.
+
+## Stage 2. Queen RAM history
+
+Pointer movement updates just the RAM strips across lanes. Each strip keeps its own reading,
+accessible description and native tooltip. All 72 hit targets remain, including empty intervals.
+Only the previous and current targets need changes to the outline and tooltip. Job clips and
+lane dividers stay in place. Live data continues updating at the original rate.
+
+Repeat the same four sweeps in a 1440 by 900 example window with both lanes visible.
+The table gives cumulative WebView2 renderer times for 288 moves per launch.
+
+| Order | Build | Script ms | Task ms | Layout ms | Layout count |
+|---|---|---:|---:|---:|---:|
+| 1 | Timeline | 104.36 | 780.27 | 65.50 | 288 |
+| 2 | Inspectors | 181.89 | 873.07 | 67.60 | 288 |
+| 3 | Timeline | 104.20 | 769.92 | 66.53 | 288 |
+
+Script time fell by about 43% and renderer task time by 11 to 12%. These totals measure renderer work.
+Event latency and frame rate were outside this test. Hover and pointer exit screenshots matched exactly.
+The same test checked both tooltips and outlines, lane resizing, zoom, pan and return to live.
+
+The next samples use the large queue with the pointer at rest. The earlier baseline ran at
+a different display scale. Compare each pair below at the same scale. The second pair reverses the order.
+
+| Stage | Window | Seconds | CPU % | MiB | GPU ms | Package W | Board W | Engine CPU % | Engine MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Timeline | Queen | 21.173 | 0.886 | 107.05 | 5.86 | 23.38 | 47.01 | 0.443 | 12.34 |
+| Timeline | Minimized | 21.138 | 1.774 | 75.33 | 0.00 | 20.32 | 27.19 | 0.074 | 12.39 |
+| Base repeat | Queen | 21.272 | 1.102 | 107.91 | 6.31 | 25.70 | 48.03 | 0.294 | 12.27 |
+| Base repeat | Minimized | 21.013 | 0.744 | 73.97 | 0.00 | 21.84 | 28.09 | 0.149 | 12.27 |
+| Base second pair | Queen | 21.136 | 1.552 | 106.68 | 5.93 | 21.37 | 47.80 | 0.074 | 12.41 |
+| Base second pair | Minimized | 21.183 | 0.664 | 73.33 | 0.00 | 21.79 | 27.77 | 0.148 | 12.50 |
+| Timeline second pair | Queen | 21.184 | 2.139 | 107.87 | 5.86 | 20.54 | 48.15 | 0.221 | 12.32 |
+| Timeline second pair | Minimized | 21.167 | 0.738 | 73.69 | 0.00 | 21.50 | 28.26 | 0.295 | 12.46 |
+
+Queen used 0.45 and 0.07 ms less GPU time. The changes in visible CPU and memory went in
+opposite directions between pairs. Minimized GPU time and renderer CPU were zero at the
+resolution of these counters. Minimized window CPU increased by 1.030 and 0.074 percentage
+points and private working set increased by 1.36 and 0.36 MiB. In the first minimized Timeline
+run the browser accounted for 1.257% of one core and the window tree read 1,129,718 bytes.
+In the second the browser used 0.591% and the tree read 49,308 bytes. The CPU package readings
+were lower in both pairs. Board readings varied in direction. These short runs do not establish
+a reduction in idle CPU, memory or energy use by the app.
+
+## Verification
+
+```text
+Engine -> Rust view -> Windows comparison -> full view or changed fields -> React
+Pointer -> selected time column -> each lane's reading, outline and tooltip
+```
+
+The full Windows checks passed. The Mac checks on the same backend and unchanged Mac window
+passed on retry after two replay checks initially timed out or found a waiting job. No solver
+ran. The Windows example was compared to Base at the same display scale across the five pages
+at 1440, 960 and 400 CSS pixels wide, plus two Files states. Six pixels on rounded Projects
+card edges differed by one level per channel at 960. All other screenshots matched exactly.
+The checks also covered sorting all eight file columns, paging, selection across navigation,
+tree expansion, search and routes from Projects.
