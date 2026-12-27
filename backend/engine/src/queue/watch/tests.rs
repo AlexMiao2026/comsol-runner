@@ -1,5 +1,5 @@
 use super::*;
-use crate::shared::example;
+use crate::shared::{database, example};
 use serde_json::Value;
 
 fn data(answer: Answer) -> Value {
@@ -53,7 +53,7 @@ fn changes_are_scoped_at_the_time_of_the_event_and_survive_restart() -> Result<(
 
 #[test]
 fn pages_advance_strictly_and_an_expired_cursor_reports_a_gap() -> Result<()> {
-    let mut db = example::database();
+    let mut db = database::for_test();
     let mut state = State::default();
     let mut log = Journal::default();
     log.record(&mut db, &state)?;

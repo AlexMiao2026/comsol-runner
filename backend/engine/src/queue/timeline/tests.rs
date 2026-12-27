@@ -121,10 +121,9 @@ fn imports_are_atomic_and_cannot_rewrite_another_run() -> Result<()> {
     let original = page(&db, 0)?;
     let guest = By { who: "Codex", command: None };
     let mut reject = |by, source: &str, timeline| -> Result<()> {
-        let before = page(&db, 0)?;
         let (answer, recent) = import(&mut db, by, source.into(), timeline)?;
         assert!(matches!(answer, Answer::Refused { .. }) && recent.is_none());
-        assert_eq!(page(&db, 0)?, before);
+        assert_eq!(page(&db, 0)?, original);
         Ok(())
     };
     reject(guest, "Other", original.clone())?;

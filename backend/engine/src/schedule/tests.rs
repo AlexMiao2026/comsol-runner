@@ -238,8 +238,13 @@ fn next_up_spends_ram_and_gpu_once_per_eligible_computer() {
     state.jobs[4].set.memory = Some(11);
     state.jobs[5].set.memory = Some(10);
     let inputs = Inputs::default();
+    let preview = plan_with(&mut state.clone(), &inputs).starts;
     let starts = plan_with(&mut state, &inputs).starts;
-    assert_eq!(starts.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["J3", "J6"]);
+    assert_eq!(starts, preview);
+    assert_eq!(
+        starts.iter().map(|s| (s.id.as_str(), s.machine.as_str())).collect::<Vec<_>>(),
+        [("J3", "mac"), ("J6", "mac")]
+    );
     assert_eq!(next_ids(&state), ["J2", "J3", "J6"]);
     assert_eq!(
         state.next_up.iter().map(|c| (c.machine.as_str(), c.memory, c.gpu)).collect::<Vec<_>>(),
@@ -673,14 +678,13 @@ fn ten_thousand_queues_respect_limits_order_and_preview() {
             demand.cpu.seconds = Some(f64::from(1 + seed.below(900)));
             demand.gpu.seconds = Some(f64::from(1 + seed.below(900)));
         }
-        let mut preview = state.clone();
         let mut earlier = state.clone();
         earlier.jobs.sort_by_key(|j| (j.priority, j.order));
         earlier.jobs.truncate(1 + seed.below(earlier.jobs.len() as u32 - 1) as usize);
-        plan_with(&mut earlier, &inputs);
-        let expected = plan_with(&mut preview, &inputs).starts;
+        let earlier_starts = plan_with(&mut earlier, &inputs).starts;
         let due = plan_with(&mut state, &inputs).starts;
-        assert_eq!(due, expected, "preview {case}");
+        assert!(due.starts_with(&earlier_starts), "later jobs changed earlier starts in {case}");
+        assert!(state.jobs.iter().all(Job::is_waiting), "preview started a job in {case}");
         assert_eq!(state.next_up.len(), due.len(), "idle queue {case}");
         for (candidate, start) in state.next_up.iter().zip(&due) {
             assert_eq!(
@@ -689,7 +693,6 @@ fn ten_thousand_queues_respect_limits_order_and_preview() {
                 "idle queue {case}"
             );
         }
-        assert_eq!(state, preview);
         for j in &earlier.jobs {
             assert_eq!(state.jobs.iter().find(|other| other.id == j.id), Some(j), "delayed in {case}");
         }
@@ -704,11 +707,13 @@ fn ten_thousand_queues_respect_limits_order_and_preview() {
             assert!(j.set.memory.is_none_or(|n| n == chosen.memory));
             assert!(j.set.gpu.is_none_or(|g| (g == Gpu::On) == chosen.gpu));
             assert!(!chosen.gpu || (j.can_use_gpu && m.gpu_allowed && m.gpu.is_some()));
+        }
+        for m in &state.machines {
             let mut used = (0, 0, 0);
-            for other in due.iter().filter(|s| s.machine == chosen.machine) {
-                used.0 += other.cores;
-                used.1 += other.memory;
-                used.2 += u32::from(other.gpu);
+            for start in due.iter().filter(|s| s.machine == m.id) {
+                used.0 += start.cores;
+                used.1 += start.memory;
+                used.2 += u32::from(start.gpu);
             }
             assert!(used.0 <= m.core_limit && f64::from(used.0) + m.others.cores <= f64::from(m.cores), "cores {case}");
             assert!(
