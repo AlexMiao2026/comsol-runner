@@ -3,11 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "app": "tauri dev",
-    "example": "tauri dev -- -- --example",
-    "check": "tsc --noEmit",
-    "vite:dev": "vite",
-    "vite:build": "tsc --noEmit && vite build"
+    "app": "node ../../tools/builder/windows.mjs app",
+    "example": "node ../../tools/builder/windows.mjs example",
+    "check": "node ../../tools/builder/windows.mjs check",
+    "vite:dev": "node ../../tools/builder/windows.mjs vite:dev",
+    "vite:build": "node ../../tools/builder/windows.mjs vite:build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

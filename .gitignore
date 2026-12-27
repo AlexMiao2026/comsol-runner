@@ -18,3 +18,7 @@ __pycache__/
 *.status
 .DS_Store
 ._*
+
+# Local test and build history
+/tools/testing/running-history/
+/tools/builder/running-history/

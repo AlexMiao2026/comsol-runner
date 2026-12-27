@@ -179,4 +179,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Build and package the Mac helper on a Mac.")
-    print(pack(args.bin, args.app, args.output))
+    from builder.direct import standalone
+    with standalone("package-helper", kind="build"):
+        print(pack(args.bin, args.app, args.output))

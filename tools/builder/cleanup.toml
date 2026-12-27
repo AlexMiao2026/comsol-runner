@@ -42,7 +42,7 @@ path = "frontend/windows/node_modules"
 level = "deep"
 host = "windows"
 restore = "npm-ci"
-required_by = ["dev", "build:tiers", "build:installer", "test"]
+required_by = ["dev", "build:tiers", "build:installer"]
 
 [[targets]]
 id = "mac-generated"

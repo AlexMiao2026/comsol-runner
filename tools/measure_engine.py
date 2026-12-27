@@ -106,7 +106,8 @@ def main():
     for name in ("comsolq.exe", "comsolq-engine.exe"):
         if not (args.bin_dir / name).is_file():
             parser.error(f"Missing {args.bin_dir / name}. Build both programs first.")
-    with tempfile.TemporaryDirectory(prefix="comsolq-") as home:
+    from builder.direct import standalone
+    with standalone("measure-engine"), tempfile.TemporaryDirectory(prefix="comsolq-") as home:
         with closing(check.connect(Path(home) / "runner.db", "OFF")) as db:
             check.fill(db)
             jobs, files = db.execute("SELECT (SELECT count(*) FROM job), (SELECT count(*) FROM file)").fetchone()

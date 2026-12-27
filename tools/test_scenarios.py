@@ -119,4 +119,5 @@ class SshRoute(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    from builder.direct import suite
+    suite("scenarios")

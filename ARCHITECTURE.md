@@ -56,7 +56,7 @@ The engine's other folders follow a job from submission to collection.
    `frontend/windows/src/shared/tokens.css` and `frontend/mac/Shared/Tokens.swift`. Both windows keep their
    native font choices and controls.
 
-`tools/check.py` checks 1, 4 and 6. On the Mac each page is a module of its own as well, and the compiler
+`tools/check.py --rules` checks 1, 4 and 6. On the Mac each page is a module of its own as well, and the compiler
 refuses to let it see another one.
 
 ## From a click to the picture

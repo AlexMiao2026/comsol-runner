@@ -284,13 +284,15 @@ def test_queue(restart):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--restart", action="store_true", help="Also check CPU recovery before the regular solves.")
     args = parser.parse_args()
     check(os.name == "nt", "This check needs Windows and local COMSOL 6.4.")
-    if args.restart:
-        test_queue(True)
-    test_queue(False)
+    from builder.direct import standalone
+    with standalone("local-restart" if args.restart else "local"):
+        if args.restart:
+            test_queue(True)
+        test_queue(False)
 
 
 if __name__ == "__main__":

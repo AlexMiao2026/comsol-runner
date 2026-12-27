@@ -4,8 +4,8 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) first: three blocks, one folder for each page, who may use whom.
   [README.md](README.md#build-and-run) has the commands to build and run.
-- When the shared [Builder](README.md#with-builder) is available, use `.\builder.bat` or `./builder.command`
-  with a named command for builds and launches. Use `info` to list commands and `--dry-run` to preview a build.
+- Use the `builder-workflow` skill and [Builder](README.md#with-builder) for builds. Check `./builder catalog --json`
+  in `Rust_Tauri/builder_app` first (`.\builder.cmd` on Windows). Recipes live in `tools/builder/src`.
 - What is wanted is in [plan/requirements.md](plan/requirements.md) in the owner's own words, how it should
   work in [plan/design.md](plan/design.md). The [roadmap](plan/roadmap.md) says what comes next and how each
   step is checked.
@@ -26,13 +26,11 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
   the owner's licence. Examples use `fan-noise`, `snap-clip`, `motor-mount` and `layer-stack`.
 - **Ask before COMSOL runs on another computer** than the one you are on.
 
-## Before you hand over
+## Testing
 
-```text
-py -3 tools/check.py          on Windows
-python3 tools/check.py        on the Mac
-```
-
-It checks the rules for folders and colours, then builds and tests everything this system can build. After a
-change to `backend/pages` or to a window, run it on both, and look at the pages in the window itself.
-Tests of the engine use an empty folder (`COMSOLQ_HOME`), never `~/.comsol-runner`.
+Batch related changes. Preview `python3 -B tools/builder/test.py plan --paths <files>` from the root
+(`py -3 -B` on Windows). Follow [the testing guide](docs/testing.md) and run the same scope once.
+Set `RUN_HISTORY_SOURCE=codex` or `claude`. Use an empty `COMSOLQ_HOME` for engine tests.
+Stop when changed behavior and affected callers have current evidence. Commit, push and handoff add
+no tests. Report run ID, elapsed time, reused evidence and gaps. Reserve full regression for high risk
+and release. Keep live, remote, visual and performance work separate.

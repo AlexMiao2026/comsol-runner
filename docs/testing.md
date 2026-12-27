@@ -11,6 +11,53 @@ The [test directory helper](../tools/scratch.py) creates private queues under
 Each computer chooses its own folder. The scheduled restart probe requires the Windows
 temporary folder. Build targets and saved scenario reports keep their existing locations.
 
+## Daily selection
+
+```text
+Git changes or --paths -> tools/builder/test.py -> plan.py -> focused checks
+tools/check.py         -> tools/builder/test.py -> host.py for --rules or --full
+tools/check_scenarios.py -> tools/builder/lab.py -> tools/scenarios/
+Builder build            -> tools/builder/src    -> native artifacts
+```
+
+[Project checks](../tools/builder/host.py) and [scenario runs](../tools/builder/lab.py)
+share [step reporting](../tools/builder/checks.py). A full scenario run calls the project
+entry point with `run --full` before building the lab.
+
+From the root use `python3 -B tools/builder/test.py plan --paths backend/engine/src/schedule/resources.rs --json`.
+Replace `plan` with `run` to execute the reviewed selection. Use `list` to discover checks.
+Bare `run`, Builder `test` and `tools/check.py` select staged, unstaged and non-ignored new files.
+Both sides of a move count. A clean tree and prose need review only. Batch related edits.
+Use the same evidence for `--node edit`, `commit` and `push` while inputs and consumers remain unchanged.
+Stop when that evidence covers the task. An unmapped path requires review before running.
+The commands emit one JSON document. Diagnostics go to stderr.
+
+Schedule and memory edits filter engine unit tests. Page logic includes the window consumer.
+Changes to shared messages include the engine, pages and CLI. Swift source checks cover syntax.
+Check native types and rendering separately when affected. Use the explicit Builder adapter
+verification for recipe changes. Missing checks remain incomplete. Database or cleanup changes
+require explicit host regression with `--node release` or `--full`. Builder `test full` also checks
+that build inputs are idle. Qualify releases on both hosts. Keep scenario runs separate.
+
+## Recording standalone commands
+
+Use Builder for registered builds. Set `RUN_HISTORY_SOURCE` to `codex` or `claude` for agent work.
+The project scripts record direct checks, replay, local solves, restart probes, measurements,
+Mac builds, helper packaging and Windows npm commands. An enclosing workflow records its own
+steps once. Keep `RUN_HISTORY_PARENT_ID` for the recorder to set. Plans, discovery and help
+create no record. Use the full flag names to request execution.
+
+The raw Cargo examples below show the underlying commands. For an individual command outside
+a project workflow, wrap it once from the root. This example assumes a fresh `COMSOLQ_HOME`.
+
+```text
+python3 -B tools/run_history.py --root . --project comsolrunner --module schedule -- cargo test -p comsolq-engine --lib -- schedule::
+```
+
+On Windows use `py -3 -B` in place of `python3 -B`. For an independent build add `--kind build`
+before the first `--`. Never wrap the project scripts again. Stop if recording cannot start.
+Report a failed final write separately and keep the original result.
+
 ## Test commands by tier
 
 To preview all 48 jobs without building, starting an engine or connecting to another computer, run
@@ -23,11 +70,20 @@ On a Mac replace `py -3` with `python3`. Each row is a separate choice. T1–T6 
 requesting a specific run. Copy the command in the table or follow the linked steps.
 The scripts have no `--tier` option.
 
+The check scripts save a summary under `tools/testing/running-history/YYYY-MM/<runId>.json`
+and in the host's Builder General run history. The scenario preview creates no record.
+`--build-only` writes to `tools/builder/running-history` instead. Scenario summaries show
+the mode, groups, phase times and outcomes. With `--full`, the project check has its own
+record linked to the scenario run. The detailed job evidence stays in the private report.
+If Node is unavailable, the project check marks the example comparison as skipped and
+records partial coverage when the other checks pass. To test history in isolation, run
+`py -3 -B tools/test_check_history.py`. Its disposable project and host mirror use no real jobs.
+
 | Tier | Choose it for | Command from the repository root | Expected scope and time |
 |---|---|---|---|
 | T1 · Unit | One module, e.g. scheduling or memory | `cargo test -p comsolq-engine --lib -- schedule:: memory::` | Check that the intended tests ran. Seconds with a warm build. [Other modules](#jobs-without-comsol) |
 | T2 · Integration | Engine state, commands or storage | `cargo test -p comsolq-engine --test whole_way` | Temporary engine, watches and restart. Seconds to minutes. For jobs or transfers also use [client tests](#helper-and-page-checks). |
-| T3 · Regression | A build or a broad change | `py -3 tools/check.py` | Project checks on this platform. Budget 1–2 minutes with dependencies installed. No SSH or real solve. |
+| T3 · Regression | Release or high risk | `py -3 tools/check.py --full` | Project checks on this platform. Budget 1–2 minutes with dependencies installed. No SSH or real solve. |
 | T4 · Local replay | Scheduling, recovery, Cutoff or memory protection | `py -3 tools/check_scenarios.py --run` | Local queue and helper, 48 jobs and separate pressure checks. Budget 15–30 minutes after a warm build. [Pick one group](scenarios.md#run-one-group) |
 | T5 · Two computers | A physical connection or solver comparison | [Prepare the helper and choose SSH replay or real solves](scenarios.md#physical-computers) | 48 replay jobs over SSH or 38 real jobs. Allow several hours for COMSOL. Ask before any remote solve. |
 | T6 · Overnight | Long runs, recovery and resource use | `py -3 tools/check_scenarios.py --run --full` | T3, T4, extra cases, eight hours of replay waves and a Windows idle measurement on Windows. Local by default. [Options](scenarios.md#overnight-runs) |
@@ -47,7 +103,7 @@ Use “T5 SSH replay” or “T5 real solves” to specify the two-computer mode
 |---|---|---|---|
 | 1. Function | While working on one module | Run the affected tests, e.g. `cargo test -p comsolq-engine queue` and `cargo test -p comsolq queue`. Check the intended cases ran and passed. | Seconds with a warm build, local CPU |
 | 2. Integration | A shared type, storage or command changes | `cargo test -p comsolq-engine --test whole_way` and the affected client tests. Check the same change through the engine and its clients. | Seconds to minutes, temporary database and local processes |
-| 3. Build and regression | Before handover, after major changes and at milestones | Windows `py -3 tools/check.py`, Mac `python3 tools/check.py`. Require a clean exit. For changes to `backend/pages` or either window, run on both systems and inspect both windows. | About 1–2 minutes per system, compiler, disk and local database. Allow longer for a cold build. |
+| 3. Build and regression | Major changes and release | Windows `py -3 tools/check.py --full`, Mac `python3 tools/check.py --full`. Require a clean exit. Check affected native consumers on each required host. Inspect windows separately. | About 1–2 minutes per system, compiler, disk and local database. Allow longer for a cold build. |
 | 4. Real runs | At the relevant [roadmap](../plan/roadmap.md) step | Follow that step's cases and compare results, files and remaining processes. Ask before running COMSOL on another computer. | Minutes to hours, COMSOL, memory and sometimes GPU |
 
 Level 3 includes rules, formatting, lint, tests, builds, command checks with replay and a database
@@ -256,7 +312,7 @@ alone and record the versions, counts and timings.
   query. The script reports the median and longest of 15 samples per SQL query. The summary lists
   repeated queries with any sample over 50 ms. The engine runs the startup query once, so its
   timings appear separately from that limit. Timing overruns do not change the exit code.
-  `tools/check.py` prints the full timing report even when the check passes. This synthetic
+  `tools/check.py --full` prints the full timing report even when the check passes. This synthetic
   workload covers selected SQL queries. Check actual panel requests separately before signing off R8.
 - **Windows engine**. Save both earlier executables together. After `cargo build`, run
   `py -3 tools/measure_engine.py --bin-dir DIR` with that folder, then `py -3 tools/measure_engine.py`

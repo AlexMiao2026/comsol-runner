@@ -35,22 +35,29 @@ pub(crate) fn clean(rt: &Runtime, level: CleanLevel) -> BuildResult<()> {
     rt.mark_cleanup_succeeded()
 }
 
-pub(crate) fn test(rt: &Runtime) -> BuildResult<()> {
-    // check.py relinks debug programs and gives each engine test a fresh home.
-    project::prepare_inputs(rt, false)?;
+pub(crate) fn test(rt: &Runtime, full: bool) -> BuildResult<()> {
+    // Host regression relinks debug programs, so check for active users before running it.
+    let mut args = vec!["-B", "tools/builder/test.py", "run"];
+    if full {
+        project::prepare_inputs(rt, false)?;
+        args.push("--full");
+    }
     let env = [
         ("CARGO_TARGET_DIR".into(), Some(rt.path("target").display().to_string())),
         ("PYTHONUTF8".into(), Some("1".into())),
     ];
     match rt.host() {
-        Host::Windows => rt.run("py", ["-3", "tools/check.py"], rt.root(), &env),
-        Host::Macos => rt.run("python3", ["tools/check.py"], rt.root(), &env),
+        Host::Windows => {
+            args.insert(0, "-3");
+            rt.run("py", args, rt.root(), &env)
+        }
+        Host::Macos => rt.run("python3", args, rt.root(), &env),
     }
 }
 
 pub(crate) fn info(rt: &Runtime) -> BuildResult<()> {
     let mut extra = vec![
-        InfoLine { suffix: "test", detail: "run project checks, tests and builds with tools/check.py" },
+        InfoLine { suffix: "test [full]", detail: "run changed checks or explicitly select host regression with builds" },
         InfoLine { suffix: "kill | unlock", detail: "close managed windows only, leaving the engine and jobs running" },
         InfoLine {
             suffix: "clean [build|deep|purge]",
@@ -69,7 +76,7 @@ pub(crate) fn doctor(rt: &Runtime) -> BuildResult<()> {
     rt.doctor_header("COMSOL runner");
     manifest(rt)?;
     let mut files =
-        vec!["Cargo.toml", "Cargo.lock", "backend/cli/Cargo.toml", "backend/engine/Cargo.toml", "tools/check.py"];
+        vec!["Cargo.toml", "Cargo.lock", "backend/cli/Cargo.toml", "backend/engine/Cargo.toml", "tools/builder/test.py"];
     let mut tools = vec!["cargo", "rustc", "git"];
     match rt.host() {
         Host::Windows => {

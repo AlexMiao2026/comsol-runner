@@ -420,4 +420,5 @@ class Jobs(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    from builder.direct import suite
+    suite("jobs", verbosity=2)

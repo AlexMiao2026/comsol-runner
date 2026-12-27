@@ -60,7 +60,10 @@ last progress the Mac reported.
 
 ## Build and run
 
-Needs Rust 1.95 or newer, on Windows also Node 22.12 or newer and Microsoft's C++ Build Tools, on the Mac Xcode.
+Use Rust 1.95 or newer and Python 3.9 or newer. Windows also needs the Python launcher,
+Node 22.12 or newer and Microsoft's C++ Build Tools. On the Mac use Xcode.
+For registered builds, start with Builder. The [recording guide](docs/testing.md#recording-standalone-commands)
+covers commands run independently, including the Cargo examples below.
 
 ### With Builder
 
@@ -76,7 +79,7 @@ to the Builder folder if it lives elsewhere.
 | Open an existing build | `.\builder.bat run dist` | `./builder.command run dist` |
 
 Builder General accepts the same commands after `comsolrunner`, for example `builder_general.bat comsolrunner info`.
-Use `dev` for development, `test` for checks, `build dist`, `build max` or `build release` for a tier,
+Use `dev` for development, `test` for [current changes](docs/testing.md#daily-selection), `test full` for host regression, `build dist`, `build max` or `build release` for a tier,
 and `build installer` for an installer. The Mac also supports `app-self`.
 
 ### Development without Builder
@@ -88,7 +91,7 @@ and `build installer` for an installer. The Mac also supports `app-self`.
 | Window with an example, without an engine | `npm run example` there | `zsh frontend/mac/build.sh`, then `open "frontend/mac/.generated/COMSOL runner.app" --args --example` |
 | Window | `npm run app` there, after `cargo build` | the same without `--args --example` |
 | Command | `target\debug\comsolq help` | `target/debug/comsolq help` |
-| Project regression (T3) | `py -3 tools/check.py` | `python3 tools/check.py` |
+| Project regression (T3) | `py -3 tools/check.py --full` | `python3 tools/check.py --full` |
 | Preview the 48 jobs without running them | `py -3 tools/check_scenarios.py` | `python3 tools/check_scenarios.py` |
 
 See [test commands by tier (T1–T6)](docs/testing.md#test-commands-by-tier) for focused tests,
@@ -133,7 +136,7 @@ To open the live window, omit `--example` on Windows or `--args --example` on th
 | [`plan/`](plan/) | [requirements](plan/requirements.md) with the owner's words, [design](plan/design.md), [roadmap](plan/roadmap.md) |
 | [`docs/agents/`](docs/agents/README.md) | how an AI agent controls the runner: [guide](docs/agents/README.md), [commands](docs/agents/commands.md), [script rules](docs/agents/script.md), [memory](docs/agents/memory.md), [problems](docs/agents/problems.md), [example script](docs/agents/TipSweep.java) |
 | [`research/`](research/README.md) | what our own runs show, how much memory models need, how an AI agent can be told something, existing tools, COMSOL's licence, interfaces, Rust and Tauri |
-| [`tools/`](tools/check.py) | project checks, engine measurements, the optional [Windows restart check](docs/testing.md#windows-engine-restart) and the [Builder adapter](tools/builder/) |
+| [`tools/`](tools/) | [project checks](tools/builder/test.py), engine measurements, the optional [Windows restart check](docs/testing.md#windows-engine-restart) and the [Builder adapter](tools/builder/) |
 
 How the code is divided is in [ARCHITECTURE.md](ARCHITECTURE.md), rules for changing it in
 [AGENTS.md](AGENTS.md).

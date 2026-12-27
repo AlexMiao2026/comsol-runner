@@ -11,12 +11,22 @@ mac="${0:A:h}"
 root="${mac:h:h}"
 made="$mac/.generated"
 app="$made/COMSOL runner.app"
+if (( $# > 1 )); then
+  print -u2 "Usage: frontend/mac/build.sh [debug|release]"
+  exit 2
+fi
 profile="${1:-debug}"
 case "$profile" in
+  -h|--help) print "Usage: frontend/mac/build.sh [debug|release]"; exit 0 ;;
   debug) cargo_profile=dev ;;
   release) cargo_profile=release ;;
   *) print -u2 "debug or release, not \"$profile\""; exit 2 ;;
 esac
+# General and the host regression already record this step.
+if [[ ! ${RUN_HISTORY_PARENT_ID:-} =~ '^[a-zA-Z0-9_-]{1,96}$' ]]; then
+  exec python3 -B "$root/tools/run_history.py" --root "$root" --project comsolrunner \
+    --kind build --module "mac-$profile" -- zsh "$mac/build.sh" "$profile"
+fi
 rust="${CARGO_TARGET_DIR:-$root/target}/$profile"
 library="$rust/libcomsol_runner_mac.a"
 framework="$made/BackendFFI.xcframework"

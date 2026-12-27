@@ -41,7 +41,8 @@ fn run() -> BuildResult<()> {
         [op] if op == "quit" => Ok(()),
         [op] if op == "info" || op == "help" => maintenance::info(&rt),
         [op] if op == "doctor" => maintenance::doctor(&rt),
-        [op] if op == "test" => rt.total(|| maintenance::test(&rt)),
+        [op] if op == "test" => rt.total(|| maintenance::test(&rt, false)),
+        [op, scope] if op == "test" && scope == "full" => rt.total(|| maintenance::test(&rt, true)),
         [op] if op == "dev" => rt.total(|| build::dev(&rt)),
         [op, target] if op == "build" && target == "installer" => rt.total(|| build::installer(&rt)),
         [op, selection] if op == "build" => rt.total(|| {

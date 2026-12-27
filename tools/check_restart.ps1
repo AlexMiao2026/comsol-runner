@@ -1,5 +1,6 @@
 # Windows only. Build with cargo build -p comsolq-engine --features restart-probe first.
 # Runs one local TipSweep through two starts of the same temporary task.
+[CmdletBinding()]
 param(
     [string]$ComsolBin = "$env:ProgramFiles\COMSOL\COMSOL64\Multiphysics\bin\win64",
     [string]$Engine = "$PSScriptRoot\..\target\debug\comsolq-engine.exe"
@@ -7,6 +8,19 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($env:RUN_HISTORY_PARENT_ID -cnotmatch '\A[a-zA-Z0-9_-]{1,96}\z') {
+    $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $root = Split-Path -Parent $PSScriptRoot
+    $parameters = @(
+        '-3', '-B', "$PSScriptRoot\run_history.py", '--root', $root, '--project', 'comsolrunner',
+        '--module', 'restart', '--', $shell, '-NoProfile', '-File', $PSCommandPath,
+        '-ComsolBin', $ComsolBin, '-Engine', $Engine
+    )
+    & py @parameters
+    if ($LASTEXITCODE -ne 0) { throw "Restart check failed ($LASTEXITCODE)." }
+    return
+}
 
 function Build-TipSweep {
     Copy-Item -LiteralPath "$PSScriptRoot\..\docs\agents\TipSweep.java" -Destination $work

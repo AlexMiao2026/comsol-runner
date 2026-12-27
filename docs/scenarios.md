@@ -2,7 +2,7 @@
 
 Use this after changes to scheduling, process control, memory protection or transfers. The
 [workload](../tools/scenarios/catalog.py) assigns 48 stable labels to tasks. The runner assigns its
-own job and attempt numbers. The [driver](../tools/check_scenarios.py) records the mapping.
+own job and attempt numbers. The [driver](../tools/builder/lab.py) records the mapping.
 See [all six test tiers](testing.md#test-commands-by-tier). Start with [T4 local replay](#choose-a-run),
 choose [T5 for two computers](#physical-computers) or [T6 for an overnight run](#overnight-runs).
 

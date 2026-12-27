@@ -96,7 +96,9 @@ def main():
     if args.seconds < 5 or sys.platform not in ("win32", "darwin"):
         parser.error("Run on Windows or macOS with at least five seconds per state.")
     app = args.app.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="cq-b-") as temp:
+    sys.path.insert(0, str(ROOT / "tools"))
+    from builder.direct import standalone
+    with standalone("measure-desktop"), tempfile.TemporaryDirectory(prefix="cq-b-") as temp:
         measure(app, args.seconds, Path(temp).resolve(), args.windows_inspectors)
 
 

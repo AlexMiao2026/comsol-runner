@@ -411,9 +411,13 @@ def check_kill(path):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--write"]:
-        write_until_killed(sys.argv[2])
-    check_rules()
-    with tempfile.TemporaryDirectory() as folder:
+        sys.exit(write_until_killed(sys.argv[2]))
+    import argparse
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+    from builder.direct import standalone
+    with standalone("database"), tempfile.TemporaryDirectory() as folder:
+        check_rules()
         file = str(Path(folder) / "runner.db")
         with contextlib.closing(connect(file, "OFF")) as database:
             fill(database)
