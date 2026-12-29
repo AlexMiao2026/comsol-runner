@@ -4,7 +4,7 @@ mod project;
 
 use builder_core::{
     normalize_standard_command, parse_common_args, parse_tier_selection, project_root_from_environment,
-    standard_project_command, BuildError, BuildResult, CleanLevel, Host, Runtime,
+    standard_project_command, BuildError, BuildResult, CleanLevel, Runtime,
 };
 use std::process::ExitCode;
 
@@ -44,14 +44,14 @@ fn run() -> BuildResult<()> {
         [op] if op == "test" => rt.total(|| maintenance::test(&rt, false)),
         [op, scope] if op == "test" && scope == "full" => rt.total(|| maintenance::test(&rt, true)),
         [op] if op == "dev" => rt.total(|| build::dev(&rt)),
-        [op, target] if op == "build" && target == "installer" => rt.total(|| build::installer(&rt)),
+        [op, target, args @ ..] if op == "build" && target == "installer" => rt.total(|| build::installer(&rt, args)),
         [op, selection] if op == "build" => rt.total(|| {
             for tier in parse_tier_selection(selection)? {
                 rt.phase(tier.output_label(), || build::tier(&rt, tier))?;
             }
             Ok(())
         }),
-        [op] if op == "app-self" && rt.host() == Host::Macos => rt.total(|| build::app_self(&rt)),
+        [op, args @ ..] if op == "app-self" => rt.total(|| build::app_self(&rt, args)),
         [op, tier] if op == "run" => project::run_tier(&rt, tier),
         [op] if op == "reveal" => {
             let root = project::output_root(&rt)?;

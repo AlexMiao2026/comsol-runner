@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "project": "comsolrunner",
+  "defaultTarget": {
+    "macos": "dist",
+    "windows": "dist"
+  },
+  "installTiers": {
+    "macos": [
+      "dist",
+      "max",
+      "release"
+    ],
+    "windows": [
+      "dist",
+      "max",
+      "release"
+    ]
+  },
+  "test": {}
+}

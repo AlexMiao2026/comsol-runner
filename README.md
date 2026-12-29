@@ -86,7 +86,10 @@ to the Builder folder if it lives elsewhere.
 
 Builder General accepts the same commands after `comsolrunner`, for example `builder_general.bat comsolrunner info`.
 Use `dev` for development, `test` for [current changes](docs/testing.md#daily-selection), `test full` for host regression, `build dist`, `build max` or `build release` for a tier,
-and `build installer` for an installer. The Mac also supports `app-self`.
+and `build installer` to package Release and show the result in the file manager.
+Use `build installer dist`, `build installer max` or `build installer release` to create the installer
+without opening it or its folder. On a Mac, `app-self` installs and opens Max. To preview installation of a different tier, run
+`./builder plan build comsolrunner dist --install comsolrunner --json` in the Builder App checkout.
 
 ### Development without Builder
 

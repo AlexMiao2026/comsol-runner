@@ -57,6 +57,7 @@ pub(crate) fn test(rt: &Runtime, full: bool) -> BuildResult<()> {
 
 pub(crate) fn info(rt: &Runtime) -> BuildResult<()> {
     let mut extra = vec![
+        InfoLine { suffix: "build installer dist|max|release", detail: "package one tier without opening the output" },
         InfoLine { suffix: "test [full]", detail: "run changed checks or explicitly select host regression with builds" },
         InfoLine { suffix: "kill | unlock", detail: "close managed windows only, leaving the engine and jobs running" },
         InfoLine {
@@ -65,7 +66,10 @@ pub(crate) fn info(rt: &Runtime) -> BuildResult<()> {
         },
     ];
     if rt.host() == Host::Macos {
-        extra.push(InfoLine { suffix: "app-self", detail: "build Max, install in /Applications and open" });
+        extra.push(InfoLine {
+            suffix: "app-self [dist|max|release]",
+            detail: "install in /Applications and open (default Max)",
+        });
     }
     print_standard_info(rt, "COMSOL runner", &extra);
     println!("  Builder outputs  {}", project::output_root(rt)?.display());

@@ -42,11 +42,24 @@ pub(crate) fn tier(rt: &Runtime, tier: BuildTier) -> BuildResult<()> {
     }
 }
 
-pub(crate) fn app_self(rt: &Runtime) -> BuildResult<()> {
-    if rt.host() != Host::Macos {
+fn optional_tier(args: &[String]) -> BuildResult<Option<BuildTier>> {
+    match args {
+        [] => Ok(None),
+        [tier] => BuildTier::parse(tier).map(Some),
+        _ => Err(BuildError::new("Expected one tier: dist, max or release")),
+    }
+}
+
+fn app_self_tier(host: Host, args: &[String]) -> BuildResult<BuildTier> {
+    if host != Host::Macos {
         return Err(BuildError::new("app-self requires macOS"));
     }
-    let built = compile(rt, Some(BuildTier::Max))?;
+    Ok(optional_tier(args)?.unwrap_or(BuildTier::Max))
+}
+
+pub(crate) fn app_self(rt: &Runtime, args: &[String]) -> BuildResult<()> {
+    let tier = app_self_tier(rt.host(), args)?;
+    let built = compile(rt, Some(tier))?;
     let app = publish_mac(rt, &built, &Path::new("self-use").join(APP), false)?;
     let installed = project::replace(rt, Path::new(INSTALL), false, || rt.install_macos_app(&app, &[BUNDLE_ID]))?;
     project::launch(rt, &installed)
@@ -119,17 +132,33 @@ fn publish_mac(rt: &Runtime, source: &Path, relative: &Path, reopen: bool) -> Bu
     Ok(app)
 }
 
-pub(crate) fn installer(rt: &Runtime) -> BuildResult<()> {
-    let built = compile(rt, Some(BuildTier::Release))?;
+struct Installer {
+    tier: BuildTier,
+    reveal: bool,
+}
+
+impl Installer {
+    fn parse(args: &[String]) -> BuildResult<Self> {
+        let tier = optional_tier(args)?;
+        Ok(Self { tier: tier.unwrap_or(BuildTier::Release), reveal: tier.is_none() })
+    }
+}
+
+pub(crate) fn installer(rt: &Runtime, args: &[String]) -> BuildResult<()> {
+    let package = Installer::parse(args)?;
+    let built = compile(rt, Some(package.tier))?;
     let installer = match rt.host() {
-        Host::Windows => windows_installer(rt)?,
+        Host::Windows => windows_installer(rt, package.tier)?,
         Host::Macos => disk_image(rt, built.parent().expect("staged app"))?,
     };
     rt.print_artifact(&installer, "COMSOL runner installer")?;
-    rt.reveal(&installer)
+    if package.reveal {
+        rt.reveal(&installer)?;
+    }
+    Ok(())
 }
 
-fn windows_installer(rt: &Runtime) -> BuildResult<PathBuf> {
+fn windows_installer(rt: &Runtime, tier: BuildTier) -> BuildResult<PathBuf> {
     let bundle = rt.path("target/release/bundle/nsis");
     let installers = project::output_root(rt)?.join("installers");
     project::require_idle(rt, std::slice::from_ref(&bundle))?;
@@ -150,7 +179,7 @@ fn windows_installer(rt: &Runtime) -> BuildResult<PathBuf> {
             "../../../tools/builder/package/windows.json",
         ],
         &rt.path(WINDOWS).join("src-tauri"),
-        &environment(rt.root(), Host::Windows, Some(BuildTier::Release)),
+        &environment(rt.root(), Host::Windows, Some(tier)),
     )?;
     let setup = rt.newest_entry(&bundle, "-setup.exe")?;
     if !rt.dry_run() {
@@ -201,6 +230,37 @@ fn disk_image(rt: &Runtime, stage: &Path) -> BuildResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_legacy_installer_reveals_its_output_and_self_install_requires_a_mac() {
+        let default = Installer::parse(&[]).unwrap();
+        assert_eq!(default.tier, BuildTier::Release);
+        assert!(default.reveal);
+        assert_eq!(app_self_tier(Host::Macos, &[]).unwrap(), BuildTier::Max);
+        assert!(app_self_tier(Host::Windows, &[]).is_err());
+        assert!(app_self_tier(Host::Windows, &["max".into()]).is_err());
+        for selection in ["dev", "1", "123", "dist,max", "dist max", "installer", "cli"] {
+            let args: Vec<_> = selection.split_whitespace().map(str::to_owned).collect();
+            assert!(Installer::parse(&args).is_err(), "{selection}");
+            assert!(app_self_tier(Host::Macos, &args).is_err(), "{selection}");
+        }
+    }
+
+    #[test]
+    fn explicit_packages_use_the_selected_cargo_profile_without_revealing_output() {
+        let root = Path::new("project with spaces");
+        for tier in [BuildTier::Dist, BuildTier::Max, BuildTier::Release] {
+            let args = [tier.key().to_owned()];
+            let package = Installer::parse(&args).unwrap();
+            assert!(!package.reveal);
+            assert_eq!(package.tier, tier);
+            assert_eq!(app_self_tier(Host::Macos, &args).unwrap(), tier);
+            for host in [Host::Macos, Host::Windows] {
+                let env = environment(root, host, Some(package.tier));
+                assert!(env.starts_with(&tier.release_environment(host)));
+            }
+        }
+    }
 
     #[test]
     fn a_setup_from_a_previous_build_is_never_published() {
