@@ -399,3 +399,11 @@ and the longest took 79.56 ms.
 The slowest repeated SQL query was a search with no matches. Its longest sample took
 10.79 ms on Windows and 2.14 ms on Mac. The startup query peaked at 35.11 ms on Windows
 and 9.21 ms on Mac. Both timings cover SQL only and exclude the rest of the panel request.
+
+## Builder job defaults
+
+[Task classes](../tools/builder/config/workloads.json) cover this project's modules and checks. `workflow` uses one job and `engine` uses two. Keep single-file, sequential and unknown work at one. Use two for ordinary parallel work and four only for substantial independent compilation or tests. A long runtime alone does not justify more jobs. A grouped run shares one grant.
+
+Users and agents can raise or lower a queued request. From the Builder checkout, use `./builder workflow comsolrunner run --project-cores comsolrunner=1 --paths <files>` after previewing the same selection. On Windows use `.\builder.cmd`. From the project entry, set `BUILDER_TASK_CORES` for that invocation only in Standard mode. A fixed request above the machine budget waits for an idle Builder queue and runs alone, limited by available logical processors. Keep tighter tool limits. Quick and Direct do not reserve queue capacity. Leave shared settings unchanged.
+
+Update the class declaration with new modules and checks. Check coverage with `./builder project validate comsolrunner --json` from the Builder checkout.
