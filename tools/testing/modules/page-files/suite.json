@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "page-files",
+  "paths": [
+    "backend/pages/src/files/**"
+  ],
+  "checks": [
+    "page-files",
+    "window"
+  ],
+  "tier": 2,
+  "priority": 1
+}

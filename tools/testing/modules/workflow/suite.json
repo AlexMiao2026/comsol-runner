@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "workflow",
+  "paths": [
+    "tools/builder/**/*.py",
+    "tools/testing/**/*.py",
+    "tools/testing/modules/*/suite.json",
+    "tools/builder/config/targets.json"
+  ],
+  "checks": [
+    "workflow"
+  ],
+  "tier": 1,
+  "priority": 1
+}

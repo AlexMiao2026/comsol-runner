@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "files",
+  "paths": [
+    "backend/engine/src/files.rs",
+    "backend/engine/src/files/**"
+  ],
+  "checks": [
+    "files",
+    "whole-way"
+  ],
+  "tier": 2
+}

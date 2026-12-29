@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "bridge",
+  "paths": [
+    "backend/engine/src/bridge.rs",
+    "backend/engine/src/bridge/**"
+  ],
+  "checks": [
+    "bridge",
+    "whole-way"
+  ],
+  "tier": 2
+}

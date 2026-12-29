@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "queue",
+  "paths": [
+    "backend/engine/src/queue.rs",
+    "backend/engine/src/queue/**"
+  ],
+  "checks": [
+    "queue"
+  ],
+  "tier": 1
+}

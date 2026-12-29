@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "operations",
+  "paths": [
+    "backend/engine/src/operations.rs",
+    "backend/engine/src/operations/**"
+  ],
+  "checks": [
+    "operations",
+    "whole-way"
+  ],
+  "tier": 2
+}

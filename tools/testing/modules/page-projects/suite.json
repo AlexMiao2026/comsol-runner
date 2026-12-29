@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "page-projects",
+  "paths": [
+    "backend/pages/src/projects/**"
+  ],
+  "checks": [
+    "window"
+  ],
+  "tier": 2,
+  "priority": 1
+}

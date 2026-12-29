@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "local-solve",
+  "paths": [
+    "tools/check_local.py"
+  ],
+  "checks": [
+    "history",
+    "scenarios"
+  ],
+  "tier": 1
+}

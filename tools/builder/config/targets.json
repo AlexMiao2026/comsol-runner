@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "id": "dist",
+      "platforms": [
+        "macos",
+        "windows"
+      ]
+    },
+    {
+      "id": "max",
+      "platforms": [
+        "macos",
+        "windows"
+      ]
+    },
+    {
+      "id": "release",
+      "platforms": [
+        "macos",
+        "windows"
+      ]
+    },
+    {
+      "id": "installer",
+      "platforms": [
+        "macos",
+        "windows"
+      ]
+    }
+  ]
+}

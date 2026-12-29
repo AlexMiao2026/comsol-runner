@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "example",
+  "paths": [
+    "design/**/*.js",
+    "design/**/*.mjs",
+    "design/**/*.json",
+    "backend/pages/example/**/*.js",
+    "backend/pages/example/**/*.mjs",
+    "backend/pages/example/**/*.json"
+  ],
+  "checks": [
+    "pages-apart",
+    "example"
+  ],
+  "tier": 1,
+  "priority": 1
+}

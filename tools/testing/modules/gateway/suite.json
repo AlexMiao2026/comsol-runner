@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "gateway",
+  "paths": [
+    "backend/engine/src/gateway.rs",
+    "backend/engine/src/gateway/**"
+  ],
+  "checks": [
+    "gateway",
+    "whole-way"
+  ],
+  "tier": 2
+}

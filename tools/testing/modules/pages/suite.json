@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "pages",
+  "paths": [
+    "backend/pages/src/**"
+  ],
+  "checks": [
+    "pages",
+    "window",
+    "cli"
+  ],
+  "tier": 2
+}

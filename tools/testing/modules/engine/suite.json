@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "engine",
+  "paths": [
+    "backend/engine/src/engine.rs",
+    "backend/engine/src/engine/**"
+  ],
+  "checks": [
+    "engine"
+  ],
+  "tier": 1
+}

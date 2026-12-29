@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "regression",
+  "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "backend/engine/src/shared/database.rs",
+    "backend/engine/src/files/clean.rs",
+    "backend/engine/database/**"
+  ],
+  "checks": [
+    "regression"
+  ],
+  "tier": 3,
+  "priority": 1
+}

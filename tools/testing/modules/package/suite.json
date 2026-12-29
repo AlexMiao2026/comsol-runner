@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "package",
+  "paths": [
+    "tools/package_helper.py",
+    "tools/test_package_helper.py"
+  ],
+  "checks": [
+    "package"
+  ],
+  "tier": 1
+}

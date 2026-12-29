@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "memory",
+  "paths": [
+    "backend/engine/src/memory.rs",
+    "backend/engine/src/memory/**"
+  ],
+  "checks": [
+    "memory"
+  ],
+  "tier": 1
+}

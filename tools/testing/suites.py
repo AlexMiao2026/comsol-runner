@@ -1,0 +1,63 @@
+"""Read project suites. Only the native runner owns executable commands."""
+
+from dataclasses import dataclass
+import json
+from pathlib import Path, PureWindowsPath
+import re
+
+
+MODULES = Path(__file__).with_name("modules")
+
+
+@dataclass(frozen=True)
+class Suite:
+    priority: int
+    tier: int
+    checks: list[str]
+    patterns: list[re.Pattern]
+
+
+def _pattern(path):
+    if (not isinstance(path, str) or not path.strip() or PureWindowsPath(path).anchor
+            or "\\" in path or any(p in ("", ".", "..") for p in path.split("/"))):
+        raise ValueError(f"Expected a repository-relative glob: {path!r}")
+    regex = re.escape(path).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.compile(regex)
+
+
+def load(checks, root=MODULES):
+    suites = {}
+    for file in sorted(root.glob("*/suite.json")):
+        data = json.loads(file.read_text(encoding="utf-8"))
+        name = file.parent.name
+        if (not isinstance(data, dict) or data.get("id") != name or not re.fullmatch("[a-z][a-z0-9_-]*", name)
+                or data.get("version") != 1 or type(data["version"]) is not int):
+            raise ValueError(f"Invalid suite identity or version in {file}")
+        paths, names = data.get("paths"), data.get("checks")
+        tier, priority = data.get("tier"), data.get("priority", 0)
+        if (not isinstance(paths, list) or not paths or not isinstance(names, list) or not names
+                or not all(isinstance(key, str) and key in checks and key != "rules" for key in names)
+                or len(names) != len(set(names)) or type(tier) is not int or tier not in (1, 2, 3)
+                or type(priority) is not int or (tier == 3) != (names == ["regression"])
+                or ("regression" in names and tier != 3)):
+            raise ValueError(f"Invalid paths, checks or tier in {file}")
+        suites[name] = Suite(priority, tier, names, [_pattern(path) for path in paths])
+    missing = set(checks) - {"rules"} - {n for suite in suites.values() for n in suite.checks}
+    if missing:
+        raise ValueError(f"No suite declares checks: {sorted(missing)}")
+    return suites
+
+
+def route(path, suites):
+    if path.endswith(".md") or path in (".gitignore", ".gitattributes") or path.startswith("design/previews/"):
+        return 0, []
+    if path == "frontend/mac/Package.swift":
+        return None
+    matches = [suite for suite in suites.values() if any(p.fullmatch(path) for p in suite.patterns)]
+    if not matches:
+        return None
+    # A specific file such as database/check.py takes precedence over its directory.
+    match = max(matches, key=lambda suite: suite.priority)
+    if sum(suite.priority == match.priority for suite in matches) > 1:
+        raise ValueError(f"Ambiguous module declarations for {path}")
+    return match.tier, match.checks

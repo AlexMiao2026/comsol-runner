@@ -9,8 +9,67 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from builder import host, test
+from builder import host, targets, test
 from builder.plan import plan
+from scratch import scratch
+from testing import suites
+
+
+class Declarations(unittest.TestCase):
+    def test_native_targets_match_the_build_inventory(self):
+        self.assertEqual(json.loads(targets.OUTPUT.read_bytes()), targets.native_targets(),
+                         "Refresh with python3 -B tools/builder/targets.py")
+
+    def test_path_precedence_and_consumer_coverage(self):
+        expected = {
+            "backend/engine/database/check.py": ["history", "workflow"],
+            "backend/engine/database/schema.sql": ["regression"],
+            "backend/engine/src/files/clean.rs": ["regression"],
+            "backend/engine/src/files/work_tests/cleaning.rs": ["files", "whole-way"],
+            "backend/engine/src/operations/tests/moves.rs": ["operations", "whole-way"],
+            "backend/pages/src/queue/schedule/tests/zoom.rs": ["page-queue", "window"],
+            "backend/pages/src/jobs/list.rs": ["window"],
+            "design/previews/example.js": [],
+            "design/export-example.mjs": ["example", "pages-apart"],
+            "frontend/windows/src/shared/tokens.css": ["colours"],
+            "frontend/windows/src/style.css": ["colours", "pages-apart"],
+            "frontend/mac/Shared/Tokens.swift": ["colours"],
+            "frontend/mac/Queue/Chart.swift": ["pages-apart", "swift"],
+            "tools/builder/src/build.rs": ["adapter", "workflow"],
+            "tools/builder/config/targets.json": ["workflow"],
+            "tools/testing/modules/queue/suite.json": ["workflow"],
+        }
+        for path, checks in expected.items():
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertEqual(result["checks"], checks)
+                self.assertFalse(result["unknown"])
+        self.assertEqual(plan(["frontend/mac/Package.swift"])["unknown"], ["frontend/mac/Package.swift"])
+
+    def test_only_declared_checks_and_relative_paths_are_accepted(self):
+        with scratch("comsol-runner", "suite-") as root:
+            file = Path(root) / "one/suite.json"
+            file.parent.mkdir()
+            data = dict(version=1, id="one", paths=["one/**"], tier=1, checks=["workflow"])
+            file.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(suites.route("one/sub/item", suites.load(["workflow"], Path(root))), (1, ["workflow"]))
+            for change in ({"checks": ["run command"]}, {"paths": ["../outside"]}, {"tier": True},
+                           {"checks": ["regression"]}, {"version": 2}, {"id": "other"}):
+                file.write_text(json.dumps({**data, **change}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    suites.load(["regression"] if change.get("checks") == ["regression"] else ["workflow"], Path(root))
+
+    def test_modules_keep_consumers_and_individual_checks_stay_local(self):
+        with patch.object(test, "changed", side_effect=AssertionError("Unexpected Git discovery")):
+            for args, checks in ((["--module", "files"], ["files", "whole-way"]),
+                                 (["--check", "files", "operations"], ["files", "operations"])):
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(test.main(["plan", *args]), 0)
+                self.assertEqual(json.loads(output.getvalue())["checks"], checks)
+            for args in (["--module", "missing"], ["--check", "regression"], ["--check", "swift"],
+                         ["--module", "files", "--node", "release"], ["--check", "files", "--full"]):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(test.cli(["plan", *args]), 1)
 
 
 class Selection(unittest.TestCase):

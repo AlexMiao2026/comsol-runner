@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "settings",
+  "paths": [
+    "backend/engine/src/settings.rs",
+    "backend/engine/src/settings/**"
+  ],
+  "checks": [
+    "settings",
+    "whole-way"
+  ],
+  "tier": 2
+}

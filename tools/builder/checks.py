@@ -56,6 +56,11 @@ class Checks(Run):
                 summary = summaries[-1]
                 skipped = re.search(r"skipped=(\d+)", done.stdout[summary.end():])
                 item["results"] = {"tests": int(summary[1]), "skipped": int(skipped[1]) if skipped else 0}
+            if require_cases:
+                counts = re.search(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored", done.stdout)
+                if counts:
+                    passed, failed, ignored = map(int, counts.groups())
+                    item["results"] = {"tests": passed + failed + ignored, "failed": failed, "skipped": ignored}
             if require_cases and not done.returncode and not re.search(r"test result: ok\. [1-9]\d* passed", done.stdout):
                 self.say(what, ["No matching tests passed. Review the filter."])
                 return False

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "submission",
+  "paths": [
+    "backend/engine/src/submission.rs",
+    "backend/engine/src/submission/**"
+  ],
+  "checks": [
+    "submission",
+    "whole-way"
+  ],
+  "tier": 2
+}

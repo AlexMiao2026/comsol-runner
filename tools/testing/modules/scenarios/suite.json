@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "scenarios",
+  "paths": [
+    "tools/scenarios/**",
+    "tools/test_scenarios*"
+  ],
+  "checks": [
+    "scenarios",
+    "history"
+  ],
+  "tier": 1
+}

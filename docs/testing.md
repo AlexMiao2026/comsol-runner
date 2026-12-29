@@ -16,7 +16,8 @@ temporary folder. Build targets and saved scenario reports keep their existing l
 When the shared Builder is installed, local `run` requests and `tools/check.py` join its machine queue. Selection happens when a worker is available. The project reports the outcome once, including skipped reviews and incomplete coverage. Plans and lists run locally.
 
 ```text
-Git changes or --paths -> tools/builder/test.py -> plan.py -> focused checks
+Git changes or --paths -> tools/builder/test.py -> plan.py -> tools/testing/modules/*/suite.json
+--module or --check    -> tools/builder/test.py -> plan.py -> focused checks
 tools/check.py         -> tools/builder/test.py -> host.py for --rules or --full
 tools/check_scenarios.py -> tools/builder/lab.py -> tools/scenarios/
 Builder build            -> tools/builder/src    -> native artifacts
@@ -27,7 +28,10 @@ share [step reporting](../tools/builder/checks.py). A full scenario run calls th
 entry point with `run --full` before building the lab.
 
 From the root use `python3 -B tools/builder/test.py plan --paths backend/engine/src/schedule/resources.rs --json`.
-Replace `plan` with `run` to execute the reviewed selection. Use `list` to discover checks.
+Replace `plan` with `run` to execute the reviewed selection. Use `list` to discover modules and checks.
+For example, `plan --module files` includes both `files` and the engine integration check `whole-way`.
+Use `plan --check files operations` for those two unit filters alone. Use `--paths` for Swift source inputs.
+Choose only one selector. Regression still requires `--full` or `--node release`.
 Bare `run`, Builder `test` and `tools/check.py` select staged, unstaged and non-ignored new files.
 Both sides of a move count. A clean tree and prose need review only. Batch related edits.
 Use the same evidence for `--node edit`, `commit` and `push` while inputs and consumers remain unchanged.
@@ -40,6 +44,22 @@ Check native types and rendering separately when affected. Use the explicit Buil
 verification for recipe changes. Missing checks remain incomplete. Database or cleanup changes
 require explicit host regression with `--node release` or `--full`. Builder `test full` also checks
 that build inputs are idle. Qualify releases on both hosts. Keep scenario runs separate.
+
+### Maintaining the selection
+
+Each [module](../tools/testing/modules/) declares repository paths, check IDs and the tier in
+`suite.json`. A single star matches within one path component and two stars match across directories.
+The highest priority wins when paths overlap. Equal top priorities require review. The
+[planner](../tools/builder/plan.py) owns Cargo filters and combines consumers. Use the
+[runner](../tools/builder/test.py) to add commands. A declaration cannot supply a command.
+The queue, schedule, operations and file test modules include separate Rust files by behavior
+so that exact Cargo filters keep working. Their parent test files own shared fixtures.
+
+The Rust adapter owns [build tiers](../tools/builder/src/project.rs) and
+[installer dispatch](../tools/builder/src/main.rs). After changing targets, run
+`python3 -B tools/builder/targets.py` to update the generated
+[target inventory](../tools/builder/config/targets.json). The `workflow` check detects drift.
+Windows resource mapping stays in [the package configuration](../tools/builder/package/windows.json).
 
 ## Recording standalone commands
 

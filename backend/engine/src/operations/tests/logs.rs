@@ -1,0 +1,48 @@
+#[test]
+fn pending_helper_receipt_does_not_hide_the_final_log() -> Result<()> {
+    let mut db = setup();
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let scratch = root.join("attempt-1");
+    let logs = root.join("logs").join("J2.2");
+    std::fs::create_dir(&scratch)?;
+    std::fs::create_dir_all(&logs)?;
+    std::fs::write(scratch.join("script.log"), "running\n")?;
+    std::fs::write(logs.join("script.log"), "ALL DONE\n")?;
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [root.to_str()])?;
+    db.execute("INSERT INTO run_control(attempt_id,group_name,folder) VALUES(3,'worker',?)", [scratch.to_str()])?;
+    let show = Action::Show { jobs: vec!["J2.2".into()], lines: Some(1), follow: false };
+    assert_eq!(ask(&mut db, show.clone()).data["jobs"][0]["log"], json!(["script.log", "running"]));
+    db.execute("UPDATE attempt SET ended_at=? WHERE id=3", [now()])?;
+    finish(&mut db, "J2.2", None);
+    assert_eq!(number(&db, "SELECT count(*) FROM run_control WHERE attempt_id=3"), 1);
+    assert_eq!(ask(&mut db, show).data["jobs"][0]["log"], json!(["script.log", "ALL DONE"]));
+    Ok(())
+}
+
+#[test]
+fn show_tails_the_real_log_files_and_follow_reports_tens() {
+    let mut db = setup();
+    let folder = tempfile::tempdir().unwrap();
+    let logs = folder.path().join("logs/J2.2");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("script.log"), "start\nstep 4\n").unwrap();
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.path().canonicalize().unwrap().to_str()]).unwrap();
+    let shown = ask(&mut db, Action::Show { jobs: vec!["J2.2".into()], lines: Some(1), follow: false });
+    assert!(shown.message.contains("step 4 of 10"));
+    assert_eq!(shown.data["jobs"][0]["log"], json!(["script.log", "step 4"]));
+    let follow = ask(&mut db, Action::Show { jobs: vec!["J2".into()], lines: None, follow: true });
+    assert_eq!(follow.code, 4);
+    assert!(follow.message.contains("40%"));
+    std::fs::hard_link(logs.join("script.log"), folder.path().join("outside.log")).unwrap();
+    let action = Action::Show { jobs: vec!["J2.2".into()], lines: Some(1), follow: false };
+    let result = act(
+        &mut db,
+        BY,
+        &Request { context: context(), action },
+        &State::default(),
+        &Default::default(),
+        &mut Delivery::default(),
+    );
+    assert!(result.unwrap_err().to_string().contains("without links"));
+}

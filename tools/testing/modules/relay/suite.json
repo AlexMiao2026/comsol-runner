@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "relay",
+  "paths": [
+    "backend/engine/src/relay.rs",
+    "backend/engine/src/relay/**"
+  ],
+  "checks": [
+    "relay"
+  ],
+  "tier": 1
+}

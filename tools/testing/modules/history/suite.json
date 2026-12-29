@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "history",
+  "paths": [
+    "tools/builder/checks.py",
+    "tools/builder/host.py",
+    "tools/builder/lab.py",
+    "tools/builder/test.py",
+    "tools/check.py",
+    "tools/check_scenarios.py",
+    "tools/run_history.py",
+    "tools/scratch.py",
+    "tools/test_check_history.py",
+    "tools/builder/direct.py",
+    "tools/builder/windows.mjs",
+    "frontend/windows/package.json",
+    "frontend/mac/build.sh",
+    "tools/check_restart.ps1",
+    "tools/check_jobs.py",
+    "tools/check_bridge.py",
+    "tools/desktop/measure.py",
+    "tools/measure_engine.py",
+    "backend/engine/database/check.py"
+  ],
+  "checks": [
+    "workflow",
+    "history"
+  ],
+  "tier": 1,
+  "priority": 2
+}

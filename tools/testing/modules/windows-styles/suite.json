@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "windows-styles",
+  "paths": [
+    "frontend/windows/src/**/*.css"
+  ],
+  "checks": [
+    "pages-apart",
+    "colours"
+  ],
+  "tier": 1,
+  "priority": 1
+}

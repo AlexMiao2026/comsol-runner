@@ -13,6 +13,7 @@ from builder import host
 from builder.checks import Checks
 from builder.plan import CARGO, CHECKS, plan
 from scratch import scratch
+from testing.suites import load
 
 
 def changed():
@@ -58,6 +59,8 @@ def main(argv=None):
     parser.add_argument("action", choices=("plan", "run", "list"))
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--paths", nargs="+", action="extend")
+    scope.add_argument("--module", nargs="+", action="extend", default=[])
+    scope.add_argument("--check", nargs="+", action="extend", default=[])
     scope.add_argument("--rules", action="store_true")
     scope.add_argument("--full", action="store_true")
     parser.add_argument("--node", choices=("edit", "commit", "push", "release"), default="edit")
@@ -69,17 +72,17 @@ def main(argv=None):
         from builder.queue_entry import dispatch
         finish = dispatch("comsolrunner", __file__, options, receipt=True)
     if args.action == "list":
-        print(json.dumps({"checks": CHECKS}))
+        print(json.dumps({"checks": CHECKS, "modules": sorted(load(CHECKS))}))
         return 0
-    if args.node == "release" and args.rules:
+    if args.node == "release" and (args.rules or args.check or args.module):
         parser.error("Release requires the host regression.")
     node = "release" if args.full else args.node
-    paths = args.paths or ([] if args.rules or node == "release" else changed())
+    paths = args.paths or ([] if args.rules or args.module or args.check or node == "release" else changed())
     paths = [path.replace("\\", "/").removeprefix("./") for path in paths]
     if any(not p.strip() or PureWindowsPath(p).anchor or ".." in Path(p).parts for p in paths):
         raise ValueError("Use repository-relative paths.")
     paths = sorted({Path(path).as_posix() for path in paths})
-    result = plan(paths, node, args.rules)
+    result = plan(paths, node, args.rules, modules=args.module, checks=args.check)
     code = 0
     if args.action == "run":
         if node != "release" and (result["unknown"] or "regression" in result["checks"]):

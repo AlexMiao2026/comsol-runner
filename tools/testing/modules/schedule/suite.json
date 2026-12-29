@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "schedule",
+  "paths": [
+    "backend/engine/src/schedule.rs",
+    "backend/engine/src/schedule/**"
+  ],
+  "checks": [
+    "schedule"
+  ],
+  "tier": 1
+}

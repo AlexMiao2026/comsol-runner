@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "engine-shared",
+  "paths": [
+    "backend/engine/src/shared.rs",
+    "backend/engine/src/shared/**"
+  ],
+  "checks": [
+    "engine-shared",
+    "whole-way",
+    "engine"
+  ],
+  "tier": 2
+}

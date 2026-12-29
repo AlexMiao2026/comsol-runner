@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "swift",
+  "paths": [
+    "frontend/mac/**/*.swift"
+  ],
+  "checks": [
+    "pages-apart",
+    "swift"
+  ],
+  "tier": 1
+}

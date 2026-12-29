@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "adapter",
+  "paths": [
+    "tools/builder/**",
+    "builder.command",
+    "builder.bat"
+  ],
+  "checks": [
+    "workflow",
+    "adapter"
+  ],
+  "tier": 2
+}

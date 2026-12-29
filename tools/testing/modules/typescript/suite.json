@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "typescript",
+  "paths": [
+    "frontend/windows/src/**"
+  ],
+  "checks": [
+    "pages-apart",
+    "typescript"
+  ],
+  "tier": 1
+}

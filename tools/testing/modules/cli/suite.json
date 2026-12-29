@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "cli",
+  "paths": [
+    "backend/cli/src/**"
+  ],
+  "checks": [
+    "cli"
+  ],
+  "tier": 1
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "whole-way",
+  "paths": [
+    "backend/engine/tests/whole_way.rs"
+  ],
+  "checks": [
+    "whole-way"
+  ],
+  "tier": 2
+}

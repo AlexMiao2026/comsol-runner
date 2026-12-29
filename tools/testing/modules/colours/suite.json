@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "colours",
+  "paths": [
+    "tools/design_tokens.py",
+    "design/shared/look.css",
+    "frontend/mac/Shared/Tokens.swift",
+    "frontend/windows/src/shared/tokens.css"
+  ],
+  "checks": [
+    "colours"
+  ],
+  "tier": 2,
+  "priority": 2
+}

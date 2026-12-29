@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "design",
+  "paths": [
+    "design/**",
+    "backend/pages/example/**"
+  ],
+  "checks": [
+    "pages-apart",
+    "colours"
+  ],
+  "tier": 1
+}

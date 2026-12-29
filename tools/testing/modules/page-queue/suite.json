@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "page-queue",
+  "paths": [
+    "backend/pages/src/queue/**"
+  ],
+  "checks": [
+    "page-queue",
+    "window"
+  ],
+  "tier": 2,
+  "priority": 1
+}

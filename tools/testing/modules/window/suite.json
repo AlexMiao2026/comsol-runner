@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "window",
+  "paths": [
+    "backend/pages/tests/window.rs"
+  ],
+  "checks": [
+    "window"
+  ],
+  "tier": 1
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "shared",
+  "paths": [
+    "backend/shared/**"
+  ],
+  "checks": [
+    "shared",
+    "whole-way",
+    "cli",
+    "pages",
+    "window"
+  ],
+  "tier": 2
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "page-settings",
+  "paths": [
+    "backend/pages/src/settings/**"
+  ],
+  "checks": [
+    "page-settings",
+    "window"
+  ],
+  "tier": 2,
+  "priority": 1
+}
