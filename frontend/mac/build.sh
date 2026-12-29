@@ -30,7 +30,7 @@ fi
 rust="${CARGO_TARGET_DIR:-$root/target}/$profile"
 library="$rust/libcomsol_runner_mac.a"
 framework="$made/BackendFFI.xcframework"
-# The oldest macOS it runs on, as in Package.swift and Info.plist.
+# The oldest macOS it runs on, as in Package.swift, Info.plist and .cargo/config.toml.
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
 # Copies a file only if it is another one, so that Swift builds no more than it has to.

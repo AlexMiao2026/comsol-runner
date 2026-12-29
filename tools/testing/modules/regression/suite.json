@@ -2,6 +2,7 @@
   "version": 1,
   "id": "regression",
   "paths": [
+    ".cargo/config.toml",
     "Cargo.toml",
     "Cargo.lock",
     "backend/engine/src/shared/database.rs",

@@ -1,0 +1,5 @@
+[env]
+# The oldest macOS the runner supports, as in frontend/mac/Package.swift and Info.plist.
+# Every Cargo command gets the same value, so a Mac app build and the tests share one engine build.
+# Other systems ignore it.
+MACOSX_DEPLOYMENT_TARGET = "15.0"
