@@ -66,11 +66,8 @@ def main(argv=None):
     finish = None
     if args.action == "run":
         options = sys.argv[2:] if argv is None else argv[1:]
-        from runpy import run_path
-        helper = host.ROOT.parent.parent / "Rust_Tauri/builder_app" / "tools/project_queue.py"
-        helper = Path(os.environ.get("BUILDER_QUEUE_BRIDGE", helper))
-        if helper.is_file():
-            finish = run_path(str(helper))["enter"]("comsolrunner", __file__, options)
+        from builder.queue_entry import dispatch
+        finish = dispatch("comsolrunner", __file__, options, receipt=True)
     if args.action == "list":
         print(json.dumps({"checks": CHECKS}))
         return 0

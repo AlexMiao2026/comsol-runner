@@ -216,6 +216,15 @@ class Run:
             startedAt=started, parentRunId=self._parent if _matches(ID, self._parent) else None,
             host={"darwin": "macos", "win32": "windows", "linux": "linux"}.get(sys.platform, "other"),
             source=source if source in SOURCES else "unknown")
+        # Omit inconclusive bindings. A null link explicitly means local execution.
+        queue = os.environ.get("BUILDER_QUEUE_RUN_ID")
+        task = os.environ.get("BUILDER_QUEUE_TASK_ID")
+        if _matches(ID, queue):
+            self._data["queueRunId"] = queue
+            if _matches(ID, task):
+                self._data["queueTaskId"] = task
+        elif queue is None and os.environ.get("BUILDER_QUEUE_WORKER") != "1":
+            self._data["queueRunId"] = None
         category = "testing" if self._data["kind"] == "test" else "builder"
         project = self._root / "tools" / category / "running-history" / started[:7]
         mirror = mirror_directory() / started[:7]
@@ -303,6 +312,11 @@ class Run:
                 _scope.release()
 
 
+def require_caller():
+    if os.environ.get("RUN_HISTORY_SOURCE") not in SOURCES - {"unknown"}:
+        raise ValueError("Set RUN_HISTORY_SOURCE to codex, claude, cli, desktop, hook, ci or builder")
+
+
 def main(argv):
     import argparse
     import subprocess
@@ -328,6 +342,7 @@ def main(argv):
     name = executable if executable in tools else "direct"
     args["steps"] = [{"name": name, "status": "running"}]
     try:
+        require_caller()
         with Run(**{k: v for k, v in args.items() if v is not None}) as run:
             try:
                 code = subprocess.call(command, cwd=args["root"])

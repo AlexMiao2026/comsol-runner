@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from run_history import ID, PARENT, Run
+from run_history import ID, PARENT, Run, require_caller
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @contextmanager
 def standalone(stage, kind="test"):
+    require_caller()
     if ID.fullmatch(os.environ.get(PARENT, "")):
         yield None
         return
