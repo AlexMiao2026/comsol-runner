@@ -90,7 +90,7 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     engine.changed.pause = true;
     engine.refresh()?;
     engine.measure_waiting(&pool)?;
-    assert_eq!(engine.inputs.probes, 2);
+    assert_eq!(engine.inputs.probes, 2, "On Windows two probes need 12 GB of free commit");
     assert_eq!(engine.sizing.active.len(), 2);
     assert!(!engine.room_for_probe());
     assert!(engine.inputs.jobs["J3.1"].measuring && engine.inputs.jobs["J3.3"].measuring);
@@ -99,7 +99,9 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     planning::preview(&engine.db, &engine.state, &engine.inputs, &mut data, &mut String::new(), &[])?;
     assert!(data["plan"][0]["why"].as_str().unwrap().contains("Being measured"));
     // A newly runnable solve must win. Keep both reservations until their workers exit.
-    engine.db.execute("UPDATE job SET asked_cores=4 WHERE run=1", [])?;
+    // It books no more than the two probes hold, so it fits whenever they do. Otherwise the free
+    // Windows commit of the test computer decides whether it can start.
+    engine.db.execute("UPDATE job SET asked_cores=4, asked_memory_mb=8192 WHERE run=1", [])?;
     engine.changed.jobs = true;
     engine.refresh()?;
     assert!(engine.sizing.active.values().all(|a| a.control.cancelled()));
