@@ -162,22 +162,88 @@ def test_env(directory):
     return env
 
 
-def replay_tests(run):
-    # The replay_* tests return early in a normal cargo test so they never launch COMSOL.
+# The files with ignored engine cases that need the replay program, and the prefix of their cases:
+# 7 in the library and 11 in the program. Ordinary runs skip them, so an edit to one of these files
+# also selects the deferred replay check. Each prefix must match a passed case, so an empty one fails.
+REPLAY_FILES = {
+    "backend/engine/src/runs/worker/tests.rs": "runs::worker::tests::replay_",
+    "backend/engine/src/runs/worker/remote/tests.rs": "runs::worker::remote::tests::replay_",
+    "backend/engine/src/submission/tests.rs": "submission::tests::replay_",
+    "backend/engine/src/gateway/tests.rs": "gateway::tests::replay_",
+    "backend/engine/src/execution/remote_tests.rs": "execution::tests::remote_tests::replay_",
+    "backend/engine/src/engine/sizing_tests.rs": "engine::sizing::tests::replay_",
+    "backend/engine/src/shared/doors.rs": "shared::doors::replay_",
+}
+REPLAY_CASES = tuple(REPLAY_FILES.values())
+REPLAY_TARGETS = ("cargo", "test", "-p", "comsolq-engine", "--lib", "--bin", "comsolq-engine")
+LIVE_CASE = "commands_and_the_live_window_share_one_queue"
+CONTRACT_CASE = "the_page_knows_the_types_of_the_backend"
+
+
+def replay_program():
+    """The replay program in the build output, or why it cannot be used. Call only after the replay build passed."""
+    program = DEBUG / "examples" / f"replay{EXE}"
+    if not program.is_file() or not os.access(program, os.X_OK):
+        return None, [f"{program} is missing or cannot run. Build it with cargo build -p comsolq-engine --example replay."]
+    return program.resolve(strict=True), []
+
+
+def unlisted_replay(listing):
+    """Ignored replay cases in the output of `--ignored --list` that no prefix in REPLAY_CASES selects."""
+    names = (line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test"))
+    return sorted(name for name in names if "replay_" in name and not any(case in name for case in REPLAY_CASES))
+
+
+def replay_listed(env):
+    """A new ignored replay case outside the prefixes would never run, so name it before the run."""
+    done = subprocess.run([*REPLAY_TARGETS, "--", "--ignored", "--list"], cwd=ROOT, env=env,
+                          capture_output=True, text=True, encoding="utf-8")
+    if done.returncode:
+        return [f"Listing the ignored engine cases ended with {done.returncode}: {done.stderr.strip()[-2000:]}"]
+    return [f"The ignored case {name} matches no prefix in REPLAY_FILES in tools/builder/host.py."
+            for name in unlisted_replay(done.stdout)]
+
+
+def replay_tests(history):
+    # Only ignored cases with a replay prefix run, never every ignored case. Without a valid replay
+    # home and program each of them fails before it launches anything.
+    what = "Rust: worker, sizing and submission with replay"
+    program, problems = replay_program()
+    if problems:
+        history.inspect("replay-tests", what, lambda: problems)
+        return
     with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
-        env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
-        run("replay-tests", "Rust: worker, sizing and submission with replay", "cargo", "test", "-p", "comsolq-engine",
-            "--lib", "--bin", "comsolq-engine", "--", "::replay_", env=env)
+        env["COMSOLQ_REPLAY"] = str(program)
+        history.inspect("replay-list", "every ignored replay case has a prefix", lambda: replay_listed(env))
+        history.run("replay-tests", what, *REPLAY_TARGETS, "--", "--ignored", *REPLAY_CASES,
+                    env=env, filters=REPLAY_CASES)
 
 
-def live_pages(run):
+def live_pages(history):
+    what = "Rust: live pages and commands with replay"
+    program, problems = replay_program()
+    if problems:
+        history.inspect("live-pages", what, lambda: problems)
+        return
     with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
         env["COMSOLQ_TEST_BIN_DIR"] = str(DEBUG.resolve(strict=True))
-        env["COMSOLQ_REPLAY"] = str((DEBUG / "examples" / f"replay{EXE}").resolve(strict=True))
-        run("live-pages", "Rust: live pages and commands with replay", "cargo", "test", "-p", "comsolq-pages",
-            "--test", "live", "--", "--ignored", env=env)
+        env["COMSOLQ_REPLAY"] = str(program)
+        history.run("live-pages", what, "cargo", "test", "-p", "comsolq-pages", "--test", "live",
+                    "--", "--ignored", LIVE_CASE, env=env, filters=[LIVE_CASE])
+
+
+def blocked(history, *names):
+    """Steps that cannot run because a build they need failed. The failed build already fails the run."""
+    history.steps.extend({"name": name, "status": "blocked"} for name in names)
+    history.update(steps=history.steps)
+
+
+def workflow(run):
+    run("workflow", "selection and focused checks", sys.executable, "-B", "tools/builder/test_plan.py")
+    run("workflow-execution", "grouped Cargo checks and their evidence", sys.executable, "-B",
+        "tools/builder/test_execution.py")
 
 
 def by_command():
@@ -236,27 +302,39 @@ def project(history, rules_only):
     run = history.run
     run("package-helper", "Mac helper package", sys.executable, "-B", "tools/test_package_helper.py")
     run("scenarios", "scenario timing, solver tolerances and SSH routes", sys.executable, "-B", "tools/test_scenarios.py")
-    run("workflow", "selection and focused checks", sys.executable, "-B", "tools/builder/test_plan.py")
+    workflow(run)
     run("history", "check history", sys.executable, "-B", "tools/test_check_history.py")
     if WINDOWS:
         if not (ROOT / "frontend/windows/node_modules").exists():
             raise RuntimeError("First `npm ci` in frontend/windows.")
+        # Compare the generated contract before its consumer. vite:build checks TypeScript once.
+        with scratch("comsol-runner", "cq-") as directory:
+            run("windows-rust", "window for Windows: Rust and generated contract", "cargo", "test", "--locked",
+                "-p", "comsol-runner-windows", env=test_env(directory), filters=[CONTRACT_CASE])
         run("vite", "window for Windows: page", "npm", "run", "vite:build", cwd="frontend/windows", kind="build")
-    # Tauri's libraries for the Mac are not used, so the window for Windows is left out there.
-    here = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
     run("format", "Rust: format", "cargo", "fmt", "--all", "--check")
-    run("clippy", "Rust: lints", "cargo", "clippy", *here, "--all-targets", "--", "-D", "warnings")
+    # Tauri's libraries for the Mac are not used, so the window for Windows is left out there.
+    lint = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
+    run("clippy", "Rust: lints", "cargo", "clippy", *lint, "--all-targets", "--", "-D", "warnings")
+    # On Windows the tests of its window already ran before the page build.
     with scratch("comsol-runner", "cq-") as directory:
-        run("rust", "Rust: tests", "cargo", "test", *here, env=test_env(directory))
+        run("rust", "Rust: tests", "cargo", "test", "--workspace", "--exclude", "comsol-runner-windows",
+            env=test_env(directory))
     replay = run("replay", "Rust: replay", "cargo", "build", "-p", "comsolq-engine", "--example", "replay", kind="build")
     if replay:
-        replay_tests(run)
+        replay_tests(history)
+    else:
+        blocked(history, "replay-tests")
     if run("programs", "Rust: programs", "cargo", "build", kind="build"):
         history.inspect("command", "the engine by command", by_command, show_time=True)
         if replay:
-            live_pages(run)
+            live_pages(history)
             run("jobs", "jobs by command with replay", sys.executable, "tools/check_jobs.py")
             run("bridge", "queue and helper by command with replay", sys.executable, "tools/check_bridge.py")
+        else:
+            blocked(history, "live-pages", "jobs", "bridge")
+    else:
+        blocked(history, "command", "live-pages", "jobs", "bridge")
     run("database", "the database with 12,000 jobs", sys.executable, "backend/engine/database/check.py")
     if MAC:
         run("mac", "window for the Mac", "zsh", "frontend/mac/build.sh", kind="build")

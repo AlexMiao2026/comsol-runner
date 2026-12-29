@@ -5,6 +5,7 @@
     "backend/pages/src/jobs/**"
   ],
   "checks": [
+    "page-frame",
     "window"
   ],
   "tier": 2,

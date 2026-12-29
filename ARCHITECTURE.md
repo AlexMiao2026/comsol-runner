@@ -49,8 +49,9 @@ The engine's other folders follow a job from submission to collection.
    else on the pages, for both windows and for the command.
 4. **A front end decides nothing.** It knows how a page looks, its fixed labels, and which action belongs to
    which button. It uses `backend/pages`, never the engine.
-5. **Types cross over by themselves.** `frontend/windows/src/shared/contract.ts` is written by a test, the
-   Swift types by `frontend/mac/build.sh`. A field that is missing on one side does not compile.
+5. **Types cross over by themselves.** A test compares `frontend/windows/src/shared/contract.ts` with the
+   types of the pages and [renews it only when asked](docs/testing.md#what-a-page-edit-needs).
+   `frontend/mac/build.sh` writes the Swift types. A field that is missing on one side does not compile.
 6. **The HTML design owns the colours and dimensions.** Edit `design/shared/look.css` and run
    `py -3 tools/design_tokens.py` on Windows or `python3 tools/design_tokens.py` on a Mac. It writes
    `frontend/windows/src/shared/tokens.css` and `frontend/mac/Shared/Tokens.swift`. Both windows keep their

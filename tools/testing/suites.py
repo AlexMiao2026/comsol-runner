@@ -29,6 +29,8 @@ class Suite:
     checks: list[str]
     patterns: list[re.Pattern]
     execution: dict
+    # Work the selected checks cannot prove, such as prepared programs, a test feature or another host.
+    gaps: tuple[str, ...] = ()
 
 
 def _pattern(path):
@@ -47,7 +49,7 @@ def load(checks, root=MODULES):
         if (not isinstance(data, dict) or data.get("id") != name or not re.fullmatch("[a-z][a-z0-9_-]*", name)
                 or data.get("version") != 1 or type(data["version"]) is not int):
             raise ValueError(f"Invalid suite identity or version in {file}")
-        paths, names = data.get("paths"), data.get("checks")
+        paths, names, gaps = data.get("paths"), data.get("checks"), data.get("gaps", [])
         tier, priority = data.get("tier"), data.get("priority", 0)
         if (not isinstance(paths, list) or not paths or not isinstance(names, list) or not names
                 or not all(isinstance(key, str) and key in checks and key != "rules" for key in names)
@@ -55,17 +57,24 @@ def load(checks, root=MODULES):
                 or type(priority) is not int or (tier == 3) != (names == ["regression"])
                 or ("regression" in names and tier != 3)):
             raise ValueError(f"Invalid paths, checks or tier in {file}")
+        if not isinstance(gaps, list) or not all(isinstance(gap, str) and gap.strip() for gap in gaps):
+            raise ValueError(f"Invalid gaps in {file}")
         suites[name] = Suite(priority, tier, names, [_pattern(path) for path in paths],
-                             preference(data.get("execution", {})))
+                             preference(data.get("execution", {})), tuple(gaps))
     missing = set(checks) - {"rules"} - {n for suite in suites.values() for n in suite.checks}
     if missing:
         raise ValueError(f"No suite declares checks: {sorted(missing)}")
     return suites
 
 
-def route(path, suites):
-    if path.endswith(".md") or path in (".gitignore", ".gitattributes") or path.startswith("design/previews/"):
-        return 0, [], "standard"
+def review(path):
+    return path.endswith(".md") or path in (".gitignore", ".gitattributes") or path.startswith("design/previews/")
+
+
+def owner(path, suites):
+    """The suite that owns a path, or None. Review-only paths have no owner."""
+    if review(path):
+        return None
     matches = [suite for suite in suites.values() if any(p.fullmatch(path) for p in suite.patterns)]
     if not matches:
         return None
@@ -73,4 +82,11 @@ def route(path, suites):
     match = max(matches, key=lambda suite: suite.priority)
     if sum(suite.priority == match.priority for suite in matches) > 1:
         raise ValueError(f"Ambiguous module declarations for {path}")
-    return match.tier, match.checks, match.execution["preferredMode"]
+    return match
+
+
+def route(path, suites):
+    match = owner(path, suites)
+    if match:
+        return match.tier, match.checks, match.execution["preferredMode"]
+    return (0, [], "standard") if review(path) else None

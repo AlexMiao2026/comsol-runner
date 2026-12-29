@@ -6,6 +6,7 @@
   ],
   "checks": [
     "page-queue",
+    "page-frame",
     "window"
   ],
   "tier": 2,

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "page-queue-tests",
+  "paths": [
+    "backend/pages/src/queue/tests/*.rs",
+    "backend/pages/src/queue/schedule/tests/*.rs"
+  ],
+  "checks": [
+    "page-queue"
+  ],
+  "tier": 1,
+  "priority": 2
+}

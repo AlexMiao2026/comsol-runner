@@ -6,7 +6,13 @@
   ],
   "checks": [
     "links",
-    "scenarios"
+    "scenarios",
+    "engine",
+    "submission",
+    "replay"
   ],
-  "tier": 1
+  "tier": 2,
+  "gaps": [
+    "The sample script feeds the sizing and submission tests. The sizing, submission and gateway replay cases and the jobs and bridge clients also copy it; they run only in explicit host regression (tools/builder/test.py run --full). A changed sample does not permit a real solve."
+  ]
 }

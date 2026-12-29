@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "operations-tests",
+  "paths": [
+    "backend/engine/src/operations/tests/*.rs"
+  ],
+  "checks": [
+    "operations"
+  ],
+  "tier": 1,
+  "priority": 1
+}

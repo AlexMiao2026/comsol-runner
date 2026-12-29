@@ -21,13 +21,21 @@ def open_log(run_id):
     return os.fdopen(fd, "w", encoding="utf-8", newline="")
 
 
+# One libtest case line, for example "test files::tests::copy ... ok" or "... ignored, reason".
+CASE = re.compile(r"test (.+?) \.\.\. (ok|FAILED|ignored)\b")
+OUTCOMES = {"ok": "passed", "FAILED": "failed", "ignored": "ignored"}
+
+
 class Results:
     def __init__(self):
         self.counts = {}
-        self.cargo_passed = 0
+        # (name, outcome) for each Cargo case, in order. One process can report several targets.
+        self.cases = []
 
     def line(self, text):
-        if summary := re.match(r"Ran (\d+) tests? in ", text):
+        if case := CASE.match(text):
+            self.cases.append((case[1], case[2]))
+        elif summary := re.match(r"Ran (\d+) tests? in ", text):
             self.counts = {"tests": int(summary[1]), "skipped": 0, "failed": 0}
         elif self.counts and re.match(r"(?:OK|FAILED) \(", text):
             parts = dict(re.findall(r"(failures|errors|skipped|unexpected successes)=(\d+)", text))
@@ -35,9 +43,19 @@ class Results:
             self.counts["failed"] = sum(map(int, parts.values()))
         elif summary := re.match(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored", text):
             passed, failed, ignored = map(int, summary.groups())
-            self.cargo_passed += passed
             for key, value in (("tests", passed + failed + ignored), ("failed", failed), ("skipped", ignored)):
                 self.counts[key] = self.counts.get(key, 0) + value
+
+    def evidence(self, filters):
+        """Passed, failed and ignored cases for each filter. Ignored cases never count as passes."""
+        found = {}
+        for name in filters:
+            counts = dict.fromkeys(OUTCOMES.values(), 0)
+            for case, outcome in self.cases:
+                if name in case:
+                    counts[OUTCOMES[outcome]] += 1
+            found[name] = counts
+        return found
 
 
 def relay(command, cwd, env, log):

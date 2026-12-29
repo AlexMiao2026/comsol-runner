@@ -16,11 +16,8 @@
     "frontend/windows/package.json",
     "frontend/mac/build.sh",
     "tools/check_restart.ps1",
-    "tools/check_jobs.py",
-    "tools/check_bridge.py",
     "tools/desktop/measure.py",
     "tools/measure_engine.py",
-    "backend/engine/database/check.py",
     "tools/builder/queue_entry.py",
     "tools/builder/diagnostics.py"
   ],

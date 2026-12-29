@@ -1,6 +1,6 @@
 use super::*;
 use crate::shared::example;
-use comsolq_engine::runs::command::replay_home;
+use comsolq_engine::runs::command::{replay_home, required_replay_home};
 use comsolq_shared::work::{Changes, Choice, Context, Submit, Tell};
 use serde_json::json;
 use std::{fs, path::Path};
@@ -165,8 +165,9 @@ pub(crate) fn local(folder: &Path) -> Machine {
 
 // Only the explicit replay check starts a child. An ordinary cargo test can never start a real compiler.
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_submission() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let root = tempfile::tempdir_in(home)?;
     let project = root.path().join("fan-noise");
     fs::create_dir(&project)?;
@@ -276,8 +277,9 @@ fn replay_submission() -> Result<()> {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_again_keeps_the_original_project_and_rejects_a_stale_history_number() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let root = tempfile::tempdir_in(home)?;
     let project = root.path().join("fan-noise");
     fs::create_dir(&project)?;
@@ -317,8 +319,9 @@ fn replay_again_keeps_the_original_project_and_rejects_a_stale_history_number() 
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_model() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let root = tempfile::tempdir_in(home)?;
     let file = root.path().join("plate.mph");
     fs::write(&file, "[parameter] length=60\n[study] std1 sweep 8\n[study] std2 eigen 1\n[file] tip.csv\n")?;
@@ -398,8 +401,9 @@ fn replay_model() -> Result<()> {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_size_only() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let root = tempfile::tempdir_in(home)?;
     let file = root.path().join("TipSweep.java");
     let jobs = root.path().join("jobs");

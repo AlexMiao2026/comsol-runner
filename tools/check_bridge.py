@@ -7,9 +7,7 @@ Only private copies, local sockets and temporary job folders are used.
 
 import hashlib
 import json
-import os
 import shlex
-import shutil
 import sqlite3
 import subprocess
 import time
@@ -20,7 +18,8 @@ from pathlib import Path
 from threading import Barrier
 from typing import NamedTuple
 
-from check_jobs import CPU, DEBUG, EXE, SCRIPT
+from check_clients import private_env, private_programs
+from check_jobs import CPU, SCRIPT
 from scenarios.node import Node
 from scenarios.remote import bridge_command
 from scratch import scratch
@@ -60,14 +59,8 @@ class Bridge(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve(strict=True)
         self.queue, self.helper = root / "q", root / "h"
-        self.cli = root / f"comsolq{EXE}"
-        self.engine = root / f"comsolq-engine{EXE}"
-        replay = root / f"replay{EXE}"
-        for program in (self.cli, self.engine, replay):
-            source = DEBUG / "examples" if program == replay else DEBUG
-            shutil.copy(source / program.name, program)
+        self.cli, self.engine, replay = private_programs(root)
 
-        # No inherited credentials, agent sessions or login settings. Only the queue has a route.
         self.env, self.project = {}, {}
         for home in (self.queue, self.helper):
             home.mkdir()
@@ -75,10 +68,8 @@ class Bridge(unittest.TestCase):
             project.mkdir(parents=True)
             (project / "AGENTS.md").touch()
             self.project[home] = project
-            env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
-            env.update(HOME=str(root), USERPROFILE=str(root), TMP=str(root), TEMP=str(root), TMPDIR=str(root),
-                       COMSOLQ_HOME=str(home), COMSOLQ_REPLAY=str(replay))
-            self.env[home] = env
+            self.env[home] = private_env(root, home, replay)
+        # Only the queue has a route to the helper.
         self.env[self.queue]["COMSOLQ_REPLAY_HELPERS"] = json.dumps({"lab": str(self.helper)})
 
     def query(self, sql, *args):

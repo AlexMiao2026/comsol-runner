@@ -8,8 +8,6 @@ local processes and a temporary copy of the debug programs. No COMSOL installati
 import csv
 import hashlib
 import json
-import os
-import shutil
 import sqlite3
 import subprocess
 import time
@@ -18,11 +16,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from check_clients import ROOT, private_env, private_programs
 from scratch import scratch
 
-ROOT = Path(__file__).resolve().parent.parent
-DEBUG = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
-EXE = ".exe" if os.name == "nt" else ""
 SCRIPT = (ROOT / "docs/agents/TipSweep.java").read_bytes()
 CPU = ("--cores", "1", "--memory", "2", "--gpu", "off")
 
@@ -41,17 +37,8 @@ class Jobs(unittest.TestCase):
             (folder / "AGENTS.md").touch()
             (folder / "TipSweep.java").write_bytes(SCRIPT)
 
-        # Copy all three programs before starting anything, so a missing replay stops the check.
-        self.cli = root / f"comsolq{EXE}"
-        self.engine = root / f"comsolq-engine{EXE}"
-        replay = root / f"replay{EXE}"
-        for program in (self.cli, self.engine, replay):
-            source = DEBUG / "examples" if program == replay else DEBUG
-            shutil.copy(source / program.name, program)
-        # Do not pass the caller's session, credentials, settings or home to the engine or its children.
-        self.env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
-        self.env.update(HOME=str(root), USERPROFILE=str(root), TMP=str(root), TEMP=str(root), TMPDIR=str(root),
-                        COMSOLQ_HOME=str(self.home), COMSOLQ_REPLAY=str(replay))
+        self.cli, self.engine, replay = private_programs(root)
+        self.env = private_env(root, self.home, replay)
 
     def query(self, sql, *args):
         uri = (self.home / "runner.db").as_uri() + "?mode=ro"

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "database-check",
+  "paths": [
+    "backend/engine/database/check.py"
+  ],
+  "checks": [
+    "database"
+  ],
+  "tier": 1,
+  "priority": 2,
+  "gaps": [
+    "The database check runs the driver with 12,000 jobs in a temporary folder. Its timing lines do not sign off the 50 ms query budget."
+  ]
+}

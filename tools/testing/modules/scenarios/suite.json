@@ -3,9 +3,7 @@
   "id": "scenarios",
   "paths": [
     "tools/scenarios/**",
-    "tools/test_scenarios*",
-    "backend/engine/src/lab.rs",
-    "backend/pages/examples/lab_screen.rs"
+    "tools/test_scenarios*"
   ],
   "checks": [
     "scenarios",

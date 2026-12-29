@@ -5,6 +5,7 @@
     "backend/pages/src/projects/**"
   ],
   "checks": [
+    "page-frame",
     "window"
   ],
   "tier": 2,

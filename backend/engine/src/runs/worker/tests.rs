@@ -180,8 +180,9 @@ fn memory_retry_keeps_incomplete_exports_apart() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_usage_and_live_controls() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     let root = tempfile::tempdir_in(&home)?;
     let spec = fixture(root.path(), false, "slow")?;
     let usage = spec.category("logs").join(paths::USAGE);
@@ -222,8 +223,9 @@ fn replay_usage_and_live_controls() -> Result {
 
 // Only the explicit replay check starts a child. Even a bad fixture has no installation path.
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_failures_are_not_successful_exit_codes() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     for (case, reason) in [
         ("missing", "not written"),
         ("empty", "empty"),
@@ -248,8 +250,9 @@ fn replay_failures_are_not_successful_exit_codes() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_with_keep_changed_during_a_solve() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     let root = tempfile::tempdir_in(&home)?;
     let spec = fixture(root.path(), true, "")?;
     let (tx, rx) = channel();
@@ -269,8 +272,9 @@ fn replay_with_keep_changed_during_a_solve() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_reattach_by_journal_and_stop() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     for kill in [false, true] {
         let root = tempfile::tempdir_in(&home)?;
         let mut spec = fixture(root.path(), false, "slow")?;
@@ -335,8 +339,9 @@ fn interrupted_collection_recovers_only_the_same_files() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_completed_during_restart_does_not_launch_twice() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     let root = tempfile::tempdir_in(&home)?;
     let mut spec = fixture(root.path(), false, "")?;
     let (_tx, rx) = channel();

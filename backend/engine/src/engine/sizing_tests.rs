@@ -2,7 +2,7 @@ use super::*;
 use crate::engine::{Finished, Order};
 use crate::shared::example;
 use crate::{settings::Computer, submission};
-use comsolq_engine::runs::command::replay_home;
+use comsolq_engine::runs::command::required_replay_home;
 use comsolq_shared::work::{Action, Context, Measure, Request, Submit, Tell};
 use std::{fs, sync::mpsc::channel, time::Duration};
 
@@ -40,8 +40,9 @@ fn a_probe_needs_spare_capacity_even_before_a_solve_sends_its_first_sample() -> 
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let temp = tempfile::tempdir_in(home)?;
     let file = temp.path().join("TipSweep.java");
     fs::write(&file, include_str!("../../../../docs/agents/TipSweep.java"))?;

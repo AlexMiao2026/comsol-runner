@@ -52,47 +52,112 @@ Replace `plan` with `run` to execute the reviewed selection. Use `list` to disco
 For example, `plan --module files` includes both `files` and the engine integration check `whole-way`.
 Use `plan --check files operations` for those two unit filters alone. Use `--paths` for Swift source inputs.
 Choose only one selector. Regression still requires `--full` or `--node release`.
+Checks of one package and target share one Cargo process. Each of their filters still needs a
+passed case of its own, and an ignored case never counts.
 Bare `run`, Builder `test` and `tools/check.py` select staged, unstaged and non-ignored new files.
 Both sides of a move count. A clean tree and prose need review only. Batch related edits.
-Use the same evidence for `--node edit`, `commit` and `push` while inputs and consumers remain unchanged.
-Stop when that evidence covers the task. An unmapped path requires review before running.
+An unmapped path requires review before running. Stop when [the evidence](#reusing-evidence)
+covers the task.
 The commands emit one JSON document. Child stdout and stderr are tagged on stderr, including
 warnings on success. When present, `diagnosticRef` names the full private text log under the
 execution host's Builder General `run-history/comsolrunner-diagnostics/` directory, or under
 `comsolrunner-diagnostics/` in `RUN_HISTORY_DIR`. Redact tool output before sharing. The summary
 retains the first failing process code and individual step results. A cancellation stops subsequent
 checks. A negative exit code denotes a signal and the shell returns 128 plus its number.
-Check `status` and `gaps` as well as the exit code. An adapter check stays deferred until verified
+Check `status` and `gaps` as well as the exit code. The `adapter` and `replay` checks are
+deferred. A run that selects one ends `partial` with exit code 1 until that work is verified
 separately. A review needs no execution and an incomplete selection is blocked.
 
-Schedule and memory edits filter engine unit tests. Page logic includes the window consumer.
-Changes to shared messages include the engine, pages and CLI. Swift source checks cover syntax.
-Check native types and rendering separately when affected. Use the explicit Builder adapter
-verification for recipe changes. Missing checks remain incomplete. Database or cleanup changes
-require explicit host regression with `--node release` or `--full`. Builder `test full` also checks
-that build inputs are idle. Qualify releases on both hosts. Keep scenario runs separate.
-The normal Cargo filters skip replay work even if a replay case appears to pass. Host regression
-builds the replay executable and sets the required environment for replay and live page tests.
-The Windows contract test can refresh the generated TypeScript file. Check it on Windows.
+Schedule and memory edits filter engine unit tests. Changes to shared messages include the
+engine, pages and CLI. Use the explicit Builder adapter verification for recipe changes. Missing
+checks remain incomplete. Database or cleanup changes require explicit host regression with
+`--node release` or `--full`. Builder `test full` also checks that build inputs are idle. Qualify
+releases on both hosts. Keep scenario runs separate.
 Use explicit Mac host regression for `Package.swift`, the native bridge and app build inputs.
 The manifest sets target dependencies and needs a full Swift build to verify them.
+Host regression builds the replay executable and sets the required environment for replay and
+live page tests.
 The `manual` field lists individual Windows restart, research and desktop measurement inputs
 with the reason each needs separate verification. New, unmapped paths appear in `unknown`.
 Either field blocks the entire path selection, including a mixed or release selection.
 Preview and run a separate focused scope for the checks you can verify independently.
 Only run installation, real solves, remote jobs and measurements with separate authorization.
 
+### What a page edit needs
+
+The library tests are those inside `backend/pages/src`. The window test is
+`backend/pages/tests/window.rs`, which drives the pages through their public actions.
+
+| Edit | Proof |
+|---|---|
+| Logic of one page | Library and window tests. All five pages select `page-frame`, the library tests in `src/window.rs`. Queen, Files and Settings add their own filter. |
+| A Queen test file in `queue/tests/` or `queue/schedule/tests/` | `page-queue` alone. |
+| `window.rs` or what the pages share | All library tests, the window test and the CLI. |
+| What an action does in the engine, its files or watched updates | Also replay. The [live page test](../backend/pages/tests/live.rs) runs only in host regression. The planner does not ask for it, so decide this yourself. |
+| A field of a view or an action | Also native: the Windows contract test on Windows and the Mac bridge build on a Mac. |
+| TypeScript, Swift or styles of a window | `typescript`, `swift` or `colours`. `swift` checks syntax only. A deleted file, or a changed target, bridge or public type, needs a Mac build. Check the look with [visual checks](#visual-checks). |
+
+The Windows contract test compares `frontend/windows/src/shared/contract.ts` with the types of
+the pages and writes nothing. To renew the file on purpose, run this in PowerShell, then review
+the diff and run `npm run check` in `frontend/windows`.
+
+```powershell
+$env:COMSOLQ_REFRESH_CONTRACT = 1
+cargo test -p comsol-runner-windows --test contract
+Remove-Item Env:COMSOLQ_REFRESH_CONTRACT
+```
+
+Host regression on Windows runs this test before the page build, which checks TypeScript once.
+
+### Replay cases
+
+Engine tests named `replay_*` that need the replay program are ignored in ordinary Cargo runs.
+Asked for without a valid replay home, they fail. The other `replay_*` tests run as usual. Only
+host regression runs the ignored ones, using the prefixes in
+[`REPLAY_CASES`](../tools/builder/host.py), a private home and the replay program it just built.
+
+- Gateway has only replay cases. `plan --paths backend/engine/src/gateway.rs` selects `whole-way`
+  and the deferred check `replay`, so the run stays `partial`. Edits to the job or helper client
+  scripts and to `TipSweep.java` select `replay` too.
+- Runs, submission, execution, engine sizing and shared door edits run their other cases. `gaps`
+  names the replay cases left out. Such a run can pass, but it does not cover them. An edit to a
+  file in `REPLAY_FILES` also selects `replay`, so it stays `partial`.
+- Host regression first lists the ignored engine cases and fails if a `replay_` case matches no prefix.
+
+### Host regression replaces a focused selection
+
+A path that needs T3 replaces the focused checks with `regression`. The plan lists the replaced
+checks in `retained` and keeps the reasons and gaps of each path. `adapter` stays deferred. `--full`
+takes no path list, so it records that it certifies no particular change. To keep what each path
+asks for, run
+
+```text
+python3 -B tools/builder/test.py plan --paths Cargo.toml tools/builder/src/main.rs --node release --json
+```
+
+This example retains `adapter` and `workflow` and still needs
+`Builder verify comsolrunner`. Proof from one host says nothing about the other.
+
+### Reusing evidence
+
+Reuse a pass only while the sources, shared fixtures, dependencies, generated files, selected cases,
+host, features, profile and environment all stay the same. A commit, push or handoff without such a
+change needs no new run. After a later edit, repeat only the part it affects. A failed, partial,
+deferred, skipped or blocked step is never proof.
+
 ### Maintaining the selection
 
 Each [module](../tools/testing/modules/) declares repository paths, check IDs and the tier in
-`suite.json`. Optional `execution.preferredMode` is `quick` or `standard` (the default).
+`suite.json`. Optional `gaps` name work that those checks cannot prove.
+Optional `execution.preferredMode` is `quick` or `standard` (the default).
 Use Quick for independent, normally subsecond checks. An optional nonnegative integer
 `execution.expectedDurationMs` is an estimate and never stops a check. A single star matches within one path component and two stars match across directories.
 The highest priority wins when paths overlap. Equal top priorities require review. The
 [planner](../tools/builder/plan.py) owns Cargo filters and combines consumers. Use the
 [runner](../tools/builder/test.py) to add commands. A declaration cannot supply a command.
 The queue, schedule, operations and file test modules include separate Rust files by behavior
-so that exact Cargo filters keep working. Their parent test files own shared fixtures.
+so that exact Cargo filters keep working. Their parent test files own shared fixtures. An edit to
+one of these files alone selects its unit filter without the integration test.
 
 The Rust adapter owns [build tiers](../tools/builder/src/project.rs) and
 [installer dispatch](../tools/builder/src/main.rs). After changing targets, run
@@ -154,9 +219,11 @@ records partial coverage when the other checks pass. To test history in isolatio
 and attempts. A complete 48-job replay expects 42 successes, 4 planned failures and 2 stops across
 54 attempts. See [failure evidence](scenarios.md#evidence-and-limits) for individual cases.
 
-The four project levels below describe check scope. In particular, **T4 means local replay**.
-The [Level 4 Windows check](#windows-queue-with-local-comsol) starts real COMSOL on one computer.
-Use “T5 SSH replay” or “T5 real solves” to specify the two-computer mode.
+Tiers and levels are different scales. A tier names a run to ask for. The levels below describe
+how wide a check is, and the numbers do not match. **T4 is local replay** with stand-in solver
+output. Level 4 is [real runs](#windows-queue-with-local-comsol) that start COMSOL. Use “T5 SSH replay”
+or “T5 real solves” to specify the two-computer mode. The planner's `tier` field only goes from
+T0, review only, to T3.
 
 ## Which checks to run
 
@@ -167,9 +234,9 @@ Use “T5 SSH replay” or “T5 real solves” to specify the two-computer mode
 | 3. Build and regression | Major changes and release | Windows `py -3 tools/check.py --full`, Mac `python3 tools/check.py --full`. Require a clean exit. Check affected native consumers on each required host. Inspect windows separately. | About 1–2 minutes per system, compiler, disk and local database. Allow longer for a cold build. |
 | 4. Real runs | At the relevant [roadmap](../plan/roadmap.md) step | Follow that step's cases and compare results, files and remaining processes. Ask before running COMSOL on another computer. | Minutes to hours, COMSOL, memory and sometimes GPU |
 
-Level 3 includes rules, formatting, lint, tests, builds, command checks with replay and a database
-exercise. It runs no real solves. Add `--rules` for just the folder, dependency, colour and link
-checks and, when Node is available, the example comparison.
+Level 3 includes rules, formatting, lint, tests, the [replay cases](#replay-cases), builds, command
+checks with replay and a database exercise. It runs no real solves. Add `--rules` for just the folder,
+dependency, colour and link checks and, when Node is available, the example comparison.
 Record skipped checks. For a release or major change repeat all applicable levels and the checks below.
 
 ## Jobs without COMSOL
@@ -183,11 +250,14 @@ cargo test -p comsolq-engine --bin comsolq-engine -- submission:: operations:: f
 cargo test -p comsolq-engine --bin comsolq-engine -- execution:: engine:: settings::
 ```
 
+Gateway has only [replay cases](#replay-cases), so it has no line. These runs report other replay
+cases as ignored.
+
 The scheduler checks limits, order and previews on 10,000 seeded queues. Windows worker tests use
 local child processes to check memory limits, usage and suspension. The `whole_way` test above
 checks watches, a second engine, and settings and undo across a restart.
 
-After job changes run the level 2 [replay check](../tools/check_jobs.py). Allow about 20 seconds
+After job changes run the level 2 [replay check](../tools/check_jobs.py). Allow about 35 seconds
 after the build. On the Mac replace `py -3` with `python3`.
 
 ```text
@@ -196,16 +266,19 @@ cargo build -p comsolq-engine --example replay
 py -3 tools/check_jobs.py
 ```
 
-The script copies the programs into a fresh temporary folder for each case. The CLI, engine,
-database and file operations are real. Replay supplies synthetic compiler and solver output.
-All three cases passed on Windows in about 17 seconds.
+The script has six cases. Each copies the programs into a fresh temporary folder with the
+[shared client setup](../tools/check_clients.py). The CLI, engine, database and file operations are
+real. Replay supplies synthetic compiler and solver output.
 
+- A saved watch cursor resumes after an app and queue restart and replays both pause changes.
+- `progress` and `watch` report live job changes for one batch and for several projects.
 - A two-run batch checks previews, duplicates, project boundaries, messages, fetched file hashes,
   cleaning, undo and submitting a saved model.
 - Exit zero without `ALL DONE` must fail. A partial model must survive cleaning followed by a
   restart and undo.
+- A Cutoff stops a running job, which starts again afterwards and finishes.
 - A running job must finish in one attempt across a restart. A separate stopped job must keep
-  its note and partial model.
+  its note.
 
 These cases cannot verify COMSOL compilation, solver behaviour or numerical results.
 
@@ -230,6 +303,9 @@ Allow tens of seconds per integration check with local processes and temporary f
 - **Helper jobs and transfers.** Run `py -3 tools/check_bridge.py` after changes to routing,
   recovery or files. The [test](../tools/check_bridge.py) connects a queue and a helper in
   separate temporary homes through a local bridge. Only the queue may create a database.
+  Four cases start processes: a reconnecting watch, concurrent submissions, the helper's stop
+  and reconnect, and jobs with transfers both ways. Two more cases check the private folders and
+  need no build: `python3 -B tools/check_bridge.py BridgeFolders`.
   With solving paused, 33 CLI clients submit at once from both ends. All must succeed on
   the first try. Both `list` and the Queen view from `timeline --slots --json` must show the
   same 33 distinct waiting jobs on both clients, with no solve attempts.
@@ -245,7 +321,8 @@ Allow tens of seconds per integration check with local processes and temporary f
   The [package tests](../tools/test_package_helper.py) use temporary files and mock system
   commands. Check rejection of damaged packages, links, mismatched builds and existing
   queue or jobs folders. See the [owner's setup instructions](agents/commands.md#machine).
-- **Page actions.** After changes to pages or commands run the full level 3 check.
+- **Page actions.** When a change affects what an action does, run the full level 3 check.
+  See [what a page edit needs](#what-a-page-edit-needs).
   It sets `COMSOLQ_TEST_BIN_DIR` and `COMSOLQ_REPLAY` for the otherwise ignored
   [live test](../backend/pages/tests/live.rs). The CLI and Rust window share a temporary
   engine. For R16 the test pauses the queue and submits one batch of 300 runs. Changing its
@@ -337,7 +414,7 @@ This tests a controlled exit only. Forced crashes, login and reboot are outside 
 ## Visual checks
 
 For a page change update the [interactive draft](../design/index.html) first. Use the
-[example commands](../README.md#build-and-run) to open both real windows. Compare all four pages at
+[example commands](../README.md#build-and-run) to open both real windows. Compare all five pages at
 normal and minimum widths (400 on Windows, 960 on Mac). Check wrapping below 860 on Windows, readable
 labels, reachable controls, matching actions, at least 11 px text and 4.5:1 contrast. Allow several
 minutes per desktop. The example is read-only. Use the isolated engine and test files for
@@ -347,6 +424,7 @@ changes, removal previews and saved preferences.
 |---|---|
 | Queen | Try all four ranges and wheel zoom. Check that RAM bars and run times stay aligned when panning or compressing idle time. Toggle previews from rows and bars. Compare peak RAM with `comsolq show ID --json`. Check start and end times and reopen a collapsed Finished section from a bar. Check drag and keyboard reordering. Right-click a waiting row to edit resources or priority, then edit a single Next up run and verify its siblings stay unchanged. |
 | Jobs | Choose **Open in Jobs** on Queen. Verify the selected run's ID, log and controls. Filter the list by status, search and reverse it. Check that Queen keeps its own filters and preview. |
+| Projects | Search, reverse the order and try each status filter. Compare the counts and storage with the selected project. Choose a job filter, then another project: the filter returns to All. Open a job, then use View queue and View files. |
 | Files | Select a single file, then a folder. Check copied paths and partial ticks. Open Remove and verify the modal shows the expected paths, total and warnings. Escape must cancel. With isolated test files, confirm and undo, then compare file contents. |
 | Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Compare the recording interval, current RAM and pressure with `comsolq recording --json`. |
 
@@ -369,12 +447,15 @@ Use the same build profile and sample sizes. Finish all builds and tests first. 
 alone and record the versions, counts and timings.
 
 - **Database**. Run `py -3 backend/engine/database/check.py` (Mac uses `python3`). Allow about 20 seconds
-  and local disk for 12,000 jobs. Inspect query plans and timings. R8 allows at most 50 ms per panel
-  query. The script reports the median and longest of 15 samples per SQL query. The summary lists
-  repeated queries with any sample over 50 ms. The engine runs the startup query once, so its
-  timings appear separately from that limit. Timing overruns do not change the exit code.
-  `tools/check.py --full` prints the full timing report even when the check passes. This synthetic
-  workload covers selected SQL queries. Check actual panel requests separately before signing off R8.
+  and local disk for 12,000 jobs. It fails on accepted wrong data, a bad query plan, a changed job
+  order, a failed cleaning undo or damage after interrupted writes. Lines that start with `Timing`
+  show speed. R8 allows at most 50 ms per panel query. The script reports the median and longest of
+  15 samples per SQL query. It ends with `Functional: passed` and then `Timing: within budget` or
+  `Timing: over budget`, which lists repeated queries with any sample over 50 ms. The engine runs
+  the startup query once, so that query is outside the limit. An overrun still exits 0, so a passed
+  run does not sign off the budget. `tools/check.py --full` prints the full report too. This
+  synthetic workload covers selected SQL queries. Check actual panel requests separately before
+  signing off R8.
 - **Windows engine**. Save both earlier executables together. After `cargo build`, run
   `py -3 tools/measure_engine.py --bin-dir DIR` with that folder, then `py -3 tools/measure_engine.py`
   for the current debug build. Allow tens of seconds per temporary database. Record engine CPU time

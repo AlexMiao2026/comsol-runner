@@ -4,7 +4,7 @@ use crate::{
     shared::{example, history},
     submission,
 };
-use comsolq_engine::runs::command::replay_home;
+use comsolq_engine::runs::command::required_replay_home;
 use comsolq_shared::{
     State,
     connection::{Connection as Socket, Listener},
@@ -103,8 +103,9 @@ impl Pair {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_queued_inputs_survive_edits_before_preparation_or_transfer() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     for helper in [false, true] {
         let temp = tempfile::tempdir_in(&home)?;
         let root = temp.path().canonicalize()?;
@@ -171,8 +172,9 @@ fn clean(job: &str, kind: Kind) -> Action {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let jobs = tempfile::tempdir_in(home)?;
     let pair = Pair::new(jobs.path())?;
     let temp = tempfile::tempdir()?;
@@ -258,8 +260,9 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_fetch_protects_results_until_receiver_acknowledges() -> Result<()> {
-    let Some(home) = replay_home()? else { return Ok(()) };
+    let home = required_replay_home()?;
     let jobs = tempfile::tempdir_in(&home)?;
     let pair = Pair::new(jobs.path())?;
     let temp = tempfile::tempdir()?;

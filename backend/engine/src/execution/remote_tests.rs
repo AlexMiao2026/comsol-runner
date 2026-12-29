@@ -127,10 +127,9 @@ fn unregistered_offline_stale_and_wrong_mode_cannot_reserve() -> Result<()> {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_preview_uses_verified_helper_limits() -> Result<()> {
-    if comsolq_engine::runs::command::replay_home()?.is_none() {
-        return Ok(());
-    }
+    comsolq_engine::runs::command::required_replay_home()?;
     let db = completed_siblings()?;
     add_helper(&db)?;
     register(&db)?;
@@ -277,8 +276,9 @@ fn an_automatic_retry_can_move_to_a_larger_computer() -> Result<()> {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Result<()> {
-    let Some(home) = comsolq_engine::runs::command::replay_home()? else { return Ok(()) };
+    let home = comsolq_engine::runs::command::required_replay_home()?;
     let tmp = tempfile::tempdir_in(home)?;
     let folder = tmp.path().join("J2");
     for path in ["original", "other/J2.3", "results", "model", "logs"] {

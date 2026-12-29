@@ -188,6 +188,11 @@ pub fn replay_home() -> io::Result<Option<PathBuf>> {
     Ok(Replay::environment()?.map(|replay| replay.home))
 }
 
+/// For tests that need the replay program: a missing or invalid setting fails before anything starts.
+pub fn required_replay_home() -> io::Result<PathBuf> {
+    replay_home()?.ok_or_else(|| io::Error::other("Set COMSOLQ_REPLAY and COMSOLQ_HOME to run replay tests."))
+}
+
 fn check_name(name: &str, extension: &str) -> io::Result<()> {
     if name.contains(['/', '\\', ':', '\0'])
         || !name.ends_with(&format!(".{extension}"))

@@ -641,23 +641,100 @@ mod tests {
         (desk, inbox)
     }
 
+    /// The target of the run that the Queen has open, wherever its row is listed.
+    fn opened(view: &QueueView) -> Option<String> {
+        let rows = view.selected.as_deref().into_iter().chain(&view.active).chain(&view.rows).chain(&view.finished);
+        rows.filter_map(|row| row.detail.as_ref()).find_map(|detail| detail.controls.target.clone())
+    }
+
     #[test]
     fn projects_open_the_same_queue_filter_twice_and_scope_files() {
-        let (mut desk, _inbox) = example();
-        desk.act(Intent::Show { page: PageName::Projects });
-        let Some(Page::Projects(view)) = desk.view().page else { panic!() };
-        let detail = view.selected.unwrap();
-        assert!(!detail.runs.is_empty());
-        let name = detail.name;
-        for _ in 0..2 {
-            desk.act(Intent::ProjectQueue { name: name.clone() });
-            let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
-            assert!(queue.projects.iter().any(|p| p.choice.picked && p.choice.name == name));
+        use crate::projects::{ProjectFilter, ProjectMode};
+        let (mut desk, inbox) = example();
+        let projects = |desk: &mut Desk| {
             desk.act(Intent::Show { page: PageName::Projects });
+            let Some(Page::Projects(view)) = desk.view().page else { panic!() };
+            view.selected.unwrap()
+        };
+        let first = projects(&mut desk);
+        desk.act(Intent::Projects(ProjectsIntent::Runs { mode: ProjectMode::Active }));
+        assert_eq!(projects(&mut desk).mode, ProjectMode::Active);
+        // Only one project has a failed run, so the filter moves the selection and starts its runs anew.
+        desk.act(Intent::Projects(ProjectsIntent::Filter { filter: ProjectFilter::Failed }));
+        let failed = projects(&mut desk);
+        assert_ne!(failed.name, first.name);
+        assert_eq!(failed.mode, ProjectMode::All);
+        assert!(failed.runs.iter().any(|run| run.look == queue::Look::Failed));
+        assert!(failed.runs.iter().any(|run| run.look == queue::Look::Waiting));
+        desk.act(Intent::Projects(ProjectsIntent::Filter { filter: ProjectFilter::All }));
+        let kept = projects(&mut desk);
+        assert_eq!((kept.name.as_str(), kept.mode), (failed.name.as_str(), ProjectMode::All));
+
+        for name in [failed.name, first.name] {
+            let folders = desk.state.as_ref().unwrap().folders.iter().filter(|f| f.project == name).count();
+            for _ in 0..2 {
+                desk.act(Intent::ProjectQueue { name: name.clone() });
+                let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+                let picked: Vec<_> =
+                    queue.projects.iter().filter(|p| p.choice.picked).map(|p| &p.choice.name).collect();
+                assert_eq!(picked, [&name]);
+                let rows: Vec<_> = queue.active.iter().chain(&queue.rows).chain(&queue.finished).collect();
+                assert!(!rows.is_empty() && rows.iter().all(|row| row.project == name));
+                projects(&mut desk);
+                desk.act(Intent::ProjectFiles { name: name.clone() });
+                while let Ok(event) = inbox.try_recv() {
+                    desk.take(event);
+                }
+                let Some(Page::Files(files)) = desk.view().page else { panic!() };
+                let picked: Vec<_> = files.projects.iter().filter(|p| p.picked).map(|p| &p.name).collect();
+                assert_eq!(picked, [&name]);
+                assert_eq!(files.folders, words::plural(folders as i64, "job"));
+                projects(&mut desk);
+            }
         }
-        desk.act(Intent::ProjectFiles { name: name.clone() });
-        let Some(Page::Files(files)) = desk.view().page else { panic!() };
-        assert!(files.projects.iter().any(|p| p.picked && p.name == name));
+    }
+
+    #[test]
+    fn project_totals_count_history_once_and_keep_last_seen_runs_out_of_running() {
+        let (mut desk, _inbox) = example();
+        let count = |detail: &projects::ProjectDetail, label: &str| {
+            detail.counts.iter().find(|count| count.label == label).unwrap().value.clone()
+        };
+        let projects = |desk: &mut Desk| {
+            desk.act(Intent::Show { page: PageName::Projects });
+            let Some(Page::Projects(view)) = desk.view().page else { panic!() };
+            view
+        };
+        let before = projects(&mut desk);
+        let detail = before.selected.unwrap();
+        let shown_done = detail.runs.iter().filter(|run| run.look == queue::Look::Done).count();
+        assert_eq!(count(&detail, "Done"), shown_done.to_string());
+        assert_eq!(count(&detail, "Running"), "2");
+        assert_eq!(desk.view().title, "4 running, 34 waiting - COMSOL runner");
+
+        // The project's history includes the runs that are also shown as rows.
+        let state = desk.state.as_mut().unwrap();
+        let history = comsolq_shared::queue::RunCounts { done: 20, failed: 2, stopped: 1 };
+        state.project_counts.insert(detail.name.clone(), history);
+        let offline = state.jobs.iter().find(|job| job.is_active() && job.project == detail.name).unwrap();
+        let (offline, machine) = (offline.id.clone(), offline.machine.clone().unwrap());
+        state.machines.iter_mut().find(|m| m.id == machine).unwrap().online = false;
+
+        let after = projects(&mut desk);
+        let detail = after.selected.unwrap();
+        let totals: Vec<_> = ["Running", "Queued", "Done", "Failed", "Stopped"].map(|l| count(&detail, l)).into();
+        assert_eq!(totals, ["1", "12", "20", "2", "1"]);
+        let choice = after.choices.iter().find(|c| c.name == detail.name).unwrap();
+        assert_eq!(
+            (choice.summary.as_str(), choice.issue.as_str()),
+            ("1 running · 12 queued · 1 last seen", "2 failed")
+        );
+        assert_eq!(detail.runs.iter().find(|run| run.id == offline).unwrap().status, "Last seen");
+        // A project without history still counts its shown rows.
+        let unrecorded = after.choices.iter().find(|c| c.name == "layer-stack").unwrap();
+        assert_eq!(unrecorded.issue, "1 failed");
+        // The offline computer had two of the four running jobs.
+        assert_eq!(desk.view().title, "2 running, 34 waiting - COMSOL runner");
     }
 
     #[test]
@@ -705,26 +782,33 @@ mod tests {
         assert!(selected.preview.is_empty());
         assert_eq!(selected.detail.unwrap().controls.target.as_ref(), Some(&id));
         assert!(inbox.try_recv().is_err());
-        desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J141".into() }));
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J144".into() }));
         desk.take(inbox.try_recv().unwrap());
         desk.act(Intent::Show { page: PageName::Settings });
         let restored = queen(&mut desk);
         let row = restored.rows.iter().find(|r| !r.preview.is_empty()).unwrap();
         assert_eq!(row.detail.as_ref().unwrap().controls.target.as_ref(), Some(&id));
         desk.take(inbox.try_recv().unwrap());
+        // A new Queen selection and filter leave the Jobs selection alone, and the other way round.
+        desk.act(Intent::Queue(QueueIntent::Open { id: "J141".into() }));
+        desk.act(Intent::Queue(QueueIntent::Find { text: "fan".into() }));
+        assert_eq!(opened(&queen(&mut desk)).as_deref(), Some("J141"));
         desk.act(Intent::Show { page: PageName::Jobs });
         let Some(Page::Jobs(view)) = desk.view().page else { panic!() };
-        assert_eq!(view.selected.unwrap().id, "J141");
+        assert_eq!(view.selected.unwrap().id, "J144");
+        assert_eq!(opened(&queen(&mut desk)).as_deref(), Some("J141"));
     }
 
     #[test]
     fn jobs_opens_the_selected_run_and_filters_independently() {
         use crate::jobs::JobFilter;
         let (mut desk, _inbox) = example();
-        desk.act(Intent::Queue(QueueIntent::Find { text: "not a real job".into() }));
+        desk.act(Intent::Queue(QueueIntent::Open { id: "J143.4".into() }));
+        desk.act(Intent::Queue(QueueIntent::Find { text: "snap".into() }));
         desk.act(Intent::Show { page: PageName::Jobs });
         let Some(Page::Jobs(initial)) = desk.view().page else { panic!() };
         assert_eq!(initial.selected.unwrap().id, initial.rows[0].id);
+        assert!(initial.rows.iter().any(|row| row.id == "J141"), "the Queen search must not hide Jobs rows");
         assert_eq!(initial.rows.iter().filter(|row| row.picked).count(), 1);
 
         desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J143.4".into() }));
@@ -745,7 +829,8 @@ mod tests {
         assert!(empty.rows.is_empty() && empty.selected.is_none());
         desk.act(Intent::Show { page: PageName::Queue });
         let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
-        assert_eq!(queue.find, "not a real job");
+        assert_eq!(queue.find, "snap");
+        assert_eq!(opened(&queue).as_deref(), Some("J143.4"));
         desk.act(Intent::Jobs(JobsIntent::Inspect { id: "J143.4".into() }));
         let Some(Page::Jobs(reset)) = desk.view().page else { panic!() };
         assert_eq!(reset.filter, JobFilter::All);

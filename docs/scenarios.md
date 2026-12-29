@@ -166,6 +166,9 @@ T3 project checks -> 48 replay jobs -> shuffled mix and fault cases
                   -> optional 38 real solves -> replay waves -> Windows idle measurement
 ```
 
+The first phase runs `tools/builder/test.py run --full` once, and its failure stops the run.
+Do not run T3 just before it for the same inputs.
+
 For a shorter rehearsal, append `--soak-hours 0.25`. The driver starts waves for 15 minutes
 and finishes the last wave. The other phases keep their usual duration.
 For two computers, prepare the helper and append `--full` to the chosen T5 command without `--group`. Only the

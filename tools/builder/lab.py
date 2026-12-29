@@ -55,6 +55,10 @@ def arguments():
     return opts
 
 
+# The one host regression of a full run. It runs before the lab build, and its failure fails the run.
+PROJECT = (sys.executable, "-B", "tools/builder/test.py", "run", "--full")
+
+
 def command(*args):
     print("Running", *args, flush=True)
     subprocess.run(args, check=True, cwd=catalog.ROOT)
@@ -139,7 +143,7 @@ def run_scenarios(opts, groups, tags, tasks, history):
 
     try:
         if opts.full:
-            step("project", lambda: command(sys.executable, "-B", "tools/builder/test.py", "run", "--full"))
+            step("project", lambda: command(*PROJECT))
         step("build", build)
         step("workload", lambda: exercise("workload", workload))
         if opts.full:

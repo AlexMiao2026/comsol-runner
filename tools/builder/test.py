@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from builder import host
 from builder.checks import Checks, shell_code, termination
 from builder.queue_entry import MODES, dispatch, recorded_run, require_caller
-from builder.plan import CARGO, CHECKS, plan
+from builder.plan import CARGO, CHECKS, DEFERRED, plan
 from run_history import _outcome
 from scratch import scratch
 from testing.suites import MANUAL, load
@@ -28,13 +28,49 @@ def changed():
     return sorted(paths)
 
 
+def cargo_processes(names):
+    """Merge Cargo checks of one package and target into one process with several filters.
+
+    Arguments after "--" must be plain filters. Then the merged process runs the union of the
+    separate case sets and each filter keeps its own evidence. An unfiltered check absorbs the
+    filters of its target. Any option after "--", such as --ignored, keeps a process of its own.
+    """
+    groups = {}
+    for name in names:
+        args = CARGO[name]
+        split = args.index("--") if "--" in args else len(args)
+        target, tail = args[:split], args[split + 1:]
+        plain = not any(arg.startswith("-") for arg in tail)
+        group = groups.setdefault(tuple(target) if plain else ("own", name),
+                                  {"names": [], "target": target, "filters": [], "tail": [] if plain else tail})
+        group["names"].append(name)
+        for filter_ in (tail if plain else [arg for arg in tail if not arg.startswith("-")]) or [""]:
+            if filter_ not in group["filters"]:
+                group["filters"].append(filter_)
+    processes = []
+    for group in groups.values():
+        filters = group["filters"]
+        # A whole target runs every case, so the named filters only select evidence.
+        tail = group["tail"] or ([] if "" in filters else filters)
+        name = " ".join(group["names"])
+        if len(name) > 128:
+            name = f"{group['names'][0]} and {len(group['names']) - 1} more"
+        processes.append({"name": name, "checks": group["names"], "filters": filters,
+                          "args": [*group["target"], *(["--", *tail] if tail else [])]})
+    return processes
+
+
+def run_cargo(history, process):
+    with scratch("comsol-runner", "focus-") as folder:
+        history.run(process["name"], process["name"], "cargo", "test", "--locked", "-p", *process["args"],
+                    env=host.test_env(folder), filters=process["filters"], checks=process["checks"])
+
+
 def execute(history, name, paths):
     if name in ("regression", "rules"):
         host.project(history, name == "rules")
     elif name in CARGO:
-        with scratch("comsol-runner", "focus-") as folder:
-            history.run(name, name, "cargo", "test", "--locked", "-p", *CARGO[name],
-                        env=host.test_env(folder), require_cases=True)
+        run_cargo(history, *cargo_processes([name]))
     elif name in ("pages-apart", "colours", "links", "example"):
         history.inspect(name, name, getattr(host, name.replace("-", "_")))
     elif name == "typescript":
@@ -45,18 +81,35 @@ def execute(history, name, paths):
         if not files:
             raise ValueError("No Swift inputs remain. Review the removed files and affected callers.")
         history.run(name, name, "xcrun", "swiftc", "-frontend", "-parse", *files)
+    elif name == "workflow":
+        host.workflow(history.run)
+    elif name == "database":
+        # A synthetic SQLite database only. No engine and no COMSOL.
+        history.run(name, "the database with 12,000 jobs", sys.executable, "-B", "backend/engine/database/check.py")
     else:
-        script = {"workflow": "builder/test_plan", "history": "test_check_history",
-                  "package": "test_package_helper", "scenarios": "test_scenarios"}[name]
+        script = {"history": "test_check_history", "package": "test_package_helper",
+                  "scenarios": "test_scenarios"}[name]
         history.run(name, name, sys.executable, "-B", f"tools/{script}.py")
 
 
+def stage(checks):
+    """The recorded stage. Deferred steps run nothing, so they do not make a run focused."""
+    run = tuple(name for name in checks if name not in DEFERRED)
+    return {("rules",): "rules", ("regression",): "regression"}.get(run, "focused")
+
+
 def run_checks(history, paths, result):
+    processes = {name: process for process in cargo_processes([n for n in result["checks"] if n in CARGO])
+                 for name in process["checks"]}
     try:
         for name in result["checks"]:
-            if name == "adapter":
+            if name in DEFERRED:
                 history.steps.append({"name": name, "status": "deferred"})
                 history.update(steps=history.steps)
+            elif name in processes:
+                # The first check of a merged process runs it for all of its checks.
+                if processes[name]["checks"][0] == name:
+                    run_cargo(history, processes[name])
             else:
                 execute(history, name, paths)
     except KeyboardInterrupt:
@@ -65,14 +118,14 @@ def run_checks(history, paths, result):
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         history.say("Check failed", [str(error)])
         history.returncode = getattr(error, "returncode", 1)
-    skipped = any(step["status"] in ("skipped", "deferred") for step in history.steps)
+    skipped = any(step["status"] in ("skipped", "deferred", "blocked") for step in history.steps)
     if history.returncode and _outcome(history.returncode) == "cancelled":
         status = "cancelled"
     else:
         status = "failed" if history.wrong else "partial" if skipped else "passed"
     code = history.returncode or int(status != "passed")
     history.finish(status, **termination(code))
-    result.update(status=status, **termination(code))
+    result.update(status=status, steps=history.report(), **termination(code))
     if history.log:
         result.update(diagnosticRef=history.run_id + ".log", diagnosticsTruncated=False)
     return shell_code(code)
@@ -124,9 +177,9 @@ def main(argv=None):
         elif not result["checks"]:
             result["status"] = "review"
         else:
-            stage = {("rules",): "rules", ("regression",): "regression"}.get(tuple(result["checks"]), "focused")
             with redirect_stdout(sys.stderr), recorded_run(
-                Checks, host.ROOT, execution=result["execution"], stage=stage, tier=result["tier"], modules=result["checks"]
+                Checks, host.ROOT, execution=result["execution"], stage=stage(result["checks"]), tier=result["tier"],
+                modules=result["checks"]
             ) as history:
                 result.update(runId=history.run_id, steps=history.steps)
                 code = run_checks(history, paths, result)

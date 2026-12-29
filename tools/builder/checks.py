@@ -18,6 +18,8 @@ class Checks(Run):
         self.wrong = 0
         self.returncode = 0
         self.log = None
+        # Filter evidence by step index. The v1 history schema has no field for it.
+        self.details = {}
 
     def diagnostics(self):
         if self.log is None:
@@ -69,8 +71,11 @@ class Checks(Run):
             begin = time.monotonic()
             self.say(what, check(), time.monotonic() - begin if show_time else None)
 
-    def run(self, name, what, *command, cwd=".", env=None, kind="test", require_cases=False):
+    def run(self, name, what, *command, cwd=".", env=None, kind="test", filters=None, checks=None):
+        """Run one process as one step. With filters, each filter needs a passed case whose name
+        contains it, even on exit code 0. An empty filter accepts any passed case. Ignored cases never count."""
         with self.step(name, kind) as item:
+            index = len(self.steps) - 1
             begin = time.monotonic()
             log = self.diagnostics()
             print(f"--- {name} ---", file=log, flush=True)
@@ -83,12 +88,25 @@ class Checks(Run):
                 if not self.returncode or item["status"] == "cancelled":
                     self.returncode = code
                 problems.append(f"Signal {-code}" if code < 0 else f"Exit code {code}")
-            elif require_cases and not results.cargo_passed:
-                problems.append("No matching tests passed. Review the filter.")
+            if filters is not None:
+                evidence = results.evidence(filters)
+                self.details[index] = {**({"checks": list(checks)} if checks else {}), "filters": evidence}
+                for key, counts in evidence.items():
+                    print(f"{name}: filter {key!r}: {counts['passed']} passed, {counts['failed']} failed, "
+                          f"{counts['ignored']} ignored", file=log, flush=True)
+                if not code:
+                    problems += [f"Failed case {case}" for case, outcome in results.cases if outcome == "FAILED"]
+                    problems += [f"No passed test matches {key}" if key else "No matching tests passed. Review the filter."
+                                 for key, counts in evidence.items() if not counts["passed"]]
             self.say(what, problems, time.monotonic() - begin)
             if item["status"] == "cancelled":
                 raise KeyboardInterrupt
             return not problems
+
+    def report(self):
+        """Steps for the JSON summary with the cases of each filter. Run history keeps its v1 step fields."""
+        return [{**step, **self.details[index]} if index in self.details else step
+                for index, step in enumerate(self.steps)]
 
 
 def termination(code):

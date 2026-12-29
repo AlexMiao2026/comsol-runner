@@ -6,6 +6,7 @@
   ],
   "checks": [
     "page-settings",
+    "page-frame",
     "window"
   ],
   "tier": 2,

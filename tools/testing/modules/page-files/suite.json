@@ -6,6 +6,7 @@
   ],
   "checks": [
     "page-files",
+    "page-frame",
     "window"
   ],
   "tier": 2,

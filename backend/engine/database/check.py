@@ -1,8 +1,11 @@
 """Builds the database from schema.sql, fills it with years of work and tries it out.
 
 Checks that wrong data is refused, that the engine's queries never read a whole table (except one
-that it needs only when it starts), how long queries and writes take, that a cleaning can be undone,
-and that killing the engine while it writes loses nothing.
+that it needs only when it starts), that a cleaning can be undone, and that killing the engine while
+it writes loses nothing. A failure of one of these ends with an exit code other than 0.
+
+Also shows how long queries and writes take, on lines that start with "Timing". The last line says
+whether a repeated query was over its budget. That does not change the exit code.
 
     py -3 check.py
 """
@@ -22,6 +25,7 @@ SCHEMA = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
 JOBS, WAITING, STEPS = 12_000, 200, 40
 SECOND, MINUTE, HOUR, DAY = 1000, 60_000, 3_600_000, 86_400_000
 NOW = 1_797_900_000_000
+SAMPLES, LIMIT_MS = 15, 50  # LIMIT_MS is the budget for every sample of a repeated query
 
 
 def connect(path, synchronous="FULL"):
@@ -301,15 +305,13 @@ def timed(action, times):
 
 
 def check_queries(db):
+    """Checks every query plan, then times the queries. Returns the repeated ones over the budget."""
     counts = {t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("submission", "job", "step", "file", "event")}
     print("Rows:", ", ".join(f"{n:,} {t}" for t, n in counts.items()))
     partial = {name for name, sql in db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL") if " WHERE " in sql}
     job, project = db.execute("SELECT j.id, s.project FROM job j JOIN submission s ON s.id = j.submission_id JOIN attempt a ON a.job_id = j.id WHERE j.state = 'done' AND a.machine_id = 'win' ORDER BY j.ended_at LIMIT 1").fetchone()
     batch = db.execute("SELECT submission_id FROM job WHERE state = 'waiting' GROUP BY submission_id ORDER BY count(*) DESC LIMIT 1").fetchone()[0]
-    samples = 15
-    limit_ms = 50
-    over_limit = []
-    print(f"Queries ({samples} samples each), median and longest in ms:")
+    queries = {}
     for name, (sql, values) in QUERIES.items():
         values = [v.replace("{job}", job).replace("{project}", project).replace("{batch}", str(batch)) if isinstance(v, str) else v for v in values]
         plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, values)]
@@ -317,12 +319,17 @@ def check_queries(db):
             index = re.search(r"USING (?:COVERING )?INDEX (\w+)", line)
             if name != AT_START and line.startswith("SCAN") and not (index and index.group(1) in partial):
                 sys.exit(f"{name} reads a whole table: {line}")
-        median, longest = timed(lambda: db.execute(sql, values).fetchall(), samples)
+        queries[name] = sql, values
+    print(f"Query plans: {len(queries)} checked, no repeated query reads a whole table.")
+    over_limit = []
+    print(f"Timing, queries ({SAMPLES} samples each), median and longest in ms:")
+    for name, (sql, values) in queries.items():
+        median, longest = timed(lambda: db.execute(sql, values).fetchall(), SAMPLES)
         kind = "startup" if name == AT_START else "repeated"
         print(f"  {median:7.2f}  {longest:7.2f}  [{kind}] {name}, {len(db.execute(sql, values).fetchall())} rows")
-        if name != AT_START and longest > limit_ms:
-            over_limit.append(name)
-    print(f"Repeated queries over {limit_ms} ms:", ", ".join(over_limit) or "none")
+        if name != AT_START and longest > LIMIT_MS:
+            over_limit.append(f"{name} ({longest:.2f} ms)")
+    return over_limit
 
 
 # ------------------------------------------------------------------ writes
@@ -348,7 +355,7 @@ def check_writes(path):
             in_transaction(db, ("INSERT INTO step VALUES (?, ?, ?, 8.0, 3)", (attempt, n, NOW)),
                            ("UPDATE attempt SET steps_done = ?, percent = 50 WHERE id = ?", (n, attempt)))
         median, worst = timed(step, 300)
-        print(f"Save one solved step, {synchronous}: median {median:.2f} ms, longest {worst:.1f} ms")
+        print(f"Timing, save one solved step, {synchronous}: median {median:.2f} ms, longest {worst:.1f} ms")
         finish(db, job)
 
     waiting = [row[0] for row in db.execute("SELECT id FROM job WHERE state = 'waiting' AND priority = 2 ORDER BY place")]
@@ -358,7 +365,8 @@ def check_writes(path):
     median, _ = timed(lambda: in_transaction(db, ("UPDATE job SET place = place + 1 WHERE state = 'waiting' AND priority = 2 AND place >= ?", (place,)),
                                              ("UPDATE job SET place = ? WHERE id = ?", (place, moved))), 1)
     assert order() == [moved] + waiting[:-1], "Moving a job changed the order of others"
-    print(f"Move a job to the front of {len(waiting)}: {median:.1f} ms")
+    print(f"Order: a job moved to the front of {len(waiting)}, the others kept their order.")
+    print(f"Timing, that move: {median:.1f} ms")
 
     kept = lambda: db.execute("SELECT count(*), sum(bytes) FROM file WHERE state IN ('ready', 'bad')").fetchone()
     folders = [row[0] for row in db.execute("SELECT id FROM submission s WHERE NOT EXISTS (SELECT 1 FROM job WHERE submission_id = s.id AND ended_at IS NULL) ORDER BY id DESC LIMIT 50")]
@@ -368,11 +376,12 @@ def check_writes(path):
     gone = before[0] - kept()[0]
     back, _ = timed(lambda: in_transaction(db, *((UNDO_CLEANING, (folder, 5)) for folder in folders)), 1)
     assert gone > 0 and kept() == before, "Undoing a cleaning did not bring everything back"
-    print(f"Clean 2 categories of 50 folders, {gone:,} files: {median:.0f} ms, undo: {back:.0f} ms")
+    print(f"Cleanup undo: {gone:,} files deleted, all brought back.")
+    print(f"Timing, clean 2 categories of 50 folders: {median:.0f} ms, undo: {back:.0f} ms")
 
     copy = Path(path).with_name("copy.db")
     median, _ = timed(lambda: db.execute("VACUUM INTO ?", (str(copy),)), 1)
-    print(f"Backup: {median / 1000:.1f} s, {copy.stat().st_size / 1e6:.0f} MB")
+    print(f"Timing, backup: {median / 1000:.1f} s, {copy.stat().st_size / 1e6:.0f} MB")
     db.close()
 
 
@@ -404,7 +413,7 @@ def check_kill(path):
         saved, counted = db.execute("SELECT a.steps_done, (SELECT count(*) FROM step WHERE attempt_id = a.id) FROM attempt a WHERE job_id = 'J990000'").fetchone()
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert saved == counted >= confirmed, (saved, counted, confirmed)
-        print(f"Killed after {confirmed} confirmed writes: {saved} saved, file intact")
+        print(f"Interrupted writes: killed after {confirmed} confirmed writes, {saved} saved. Integrity: ok.")
         db.execute("DELETE FROM step WHERE attempt_id = (SELECT id FROM attempt WHERE job_id = 'J990000')")
         db.close()
 
@@ -416,11 +425,18 @@ if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
     from builder.direct import standalone
-    with standalone("database"), tempfile.TemporaryDirectory() as folder:
+    with standalone("database") as history, tempfile.TemporaryDirectory() as folder:
         check_rules()
         file = str(Path(folder) / "runner.db")
         with contextlib.closing(connect(file, "OFF")) as database:
             fill(database)
-            check_queries(database)
+            over_limit = check_queries(database)
         check_writes(file)
         check_kill(file)
+        print("Functional: passed (rules, query plans, order, cleanup undo, interrupted writes, integrity).")
+        if over_limit:
+            print(f"Timing: over budget. Repeated queries with a sample over {LIMIT_MS} ms: {', '.join(over_limit)}.")
+        else:
+            print(f"Timing: within budget. No sample of a repeated query was over {LIMIT_MS} ms.")
+        if history:  # a run that passed must not read as one that met the budget
+            history.update(results={"queriesOverBudget": len(over_limit)})

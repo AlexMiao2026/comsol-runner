@@ -126,8 +126,9 @@ fn a_partial_line_is_never_offered_twice() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     let tmp = tempfile::tempdir_in(home)?;
     let helper = tmp.path().join("helper");
     let mut spec = job(tmp.path(), true, "")?;
@@ -233,8 +234,9 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
-    let Some(home) = command::replay_home()? else { return Ok(()) };
+    let home = command::required_replay_home()?;
     let tmp = tempfile::tempdir_in(home)?;
     let helper = tmp.path().join("helper");
     let mut spec = job(tmp.path(), false, "slow")?;

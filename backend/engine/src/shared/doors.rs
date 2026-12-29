@@ -99,13 +99,12 @@ fn serve<T, G>(
 }
 
 #[test]
+#[ignore = "needs the replay program; run by host regression"]
 fn replay_file_command_stays_active_through_capture_and_refusal() -> super::Result<()> {
     use comsolq_shared::work::{self, Action, Context, Measure};
     use std::fs;
 
-    if comsolq_engine::runs::command::replay_home()?.is_none() {
-        return Ok(());
-    }
+    comsolq_engine::runs::command::required_replay_home()?;
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;
     let model = root.join("plate.mph");

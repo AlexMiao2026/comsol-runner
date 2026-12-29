@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "lab",
+  "paths": [
+    "backend/engine/src/lab.rs",
+    "backend/pages/examples/lab_screen.rs"
+  ],
+  "checks": [
+    "scenarios",
+    "history"
+  ],
+  "tier": 1,
+  "gaps": [
+    "Lab Rust sources compile only with the test-lab feature in the separate lab build. Build them with tools/check_scenarios.py when approved. This request builds nothing, solves nothing and uses no other computer."
+  ]
+}

@@ -1,5 +1,5 @@
-// What the pages show and what can be done on them, from backend/pages. Do not change this file:
-// `cargo test -p comsol-runner-windows` writes it.
+// What the pages show and what can be done on them, from backend/pages. Do not change this file.
+// Renew it with `COMSOLQ_REFRESH_CONTRACT=1 cargo test -p comsol-runner-windows --test contract`.
 
 /**
  * One computer.
