@@ -2,7 +2,8 @@
   "version": 1,
   "id": "pages",
   "paths": [
-    "backend/pages/src/**"
+    "backend/pages/src/**",
+    "backend/pages/Cargo.toml"
   ],
   "checks": [
     "pages",

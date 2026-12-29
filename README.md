@@ -62,13 +62,19 @@ last progress the Mac reported.
 
 Use Rust 1.95 or newer and Python 3.9 or newer. Windows also needs the Python launcher,
 Node 22.12 or newer and Microsoft's C++ Build Tools. On the Mac use Xcode.
-For registered builds, start with Builder. The [recording guide](docs/testing.md#recording-standalone-commands)
+For registered builds, start in the Builder App checkout with `./builder catalog --json` and
+`./builder plan build comsolrunner dist --json` (use `.\builder.cmd` on Windows). Set
+`RUN_HISTORY_SOURCE` before execution. The [recording guide](docs/testing.md#recording-standalone-commands)
 covers commands run independently, including the Cargo examples below.
 
 ### With Builder
 
-If you use the shared Builder, choose **R** in Builder General or use the launcher in this
-repository. The launcher looks for `Rust_Tauri/builder_app/engine` under a parent folder. Set `BUILDER_HOME`
+After reviewing the plan, use `./builder build comsolrunner dist --json` in Builder App.
+For [focused checks](docs/testing.md#daily-selection), preview `python3 -B tools/builder/test.py plan`
+in this repository and replace `plan` with `run` for the same selection.
+
+The launchers in this repository call Builder General directly. Choose **R** in Builder General
+or use its launcher. The launcher looks for `Rust_Tauri/builder_app/engine` under a parent folder. Set `BUILDER_HOME`
 to the Builder folder if it lives elsewhere.
 
 | Task | Windows | Mac |

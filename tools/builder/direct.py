@@ -6,7 +6,8 @@ from pathlib import Path
 import sys
 import unittest
 
-from run_history import ID, PARENT, Run, require_caller
+from builder.queue_entry import execution, recorded_run, require_caller
+from run_history import ID, PARENT, Run
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +19,8 @@ def standalone(stage, kind="test"):
     if ID.fullmatch(os.environ.get(PARENT, "")):
         yield None
         return
-    with Run(ROOT, "comsolrunner", kind=kind, stage=stage, modules=[stage]) as history:
+    with recorded_run(Run, ROOT, "comsolrunner", execution=execution([], "direct"),
+                      kind=kind, stage=stage, modules=[stage]) as history:
         print(f"Run ID: {history.run_id}", file=sys.stderr)
         yield history
 

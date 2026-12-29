@@ -6,7 +6,22 @@
     "Cargo.lock",
     "backend/engine/src/shared/database.rs",
     "backend/engine/src/files/clean.rs",
-    "backend/engine/database/**"
+    "backend/engine/database/**",
+    "backend/engine/Cargo.toml",
+    "backend/engine/examples/replay.rs",
+    "backend/engine/examples/replay/**",
+    "backend/engine/src/main.rs",
+    "backend/engine/src/lib.rs",
+    "backend/pages/tests/live.rs",
+    "frontend/mac/Package.swift",
+    "frontend/mac/App/Info.plist",
+    "frontend/mac/App/icon.icns",
+    "frontend/mac/bridge/**",
+    "frontend/windows/index.html",
+    "frontend/windows/package-lock.json",
+    "frontend/windows/src-tauri/**",
+    "frontend/windows/vite.config.ts",
+    "rustfmt.toml"
   ],
   "checks": [
     "regression"

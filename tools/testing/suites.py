@@ -5,8 +5,21 @@ import json
 from pathlib import Path, PureWindowsPath
 import re
 
+from builder.queue_entry import preference
+
 
 MODULES = Path(__file__).with_name("modules")
+
+# Name individual inputs so new scripts still require a selection decision.
+MANUAL = {
+    "backend/engine/src/restart_probe.rs": "The Windows restart probe uses a temporary scheduled task and a real solve.",
+    **{f"research/{name}.py": "Research analysis reads private run logs. Review the data scope first."
+       for name in ("measure_alarms", "measure_history")},
+    **{f"research/{name}.py": "Memory research runs real Windows solves. Review solver use and outputs first."
+       for name in ("memory_cases", "memory_request")},
+    **{f"tools/desktop/{name}": "Desktop measurements need an isolated performance session on the target host."
+       for name in ("Energy.cs", "page.mjs", "sample.m", "sample.ps1")},
+}
 
 
 @dataclass(frozen=True)
@@ -15,6 +28,7 @@ class Suite:
     tier: int
     checks: list[str]
     patterns: list[re.Pattern]
+    execution: dict
 
 
 def _pattern(path):
@@ -41,7 +55,8 @@ def load(checks, root=MODULES):
                 or type(priority) is not int or (tier == 3) != (names == ["regression"])
                 or ("regression" in names and tier != 3)):
             raise ValueError(f"Invalid paths, checks or tier in {file}")
-        suites[name] = Suite(priority, tier, names, [_pattern(path) for path in paths])
+        suites[name] = Suite(priority, tier, names, [_pattern(path) for path in paths],
+                             preference(data.get("execution", {})))
     missing = set(checks) - {"rules"} - {n for suite in suites.values() for n in suite.checks}
     if missing:
         raise ValueError(f"No suite declares checks: {sorted(missing)}")
@@ -50,9 +65,7 @@ def load(checks, root=MODULES):
 
 def route(path, suites):
     if path.endswith(".md") or path in (".gitignore", ".gitattributes") or path.startswith("design/previews/"):
-        return 0, []
-    if path == "frontend/mac/Package.swift":
-        return None
+        return 0, [], "standard"
     matches = [suite for suite in suites.values() if any(p.fullmatch(path) for p in suite.patterns)]
     if not matches:
         return None
@@ -60,4 +73,4 @@ def route(path, suites):
     match = max(matches, key=lambda suite: suite.priority)
     if sum(suite.priority == match.priority for suite in matches) > 1:
         raise ValueError(f"Ambiguous module declarations for {path}")
-    return match.tier, match.checks
+    return match.tier, match.checks, match.execution["preferredMode"]

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 import check
 import check_scenarios
-from builder import direct, host, lab
+from builder import direct, host, lab, test
 from scratch import scratch
 
 
@@ -29,7 +29,7 @@ class HistoryTests(unittest.TestCase):
         self.addCleanup(stack.close)
         for change in (patch.object(host, "ROOT", self.root), patch.object(lab.catalog, "ROOT", self.root),
                        patch.dict(os.environ, RUN_HISTORY_DIR=str(self.mirror), RUN_HISTORY_SOURCE="ci",
-                                  RUN_HISTORY_PARENT_ID="outer"),
+                                  RUN_HISTORY_PARENT_ID="outer", CI="1", BUILDER_QUEUE_WORKER="0"),
                        patch.object(lab, "build"), patch.object(lab, "Lab"),
                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
             stack.enter_context(change)
@@ -60,6 +60,73 @@ class HistoryTests(unittest.TestCase):
         lab.build.assert_not_called()
         self.assertFalse(self.mirror.exists())
         self.assertFalse((self.root / "tools").exists())
+
+    def test_scenario_execution_requires_a_known_source_before_work(self):
+        for source in (None, "invalid"):
+            with patch.dict(os.environ):
+                if source is None:
+                    os.environ.pop("RUN_HISTORY_SOURCE", None)
+                else:
+                    os.environ["RUN_HISTORY_SOURCE"] = source
+                self.invoke("--group", "mix")
+                for action in ("--build-only", "--run"):
+                    with self.assertRaisesRegex(ValueError, "RUN_HISTORY_SOURCE"):
+                        self.invoke(action)
+        lab.build.assert_not_called()
+        self.assertFalse(self.mirror.exists())
+        self.assertFalse((self.root / "private").exists())
+
+    def child(self, body, *checks):
+        def execute(history, name, paths):
+            history.run(name, name, sys.executable, "-B", "-X", "utf8", "-c", body)
+
+        with patch.object(test, "execute", execute), redirect_stdout(io.StringIO()) as output, \
+                redirect_stderr(io.StringIO()) as diagnostics:
+            code = test.main(["run", "--check", *checks, "--mode", "direct"])
+        result = json.loads(output.getvalue())
+        record = self.records()["focused"]
+        self.assertEqual(result["steps"], record["steps"])
+        self.assertEqual(record["executionMode"], "direct")
+        self.assertIsNone(record["queueRunId"])
+        self.assertEqual(record["diagnosticRef"], result["diagnosticRef"])
+        log = self.mirror / "comsolrunner-diagnostics" / result["diagnosticRef"]
+        if os.name == "posix":
+            self.assertEqual(log.stat().st_mode & 0o077, 0)
+        return code, record, diagnostics.getvalue(), log.read_text("utf-8")
+
+    def test_both_streams_and_early_failure_survive_long_output(self):
+        code, record, live, log = self.child(
+            "import sys\n"
+            "print('warning: private-value', file=sys.stderr)\n"
+            "print('Traceback fixture.py:7:4 AssertionError first')\n"
+            "print('x' * 25000 + chr(20013))\n"
+            "for i in range(60): print('line', i)\n"
+            "print('AssertionError last', file=sys.stderr)\n"
+            "print('Ran 3 tests in 0.012s', file=sys.stderr)\n"
+            "print('FAILED (failures=2, skipped=1)', file=sys.stderr)\n"
+            "sys.exit(7)", "workflow")
+        self.assertEqual((code, record["exitCode"], record["status"]), (7, 7, "failed"))
+        self.assertEqual(record["steps"][0]["results"], {"exitCode": 7, "tests": 3, "failed": 2, "skipped": 1})
+        for text in (live, log):
+            for marker in ("[stderr] warning: private-value", "[stdout] Traceback fixture.py:7:4",
+                           "AssertionError first", "x" * 25000 + chr(20013), "line 59", "AssertionError last"):
+                self.assertIn(marker, text)
+
+    def test_success_warning_and_partial_verification(self):
+        code, record, live, log = self.child("import sys; print('warning: private-value', file=sys.stderr)",
+                                             "workflow", "adapter")
+        self.assertEqual((code, record["status"]), (1, "partial"))
+        self.assertEqual([item["status"] for item in record["steps"]], ["deferred", "passed"])
+        self.assertIn("[stderr] warning: private-value", live)
+        self.assertIn("[stderr] warning: private-value", log)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signals")
+    def test_child_signal_cancels_remaining_steps(self):
+        code, record, _, _ = self.child("import os, signal; os.kill(os.getpid(), signal.SIGTERM)",
+                                         "package", "workflow")
+        self.assertEqual((code, record["exitCode"], record["signal"], record["status"]), (143, -15, 15, "cancelled"))
+        self.assertEqual(len(record["steps"]), 1)
+        self.assertEqual(record["steps"][0]["results"]["signal"], 15)
 
     def test_no_abbreviated_live_or_full_flags(self):
         for args in (("--r",), ("--run", "--f"), ("--b",),
@@ -93,6 +160,13 @@ class HistoryTests(unittest.TestCase):
         record = self.records()["lab"]
         self.assertEqual((record["kind"], record["status"]), ("build", "passed"))
         self.assertEqual(record["steps"][0]["kind"], "build")
+
+    def test_scenario_build_preserves_process_exit(self):
+        lab.build.side_effect = subprocess.CalledProcessError(19, ["private-value"])
+        with patch.object(sys, "argv", ["check_scenarios.py", "--build-only"]):
+            self.assertEqual(check_scenarios.cli(), 19)
+        record = self.records()["lab"]
+        self.assertEqual((record["status"], record["exitCode"], record["executionMode"]), ("failed", 19, "direct"))
 
     def test_scenario_mode_and_private_report_stay_separate(self):
         lab.Lab.return_value.open.return_value = nullcontext(Mock())
@@ -165,6 +239,7 @@ class StandaloneTests(unittest.TestCase):
         return rows
 
     def test_standalone_suite_ignores_help_and_uses_parent(self):
+        self.copy("tools/builder/queue_entry.py")
         path = self.copy("tools/builder/direct.py")
         script = path.parents[1] / "sample.py"
         script.write_text("from builder.direct import suite\nimport unittest\nclass T(unittest.TestCase):\n"

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "links",
+  "paths": [
+    "docs/agents/TipSweep.java"
+  ],
+  "checks": [
+    "links",
+    "scenarios"
+  ],
+  "tier": 1
+}

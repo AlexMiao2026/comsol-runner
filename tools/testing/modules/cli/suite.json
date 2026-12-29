@@ -2,7 +2,8 @@
   "version": 1,
   "id": "cli",
   "paths": [
-    "backend/cli/src/**"
+    "backend/cli/src/**",
+    "backend/cli/Cargo.toml"
   ],
   "checks": [
     "cli"

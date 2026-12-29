@@ -1,12 +1,12 @@
 """Step reporting for project and scenario checks."""
 
 from contextlib import contextmanager
-import re
 import shutil
 import subprocess
 import time
 
-from run_history import Run
+from builder.diagnostics import open_log, relay
+from run_history import Run, _outcome
 
 
 class Checks(Run):
@@ -16,6 +16,27 @@ class Checks(Run):
         super().__init__(root, "comsolrunner", **metadata)
         self.steps = []
         self.wrong = 0
+        self.returncode = 0
+        self.log = None
+
+    def diagnostics(self):
+        if self.log is None:
+            self.log = open_log(self.run_id)
+            self.update(diagnosticRef=self.run_id + ".log")
+        return self.log
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            if isinstance(exc, subprocess.CalledProcessError):
+                self.finish(_outcome(exc.returncode), **termination(exc.returncode))
+            elif isinstance(exc, KeyboardInterrupt):
+                self.finish("cancelled", exitCode=130)
+        finally:
+            try:
+                super().__exit__(exc_type, exc, traceback)
+            finally:
+                if self.log:
+                    self.log.close()
 
     @contextmanager
     def step(self, name, kind="test"):
@@ -30,7 +51,8 @@ class Checks(Run):
             item["status"] = "cancelled" if isinstance(error, KeyboardInterrupt) else "failed"
             raise
         else:
-            item["status"] = "failed" if self.wrong > before else "passed"
+            if item["status"] == "running":
+                item["status"] = "failed" if self.wrong > before else "passed"
         finally:
             item["durationMs"] = (time.monotonic_ns() - start) // 1_000_000
             self.update(steps=self.steps)
@@ -39,6 +61,7 @@ class Checks(Run):
         self.wrong += len(problems)
         print(("WRONG " if problems else "ok    ") + what + (f"  ({seconds:.0f} s)" if seconds else ""), flush=True)
         for problem in problems:
+            print(f"{what}: {problem}", file=self.diagnostics(), flush=True)
             print("      " + problem.replace("\n", "\n      "))
 
     def inspect(self, name, what, check, show_time=False):
@@ -46,26 +69,35 @@ class Checks(Run):
             begin = time.monotonic()
             self.say(what, check(), time.monotonic() - begin if show_time else None)
 
-    def run(self, name, what, *command, cwd=".", env=None, show_output=False, kind="test",
-            require_cases=False):
+    def run(self, name, what, *command, cwd=".", env=None, kind="test", require_cases=False):
         with self.step(name, kind) as item:
             begin = time.monotonic()
-            done = subprocess.run([shutil.which(command[0]) or command[0], *command[1:]], cwd=self._root / cwd, env=env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            if summaries := list(re.finditer(r"(?m)^Ran (\d+) tests? in ", done.stdout)):
-                summary = summaries[-1]
-                skipped = re.search(r"skipped=(\d+)", done.stdout[summary.end():])
-                item["results"] = {"tests": int(summary[1]), "skipped": int(skipped[1]) if skipped else 0}
-            if require_cases:
-                counts = re.search(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored", done.stdout)
-                if counts:
-                    passed, failed, ignored = map(int, counts.groups())
-                    item["results"] = {"tests": passed + failed + ignored, "failed": failed, "skipped": ignored}
-            if require_cases and not done.returncode and not re.search(r"test result: ok\. [1-9]\d* passed", done.stdout):
-                self.say(what, ["No matching tests passed. Review the filter."])
-                return False
-            self.say(what, [f"{' '.join(command)}\n" + "\n".join(done.stdout.strip().split("\n")[-40:])]
-                     if done.returncode else [], time.monotonic() - begin)
-            if show_output and done.returncode == 0:
-                print(done.stdout.rstrip())
-            return done.returncode == 0
+            log = self.diagnostics()
+            print(f"--- {name} ---", file=log, flush=True)
+            code, results = relay([shutil.which(command[0]) or command[0], *command[1:]],
+                                  self._root / cwd, env, log)
+            item["results"] = results.counts
+            problems = []
+            if code:
+                item["status"] = _outcome(code)
+                if not self.returncode or item["status"] == "cancelled":
+                    self.returncode = code
+                problems.append(f"Signal {-code}" if code < 0 else f"Exit code {code}")
+            elif require_cases and not results.cargo_passed:
+                problems.append("No matching tests passed. Review the filter.")
+            self.say(what, problems, time.monotonic() - begin)
+            if item["status"] == "cancelled":
+                raise KeyboardInterrupt
+            return not problems
+
+
+def termination(code):
+    return {"exitCode": code, "signal": -code} if code < 0 else {"exitCode": code}
+
+
+def shell_code(code):
+    if code < 0:
+        return 128 - code
+    if code == 0xC000013A:
+        return 130
+    return code if code <= 255 else 1

@@ -2,7 +2,8 @@
   "version": 1,
   "id": "typescript",
   "paths": [
-    "frontend/windows/src/**"
+    "frontend/windows/src/**",
+    "frontend/windows/tsconfig.json"
   ],
   "checks": [
     "pages-apart",

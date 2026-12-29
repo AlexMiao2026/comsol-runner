@@ -2,7 +2,9 @@
   "version": 1,
   "id": "shared",
   "paths": [
-    "backend/shared/**"
+    "backend/shared/**",
+    "tools/login.zsh",
+    "tools/login.ps1"
   ],
   "checks": [
     "shared",

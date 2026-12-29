@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from builder.checks import Checks
+from builder.queue_entry import execution, recorded_run, require_caller
 from scenarios import audit, catalog, extended, flow
 from scenarios.lab import Lab
 from scenarios.node import TARGET, atomic
@@ -67,6 +68,8 @@ def build():
 
 def main():
     opts = arguments()
+    if opts.run or opts.build_only:
+        require_caller()
     catalog.validate()
     groups = list(catalog.GROUPS) if opts.mode == "replay" else ["mix", "link", "cutoff"]
     if opts.group:
@@ -74,7 +77,7 @@ def main():
     tags = [i for name in groups for i in catalog.GROUPS[name]]
     tasks = [asdict(catalog.BY_TAG[i]) | {"seconds": catalog.BY_TAG[i].seconds} for i in tags]
     if opts.build_only:
-        with Checks(catalog.ROOT, kind="build", stage="lab") as history:
+        with recorded_run(Checks, catalog.ROOT, execution=execution([], "direct"), kind="build", stage="lab") as history:
             with history.step("build", "build"):
                 build()
             history.finish("passed", exitCode=0)
@@ -86,7 +89,8 @@ def main():
 
     tier = "T6" if opts.full else "T5" if opts.ssh else "T4"
     mode = "replay-solver" if opts.full and opts.allow_remote_comsol else opts.mode
-    with Checks(catalog.ROOT, stage=mode, tier=tier, modules=groups, target="ssh" if opts.ssh else "local") as history:
+    with recorded_run(Checks, catalog.ROOT, execution=execution([], "direct"), stage=mode, tier=tier,
+                      modules=groups, target="ssh" if opts.ssh else "local") as history:
         run_scenarios(opts, groups, tags, tasks, history)
         history.finish("passed", exitCode=0)
 

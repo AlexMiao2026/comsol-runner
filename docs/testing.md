@@ -13,7 +13,27 @@ temporary folder. Build targets and saved scenario reports keep their existing l
 
 ## Daily selection
 
-When the shared Builder is installed, local `run` requests and `tools/check.py` join its machine queue. Selection happens when a worker is available. The project reports the outcome once, including skipped reviews and incomplete coverage. Plans and lists run locally.
+Set `RUN_HISTORY_SOURCE` before actual tests and builds. Use `cli` for a manual run, `ci` for CI
+or the agent's own name (`codex` or `claude`). Missing or unknown callers stop before execution.
+Plans, lists and help stay local and write no history.
+
+The project selects checks first. Its `workflow` unit tests prefer Quick and run locally.
+Other selections, mixed inputs, unknown files and host regression prefer Standard and enter
+Builder's queue once. The worker checks the current inputs again. In CI or an independent
+checkout without Builder, the project records Direct when no queue is available. Builder's
+own `workflow comsolrunner run` enters the queue by default. Explicit `--mode quick` and
+`--mode direct` run outside it. A worker already assigned by Builder always records Standard.
+
+Preview the selector tests from this repository, then run the same arguments.
+
+```text
+python3 -B tools/builder/test.py plan --check workflow --json
+python3 -B tools/builder/test.py run --check workflow --json
+```
+
+Append `--mode standard` to both commands to use the queue, or `--mode direct --reason debug`
+for local investigation. Reasons are optional. The categories are `debug`, `toolchain`, `offline`
+and `other`. Overrides preserve the selected checks and all approval requirements.
 
 ```text
 Git changes or --paths -> tools/builder/test.py -> plan.py -> tools/testing/modules/*/suite.json
@@ -36,7 +56,14 @@ Bare `run`, Builder `test` and `tools/check.py` select staged, unstaged and non-
 Both sides of a move count. A clean tree and prose need review only. Batch related edits.
 Use the same evidence for `--node edit`, `commit` and `push` while inputs and consumers remain unchanged.
 Stop when that evidence covers the task. An unmapped path requires review before running.
-The commands emit one JSON document. Diagnostics go to stderr.
+The commands emit one JSON document. Child stdout and stderr are tagged on stderr, including
+warnings on success. When present, `diagnosticRef` names the full private text log under the
+execution host's Builder General `run-history/comsolrunner-diagnostics/` directory, or under
+`comsolrunner-diagnostics/` in `RUN_HISTORY_DIR`. Redact tool output before sharing. The summary
+retains the first failing process code and individual step results. A cancellation stops subsequent
+checks. A negative exit code denotes a signal and the shell returns 128 plus its number.
+Check `status` and `gaps` as well as the exit code. An adapter check stays deferred until verified
+separately. A review needs no execution and an incomplete selection is blocked.
 
 Schedule and memory edits filter engine unit tests. Page logic includes the window consumer.
 Changes to shared messages include the engine, pages and CLI. Swift source checks cover syntax.
@@ -44,11 +71,23 @@ Check native types and rendering separately when affected. Use the explicit Buil
 verification for recipe changes. Missing checks remain incomplete. Database or cleanup changes
 require explicit host regression with `--node release` or `--full`. Builder `test full` also checks
 that build inputs are idle. Qualify releases on both hosts. Keep scenario runs separate.
+The normal Cargo filters skip replay work even if a replay case appears to pass. Host regression
+builds the replay executable and sets the required environment for replay and live page tests.
+The Windows contract test can refresh the generated TypeScript file. Check it on Windows.
+Use explicit Mac host regression for `Package.swift`, the native bridge and app build inputs.
+The manifest sets target dependencies and needs a full Swift build to verify them.
+The `manual` field lists individual Windows restart, research and desktop measurement inputs
+with the reason each needs separate verification. New, unmapped paths appear in `unknown`.
+Either field blocks the entire path selection, including a mixed or release selection.
+Preview and run a separate focused scope for the checks you can verify independently.
+Only run installation, real solves, remote jobs and measurements with separate authorization.
 
 ### Maintaining the selection
 
 Each [module](../tools/testing/modules/) declares repository paths, check IDs and the tier in
-`suite.json`. A single star matches within one path component and two stars match across directories.
+`suite.json`. Optional `execution.preferredMode` is `quick` or `standard` (the default).
+Use Quick for independent, normally subsecond checks. An optional nonnegative integer
+`execution.expectedDurationMs` is an estimate and never stops a check. A single star matches within one path component and two stars match across directories.
 The highest priority wins when paths overlap. Equal top priorities require review. The
 [planner](../tools/builder/plan.py) owns Cargo filters and combines consumers. Use the
 [runner](../tools/builder/test.py) to add commands. A declaration cannot supply a command.

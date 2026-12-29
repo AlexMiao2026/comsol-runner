@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,17 @@ class Declarations(unittest.TestCase):
 
     def test_path_precedence_and_consumer_coverage(self):
         expected = {
+            "frontend/windows/src-tauri/tests/contract.rs": ["regression"],
+            "frontend/windows/tsconfig.json": ["pages-apart", "typescript"],
+            "frontend/mac/bridge/src/lib.rs": ["regression"],
+            "frontend/mac/Package.swift": ["regression"],
+            "backend/engine/src/main.rs": ["regression"],
+            "backend/engine/examples/replay/scenario.rs": ["regression"],
+            "backend/pages/tests/live.rs": ["regression"],
+            "backend/engine/src/lab.rs": ["history", "scenarios"],
+            "tools/login.zsh": ["cli", "pages", "shared", "whole-way", "window"],
+            "tools/builder/queue_entry.py": ["history", "workflow"],
+            "docs/agents/TipSweep.java": ["links", "scenarios"],
             "backend/engine/database/check.py": ["history", "workflow"],
             "backend/engine/database/schema.sql": ["regression"],
             "backend/engine/src/files/clean.rs": ["regression"],
@@ -44,7 +56,9 @@ class Declarations(unittest.TestCase):
                 result = plan([path])
                 self.assertEqual(result["checks"], checks)
                 self.assertFalse(result["unknown"])
-        self.assertEqual(plan(["frontend/mac/Package.swift"])["unknown"], ["frontend/mac/Package.swift"])
+        package = plan(["frontend/mac/Package.swift"])
+        self.assertEqual(package["tier"], "T3")
+        self.assertTrue(any("Mac" in gap for gap in package["gaps"]))
 
     def test_only_declared_checks_and_relative_paths_are_accepted(self):
         with scratch("comsol-runner", "suite-") as root:
@@ -52,9 +66,11 @@ class Declarations(unittest.TestCase):
             file.parent.mkdir()
             data = dict(version=1, id="one", paths=["one/**"], tier=1, checks=["workflow"])
             file.write_text(json.dumps(data), encoding="utf-8")
-            self.assertEqual(suites.route("one/sub/item", suites.load(["workflow"], Path(root))), (1, ["workflow"]))
+            self.assertEqual(suites.route("one/sub/item", suites.load(["workflow"], Path(root))), (1, ["workflow"], "standard"))
             for change in ({"checks": ["run command"]}, {"paths": ["../outside"]}, {"tier": True},
-                           {"checks": ["regression"]}, {"version": 2}, {"id": "other"}):
+                           {"checks": ["regression"]}, {"execution": {"preferredMode": "direct"}},
+                           {"execution": {"expectedDurationMs": -1}}, {"execution": {"expectedDurationMs": True}},
+                           {"version": 2}, {"id": "other"}):
                 file.write_text(json.dumps({**data, **change}), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     suites.load(["regression"] if change.get("checks") == ["regression"] else ["workflow"], Path(root))
@@ -73,6 +89,41 @@ class Declarations(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
+    def setUp(self):
+        # An in-process simulated run must never submit a real workflow or consume its receipt.
+        dispatch = patch.object(test, "dispatch", return_value=None)
+        self.addCleanup(dispatch.stop)
+        dispatch.start()
+
+    def test_modes_preserve_selection_and_guard_mixed_inputs(self):
+        for key in ("modules", "checks"):
+            selection = {key: ["workflow"]}
+            self.assertEqual(plan([], **selection)["execution"]["executionMode"], "quick")
+            for mode in ("standard", "quick", "direct"):
+                choice = plan([], mode=mode, reason="private-value", **selection)
+                self.assertEqual(choice["checks"], ["workflow"])
+                self.assertEqual(choice["execution"], {"preferredMode": "quick", "executionMode": mode,
+                                                        "reason": "other"})
+        for paths in ([], ["tools/builder/test_plan.py", "unknown"], ["README.md", "tools/builder/plan.py"],
+                      ["tools/check.py"], ["backend/engine/src/lib.rs"]):
+            self.assertEqual(plan(paths)["execution"]["preferredMode"], "standard")
+        self.assertEqual(plan(["tools/builder/plan.py"])["execution"]["preferredMode"], "quick")
+        self.assertEqual(plan([], checks=["workflow", "history"])["execution"]["preferredMode"], "standard")
+
+    def test_options_before_action_never_enter_dispatch(self):
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(test.cli(["--reason", "private-value", "run", "--mode", "standard"]), 1)
+        self.assertNotIn("private-value", output.getvalue())
+        test.dispatch.assert_not_called()
+
+    def test_run_requires_source_before_git_or_dispatch(self):
+        for source in ("", "invalid"):
+            with patch.dict(os.environ, RUN_HISTORY_SOURCE=source), patch.object(test, "changed") as git, \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(test.cli(["run", "--mode", "quick"]), 1)
+                git.assert_not_called()
+                test.dispatch.assert_not_called()
+
     def test_batch_is_local_and_commit_and_push_use_same_evidence(self):
         paths = ["README.md", "backend/engine/src/schedule/tests.rs", "backend/engine/src/schedule/resources.rs"]
         choice = plan(paths)
@@ -86,8 +137,28 @@ class Selection(unittest.TestCase):
         combined = plan(["backend/pages/src/queue/list.rs", "backend/shared/src/work.rs"])
         self.assertEqual(combined["checks"], ["cli", "pages", "shared", "whole-way", "window"])
 
+    def test_manual_or_new_inputs_block_even_with_known_consumers_and_overrides(self):
+        manual = ["backend/engine/src/restart_probe.rs", "tools/desktop/sample.ps1",
+                  "research/memory_cases.py", "research/measure_history.py"]
+        unknown = ["research/new.py", "tools/desktop/new.m"]
+        selection = plan([*manual, *unknown, "tools/builder/plan.py"])
+        self.assertEqual(selection["checks"], ["workflow"])
+        self.assertEqual(selection["execution"]["preferredMode"], "standard")
+        self.assertCountEqual(selection["unknown"], unknown)
+        self.assertCountEqual(selection["manual"], manual)
+        for path in manual:
+            self.assertEqual(selection["reasons"][path], ["manual"])
+            self.assertIn(selection["manual"][path], selection["gaps"])
+        for path in [*manual, *unknown]:
+            for args in (["--mode", "quick"], ["--node", "release", "--mode", "direct"]):
+                with patch.object(test, "recorded_run") as record, redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(test.main(["run", "--paths", path, "tools/builder/plan.py", *args]), 1)
+                self.assertEqual(json.loads(output.getvalue())["status"], "incomplete")
+                record.assert_not_called()
+
     def test_daily_never_builds_for_review_unknown_or_regression(self):
         for path, status in (("README.md", "review"), ("new/tool", "incomplete"),
+                             ("frontend/mac/Package.swift", "incomplete"),
                              ("backend/engine/src/shared/database.rs", "incomplete")):
             with patch.object(test, "Checks") as history, redirect_stdout(io.StringIO()) as output:
                 code = test.main(["run", "--json", "--paths", path])

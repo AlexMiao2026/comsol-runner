@@ -257,6 +257,6 @@ def project(history, rules_only):
             live_pages(run)
             run("jobs", "jobs by command with replay", sys.executable, "tools/check_jobs.py")
             run("bridge", "queue and helper by command with replay", sys.executable, "tools/check_bridge.py")
-    run("database", "the database with 12,000 jobs", sys.executable, "backend/engine/database/check.py", show_output=True)
+    run("database", "the database with 12,000 jobs", sys.executable, "backend/engine/database/check.py")
     if MAC:
         run("mac", "window for the Mac", "zsh", "frontend/mac/build.sh", kind="build")
