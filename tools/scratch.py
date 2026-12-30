@@ -10,6 +10,9 @@ import tempfile
 
 APFS = Path("/Volumes/APFS")
 WINDOWS_DRIVE = Path("D:/")
+# Python 3.12.4+ turns 0o700 into an owner and administrator ACL on Windows. Created
+# from an elevated shell, that locks the user's normal processes out of the checkout.
+DIRECTORY_MODE = 0o777 if os.name == "nt" else 0o700
 
 
 def physical_directory(path):
@@ -24,7 +27,7 @@ def physical_directory(path):
         except FileNotFoundError:
             if current == APFS:
                 raise
-            current.mkdir(mode=0o700, exist_ok=True)
+            current.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
             info = current.lstat()
         redirected = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         if redirected or not stat.S_ISDIR(info.st_mode):

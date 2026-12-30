@@ -23,6 +23,9 @@ ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
 LABEL = re.compile(r"(?!.*(?:\.\.|[: ]/| --))[A-Za-z0-9_][A-Za-z0-9_ ./:-]{0,127}")
 DIGEST = re.compile(r"[0-9a-fA-F]{7,128}")
 PARENT = "RUN_HISTORY_PARENT_ID"
+# Python 3.12.4+ turns 0o700 into an owner and administrator ACL on Windows. Created
+# from an elevated shell, that locks the user's normal processes out of the checkout.
+DIRECTORY_MODE = 0o777 if os.name == "nt" else 0o700
 _scope = threading.RLock()
 _stack = []
 
@@ -56,7 +59,7 @@ def _directory(path, *, create=True):
         except FileNotFoundError:
             if not create:
                 raise
-            current.mkdir(mode=0o700, exist_ok=True)
+            current.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
             info = current.lstat()
         redirected = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         if redirected or not stat.S_ISDIR(info.st_mode):
