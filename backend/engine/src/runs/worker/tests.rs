@@ -369,3 +369,164 @@ fn only_a_new_attempt_can_fail_before_launch() -> Result {
     assert!(matches!(run_checked(spec, rx, |_| true), Err(RunError::Unconfirmed(_))));
     Ok(())
 }
+
+#[cfg(windows)]
+mod windows_startup {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    #[ignore = "started by the worker restart tests"]
+    fn stand_in() {
+        if std::env::args_os().any(|arg| arg == "hold") {
+            std::thread::park_timeout(Duration::from_secs(20));
+        }
+    }
+
+    struct Child(Identity);
+
+    impl Drop for Child {
+        fn drop(&mut self) {
+            if let Ok(child) = Run::reopen(&self.0) {
+                let _ = child.terminate();
+                let _ = child.wait(Duration::from_secs(5));
+            }
+        }
+    }
+
+    fn interrupt(root: &Path, hold: bool) -> Result<(Spec, Child)> {
+        let mut spec = fixture(root, false, "")?;
+        fs::create_dir(&spec.work)?;
+        File::create_new(spec.work.join(paths::JOURNAL))?;
+        let mode = if hold { "hold" } else { "exit" };
+        let args = ["--ignored", "--exact", "runs::worker::tests::windows_startup::stand_in", "--skip", mode];
+        let child = Run::start(
+            &std::env::current_exe()?,
+            &args.map(OsString::from),
+            &spec.work,
+            &spec.work.join(SCRIPT_LOG),
+            &spec.group,
+        )?;
+        let saved = Child(child.identity().clone());
+        if !hold {
+            assert_eq!(child.wait(Duration::from_secs(5))?, Some(0));
+        }
+        // Drop every parent handle before writing the identity or reporting Started.
+        drop(child);
+        spec.resume = Some((0, 0));
+        Ok((spec, saved))
+    }
+
+    #[test]
+    fn empty_journal() -> Result {
+        let root = tempfile::tempdir()?;
+        let (spec, child) = interrupt(root.path(), true)?;
+        let found = spec.recover((0, 0))?.expect("the original worker is still running");
+        assert_eq!(found.identity(), &child.0);
+        assert_eq!(found.wait(Duration::ZERO)?, None);
+        drop(found);
+        assert_eq!(fs::read(spec.work.join(paths::JOURNAL))?, serde_json::to_vec(&child.0)?);
+        let (tx, rx) = channel();
+        tx.send(Control::Kill)?;
+        let mut started = Vec::new();
+        let end = run_checked(spec, rx, |event| {
+            if let Event::Started { pid, created } = event {
+                started.push((pid, created));
+            }
+            true
+        })?;
+        assert_eq!(started, [(child.0.pid, child.0.created)]);
+        assert!(end.stopped && end.exit == Some(1), "{end:?}");
+        assert!(Run::recover(&child.0)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn partial_journal() -> Result {
+        let root = tempfile::tempdir()?;
+        let (spec, child) = interrupt(root.path(), true)?;
+        let wrong = format!(r#"{{"pid":{},"created":"#, child.0.pid + 1);
+        fs::write(spec.work.join(paths::JOURNAL), &wrong)?;
+        assert!(spec.recover((0, 0)).is_err());
+        assert_eq!(fs::read_to_string(spec.work.join(paths::JOURNAL))?, wrong);
+        let prefix = format!(r#"{{"pid":{},"created":"#, child.0.pid);
+        fs::write(spec.work.join(paths::JOURNAL), prefix)?;
+        let found = spec.recover((0, 0))?.expect("the original worker is still running");
+        assert_eq!(found.identity(), &child.0);
+        Ok(())
+    }
+
+    #[test]
+    fn mismatched_identity() -> Result {
+        let root = tempfile::tempdir()?;
+        let other_root = tempfile::tempdir()?;
+        let (spec, child) = interrupt(root.path(), true)?;
+        let (_, other) = interrupt(other_root.path(), true)?;
+        let journal = spec.work.join(paths::JOURNAL);
+        for wrong in [
+            Identity { created: child.0.created + 1, ..child.0.clone() },
+            Identity { job: spec.group.clone(), ..other.0.clone() },
+        ] {
+            fs::write(&journal, serde_json::to_vec(&wrong)?)?;
+            let (tx, rx) = channel();
+            tx.send(Control::Kill)?;
+            let result = run_checked(spec.clone(), rx, |_| panic!("Cannot control a mismatched process."));
+            assert!(matches!(result, Err(RunError::Unconfirmed(_))), "{result:?}");
+        }
+        assert_eq!(Run::reopen(&child.0)?.wait(Duration::ZERO)?, None);
+        assert_eq!(Run::reopen(&other.0)?.wait(Duration::ZERO)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_job_does_not_prove_the_worker_exited() -> Result {
+        let root = tempfile::tempdir()?;
+        let (mut spec, child) = interrupt(root.path(), true)?;
+        spec.group.push_str("-unavailable");
+        let id = Identity { job: spec.group.clone(), ..child.0.clone() };
+        fs::write(spec.work.join(paths::JOURNAL), serde_json::to_vec(&id)?)?;
+        spec.resume = Some((id.pid, id.created));
+        let (tx, rx) = channel();
+        tx.send(Control::Kill)?;
+        let result = run_checked(spec, rx, |_| panic!("Cannot control a process without its job."));
+        assert!(matches!(result, Err(RunError::Unconfirmed(ref e)) if e.contains("job is unavailable")));
+        assert_eq!(Run::reopen(&child.0)?.wait(Duration::ZERO)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_stop_keeps_the_same_process_alive() -> Result {
+        let root = tempfile::tempdir()?;
+        let (mut spec, child) = interrupt(root.path(), true)?;
+        fs::write(spec.work.join(paths::JOURNAL), serde_json::to_vec(&child.0)?)?;
+        spec.resume = Some((child.0.pid, child.0.created));
+        fs::create_dir(spec.work.join(STATUS))?;
+        let (tx, rx) = channel();
+        tx.send(Control::Stop)?;
+        let mut started = None;
+        let result = run_checked(spec.clone(), rx, |event| {
+            if let Event::Started { pid, created } = event {
+                started = Some((pid, created));
+            }
+            true
+        });
+        assert_eq!(started, spec.resume, "{result:?}");
+        assert!(
+            matches!(result, Err(RunError::Unconfirmed(ref e)) if e.contains("Cannot ask COMSOL to stop")),
+            "{result:?}"
+        );
+        let found = spec.recover((child.0.pid, child.0.created))?.unwrap();
+        assert_eq!(found.wait(Duration::ZERO)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn completed_during_restart() -> Result {
+        let root = tempfile::tempdir()?;
+        let (spec, child) = interrupt(root.path(), false)?;
+        assert!(spec.recover((0, 0)).is_err());
+        fs::write(spec.work.join(paths::JOURNAL), serde_json::to_vec(&child.0)?)?;
+        assert!(spec.recover((0, 0))?.is_none());
+        Ok(())
+    }
+}

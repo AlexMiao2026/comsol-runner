@@ -171,7 +171,7 @@ impl Drop for Awake {
     }
 }
 
-fn members(job: &OwnedHandle) -> io::Result<Vec<u32>> {
+pub(super) fn members(job: &OwnedHandle) -> io::Result<Vec<u32>> {
     // Two DWORD counts, followed by pointer-sized PIDs. The list can grow between queries.
     const HEADER: usize = 8 / size_of::<usize>();
     let mut words = vec![0usize; HEADER + 8];

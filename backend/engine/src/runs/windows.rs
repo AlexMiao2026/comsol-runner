@@ -161,6 +161,22 @@ impl Run {
         Ok(run.poll()?.is_pending().then_some(run))
     }
 
+    /// With no saved identity, even a single surviving descendant could be the wrong process.
+    pub(super) fn discover(group: &str, journal_created: u64) -> io::Result<Self> {
+        let unknown = || io::Error::other("Cannot identify the original process in the saved Windows job.");
+        let job = open_job(group)?.ok_or_else(unknown)?;
+        let pids = resources::members(&job)?;
+        let [pid] = pids.as_slice() else { return Err(unknown()) };
+        if accounting(&job)?.TotalProcesses != 1 || *pid < 2 || journal_created == 0 {
+            return Err(unknown());
+        }
+        let run = Self::member(job, group, *pid)?;
+        if run.identity.created < journal_created || run.poll()?.is_ready() {
+            return Err(unknown());
+        }
+        Ok(run)
+    }
+
     fn member(job: OwnedHandle, group: &str, pid: u32) -> io::Result<Self> {
         // Keep both handles through the checks and the wait. A PID can be reused.
         let process = open_process(pid)?;

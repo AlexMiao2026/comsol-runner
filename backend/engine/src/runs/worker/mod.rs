@@ -172,12 +172,47 @@ impl Spec {
 
     fn recover(&self, saved: (u32, u64)) -> io::Result<Option<Run>> {
         let journal = open_regular(&self.work.join(paths::JOURNAL))?;
-        let id: Identity = serde_json::from_reader(journal.take(4096))?;
+        let mut bytes = Vec::new();
+        (&journal).take(4096).read_to_end(&mut bytes)?;
+        let id = serde_json::from_slice::<Identity>(&bytes);
+        #[cfg(windows)]
+        if id.as_ref().is_err_and(|error| error.is_eof()) {
+            return self.repair_identity(saved, journal, &bytes);
+        }
+        let id = id?;
         if id.job != self.group || id.pid < 2 || id.created == 0 || (saved != (0, 0) && saved != (id.pid, id.created)) {
             return Err(io::Error::other("The saved process does not match this attempt."));
         }
         // It may have finished while the engine was down. Never start it again.
         Run::recover(&id)
+    }
+
+    #[cfg(windows)]
+    fn repair_identity(&self, saved: (u32, u64), journal: File, prefix: &[u8]) -> io::Result<Option<Run>> {
+        use std::io::Write;
+        use std::os::windows::fs::MetadataExt;
+
+        let run = match saved {
+            (0, 0) => Run::discover(&self.group, journal.metadata()?.creation_time())?,
+            (pid, created) if pid >= 2 && created != 0 => {
+                Run::reopen(&Identity { pid, created, job: self.group.clone() })?
+            }
+            _ => return Err(io::Error::other("The saved process identity is incomplete.")),
+        };
+        let bytes = serde_json::to_vec(run.identity())?;
+        let suffix = bytes
+            .strip_prefix(prefix)
+            .ok_or_else(|| io::Error::other("The incomplete process identity does not match the saved Windows job."))?;
+        // Append only missing bytes. Never truncate a conflicting record or follow a replaced path.
+        let mut writer = paths::open_checked(&self.work.join(paths::JOURNAL), true)?;
+        let mut current = Vec::new();
+        (&writer).take(4096).read_to_end(&mut current)?;
+        if identity(&writer)? != identity(&journal)? || current != prefix {
+            return Err(io::Error::other("The saved process identity changed during recovery."));
+        }
+        writer.write_all(suffix)?;
+        writer.sync_all()?;
+        Ok(Some(run))
     }
 }
 
