@@ -40,8 +40,9 @@ cargo build --profile "$cargo_profile" -p comsolq-engine
 cargo build --profile "$cargo_profile" -p comsol-runner-mac --lib
 
 print "▸ their Swift side"
+# UniFFI 0.33 discards swift-format's stdout without changing the generated files.
 cargo run --quiet -p comsol-runner-mac --features bindgen --bin uniffi-bindgen -- \
-  generate --library "$library" --language swift --config "$mac/bridge/binding.toml" --out-dir "$made/new"
+  generate --library "$library" --language swift --config "$mac/bridge/binding.toml" --no-format --out-dir "$made/new"
 cat > "$made/new/module.modulemap" <<'END'
 module BackendFFI {
     header "pagesFFI.h"

@@ -60,6 +60,10 @@ last progress the Mac reported.
 
 ## Build and run
 
+The Mac build generates the Swift bindings on every run and only replaces changed inputs.
+See [the binding checks and measurements](dev_note/2026-12-31-build-performance/README.md)
+when updating UniFFI or changing how the window is built.
+
 Use Rust 1.95 or newer and Python 3.9 or newer. Windows also needs the Python launcher,
 Node 22.12 or newer and Microsoft's C++ Build Tools. On the Mac use Xcode.
 For registered builds, start in the Builder App checkout with `./builder catalog --json` and

@@ -74,6 +74,9 @@ checks remain incomplete. Database or cleanup changes require explicit host regr
 `--node release` or `--full`. Builder `test full` also checks that build inputs are idle. Qualify
 releases on both hosts. Keep scenario runs separate.
 Use explicit Mac host regression for `Package.swift`, the native bridge and app build inputs.
+For binding generator changes, also compare both Swift files, both headers and the module map
+before and after the edit. Verify a clean build and an incremental change through the published
+application. See the [binding checks](../dev_note/2026-12-31-build-performance/README.md).
 The manifest sets target dependencies and needs a full Swift build to verify them.
 Host regression builds the replay executable and sets the required environment for replay and
 live page tests.
