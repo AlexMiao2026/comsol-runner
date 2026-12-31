@@ -1,3 +1,4 @@
+use crate::queue::HoldReason;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -111,6 +112,18 @@ pub enum HelperState {
     Failed,
 }
 
+impl HelperState {
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Draining => "Finishing current jobs before stopping the helper",
+            Self::Stopped => "Helper stopped",
+            Self::Connecting => "Connecting to the helper",
+            Self::Closing => "Stopping the helper",
+            Self::Failed => "Could not confirm the helper's status. Try reconnecting.",
+        }
+    }
+}
+
 /// A registered identity. Neither the address nor the display name identifies a helper.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -220,25 +233,28 @@ impl Machine {
         self.ram.filter(|sample| self.online && recent(now, sample.at_ms as f64 / 1000.))
     }
 
+    pub fn hold(&self) -> Option<HoldReason> {
+        if let Some(state) = self.helper {
+            Some(HoldReason::Helper { state })
+        } else if !self.online {
+            Some(HoldReason::Offline)
+        } else if self.paused {
+            Some(HoldReason::Paused)
+        } else if self.disk < f64::from(self.disk_keep) {
+            Some(HoldReason::Disk { required: self.disk_keep, available: self.disk })
+        } else {
+            None
+        }
+    }
+
     /// Why it gets no new jobs, or an empty text.
     pub fn closed(&self, now: f64) -> String {
-        if let Some(state) = self.helper {
-            match state {
-                HelperState::Draining => "Finishing current jobs before stopping the helper",
-                HelperState::Stopped => "Helper stopped",
-                HelperState::Connecting => "Connecting to the helper",
-                HelperState::Closing => "Stopping the helper",
-                HelperState::Failed => "Could not confirm the helper's status. Try reconnecting.",
-            }
-            .into()
-        } else if !self.online {
-            format!("No connection since {}", crate::words::moment(self.last_seen, now))
-        } else if self.paused {
-            "Takes no new jobs".into()
-        } else if self.disk < f64::from(self.disk_keep) {
-            "Too little free disk".into()
-        } else {
-            String::new()
+        match self.hold() {
+            Some(HoldReason::Helper { state }) => state.description().into(),
+            Some(HoldReason::Offline) => format!("No connection since {}", crate::words::moment(self.last_seen, now)),
+            Some(HoldReason::Paused) => "Takes no new jobs".into(),
+            Some(HoldReason::Disk { .. }) => "Too little free disk".into(),
+            _ => String::new(),
         }
     }
 }

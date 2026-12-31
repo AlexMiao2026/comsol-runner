@@ -1,65 +1,121 @@
-//! A read-only projection. Use the same machine choices as dispatch, without causing a preemption.
-use super::{Choice, Computer, Demand, Inputs, Job, Resources, State, computers, hold_reason};
-use comsolq_shared::queue::JobState;
+//! A read-only projection. Use dispatch choices without causing a preemption.
+use super::{Computer, Demand, Estimate, Inputs, Job, Resources, State, choose, computers, hold_reason};
 use comsolq_shared::queue::progress::Finish;
-use std::collections::HashMap;
+use comsolq_shared::queue::{Gpu, JobState};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
-struct Calendar<'a> {
-    computer: Computer<'a>,
-    at: f64,
-    provisional: bool,
-    // Only concurrent reservations need to be retained, ordered by finish time.
-    releases: Vec<(Finish, Resources)>,
+struct Reservation {
+    end: Finish,
+    computer: usize,
+    need: Resources,
 }
 
-struct Slot {
-    at: f64,
-    released: usize,
-    choice: Choice,
+#[derive(Clone, Copy, Default)]
+struct Uncertainty {
+    released: bool,
+    // An ongoing provisional run on another computer might have finished sooner.
+    first_booking: Option<f64>,
 }
 
-impl Calendar<'_> {
-    fn reserve_until(&mut self, end: Finish, need: Resources) {
-        let i = self.releases.partition_point(|(time, _)| time.at <= end.at);
-        self.releases.insert(i, (end, need));
+impl Uncertainty {
+    fn affects_choice(&self, now: f64) -> bool {
+        self.released || self.first_booking.is_some_and(|at| at < now)
+    }
+}
+
+// Only concurrent runs appear here. Keep the next release at the end for a cheap pop.
+#[derive(Default)]
+struct Calendar(Vec<Reservation>);
+
+impl Calendar {
+    /// Even after all known ends, paused or untimed work and probes still occupy their places.
+    /// Drop impossible requests once so that unrelated releases never cause a retry.
+    fn possible(
+        &self,
+        rooms: &mut [Computer],
+        waiting: &[(&Job, &Demand)],
+        ready: &mut BinaryHeap<Reverse<usize>>,
+    ) -> Vec<Resources> {
+        let saved: Vec<_> = rooms.iter().map(|room| room.active).collect();
+        for run in self.0.iter().rev() {
+            let room = &mut rooms[run.computer];
+            room.active = room.active.minus(run.need);
+        }
+        ready.retain(|&Reverse(i)| {
+            let (job, demand) = waiting[i];
+            choose(rooms, job, demand, false).is_some()
+        });
+        rooms.iter_mut().zip(saved).map(|(room, active)| std::mem::replace(&mut room.active, active)).collect()
     }
 
-    fn earliest(&mut self, index: usize, job: &Job, demand: &Demand) -> Option<Slot> {
-        if job.set.machine.as_ref().is_some_and(|id| id != &self.computer.machine.id) {
-            return None;
-        }
-        let original = self.computer.active;
-        let mut at = self.at;
-        let mut released = 0;
-        let slot = loop {
-            if let Ok(choice) = self.computer.choose(index, job, demand, false) {
-                break Some(Slot { at, released, choice });
-            }
-            let Some(&(end, _)) = self.releases.get(released) else { break None };
-            at = end.at;
-            while let Some(&(time, need)) = self.releases.get(released) {
-                if time.at > at {
-                    break;
-                }
-                self.computer.active = self.computer.active.minus(need);
-                released += 1;
-            }
-        };
-        self.computer.active = original;
-        slot
+    fn book(&mut self, end: Finish, computer: usize, need: Resources) {
+        let i = self.0.partition_point(|run| run.end.at > end.at);
+        self.0.insert(i, Reservation { end, computer, need });
     }
 
-    fn book(&mut self, slot: Slot, provisional: bool) -> Finish {
-        for (released, need) in self.releases.drain(..slot.released) {
-            self.computer.active = self.computer.active.minus(need);
-            self.provisional |= released.provisional;
+    fn advance(&mut self, rooms: &mut [Computer], uncertainty: &mut [Uncertainty]) -> Option<f64> {
+        let at = self.0.last()?.end.at;
+        while self.0.last().is_some_and(|run| run.end.at == at) {
+            let run = self.0.pop().unwrap();
+            let room = &mut rooms[run.computer];
+            room.active = room.active.minus(run.need);
+            uncertainty[run.computer].released |= run.end.provisional;
         }
-        self.at = slot.at;
-        self.computer.book(&slot.choice);
-        let end = Finish { at: slot.at + slot.choice.seconds, provisional: self.provisional || provisional };
-        self.reserve_until(end, slot.choice.need);
-        end
+        Some(at)
     }
+}
+
+/// A different release time can send a flexible job to another computer and delay
+/// work there. Carry that uncertainty only between computers that could take this job.
+fn share_uncertainty(
+    rooms: &mut [Computer],
+    permanent: &[Resources],
+    uncertainty: &mut [Uncertainty],
+    now: f64,
+    job: &Job,
+    demand: &Demand,
+) {
+    if rooms.len() < 2 || job.set.machine.is_some() || !uncertainty.iter().any(|risk| risk.affects_choice(now)) {
+        return;
+    }
+    let mut eligible = Vec::new();
+    for (i, room) in rooms.iter_mut().enumerate() {
+        let active = std::mem::replace(&mut room.active, permanent[i]);
+        if room.choose(i, job, demand, false).is_ok() {
+            eligible.push(i);
+        }
+        room.active = active;
+    }
+    if eligible.iter().any(|&i| uncertainty[i].affects_choice(now)) {
+        for i in eligible {
+            uncertainty[i].released = true;
+        }
+    }
+}
+
+/// Once a request fails, no later job needing the same resources can fit before a release.
+/// Link those jobs in dispatch order. Durations influence the winning choice, never whether
+/// a choice exists. Each job still gets its own CPU and GPU comparison when it reaches the head.
+fn group_requests(waiting: &[(&Job, &Demand)], inputs: &Inputs) -> (BinaryHeap<Reverse<usize>>, Vec<Option<usize>>) {
+    let mut heads = HashMap::new();
+    let mut next = vec![None; waiting.len()];
+    let check_commit = inputs.machines.values().any(|limits| limits.commit_gb.is_some());
+    let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.extra_reserved_gb.to_bits()));
+    for (i, &(job, demand)) in waiting.iter().enumerate().rev() {
+        let gpu = job.can_use_gpu && job.set.gpu != Some(Gpu::Off) && !demand.gpu_failed;
+        let key = (
+            job.set.machine.as_deref(),
+            job.set.cores,
+            job.set.memory,
+            demand.minimum,
+            demand.alone,
+            (job.set.gpu != Some(Gpu::On)).then(|| memory(&demand.cpu)),
+            gpu.then(|| (memory(&demand.gpu), demand.gpu.gpu_gb.to_bits())),
+        );
+        next[i] = heads.insert(key, i);
+    }
+    (heads.into_values().map(Reverse).collect(), next)
 }
 
 /// Compute times for the whole queue before selecting a project or batch. Unscheduled runs
@@ -67,39 +123,48 @@ impl Calendar<'_> {
 pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finish> {
     let mut ends = HashMap::new();
     let mut durations = HashMap::<_, (f64, u32)>::new();
-    let mut calendars: Vec<_> = computers(&state.machines, state.now, inputs)
-        .into_iter()
-        .map(|computer| Calendar { computer, at: state.now, provisional: false, releases: Vec::new() })
-        .collect();
+    let mut rooms = computers(&state.machines, inputs);
+    let mut uncertainty = vec![Uncertainty::default(); rooms.len()];
+    let mut calendar = Calendar::default();
     let mut waiting = Vec::new();
     for job in state.jobs.iter().filter(|j| !j.is_ended()) {
         let demand = inputs.jobs.get(&job.id);
         if job.is_waiting() {
             if let Some(demand) = demand
+                && !inputs.cutoff_holds.contains_key(&job.id)
                 && hold_reason(job, demand, state.paused, inputs.probes).is_none()
             {
                 waiting.push((job, demand));
             }
             continue;
         }
-        let Some(room) = calendars.iter_mut().find(|c| job.machine.as_ref() == Some(&c.computer.machine.id)) else {
+        let Some(index) = rooms.iter().position(|c| job.machine.as_ref() == Some(&c.machine.id)) else {
             continue;
         };
+        let room = &mut rooms[index];
         let default = Demand::default();
         let estimate = demand.unwrap_or(&default).estimate(job.gpu);
-        let need = room.computer.reserve_active(job, estimate);
+        if inputs.cutoff_holds.contains_key(&job.id) {
+            // Keep the handover booking. Only a confirmed stop can free this capacity.
+            room.active(&mut job.clone(), state.now, estimate, inputs);
+            continue;
+        }
+        let need = room.reserve_active(job, estimate);
         if job.state == JobState::Running
             && !job.paused
-            && room.computer.machine.online
+            && room.machine.online
             && let Some(end) = job.end.filter(|t| t.is_finite() && *t > state.now)
         {
             let measured = job.percent > 0 && job.start.is_some_and(|start| start < state.now);
             let finish = Finish { at: end, provisional: !measured && estimate.seconds.is_none() };
+            if finish.provisional {
+                uncertainty[index].first_booking = Some(state.now);
+            }
             ends.insert(job.id.as_str(), finish);
-            room.reserve_until(finish, need);
+            calendar.book(finish, index, need);
             // Use a live sibling only for the same file, host and resources, after progress starts.
             if measured && let (Some(batch), Some(start), Some(cores)) = (&job.batch, job.start, job.cores) {
-                let key = (batch, &job.file, &room.computer.machine.id, cores, job.gpu);
+                let key = (batch, &job.file, &room.machine.id, cores, job.gpu);
                 let (seconds, count) = durations.entry(key).or_default();
                 *seconds += end - start;
                 *count += 1;
@@ -109,36 +174,83 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
     if waiting.is_empty() {
         return ends;
     }
-    for room in &mut calendars {
-        room.computer.reserve_probes(inputs.probes, &inputs.mesh_usage);
-        room.computer.count_live_use();
+    for room in &mut rooms {
+        room.reserve_probes(inputs.probes, &inputs.mesh_usage);
+        room.count_live_use();
     }
-    waiting.sort_by_key(|(job, _)| (job.priority, job.order));
-    for (job, demand) in waiting {
-        let mut best: Option<Slot> = None;
-        for (i, room) in calendars.iter_mut().enumerate() {
-            if let Some(slot) = room.earliest(i, job, demand)
-                && best
-                    .as_ref()
-                    .is_none_or(|b| slot.at < b.at || (slot.at == b.at && slot.choice.better_than(&b.choice)))
-            {
-                best = Some(slot);
-            }
-        }
-        if let Some(mut slot) = best {
-            let room = &mut calendars[slot.choice.computer];
-            let gpu = slot.choice.need.gpu > 0;
-            let mut provisional = demand.estimate(gpu).seconds.is_none();
-            if provisional && let Some(batch) = &job.batch {
-                let key = (batch, &job.file, &room.computer.machine.id, slot.choice.need.cores, gpu);
+    let handovers: HashSet<_> = inputs.cutoff_holds.values().collect();
+    waiting.sort_by_key(|(job, _)| (!handovers.contains(&job.id), job.priority, job.order));
+    if !handovers.is_empty() {
+        waiting.retain(|&(job, demand)| {
+            !handovers.contains(&job.id) || !rooms.iter_mut().any(|room| room.handover(&mut job.clone(), demand))
+        });
+    }
+
+    let (mut ready, next) = group_requests(&waiting, inputs);
+    let permanent = calendar.possible(&mut rooms, &waiting, &mut ready);
+    // A few idle cores can be too few for *any* request. Count groups by minimum cores
+    // so that distinct memory readings do not cause a scan of the queue at every release.
+    let mut sizes = BTreeMap::new();
+    for &Reverse(i) in &ready {
+        *sizes.entry(waiting[i].0.set.cores.unwrap_or(1)).or_insert(0usize) += 1;
+    }
+    // Distinct memory or device limits can still block many groups repeatedly. Keep
+    // failed searches linear in the queue length and leave unplaced work without an ETA.
+    let mut retries = waiting.len().saturating_mul(32);
+    let mut blocked = Vec::new();
+    let mut now = state.now;
+    loop {
+        while let Some((&cores, _)) = sizes.first_key_value()
+            && rooms
+                .iter()
+                .any(|room| room.has_room() && room.machine.core_limit.saturating_sub(room.active.cores) >= cores)
+            && let Some(Reverse(i)) = ready.pop()
+        {
+            let (job, demand) = waiting[i];
+            let Some(mut choice) = choose(&rooms, job, demand, false) else {
+                if retries == 0 {
+                    return ends;
+                }
+                retries -= 1;
+                blocked.push(Reverse(i));
+                continue;
+            };
+            share_uncertainty(&mut rooms, &permanent, &mut uncertainty, now, job, demand);
+            let index = choice.computer;
+            let room = &mut rooms[index];
+            let gpu = choice.need.gpu > 0;
+            let mut fallback = demand.estimate(gpu).seconds.is_none();
+            if fallback && let Some(batch) = &job.batch {
+                let key = (batch, &job.file, &room.machine.id, choice.need.cores, gpu);
                 if let Some(&(seconds, count)) = durations.get(&key) {
-                    slot.choice.seconds = seconds / f64::from(count);
-                    provisional = false;
+                    choice.seconds = seconds / f64::from(count);
+                    fallback = false;
                 }
             }
-            let end = room.book(slot, provisional);
+            room.book(&choice);
+            let end = Finish { at: now + choice.seconds, provisional: uncertainty[index].released || fallback };
+            if fallback {
+                uncertainty[index].first_booking.get_or_insert(now);
+            }
             ends.insert(job.id.as_str(), end);
+            calendar.book(end, index, choice.need);
+            if let Some(j) = next[i] {
+                ready.push(Reverse(j));
+            } else {
+                let cores = job.set.cores.unwrap_or(1);
+                let groups = sizes.get_mut(&cores).unwrap();
+                *groups -= 1;
+                if *groups == 0 {
+                    sizes.remove(&cores);
+                }
+            }
         }
+        ready.extend(blocked.drain(..));
+        if ready.is_empty() {
+            break;
+        }
+        let Some(at) = calendar.advance(&mut rooms, &mut uncertainty) else { break };
+        now = at;
     }
     ends
 }

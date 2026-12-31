@@ -389,6 +389,13 @@ job numbers and actions. Each page keeps its own search.
 | `comsolq show J141 --follow` | one line per change of stage and per 10 %, until the job ends |
 | `comsolq show J142` | a batch with one line per run: number, script, parameters, state. With `--log` also the last lines of each failed run. |
 
+With `--json`, each live run in `data.jobs` includes `editState` for [guarded edits](#set).
+When no computer fits, `why` gives the short reason and `holds` lists the choices checked.
+Each entry names the computer ID in `machine`, the choice (`gpu` is true for GPU, false for CPU)
+and the `reason`. When known, `required` and `available` are counts for `cores` and `gpuBusy`,
+or GB for `memory`, `commit`, `gpuMemory`, `pressure` and `disk`. A busy GPU may name the
+`blockingJob`. Offline computers have no current readings.
+
 ```text
 $ comsolq show J141
 J141 running, 60 %, frequency 60 of 98

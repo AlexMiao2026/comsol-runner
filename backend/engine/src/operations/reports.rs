@@ -243,8 +243,12 @@ pub fn show(
         if follow {
             text.push(format!("{id} {status} {stage} {}%", percent / 10 * 10));
         } else {
-            if let Some(live) = state.jobs.iter().find(|j| j.id == id) {
+            let live = state.jobs.iter().find(|j| j.id == id);
+            if let Some(live) = live {
                 job["editState"] = json!(comsolq_shared::work::EditState::of(live));
+                if !live.holds.is_empty() {
+                    job["holds"] = json!(live.holds);
+                }
                 let fields = serde_json::to_value(live)?;
                 for key in [
                     "set",
@@ -277,6 +281,12 @@ pub fn show(
             text.push(line);
             if single {
                 text.extend(more(db, &id, r, &mut job)?);
+            }
+            if let Some(live) = live {
+                if !single && !live.holds.is_empty() {
+                    text.push(live.why.clone());
+                }
+                text.extend(live.holds.iter().map(|hold| hold.detail(state)));
             }
             if let Some(count) = lines
                 && (single || status == "failed")

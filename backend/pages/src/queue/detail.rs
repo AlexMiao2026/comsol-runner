@@ -161,6 +161,15 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
         }
         note.text.push_str(&super::list::cutoff_notice(state, job));
     }
+    if !job.holds.is_empty() {
+        let note = remark.get_or_insert_with(|| Remark { text: String::new(), tone: Tone::Plain });
+        for hold in &job.holds {
+            if !note.text.is_empty() {
+                note.text.push('\n');
+            }
+            note.text.push_str(&hold.detail(state));
+        }
+    }
     let mut events = details.map(|d| d.events.clone()).unwrap_or_default();
     if events.is_empty() {
         if let Some(start) = job.start.filter(|_| ran) {
@@ -197,6 +206,21 @@ mod tests {
     use comsolq_shared::work::{Action, Report};
     use comsolq_shared::{Answer, Request};
     use serde_json::json;
+
+    #[test]
+    fn waiting_details_show_the_summary_and_each_failed_option() {
+        let state = Example::load().state;
+        let mut page = Memory::default();
+        page.choose("J145".into(), &state);
+        let job = state.jobs.iter().find(|job| job.id == "J145").unwrap();
+        assert!(job.holds.len() > 1);
+        let row = page.inspect(&state).0.into_iter().find(|row| row.id == job.id).unwrap();
+        let facts = row.detail.unwrap().facts.unwrap();
+        let note = facts.remark.unwrap().text;
+        let mut lines = note.lines();
+        assert_eq!(lines.next(), Some(job.why.as_str()));
+        assert!(lines.eq(job.holds.iter().map(|hold| hold.detail(&state))));
+    }
 
     #[test]
     fn solver_details_only_belong_to_the_requested_job() {

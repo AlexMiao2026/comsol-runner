@@ -77,10 +77,10 @@ nothing else of it goes on. Runs that are done can already be fetched.
 | `Paused by ...` anyone else | Someone holds it back. If it was not you, ask before you use `comsolq resume`. |
 | `Waiting for the GPU on Windows.` | Wait, or preview a CPU run with `comsolq set J146 --gpu off --dry-run`. |
 | `Waiting for cores on Windows.` | Wait, or preview a smaller request with `comsolq set J146 --cores 8 --dry-run`. |
-| `Not enough cores on Mac for 16 cores and 40 GB.` | Check the limits and current use with `comsolq machine`. If suitable, try `comsolq set J146 --cores auto --memory auto --dry-run`. |
-| `The queue is paused.`, `Takes no new jobs on Mac.` | Do not resume it yourself. Check `comsolq machine` for the reason. |
+| `The core limit on Mac is 12.`, `The memory limit on Windows is 52 GB.` | The request exceeds the limit even on an idle computer. Check the requested, allowed and currently available values with `comsolq show J146`. If suitable, preview `comsolq set J146 --cores auto --memory auto --dry-run`. |
+| `The queue is paused.`, `Mac takes no new jobs.` | Do not resume it yourself. Check `comsolq machine` for the reason. |
 | `Too little free disk on Mac.` | Tell the owner, and offer to [clean up](commands.md#clean). |
-| No connection to the Mac | Wait for the link to return. Use `comsolq set J146 --machine auto` only if all eligible computers are approved. |
+| `Mac is offline.` | Wait for the link to return. Use `comsolq set J146 --machine auto` only if all eligible computers are approved. |
 
 ## Saving files from a helper
 

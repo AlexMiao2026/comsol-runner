@@ -46,3 +46,28 @@ fn show_tails_the_real_log_files_and_follow_reports_tens() {
     );
     assert!(result.unwrap_err().to_string().contains("without links"));
 }
+
+#[test]
+fn show_reports_the_live_reasons_for_each_placement() -> Result<()> {
+    use comsolq_shared::queue::{Hold, HoldReason};
+    let db = setup();
+    let mut state = State { jobs: crate::queue::read(&db)?.jobs, ..State::default() };
+    let job = state.jobs.iter_mut().find(|j| j.id == "J2.3").unwrap();
+    job.why = "Waiting for cores on win.".into();
+    job.holds = vec![Hold {
+        machine: "win".into(),
+        gpu: false,
+        reason: HoldReason::Cores { required: 8, available: 4 },
+        blocking_job: None,
+    }];
+    let report = reports::show(&db, &context(), &["J2.3".into()], None, false, &state)?;
+    assert!(report.message.contains("Waiting for cores on win."));
+    assert!(report.message.contains("win · CPU needs 8 cores. 4 available."));
+    assert_eq!(
+        report.data["jobs"][0]["holds"],
+        json!([
+            {"machine":"win","gpu":false,"reason":"cores","required":8,"available":4}
+        ])
+    );
+    Ok(())
+}

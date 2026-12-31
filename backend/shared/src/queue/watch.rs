@@ -1,10 +1,33 @@
 //! The job fields and ordering shared by live watches and replay.
 use super::progress::{Progress, is_offline};
-use super::{Job, JobState, Priority, Step};
+use super::{Hold, Job, JobState, Priority, Step};
 use crate::State;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
+
+// Save the current readings in a status event, but a new sample alone is not a status change.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Holds<'a>(Cow<'a, [Hold]>);
+
+impl Holds<'_> {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl PartialEq for Holds<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(other.0.iter()).all(|(a, b)| {
+                a.machine == b.machine
+                    && a.gpu == b.gpu
+                    && a.blocking_job == b.blocking_job
+                    && a.reason.without_sample() == b.reason.without_sample()
+            })
+    }
+}
 
 // Omit fluctuating resource samples and predicted times. These fields define a status change.
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -26,12 +49,18 @@ pub struct Status<'a> {
     pub ended_at: Option<f64>,
     pub restart_after: Option<Cow<'a, str>>,
     pub why: Cow<'a, str>,
+    #[serde(default, skip_serializing_if = "Holds::is_empty")]
+    holds: Holds<'a>,
     pub warning: Cow<'a, str>,
     pub error: Cow<'a, str>,
 }
 
 impl<'a> Status<'a> {
     pub fn of(state: &State, job: &'a Job) -> Self {
+        let mut holds = Cow::Borrowed(job.holds.as_slice());
+        if !holds.is_sorted_by(|a, b| a.key() <= b.key()) {
+            holds.to_mut().sort_unstable_by(|a, b| a.key().cmp(&b.key()));
+        }
         Self {
             id: Cow::Borrowed(&job.id),
             batch: job.batch.as_deref().map(Cow::Borrowed),
@@ -49,6 +78,7 @@ impl<'a> Status<'a> {
             ended_at: job.ended_at,
             restart_after: job.restart_after.as_deref().map(Cow::Borrowed),
             why: Cow::Borrowed(&job.why),
+            holds: Holds(holds),
             warning: Cow::Borrowed(&job.warning),
             error: Cow::Borrowed(&job.error),
         }

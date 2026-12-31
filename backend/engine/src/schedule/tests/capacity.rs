@@ -18,6 +18,12 @@ fn live_load_counts_once_and_low_free_memory_blocks_starts() {
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty(), "the per-run sample already shows the rise");
     state.jobs[0].in_use.as_mut().unwrap().memory = 10.;
     assert_eq!(plan_with(&mut state, &Inputs::default()).starts.len(), 1);
+    state.machines[0].others.memory = 60.;
+    assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
+    assert_eq!(
+        state.jobs[1].holds[0].reason,
+        comsolq_shared::queue::HoldReason::Pressure { required: 6.4, available: 0. }
+    );
 }
 
 #[test]
@@ -34,6 +40,10 @@ fn gpu_and_windows_commit_room_are_separate_from_ram() {
     inputs.machines.insert("win".into(), Limits { gpu_gb: Some(12.), commit_gb: Some(28.) });
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
     assert!(state.jobs[0].start.is_none());
+    assert_eq!(
+        state.jobs[0].holds[0].reason,
+        comsolq_shared::queue::HoldReason::GpuMemory { required: 13., available: 12. }
+    );
     inputs.machines.get_mut("win").unwrap().gpu_gb = Some(13.);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J1");
     assert_eq!(state.jobs[1].start, None);
@@ -41,6 +51,10 @@ fn gpu_and_windows_commit_room_are_separate_from_ram() {
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
     assert_eq!(next_ids(&state), ["J2"]);
     assert!(state.jobs[0].why.contains("reserve"));
+    assert_eq!(
+        state.jobs[0].holds[0].reason,
+        comsolq_shared::queue::HoldReason::Commit { required: 28., available: 27. }
+    );
     state.machines[0].gpu_allowed = false;
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
 }
@@ -129,4 +143,131 @@ fn all_three_hosts_compete_and_remote_activity_does_not_block_local_probes() {
     state.jobs[0].state = JobState::Done;
     assert!(probe_fits(&state, &Inputs::default(), 1));
     assert_eq!(plan_with(&mut state, &Inputs::default()).starts[0].machine, "win");
+}
+
+#[test]
+fn capacity_holds_are_stable_across_machine_and_watch_order() {
+    use comsolq_shared::queue::watch::{Status, changes};
+    use serde_json::json;
+
+    let mut state = queue(1);
+    let mut offline = machine("mac");
+    offline.online = false;
+    offline.disk = 0.;
+    state.machines.push(offline);
+    state.jobs[0].set.memory = Some(56);
+    let inputs = Inputs::default();
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    let job = &state.jobs[0];
+    assert_eq!(job.why, "The memory limit on win is 52 GB.");
+    let status = json!(Status::of(&state, job));
+    assert_eq!(
+        status["holds"],
+        json!([
+            {"machine":"win","gpu":false,"reason":"memoryLimit","required":56,"available":52,"limit":52},
+            {"machine":"mac","gpu":false,"reason":"offline"}
+        ])
+    );
+    let replay: Status = serde_json::from_value(status.clone()).unwrap();
+    assert_eq!(json!(replay), status);
+
+    let old = state.clone();
+    state.machines.reverse();
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[0], old.jobs[0]);
+    state.jobs[0].holds.reverse();
+    assert!(changes(Some(&old), &state, None).changed.is_empty());
+    state.machines[1].others.memory = 16.;
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert!(changes(Some(&old), &state, None).changed.is_empty(), "a new reading alone is not an event");
+
+    state.jobs[0].set.machine = Some("mac".into());
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[0].why, "mac is offline.");
+    assert_eq!(state.jobs[0].holds, old.jobs[0].holds[1..]);
+    assert_eq!(changes(Some(&old), &state, None).changed, [0]);
+    state.machines.reverse();
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[0].holds, old.jobs[0].holds[1..]);
+    state.paused = true;
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert!(state.jobs[0].holds.is_empty());
+}
+
+#[test]
+fn a_busy_gpu_and_cpu_shortage_keep_both_causes_until_fallback_fits() {
+    use serde_json::json;
+
+    let mut state = queue(2);
+    running(&mut state.jobs[0]);
+    state.jobs[0].gpu = true;
+    state.jobs[1].can_use_gpu = true;
+    state.jobs[1].set.cores = Some(13);
+    let inputs = Inputs::default();
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[1].why, "Waiting for the GPU on win.");
+    let holds = json!(state.jobs[1].holds);
+    assert_eq!(
+        holds,
+        json!([
+            {"machine":"win","gpu":true,"reason":"gpuBusy","required":1,"available":0,"blockingJob":"J1"},
+            {"machine":"win","gpu":false,"reason":"cores","required":13,"available":12}
+        ])
+    );
+    state.jobs[1].set.cores = Some(12);
+    let starts = plan_with(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 1);
+    assert!(!starts[0].gpu);
+    assert!(state.jobs[1].holds.is_empty());
+    state.jobs[1].set.gpu = Some(Gpu::On);
+    state.jobs[0].gpu = false;
+    state.machines[0].gpu_in_use = true;
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(
+        json!(state.jobs[1].holds),
+        json!([
+            {"machine":"win","gpu":true,"reason":"gpuBusy","required":1,"available":0}
+        ])
+    );
+    state.jobs[1].set.gpu = Some(Gpu::Off);
+    state.jobs[1].set.cores = Some(13);
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(json!(state.jobs[1].holds), json!([holds[1]]));
+}
+
+#[test]
+fn machine_limits_and_current_contention_report_different_holds() {
+    use comsolq_shared::queue::HoldReason;
+    let mut state = queue(2);
+    running(&mut state.jobs[0]);
+    let inputs = Inputs::default();
+    state.jobs[1].set.memory = Some(56);
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[1].holds[0].reason, HoldReason::MemoryLimit { required: 56, available: 36, limit: 52 });
+    assert_eq!(state.jobs[1].holds[0].detail(&state), "win · CPU needs 56 GB of memory. Limit 52 GB, 36 GB available.");
+    state.jobs[1].set.memory = Some(48);
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[1].why, "Waiting for memory on win.");
+    assert_eq!(state.jobs[1].holds[0].reason, HoldReason::Memory { required: 48, available: 36 });
+    state.jobs[1].set.cores = Some(22);
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[1].why, "The core limit on win is 20.");
+    assert_eq!(state.jobs[1].holds[0].reason, HoldReason::CoreLimit { required: 22, available: 12, limit: 20 });
+}
+
+#[test]
+fn zero_gpu_capacity_is_not_evidence_of_a_busy_gpu() {
+    use comsolq_shared::queue::HoldReason;
+    let mut state = queue(1);
+    state.jobs[0].can_use_gpu = true;
+    state.jobs[0].set.gpu = Some(Gpu::On);
+    let mut inputs = Inputs::default();
+    inputs.machines.entry("win".into()).or_default().gpu_gb = Some(0.);
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[0].holds[0].reason, HoldReason::GpuUnavailable);
+    assert!(state.jobs[0].why.contains("GPU is unavailable"));
+    state.machines[0].gpu_in_use = true;
+    assert!(plan_with(&mut state, &inputs).is_empty());
+    assert_eq!(state.jobs[0].holds[0].reason, HoldReason::GpuBusy { required: 1, available: 0 });
+    assert!(state.jobs[0].holds[0].blocking_job.is_none());
 }

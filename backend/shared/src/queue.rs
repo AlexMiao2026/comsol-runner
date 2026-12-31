@@ -1,20 +1,35 @@
 use serde::{Deserialize, Serialize};
 
+mod hold;
+pub use hold::{Hold, HoldReason};
 pub mod progress;
 pub mod watch;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    Pause { paused: bool },
+    Pause {
+        paused: bool,
+    },
     /// One consistent set of totals, optionally including the scheduler's forecast.
-    Progress { scope: progress::Scope, eta: bool },
+    Progress {
+        scope: progress::Scope,
+        eta: bool,
+    },
     /// Initial job snapshot or a page of changes strictly after a saved cursor.
-    Changes { project: Option<String>, after: Option<String> },
+    Changes {
+        project: Option<String>,
+        after: Option<String>,
+    },
     /// One page of ended runs, newest first.
-    Timeline { offset: u64 },
+    Timeline {
+        offset: u64,
+    },
     /// Copy another queue's local runs into history only.
-    ImportTimeline { source: String, timeline: Timeline },
+    ImportTimeline {
+        source: String,
+        timeline: Timeline,
+    },
 }
 
 /// A submission or one run in it, written as J141 or J142.4.
@@ -140,6 +155,9 @@ pub struct Job {
     pub in_use: Option<InUse>,
     /// Why it waits, or why it stopped. A full sentence, as the next two.
     pub why: String,
+    /// Failed placements in display order, main reason first. Empty on a successful placement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<Hold>,
     pub error: String,
     pub warning: String,
     /// The last lines of its log.

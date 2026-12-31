@@ -2,7 +2,7 @@ use super::resources::Resources;
 use super::{Choice, Demand, Inputs, Release, VictimRank};
 use crate::memory::{Estimate, Pressure, pressure};
 use crate::runs::worker::{Sample, size};
-use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
+use comsolq_shared::queue::{Gpu, Hold, HoldReason, Job, JobState, Priority};
 use comsolq_shared::settings::Machine;
 use std::collections::HashMap;
 
@@ -26,7 +26,8 @@ pub(super) struct Computer<'a> {
     pub(super) active: Resources,
     measured_gb: f64,
     gpu_gb: f64,
-    closed: String,
+    closed: Option<HoldReason>,
+    gpu_job: Option<String>,
 }
 
 impl<'a> Computer<'a> {
@@ -47,24 +48,24 @@ impl<'a> Computer<'a> {
         self.count_live_use();
         let needed = Resources { gpu: 0, ..self.active };
         self.stopping.is_empty()
-            && self.closed.is_empty()
+            && self.closed.is_none()
             && self.capacity.shortage(Resources::default(), needed).is_none()
     }
 
     /// Even the smallest job needs a core and a whole GB of memory.
     pub fn has_room(&self) -> bool {
         let minimum = Resources { cores: 1, memory: 1, commit: 1., gpu: 0 };
-        self.closed.is_empty() && self.capacity.shortage(self.active, minimum).is_none()
+        self.closed.is_none() && self.capacity.shortage(self.active, minimum).is_none()
     }
 
-    pub fn new(machine: &'a Machine, now: f64, inputs: &Inputs) -> Self {
+    pub fn new(machine: &'a Machine, inputs: &Inputs) -> Self {
         let limits = inputs.machines.get(&machine.id);
         let left = |total: u32, used: f64, limit: u32| limit.min((f64::from(total) - used.max(0.)).floor() as u32);
         let gpu = machine.gpu.as_ref().map_or(0., |card| f64::from(card.memory));
         let gpu_gb = limits.and_then(|l| l.gpu_gb).unwrap_or(gpu).min(gpu);
-        let mut closed = machine.closed(now);
-        if closed.is_empty() && machine.comsol.is_empty() && !inputs.replay {
-            closed = "COMSOL was not found".into();
+        let mut closed = machine.hold();
+        if closed.is_none() && machine.comsol.is_empty() && !inputs.replay {
+            closed = Some(HoldReason::NoComsol);
         }
         let mut computer = Self {
             machine,
@@ -80,6 +81,7 @@ impl<'a> Computer<'a> {
             measured_gb: 0.,
             gpu_gb,
             closed,
+            gpu_job: None,
         };
         computer.check_pressure(0.);
         computer
@@ -101,6 +103,9 @@ impl<'a> Computer<'a> {
 
     pub fn active(&mut self, job: &mut Job, now: f64, estimate: &Estimate, inputs: &Inputs) {
         let need = self.reserve_active(job, estimate);
+        if job.gpu {
+            self.gpu_job = (self.active.gpu == 1).then(|| job.id.clone());
+        }
         let start = job.start.unwrap_or(now);
         let end = job
             .end
@@ -132,8 +137,9 @@ impl<'a> Computer<'a> {
     fn check_pressure(&mut self, managed: f64) {
         let total = f64::from(self.machine.memory);
         let free = total - self.machine.others.memory - managed;
-        if self.closed.is_empty() && pressure(free, total) != Pressure::Normal {
-            self.closed = "Less than 10% of memory is free".into();
+        if matches!(self.closed, None | Some(HoldReason::Pressure { .. })) && pressure(free, total) != Pressure::Normal
+        {
+            self.closed = Some(HoldReason::Pressure { required: total * 0.10, available: free.max(0.) });
         }
     }
 
@@ -151,6 +157,13 @@ impl<'a> Computer<'a> {
             self.capacity.gpu = 0;
         }
         self.candidates.sort_by_key(|c| std::cmp::Reverse(c.rank));
+    }
+
+    pub fn book_live(&mut self, job: &Job, choice: &Choice) {
+        if choice.need.gpu > 0 && self.active.gpu == 0 {
+            self.gpu_job = Some(job.id.clone());
+        }
+        self.book(choice);
     }
 
     pub fn book(&mut self, choice: &Choice) {
@@ -176,36 +189,69 @@ impl<'a> Computer<'a> {
         true
     }
 
-    pub fn choose(&self, index: usize, job: &Job, demand: &Demand, preempt: bool) -> Result<Choice, String> {
-        let name = &self.machine.name;
-        if !self.closed.is_empty() {
-            return Err(format!("{} on {name}.", self.closed));
+    pub fn choose(
+        &self,
+        index: usize,
+        job: &Job,
+        demand: &Demand,
+        preempt: bool,
+    ) -> Result<Choice, [Option<HoldReason>; 2]> {
+        if let Some(reason) = self.closed {
+            let mut failures = [None; 2];
+            failures[usize::from(job.set.gpu == Some(Gpu::On))] = Some(reason);
+            return Err(failures);
         }
         let mut best: Option<Choice> = None;
-        let mut failure = format!("The GPU is unavailable on {name} for this job.");
+        let mut failures = [None; 2];
         for gpu in [true, false] {
-            if gpu {
-                if job.set.gpu == Some(Gpu::Off)
-                    || !job.can_use_gpu
-                    || self.capacity.gpu == 0
-                    || demand.gpu_failed
-                    || demand.gpu.gpu_gb > self.gpu_gb
-                {
-                    continue;
-                }
-            } else if job.set.gpu == Some(Gpu::On) {
+            if gpu && (job.set.gpu == Some(Gpu::Off) || (!job.can_use_gpu && job.set.gpu.is_none()))
+                || !gpu && job.set.gpu == Some(Gpu::On)
+            {
                 continue;
             }
             match self.option(index, job, demand, gpu, preempt) {
                 Ok(choice) if best.as_ref().is_none_or(|old| choice.better_than(old)) => best = Some(choice),
-                Err(reason) => failure = reason,
+                Err(reason) => failures[usize::from(gpu)] = Some(reason),
                 _ => {}
             }
         }
-        best.ok_or(failure)
+        best.ok_or(failures)
     }
 
-    fn option(&self, index: usize, job: &Job, demand: &Demand, gpu: bool, preempt: bool) -> Result<Choice, String> {
+    pub fn holds(&self, failures: [Option<HoldReason>; 2], holds: &mut Vec<Hold>) {
+        for (gpu, reason) in [false, true].into_iter().zip(failures) {
+            let Some(reason) = reason else { continue };
+            let blocking_job = match reason {
+                HoldReason::GpuBusy { .. } => self.gpu_job.clone(),
+                _ => None,
+            };
+            holds.push(Hold { machine: self.machine.id.clone(), gpu, reason, blocking_job });
+        }
+    }
+
+    fn option(&self, index: usize, job: &Job, demand: &Demand, gpu: bool, preempt: bool) -> Result<Choice, HoldReason> {
+        if gpu {
+            if !job.can_use_gpu || self.machine.gpu.is_none() {
+                return Err(HoldReason::GpuUnavailable);
+            }
+            if !self.machine.gpu_allowed {
+                return Err(HoldReason::GpuDisabled);
+            }
+            if demand.gpu_failed {
+                return Err(HoldReason::GpuFailed);
+            }
+            if demand.gpu.gpu_gb > self.gpu_gb {
+                return Err(HoldReason::GpuMemory { required: demand.gpu.gpu_gb, available: self.gpu_gb });
+            }
+            if self.capacity.gpu == 0 {
+                // A helper can report no free GPU memory without a known GPU user.
+                return Err(if self.machine.gpu_in_use || self.active.gpu > 0 {
+                    HoldReason::GpuBusy { required: 1, available: 0 }
+                } else {
+                    HoldReason::GpuUnavailable
+                });
+            }
+        }
         let estimate = demand.estimate(gpu);
         let limit = self.machine.memory_limit.min(self.machine.memory);
         let (memory, source, limited) = booking(job, demand, estimate, limit);
@@ -218,16 +264,36 @@ impl<'a> Computer<'a> {
             commit: f64::from(memory) + estimate.extra_reserved_gb,
             gpu: u32::from(gpu),
         };
-        if let Some(what) = self.capacity.shortage(Resources::default(), need) {
-            return Err(format!("Not enough {what} on {} for {} cores and {memory} GB.", self.machine.name, least));
+        // Other programs and active bookings can change. Only the configured or physical
+        // limit tells us whether the request could ever fit on this computer as configured.
+        let core_limit = self.machine.core_limit.min(self.machine.cores);
+        if least > core_limit {
+            return Err(HoldReason::CoreLimit {
+                required: least,
+                available: self.capacity.cores.saturating_sub(self.active.cores),
+                limit: core_limit,
+            });
+        }
+        if memory > limit {
+            return Err(HoldReason::MemoryLimit {
+                required: memory,
+                available: self.capacity.memory.saturating_sub(self.active.memory),
+                limit,
+            });
+        }
+        // An impossible request must never trigger a stop. Report current free space even
+        // when the total budget would also fall short.
+        let release = if preempt && self.capacity.shortage(Resources::default(), need).is_none() {
+            self.release_for(need)
+        } else {
+            Default::default()
+        };
+        let occupied = self.active.minus(release.usage);
+        if let Some(reason) = self.capacity.shortage(occupied, need) {
+            return Err(reason);
         }
         if memory == 0 || most == 0 {
-            return Err(format!("No room on {}.", self.machine.name));
-        }
-        let release = if preempt { self.release_for(need) } else { Default::default() };
-        let occupied = self.active.minus(release.usage);
-        if let Some(what) = self.capacity.shortage(occupied, need) {
-            return Err(format!("Waiting for {what} on {}.", self.machine.name));
+            return Err(HoldReason::NoRoom);
         }
         need.cores = most.min(self.capacity.cores.saturating_sub(occupied.cores));
         let cost = |n: u32| serial + (1. - serial) / f64::from(n);
@@ -263,23 +329,43 @@ impl<'a> Computer<'a> {
     }
 }
 
-fn booking(job: &Job, demand: &Demand, estimate: &Estimate, limit: u32) -> (u32, String, bool) {
+pub(super) enum Booking {
+    Alone,
+    Fixed,
+    Minimum,
+    Limited,
+    Estimate,
+}
+
+impl Booking {
+    pub fn description(&self, estimate: &Estimate) -> String {
+        match self {
+            Self::Alone => "for a start on its own".into(),
+            Self::Fixed => "as requested".into(),
+            Self::Minimum => "as required by the script".into(),
+            Self::Limited => format!("for a start on its own ({} GB {})", estimate.gb, estimate.source),
+            Self::Estimate => estimate.source.clone(),
+        }
+    }
+}
+
+fn booking(job: &Job, demand: &Demand, estimate: &Estimate, limit: u32) -> (u32, Booking, bool) {
     let required = estimate.needed_gb.max(demand.minimum);
     if demand.alone {
-        return (limit.max(required), "for a start on its own".into(), true);
+        return (limit.max(required), Booking::Alone, true);
     }
     if let Some(fixed) = job.set.memory
         && fixed >= required
     {
-        return (fixed, "as requested".into(), false);
+        return (fixed, Booking::Fixed, false);
     }
     if demand.minimum >= estimate.needed_gb && demand.minimum > job.set.memory.unwrap_or(estimate.gb) {
-        return (demand.minimum, "as required by the script".into(), false);
+        return (demand.minimum, Booking::Minimum, false);
     }
     if estimate.gb > limit && required <= limit {
-        return (limit, format!("for a start on its own ({} GB {})", estimate.gb, estimate.source), true);
+        return (limit, Booking::Limited, true);
     }
-    (estimate.gb.max(required), estimate.source.clone(), false)
+    (estimate.gb.max(required), Booking::Estimate, false)
 }
 
 fn cores(job: &Job, machine: &Machine, gpu: bool) -> (u32, f64) {

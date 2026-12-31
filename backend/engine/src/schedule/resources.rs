@@ -1,3 +1,5 @@
+use comsolq_shared::queue::HoldReason;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Resources {
     pub cores: u32,
@@ -23,15 +25,16 @@ impl Resources {
         }
     }
 
-    pub fn shortage(self, used: Self, need: Self) -> Option<&'static str> {
-        if need.gpu > self.gpu.saturating_sub(used.gpu) {
-            Some("the GPU")
-        } else if need.cores > self.cores.saturating_sub(used.cores) {
-            Some("cores")
-        } else if need.memory > self.memory.saturating_sub(used.memory) {
-            Some("memory")
+    pub fn shortage(self, used: Self, need: Self) -> Option<HoldReason> {
+        let free = self.minus(used);
+        if need.gpu > free.gpu {
+            Some(HoldReason::GpuBusy { required: need.gpu, available: free.gpu })
+        } else if need.cores > free.cores {
+            Some(HoldReason::Cores { required: need.cores, available: free.cores })
+        } else if need.memory > free.memory {
+            Some(HoldReason::Memory { required: need.memory, available: free.memory })
         } else if need.commit + used.commit > self.commit {
-            Some("memory that Windows can reserve")
+            Some(HoldReason::Commit { required: need.commit, available: free.commit })
         } else {
             None
         }

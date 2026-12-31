@@ -460,11 +460,25 @@ exceed 60. Use `list --ended` or `timeline` for history and `progress` for total
 | `restartAfter` | string? | Cutoff run ID that must finish before this job restarts. May be absent in `list`. |
 | `why`, `warning`, `error` | strings | Scheduling or stop explanation, current warning and failure text. Empty strings mean no text. |
 
+When a run cannot start, `why` gives one short reason. The optional `holds` array in
+`list`, `watch`, ordinary `show` and change previews gives the reasons for each eligible
+computer and CPU or GPU choice, with the main reason first. A fixed target excludes
+other computers. An offline computer has no capacity readings.
+
+| Hold field | Meaning |
+|---|---|
+| `machine`, `gpu` | Computer ID and whether this option uses the GPU. A computer-wide reason appears once. |
+| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed` or `noRoom`. A helper reason includes its `state`. |
+| `required`, `available` | When known, counts for cores and GPU slots, otherwise GB. `pressure` compares the free RAM reserve to free RAM. `commit` measures memory Windows can reserve. Watch readings are from the last status event. |
+| `limit` | For `coreLimit` and `memoryLimit`, the maximum cores or GB allowed even when idle. `available` still gives current room. |
+| `blockingJob` | Optional ID of the run holding the GPU. |
+
 The full `list` job and the `plan` rows of change previews also have these fields.
 
 | Field | Meaning |
 |---|---|
 | `agent`, `file` | Submitter label and input file name. |
+| `attempts` | Number of recorded attempts. |
 | `params`, `own` | Arrays of `[name, displayValue]` pairs. `own` contains differences within the batch, possibly including `file`. Display values can show `60 mm` for `60[mm]`. Use `show` for the original parameter object. |
 | `order` | Integer position within the priority group. |
 | `keepModel` | Boolean for keeping the solved model, or `null` if inapplicable. |
@@ -510,7 +524,7 @@ Here is one `data.jobs[]` item from `list --ended`.
 | `machine`, `start`, `endedAt`, `cores`, `memory`, `peakMemory` | Machine ID, times, cores, booked and peak RAM in GB. Unavailable values are `null`. |
 | `error`, `detail`, `note` | Failure title, failure detail or phase, and caller's stop note. Each can be `null`. |
 | All `show` calls | Add `stage` (phase string), `percent` and `step` with nullable `done` and `total`. This step object has no `word`. |
-| Ordinary `show` | Adds `why` and `memoryFrom` (reason for the booking), each nullable. Live records can add `set`, `keepModel`, `paused`, `end`, `gpu`, `inUse` and `restartAfter`. Older history can omit these. |
+| Ordinary `show` | Adds `why` and `memoryFrom` (reason for the booking), each nullable. Live records can add `editState` for guarded edits, `holds`, `set`, `keepModel`, `paused`, `end`, `gpu`, `inUse` and `restartAfter`. Older history can omit these. |
 | One resolved run, without `--follow` | Also includes `folder` (path), `files` (path and state strings), `warnings` (active warning strings) and `events` (up to 20 recent change descriptions). Use `files JOB` for structured files. |
 | `--log [--lines N]` | Adds `log` as an array of strings for a single run or just failed runs in a multi-run selection. Positive `N` defaults to 40 per log. File headings can add lines. |
 
@@ -671,7 +685,8 @@ different project names and roots in separate requests.
 
 | If `again J142.4` creates `J151` | Behavior |
 |---|---|
-| `show`, `wait`, `fetch`, `set`, `move`, `pause`, `resume` | Follow the replacement. `progress --batch J142` also counts the replacement. |
+| `show`, `wait`, `fetch`, plain `set`, `move`, `pause`, `resume` | Follow the replacement. `progress --batch J142` also counts the replacement. |
+| `set --expect` | Rejects a replaced run. Read the current run before trying again. |
 | `stop`, `again` | Require current IDs. An old member ID or batch containing a replaced run can be refused. |
 | `files`, `clean` | Refer to actual folders. `J142` and `J151` have separate files. |
 
@@ -779,6 +794,7 @@ comsolq undo 812 --dry-run --json
 | Command | Selection and effect |
 |---|---|
 | `set JOB ...` | At least one setting is required. Change waiting members of a batch. A running job keeps its allocation. Model retention can change until it ends. |
+| `set JOB ... --expect JSON` | Pass an array of `editState` objects from ordinary `show --json` in the same order as the exact run IDs. For example, extract `[.data.jobs[].editState]` with jq. For `--machine`, use an exact ID from `machine --json` or `auto`. A replacement, change of state or eligibility, stale setting being edited or intervening attempt rejects the whole group, even if the job is waiting again. Read the current values and review the change before retrying. |
 | `move JOB ...` | Keep selected waiting jobs together. Supply exactly one of `--first`, `--last`, `--before JOB`, `--after JOB`. Optional `--machine` and `--priority`. Priority must fit the new neighbors. |
 | `pause JOB ...`, `resume JOB ...` | Hold waiting jobs or release them. A running solve continues. |
 | `pause`, `resume` | Owner control for starting new jobs across the queue. Existing solves continue. |

@@ -127,6 +127,24 @@
     };
   }
 
+  function waitDetail({ machine, gpu, reason, required, available, limit, blockingJob, state }) {
+    const name = machineOf(machine)?.name || machine;
+    const option = name + (gpu ? " · GPU" : " · CPU");
+    switch (reason) {
+      case "coreLimit": return `${option} needs ${plural(required, "core")}. Limit ${limit}, ${available} available.`;
+      case "memoryLimit": return `${option} needs ${required} GB of memory. Limit ${limit} GB, ${available} GB available.`;
+      case "cores": return `${option} needs ${plural(required, "core")}. ${available} available.`;
+      case "memory": return `${option} needs ${gb(required)} of memory. ${gb(available)} available.`;
+      case "gpuBusy": return blockingJob ? `${option} is in use by ${blockingJob}.` : `${option} is in use.`;
+      case "gpuDisabled": return `${option} use is turned off.`;
+      case "gpuUnavailable": return `${name} · No suitable GPU.`;
+      case "disk": return `${option} needs ${gb(required)} of free disk space. ${gb(available)} available.`;
+      case "offline": return `${name} · Offline. Capacity unknown.`;
+      case "paused": return `${option} takes no new jobs.`;
+      case "helper": return `${option} · ${state === "draining" ? "Finishing current jobs before stopping the helper" : "Helper stopped"}`;
+    }
+  }
+
   function drawFacts(node, job, inBatch) {
     if (job.archive) {
       const { machine, cores, memory, gpu } = panel.resources(job);
@@ -153,11 +171,13 @@
     if (isEnded(job)) history.push([panel.STATUS[job.state], job.endedAt]);
     if (job.toldAt) history.push(["Agent notified", job.toldAt]);
     const note = job.error || job.warning || job.why;
+    const holds = (job.holds || []).map(waitDetail);
     const cutoff = isWaiting(job) && job.priority === "cutoff" ? "Cutoff may interrupt lower-priority jobs on " + (machineOf(job.set.machine)?.name || "one eligible computer") + ". Interrupted jobs restart from scratch." : "";
-    redraw(node, [job.id, rows, job.params, note, cutoff, job.log, history], () => [
+    redraw(node, [job.id, rows, job.params, note, holds, cutoff, job.log, history], () => [
       el("section", null, el("h4", null, inBatch ? `Parameters of ${job.id}` : "Parameters"), el("dl", { class: "values" }, job.params.flatMap(([name, value]) => [el("dt", null, name), el("dd", null, value)]))),
       el("section", null, el("h4", null, "Run details"), el("dl", null, rows.flatMap(([name, value]) => [el("dt", null, name), el("dd", null, value)])),
         note ? el("p", { class: job.error ? "bad" : job.warning ? "warn" : "why" }, note) : "",
+        holds.map((text) => el("p", { class: "why" }, text)),
         cutoff ? el("p", { class: "warn" }, cutoff) : ""),
       history.length && el("section", null, el("h4", null, "Run history"),
         el("ul", null, history.map(([label, at]) => el("li", null, label, el("small", null, moment(at)))))),

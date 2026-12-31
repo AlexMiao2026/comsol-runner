@@ -54,6 +54,115 @@ fn forecast_shares_capacity_across_projects_without_changing_the_queue() {
 }
 
 #[test]
+fn forecast_matches_dispatch_when_a_smaller_job_fills_a_gap() {
+    for (duration, large_start) in [(150., 160.), (90., 100.)] {
+        let mut state = queue(4);
+        state.now = 0.;
+        state.machines[0].core_limit = 8;
+        let mut inputs = Inputs::default();
+        for (job, end) in state.jobs[..2].iter_mut().zip([10., 100.]) {
+            running(job);
+            job.start = Some(-10.);
+            job.cores = Some(4);
+            job.end = Some(end);
+            inputs.jobs.entry(job.id.clone()).or_default().cpu.seconds = Some(end + 10.);
+        }
+        state.jobs[2].set.cores = Some(8);
+        state.jobs[3].set.cores = Some(4);
+        state.jobs[3].project = "motor-mount".into();
+        inputs.jobs.entry("J3".into()).or_default().cpu.seconds = Some(20.);
+        inputs.jobs.entry("J4".into()).or_default().cpu.seconds = Some(duration);
+        state.jobs.swap(2, 3); // Manual order puts the larger job first.
+        let mut live = state.clone();
+        let ends = forecast(&state, &inputs);
+        assert_eq!(state, live);
+        let summary = comsolq_shared::queue::progress::summary(&state, None, Some(&ends));
+        let summary = serde_json::to_value(summary).unwrap();
+        assert_eq!(summary["etaStatus"], "estimated");
+        assert_eq!(summary["estimatedFinishAt"], large_start + 20.);
+
+        let mut starts = Vec::new();
+        while live.jobs.iter().any(|job| !job.is_ended()) {
+            let decisions = plan_checked(&mut live, &inputs);
+            assert!(decisions.preemptions.is_empty());
+            for start in decisions.starts {
+                let job = live.jobs.iter_mut().find(|job| job.id == start.id).unwrap();
+                let seconds = inputs.jobs[&job.id].cpu.seconds.unwrap();
+                let end = ends[job.id.as_str()].at;
+                assert_eq!((end - seconds, end), (live.now, start.end));
+                job.state = JobState::Running;
+                job.machine = Some(start.machine);
+                job.cores = Some(start.cores);
+                job.memory = Some(start.memory);
+                job.start = Some(live.now);
+                job.end = Some(start.end);
+                starts.push((start.id, live.now));
+            }
+            live.now = live.jobs.iter().filter(|j| j.is_active()).filter_map(|j| j.end).min_by(f64::total_cmp).unwrap();
+            for job in &mut live.jobs {
+                if job.end == Some(live.now) {
+                    job.state = JobState::Done;
+                }
+            }
+        }
+        assert_eq!(starts, [("J4".into(), 10.), ("J3".into(), large_start)]);
+        assert_eq!(live.now, large_start + 20.);
+    }
+}
+
+#[test]
+fn forecast_compares_cpu_and_gpu_times_for_each_job_with_the_same_booking() {
+    let mut state = queue(4);
+    let mut inputs = Inputs::default();
+    for (job, seconds) in state.jobs.iter_mut().zip([5., 20., 30., 40.]) {
+        job.can_use_gpu = true;
+        job.set.cores = Some(4);
+        let demand = inputs.jobs.entry(job.id.clone()).or_default();
+        demand.cpu.seconds = Some(seconds);
+        demand.gpu.seconds = Some(10.);
+    }
+    state.jobs[2].set.gpu = Some(Gpu::On);
+    let starts = plan_checked(&mut state.clone(), &inputs).starts;
+    assert_eq!(
+        starts.iter().map(|start| (start.id.as_str(), start.gpu)).collect::<Vec<_>>(),
+        [("J1", false), ("J2", true), ("J4", false)]
+    );
+    let ends = finish_times(&state, &inputs);
+    for start in starts {
+        assert_eq!(ends[start.id.as_str()], start.end);
+    }
+    assert_eq!(ends["J3"], 120.);
+}
+
+#[test]
+fn forecast_keeps_unknown_reservations_and_skips_held_jobs() {
+    let mut state = queue(8);
+    state.machines[0].core_limit = 8;
+    running(&mut state.jobs[0]);
+    state.jobs[0].cores = Some(4);
+    state.jobs[0].end = None;
+    let mut inputs = Inputs::default();
+    for job in &mut state.jobs[..7] {
+        job.set.cores = Some(4);
+        inputs.jobs.entry(job.id.clone()).or_default().cpu.seconds = Some(20.);
+    }
+    state.jobs[1].set.cores = Some(8);
+    state.jobs[2].paused = true;
+    inputs.jobs.get_mut("J4").unwrap().replacing_active = true;
+    inputs.cutoff_holds.insert("J5".into(), "J6".into());
+    state.jobs[5].priority = Priority::Cutoff;
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J6", 120.), ("J7", 140.)]));
+    state.jobs[0].end = Some(110.);
+    state.jobs[0].paused = true;
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J6", 120.), ("J7", 140.)]));
+    state.jobs[0].paused = false;
+    state.jobs[0].state = JobState::Stopping;
+    inputs.cutoff_holds.insert("J1".into(), "J6".into());
+    state.jobs[5].set.cores = Some(8);
+    assert!(forecast(&state, &inputs).is_empty());
+}
+
+#[test]
 fn a_free_machine_can_start_while_the_other_is_reserved() {
     let mut state = queue(3);
     state.machines[0].core_limit = 8;
@@ -232,4 +341,139 @@ fn no_new_start_on_hold_and_no_capacity_from_a_frozen_run() {
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
     state.jobs[0].state = JobState::Stopped;
     assert_eq!(plan_with(&mut state, &Inputs::default()).starts.len(), 1);
+}
+
+#[test]
+fn a_flexible_start_can_make_later_work_on_another_computer_provisional() {
+    let mut state = queue(6);
+    state.now = 0.;
+    state.machines.push(machine("other"));
+    state.machines.push(machine("small"));
+    for room in &mut state.machines {
+        room.core_limit = if room.id == "small" { 4 } else { 8 };
+    }
+    let mut inputs = Inputs::default();
+    for (job, (host, end, cores)) in
+        state.jobs[..3].iter_mut().zip([("win", 600., 8), ("other", 610., 8), ("small", 610., 4)])
+    {
+        running(job);
+        job.machine = Some(host.into());
+        job.start = Some(-10.);
+        job.end = Some(end);
+        job.cores = Some(cores);
+        let estimate = &mut inputs.jobs.entry(job.id.clone()).or_default().cpu;
+        estimate.seconds = (host != "win").then_some(end + 10.);
+    }
+    for (job, (host, seconds, cores)) in
+        state.jobs[3..].iter_mut().zip([(None, 100., 8), (Some("other"), 10., 8), (Some("small"), 10., 4)])
+    {
+        job.set.machine = host.map(String::from);
+        job.set.cores = Some(cores);
+        inputs.jobs.entry(job.id.clone()).or_default().cpu.seconds = Some(seconds);
+    }
+    let ends = forecast(&state, &inputs);
+    assert_eq!(ends["J4"].at, 700.);
+    assert_eq!(ends["J5"].at, 620.);
+    assert!(ends["J4"].provisional && ends["J5"].provisional);
+    assert!(!ends["J6"].provisional);
+    state.jobs[3].set.machine = Some("win".into());
+    assert!(!forecast(&state, &inputs)["J5"].provisional);
+    state.jobs[3].set.machine = None;
+    state.jobs[0].end = Some(630.);
+    let ends = forecast(&state, &inputs);
+    assert_eq!(ends["J4"].at, 710.);
+    assert!(ends["J4"].provisional && ends["J5"].provisional);
+    assert!(!ends["J6"].provisional);
+}
+
+#[test]
+fn distinct_memory_readings_leave_the_last_two_cores_idle() {
+    let mut state = queue(512);
+    state.machines[0].core_limit = 6;
+    let mut inputs = Inputs::default();
+    inputs.machines.entry("win".into()).or_default().commit_gb = Some(32.);
+    for (i, job) in state.jobs.iter_mut().enumerate() {
+        job.set.cores = Some(4);
+        let demand = inputs.jobs.entry(job.id.clone()).or_default();
+        demand.cpu.seconds = Some(10.);
+        demand.cpu.extra_reserved_gb = i as f64 / 512.;
+        demand.gpu.gpu_gb = i as f64;
+    }
+    let ends = forecast(&state, &inputs);
+    for (i, job) in state.jobs.iter().enumerate() {
+        assert_eq!(ends[job.id.as_str()].at, state.now + (i + 1) as f64 * 10.);
+    }
+}
+
+#[test]
+fn many_distinct_blocked_requests_leave_an_unknown_tail_instead_of_an_invented_eta() {
+    let mut state = queue(513);
+    state.machines[0].core_limit = 3;
+    running(&mut state.jobs[0]);
+    state.jobs[0].cores = Some(1);
+    state.jobs[0].memory = Some(4);
+    state.jobs[0].end = Some(1000.);
+    let mut inputs = Inputs::default();
+    inputs.machines.entry("win".into()).or_default().commit_gb = Some(16.);
+    for (i, job) in state.jobs[1..].iter_mut().enumerate() {
+        let demand = inputs.jobs.entry(job.id.clone()).or_default();
+        demand.cpu.seconds = Some(1.);
+        if i < 256 {
+            job.set.cores = Some(1);
+            job.set.memory = Some(14);
+            demand.cpu.extra_reserved_gb = i as f64 / 256.;
+        } else {
+            job.set.cores = Some(2);
+            job.set.memory = Some(1);
+        }
+    }
+    let ends = forecast(&state, &inputs);
+    assert_eq!(ends["J258"].at, 101.);
+    assert!(!ends.contains_key("J2"));
+    let summary = comsolq_shared::queue::progress::summary(&state, None, Some(&ends));
+    assert_eq!(serde_json::to_value(summary).unwrap()["etaStatus"], "unavailable");
+}
+
+#[test]
+#[ignore = "Measure separately on an idle computer"]
+fn measure_large_queue_forecast() {
+    // The third sweep leaves two cores idle with distinct memory estimates at every release.
+    // Vary durations even within a size so most releases happen at different times.
+    for shape in ["uniform", "mixed", "distinct memory"] {
+        let mixed = shape == "mixed";
+        let mut state = queue(10_000);
+        let mut inputs = Inputs::default();
+        if mixed {
+            state.machines.push(machine("other"));
+        } else if shape == "distinct memory" {
+            state.machines[0].core_limit = 6;
+            inputs.machines.entry("win".into()).or_default().commit_gb = Some(32.);
+        }
+        for (i, job) in state.jobs.iter_mut().enumerate() {
+            let size = if mixed { i % 4 } else { 1 };
+            job.set.cores = Some([2, 4, 10, 20][size]);
+            job.set.memory = Some([4, 8, 16, 32][size]);
+            if mixed && i % 7 == 0 {
+                job.set.machine = Some("win".into());
+                job.project = "motor-mount".into();
+            }
+            let demand = inputs.jobs.entry(job.id.clone()).or_default();
+            demand.cpu.seconds = Some(60. + (i * 37 % 601) as f64);
+            if shape == "distinct memory" {
+                demand.cpu.extra_reserved_gb = i as f64 / 10_000.;
+                demand.gpu.gpu_gb = i as f64;
+            }
+        }
+        let expected = forecast(&state, &inputs);
+        assert_eq!(expected.len(), state.jobs.len());
+        let mut samples = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            let ends = forecast(&state, &inputs);
+            samples.push(start.elapsed());
+            assert_eq!(ends.len(), expected.len());
+        }
+        samples.sort_unstable();
+        eprintln!("Forecast for 10,000 {shape} jobs, 15 samples, median {:?}, max {:?}", samples[7], samples[14]);
+    }
 }

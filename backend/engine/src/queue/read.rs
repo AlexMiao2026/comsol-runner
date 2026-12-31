@@ -131,6 +131,7 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
         },
         in_use: None,
         why: text("paused_why")?,
+        holds: vec![],
         error: error.trim_end().into(),
         warning: text("warning")?,
         log: Vec::new(),

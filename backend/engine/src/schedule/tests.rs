@@ -65,6 +65,7 @@ fn job(n: i64) -> Job {
         stage: String::new(),
         in_use: None,
         why: String::new(),
+        holds: vec![],
         error: String::new(),
         warning: String::new(),
         log: vec![],

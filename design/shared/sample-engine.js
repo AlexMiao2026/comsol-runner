@@ -69,7 +69,7 @@
 
   /* Where the job could run. What the owner or an agent has fixed
    * is kept, everything else is chosen. */
-  function optionsFor(job) {
+  function optionsFor(job, explain = false) {
     const { cores, withGpu } = KINDS[job.kind];
     const options = [];
     for (const machine of sim.machines) {
@@ -81,19 +81,70 @@
           machine: machine.id, gpu, cores: used, memory,
         });
       };
-      if (job.gpuStep && machine.gpu && machine.gpuAllowed && job.set.gpu !== "off") add(withGpu, true);
+      if (explain && closedReason(machine)) {
+        add(cores, job.set.gpu === "on");
+        continue;
+      }
+      const useGpu = job.gpuStep && machine.gpu && machine.gpuAllowed;
+      const checkGpu = explain && (job.gpuStep || job.set.gpu === "on");
+      if (job.set.gpu !== "off" && (useGpu || checkGpu)) add(withGpu || cores, true);
       if (job.set.gpu !== "on") add(cores, false);
     }
     return options;
   }
 
   function closedReason(machine) {
-    if (machine.helperStopped) return `${machine.name} helper stopped.`;
-    if (machine.stopping) return `${machine.name} is finishing current jobs.`;
-    if (!machine.online) return `${machine.name} is offline.`;
-    if (machine.paused) return `${machine.name} is paused.`;
-    if (machine.disk < machine.diskKeep) return `${machine.name} has too little free disk space.`;
+    if (machine.helperStopped || machine.stopping) return "helper";
+    if (!machine.online) return "offline";
+    if (machine.paused) return "paused";
+    if (machine.disk < machine.diskKeep) return "disk";
     return "";
+  }
+
+  function holdFor(job, option, room) {
+    const { machine, gpu } = option;
+    const computer = machineOf(machine);
+    const reason = closedReason(computer);
+    if (reason === "disk") return { machine, gpu, reason, required: computer.diskKeep, available: computer.disk };
+    if (reason === "helper") return { machine, gpu, reason, state: computer.stopping ? "draining" : "stopped" };
+    if (reason) return { machine, gpu, reason };
+    if (gpu && (!job.gpuStep || !computer.gpu)) return { machine, gpu, reason: "gpuUnavailable" };
+    if (gpu && !computer.gpuAllowed) return { machine, gpu, reason: "gpuDisabled" };
+    for (const key of ["cores", "memory"]) {
+      const limit = Math.min(computer[key], key === "cores" ? computer.coreLimit : computer.memoryLimit);
+      if (option[key] > limit) {
+        return { machine, gpu, reason: key === "cores" ? "coreLimit" : "memoryLimit", required: option[key], available: Math.max(0, room[key]), limit };
+      }
+    }
+    if (gpu && room.gpu < 1) {
+      const blockingJob = activeOn(machine).find((j) => j.run.gpu)?.id;
+      return { machine, gpu, reason: "gpuBusy", required: 1, available: 0, blockingJob };
+    }
+    const key = option.cores > room.cores ? "cores" : "memory";
+    return { machine, gpu, reason: key, required: option[key], available: Math.max(0, room[key]) };
+  }
+
+  /* Sort the report, never the dispatch order. Prefer a live capacity reading in the summary. */
+  function explainWait(job, rooms) {
+    const ranks = { gpuBusy: 0, cores: 1, coreLimit: 1, memory: 2, memoryLimit: 2, disk: 3, paused: 4, helper: 5, offline: 6, gpuDisabled: 7, gpuUnavailable: 7 };
+    job.holds = optionsFor(job, true).map((option) => holdFor(job, option, rooms.get(option.machine)))
+      .sort((a, b) => ranks[a.reason] - ranks[b.reason] || a.machine.localeCompare(b.machine) || Number(b.gpu) - Number(a.gpu));
+    const [first] = job.holds;
+    if (!first) return "No matching computer is available.";
+    const name = machineOf(first.machine).name;
+    return {
+      gpuBusy: `Waiting for the GPU on ${name}.`,
+      coreLimit: `The core limit on ${name} is ${first.limit}.`,
+      memoryLimit: `The memory limit on ${name} is ${first.limit} GB.`,
+      cores: `Waiting for cores on ${name}.`,
+      memory: `Waiting for memory on ${name}.`,
+      disk: `Too little free disk on ${name}.`,
+      paused: `${name} takes no new jobs.`,
+      helper: `${name} · ${first.state === "draining" ? "Finishing current jobs before stopping the helper" : "Helper stopped"}`,
+      offline: `${name} is offline.`,
+      gpuDisabled: `GPU use is turned off on ${name}.`,
+      gpuUnavailable: `The GPU is unavailable on ${name} for this job.`,
+    }[first.reason];
   }
 
   function capacity(machine) {
@@ -138,7 +189,6 @@
     const options = openOptions(job).filter((option) => fits(capacity(machineOf(option.machine)), option));
     const free = firstFit(options, rooms);
     if (free) return { option: free, victims: [] };
-    job.why = options.length ? "Waiting for resources." : "No available computer fits these settings.";
     if (job.priority !== "cutoff") return null;
 
     for (const option of options) {
@@ -178,15 +228,16 @@
       if (job.handover) reserve(job, rooms);
     }
     for (const job of waiting) {
-      const target = job.set.machine && machineOf(job.set.machine);
-      const reason = target && closedReason(target);
+      job.holds = [];
       if (job.paused) job.why = "Paused.";
       else if (sim.paused) job.why = "The queue is paused.";
-      else if (reason) job.why = reason;
       else if (job.blocker) job.why = "Restarts after " + job.blocker.id + ".";
       else if (!job.handover) {
         const chosen = choose(job, rooms);
-        if (!chosen) continue;
+        if (!chosen) {
+          job.why = explainWait(job, rooms);
+          continue;
+        }
         const { option, victims } = chosen;
         if (!victims.length) {
           start(job, option, sim.now);
@@ -409,6 +460,7 @@
       step: { word: job.word, done: Math.floor(share * job.steps), total: job.steps },
       stage: !isActive(job) ? "" : job.state === "stopping" ? "Stopping" : building ? "Building the mesh" : share >= 1 ? "Checking the files" : "",
       inUse: isActive(job) ? { memory: jobMemory(job, time), cores: run.cores * (building ? 0.2 : run.gpu ? 0.4 : 0.72) } : null,
+      holds: job.state === "waiting" && job.holds?.length ? job.holds : undefined,
       why: job.why, restartAfter: job.blocker?.id, error: job.error || "",
       warning: job.slow && isActive(job) && share > 0.2 ? `Slow: ${run.step.toFixed(0)} s per ${job.word.toLowerCase()}, usually ${run.usual.toFixed(0)} s.` : "",
       log: logOf(job, time), endedAt: job.endedAt, toldAt: job.toldAt,

@@ -13,7 +13,7 @@ pub use forecast::forecast;
 
 use crate::memory::Estimate;
 use comsolq_shared::State;
-use comsolq_shared::queue::{Candidate, Job, Priority};
+use comsolq_shared::queue::{Candidate, Hold, Job, Priority};
 use machine::Computer;
 use resources::Resources;
 use std::collections::{HashMap, HashSet};
@@ -104,7 +104,7 @@ struct Choice {
     computer: usize,
     seconds: f64,
     need: Resources,
-    source: String,
+    source: machine::Booking,
     limited: bool,
     release: Release,
 }
@@ -134,7 +134,7 @@ pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     if state.paused {
         return false;
     }
-    let mut computer = Computer::new(machine, state.now, inputs);
+    let mut computer = Computer::new(machine, inputs);
     for job in state.jobs.iter().filter(|j| j.is_active() && j.machine.as_ref() == Some(&machine.id)) {
         let default = Demand::default();
         let estimate = inputs.jobs.get(&job.id).unwrap_or(&default).estimate(job.gpu);
@@ -154,11 +154,11 @@ pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
     plan(state, inputs, Some(&Demand::default()))
 }
 
-fn computers<'a>(machines: &'a [comsolq_shared::settings::Machine], now: f64, inputs: &Inputs) -> Vec<Computer<'a>> {
+fn computers<'a>(machines: &'a [comsolq_shared::settings::Machine], inputs: &Inputs) -> Vec<Computer<'a>> {
     machines
         .iter()
         .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
-        .map(|m| Computer::new(m, now, inputs))
+        .map(|m| Computer::new(m, inputs))
         .collect()
 }
 
@@ -184,9 +184,10 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         return Decisions::default();
     }
     let now = state.now;
-    let mut live = computers(&state.machines, now, inputs);
+    let mut live = computers(&state.machines, inputs);
     let mut waiting = Vec::new();
     for job in &mut state.jobs {
+        job.holds.clear();
         if job.is_ended() {
             continue;
         }
@@ -209,7 +210,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         return Decisions::default();
     }
     waiting.sort_by_key(|(job, _)| (job.priority, job.order));
-    next_up(&waiting, computers(&state.machines, now, inputs), &mut state.next_up);
+    next_up(&waiting, computers(&state.machines, inputs), &mut state.next_up);
     for computer in &mut live {
         computer.reserve_probes(inputs.probes, &inputs.mesh_usage);
         computer.count_live_use();
@@ -226,22 +227,31 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
             continue;
         }
 
-        let choice = match choose(&live, job, demand, !held && job.priority == Priority::Cutoff) {
-            Ok(choice) => choice,
-            Err(why) => {
-                job.why = why;
-                continue;
-            }
+        let allow_stops = !held && job.priority == Priority::Cutoff;
+        let mut holds = std::mem::take(&mut job.holds);
+        let Some(choice) = find_choice(&live, job, demand, allow_stops, Some(&mut holds)) else {
+            holds.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
+            job.why = match holds.first() {
+                Some(hold) => {
+                    let name =
+                        live.iter().find(|c| c.machine.id == hold.machine).map_or(&hold.machine, |c| &c.machine.name);
+                    hold.reason.summary(name)
+                }
+                None => "No matching computer is available.".into(),
+            };
+            job.holds = holds;
+            continue;
         };
         let computer = &mut live[choice.computer];
-        computer.book(&choice);
+        computer.book_live(job, &choice);
         if !choice.release.victims.is_empty() {
             job.why = format!("Waiting for {} to stop.", choice.release.victims.join(", "));
             decisions.preemptions.push(Preemption { cutoff: job.id.clone(), victims: choice.release.victims });
             continue;
         }
         let need = choice.need;
-        job.why = format!("Ready. Books {} GB {}.", need.memory, choice.source);
+        let source = choice.source.description(demand.estimate(need.gpu > 0));
+        job.why = format!("Ready. Books {} GB {source}.", need.memory);
         decisions.starts.push(Start {
             id: job.id.clone(),
             machine: computer.machine.id.clone(),
@@ -249,7 +259,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
             memory: need.memory,
             gpu: need.gpu > 0,
             end: now + choice.seconds,
-            memory_from: choice.source,
+            memory_from: source,
         });
     }
     decisions
@@ -262,7 +272,7 @@ fn next_up(waiting: &[(&mut Job, &Demand)], mut rooms: Vec<Computer>, group: &mu
         if rooms.is_empty() {
             break;
         }
-        let Ok(choice) = choose(&rooms, job, demand, false) else { continue };
+        let Some(choice) = choose(&rooms, job, demand, false) else { continue };
         let room = &mut rooms[choice.computer];
         room.book(&choice);
         group.push(Candidate {
@@ -278,9 +288,18 @@ fn next_up(waiting: &[(&mut Job, &Demand)], mut rooms: Vec<Computer>, group: &mu
     }
 }
 
-fn choose(computers: &[Computer], job: &Job, demand: &Demand, allow_stops: bool) -> Result<Choice, String> {
+fn choose(computers: &[Computer], job: &Job, demand: &Demand, allow_stops: bool) -> Option<Choice> {
+    find_choice(computers, job, demand, allow_stops, None)
+}
+
+fn find_choice(
+    computers: &[Computer],
+    job: &Job,
+    demand: &Demand,
+    allow_stops: bool,
+    mut holds: Option<&mut Vec<Hold>>,
+) -> Option<Choice> {
     let mut best: Option<Choice> = None;
-    let mut failure = None;
     for preempt in [false, true] {
         if preempt && (!allow_stops || best.is_some()) {
             break;
@@ -291,12 +310,16 @@ fn choose(computers: &[Computer], job: &Job, demand: &Demand, allow_stops: bool)
             }
             match computer.choose(index, job, demand, preempt) {
                 Ok(choice) if best.as_ref().is_none_or(|old| choice.better_than(old)) => best = Some(choice),
-                Err(why) => failure = Some(why),
+                Err(failures) if !preempt && best.is_none() => {
+                    if let Some(list) = &mut holds {
+                        computer.holds(failures, list);
+                    }
+                }
                 _ => {}
             }
         }
     }
-    best.ok_or_else(|| failure.unwrap_or_else(|| "No matching computer is available.".into()))
+    best
 }
 
 fn clear(job: &mut Job) {

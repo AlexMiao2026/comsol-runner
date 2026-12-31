@@ -316,6 +316,7 @@ impl Archived {
             stage: String::new(),
             in_use: None,
             why: self.note.unwrap_or_default(),
+            holds: vec![],
             error: words::listed([self.error.unwrap_or_default(), self.detail.unwrap_or_default()]),
             warning: String::new(),
             log: vec![],
