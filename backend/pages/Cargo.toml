@@ -6,7 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Each front end turns on the one for its language.
 [features]
 typescript = ["dep:ts-rs"]
 swift = ["dep:uniffi"]

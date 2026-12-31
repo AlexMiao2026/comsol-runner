@@ -6,7 +6,6 @@
 #queue .none { padding: 14px; }
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; }
 
-/* Filters and controls */
 #queue .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 8px var(--side);
   border-top: 1px solid var(--line); background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; font-size: 12px; }
 #queue .tools h2 { font-size: 14px; padding-right: 9px; margin-right: auto; line-height: 1.3; }
@@ -32,7 +31,6 @@
 #bulk { background: var(--panel); border-top: 1px solid var(--line); padding: 6px var(--side); min-height: 40px; }
 #bulk .buttons { margin-left: auto; }
 
-/* Shared columns for every queue section */
 #queue .cells {
   grid-template-columns: 15px 14px minmax(48px,.32fr) minmax(92px,1.55fr) minmax(86px,.78fr)
     minmax(80px,.68fr) 52px 55px 30px 75px minmax(132px,1fr) 66px 66px 53px 39px;
@@ -70,7 +68,6 @@
 .finished-heading [aria-expanded=true] .icon { transform: rotate(90deg); }
 #older-runs { margin: 10px var(--side); }
 
-/* Inline fields and actions */
 .c-machine, .c-cores, .c-memory, .c-gpu, .c-priority { display: grid; grid-template-columns: minmax(0, 1fr); }
 #queue .c-machine { display: flex; align-items: center; gap: 5px; }
 .c-machine .icon { color: var(--dim); width: 14px; height: 14px; }
@@ -88,7 +85,6 @@
 .row:hover .act { border-color: var(--edge); }
 .act .icon { width: 13px; height: 13px; }
 
-/* Progress and queue position */
 #queue .row .progress { font-size: 12px; padding-inline: 2px; }
 #queue .status { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 550; color: var(--state); }
 #queue .status span { overflow: hidden; text-overflow: ellipsis; }
@@ -110,8 +106,6 @@
 .fields label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dim); }
 .fields select { color: var(--text); max-width: 220px; min-height: 28px; padding: 2px 6px; }
 .fields .check { color: var(--text); }
-
-/* ---------------------------------------------------------------- floating */
 
 #queue:not(.dragging) #drop { display: none; }
 #drop, .priority-menu { position: fixed; inset: auto; margin: 0; z-index: 20; max-width: 340px; background: #202938; color: var(--text); border: 1px solid #46546a; border-radius: 8px; padding: 9px 13px; box-shadow: 0 8px 28px #000a; }

@@ -1,16 +1,5 @@
-//! The COMSOL runner itself. It has no window, and it goes on when all windows are closed.
-//!
-//! ```text
-//!  comsolq, window --- socket ---> shared/doors.rs --- one queue of orders ---> engine.rs
-//!                                                                                |
-//!                            one folder for each page: queue/  files/  settings/ |
-//!                                                                                v
-//!                                                                    database, job folders
-//! ```
-//!
-//! One thread owns the database and the state, so no two changes can meet.
+//! The engine outlives its windows. One thread owns the queue database and state.
 
-// Without a console window of its own.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod bridge;
@@ -90,7 +79,7 @@ fn main() -> ExitCode {
 }
 
 fn run(home: &std::path::Path, helper: bool) -> Result<(), Box<dyn Error>> {
-    // First, because it makes sure that no other engine works in this folder.
+    // Binding takes the exclusive lock for this home.
     let listener = Listener::bind(home)?;
     let log = Log::of(home);
     if helper || bridge::installed(home)? || home.join("bin/.helper").try_exists()? {

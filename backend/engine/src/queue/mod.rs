@@ -1,5 +1,3 @@
-//! The page Queue: the jobs that wait, run and have ended.
-
 pub mod progress;
 mod read;
 pub mod timeline;
@@ -13,7 +11,6 @@ use comsolq_shared::Answer;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
-/// Its changes in the history.
 pub const KIND: &str = "queue";
 /// Who paused the whole queue. While it goes on there is no such setting.
 const PAUSED_BY: &str = "queue_paused_by";

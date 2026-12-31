@@ -1,5 +1,3 @@
-//! One open window: the page that is shown, what every page remembers, and the note after a change.
-
 use crate::files::{self, FilesIntent, FilesView};
 use crate::jobs::{self, JobsIntent, JobsView};
 use crate::link::{Link, Question, Source};
@@ -15,12 +13,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long a note stays, and one that offers to undo a change.
 const NOTE: Duration = Duration::from_secs(6);
 const NOTE_WITH_UNDO: Duration = Duration::from_secs(12);
 const CLEAN_UNDO: Duration = Duration::from_secs(10 * 60);
 
-/// Draws the window.
 pub trait Screen: Send + 'static {
     fn show(&self, view: View);
 
@@ -246,7 +242,6 @@ impl Desk {
             };
             match first {
                 Ok(event) => {
-                    // What came in the meantime is drawn together with it.
                     for event in [event].into_iter().chain(inbox.try_iter()) {
                         if matches!(event, Event::Close) {
                             return;
@@ -789,7 +784,6 @@ mod tests {
         let row = restored.rows.iter().find(|r| !r.preview.is_empty()).unwrap();
         assert_eq!(row.detail.as_ref().unwrap().controls.target.as_ref(), Some(&id));
         desk.take(inbox.try_recv().unwrap());
-        // A new Queen selection and filter leave the Jobs selection alone, and the other way round.
         desk.act(Intent::Queue(QueueIntent::Open { id: "J141".into() }));
         desk.act(Intent::Queue(QueueIntent::Find { text: "fan".into() }));
         assert_eq!(opened(&queen(&mut desk)).as_deref(), Some("J141"));

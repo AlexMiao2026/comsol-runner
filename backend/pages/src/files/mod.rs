@@ -1,5 +1,3 @@
-//! The page Files: a row for each folder with the size of every kind of file.
-
 mod cleaning;
 mod list;
 pub use list::{FileLine, FileList, FileOrder};
@@ -19,7 +17,6 @@ use std::path::Path;
 /// Pixels that a letter in the bar of all kinds needs at most.
 const LETTER: f64 = 8.0;
 
-/// What the window remembers of this page.
 #[derive(Debug, Default)]
 pub struct Memory {
     visited: bool,
@@ -743,7 +740,6 @@ pub(crate) fn free(state: &State) -> String {
         .map_or(String::new(), |m| format!("{} free on {}", words::gb(m.disk), m.name))
 }
 
-/// Shows a folder in the Explorer or Finder.
 fn reveal(path: &Path) -> Result<(), String> {
     let path = if path.is_file() { path.parent().unwrap_or(path) } else { path };
     if !path.is_dir() {

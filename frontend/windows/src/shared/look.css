@@ -32,8 +32,6 @@ input[type="checkbox"]:disabled { cursor: default; }
 .bad { color: var(--bad); }
 .warn { color: var(--warn); }
 
-/* ---------------------------------------------------------------- frame */
-
 select[aria-label="Timeline range"] {
   appearance: none; min-height: 28px; padding: 3px 26px 3px 30px; font-size: 12px; font-weight: 600; cursor: pointer;
   border: 1px solid var(--line); border-radius: 16px; background: var(--raised); background-repeat: no-repeat; background-size: 15px;
@@ -50,8 +48,6 @@ select[aria-label="Timeline range"]:hover { background-color: var(--hover); }
 #lost { display: flex; align-items: center; gap: 16px; padding: 7px var(--side); background: var(--bad-fill); border-bottom: 1px solid #7c3a41; }
 .page { height: 100%; display: flex; flex-direction: column; min-height: 0; overflow-wrap: anywhere; }
 .summary { display: flex; align-items: center; gap: 10px 14px; padding: 12px var(--side) 10px; flex-wrap: wrap; }
-
-/* ---------------------------------------------------------------- tables */
 
 .table { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: 12px; }
 .cells { display: grid; align-items: center; column-gap: 12px; padding: 0 var(--side); }
@@ -71,14 +67,10 @@ select[aria-label="Timeline range"]:hover { background-color: var(--hover); }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .key { width: 11px; height: 11px; border-radius: 3px; background: var(--hue); }
 
-/* ---------------------------------------------------------------- note at the bottom */
-
 #toast { z-index: 30; flex: none; overflow-wrap: anywhere; }
 #toast button { flex: none; }
 #toast p { display: flex; justify-content: center; align-items: center; gap: 14px; background: #2b3647; border-top: 1px solid #4b5b73; padding: 6px var(--side); max-height: 20vh; overflow: auto; }
 #toast p.bad { background: #5a1d25; border-color: #b8464f; color: #ffd9d9; }
-
-/* ---------------------------------------------------------------- smaller windows */
 
 @media (max-width: 1180px) {
   :root { --side: 14px; }

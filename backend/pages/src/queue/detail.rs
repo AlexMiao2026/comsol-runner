@@ -1,5 +1,3 @@
-//! An open job: the runs of a batch as tiles, and the parameters, facts and log of one run.
-
 use super::controls::{self, Location};
 use super::list::{Data, Entry};
 use super::{Look, Memory, machine_name};

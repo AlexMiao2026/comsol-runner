@@ -1,5 +1,3 @@
-//! The way from the pages to Swift: views go out, intents come in. All types are those of `comsolq-pages`.
-
 use comsolq_pages::shared::Sidebar;
 use comsolq_pages::{Intent, Screen, Source, View, Window};
 use comsolq_shared::connection::home;

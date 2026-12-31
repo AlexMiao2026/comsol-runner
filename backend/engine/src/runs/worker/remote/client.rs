@@ -1,5 +1,4 @@
-//! Each queue worker follows its machine's connection. Losing a connection
-//! never concludes an attempt and never assigns it a new launch key.
+//! A disconnect leaves the attempt and its launch key intact.
 use super::{Batch, Control, End, Order, Prepared, Read, Record, Spec, Update, files, token};
 use crate::relay::{Error, Peer};
 use crate::runs::transfer;

@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
-/** The width of an element in pixels, also after it has changed. 0 until it is drawn. */
+/** Width in pixels, zero before layout. */
 export function useWidth<T extends Element>(): [RefObject<T | null>, number] {
   const node = useRef<T>(null);
   const [width, setWidth] = useState(0);

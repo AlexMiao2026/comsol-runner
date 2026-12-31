@@ -1,5 +1,3 @@
-//! A window used the way the front ends use it, with the example or a local test socket.
-
 use comsolq_pages::files::{FilesIntent, FilesView, Order};
 use comsolq_pages::queue::{LaneHeight, Look, QueueIntent, QueueView};
 use comsolq_pages::settings::{Limit, SettingsIntent, SettingsView};
@@ -28,7 +26,6 @@ impl Seen {
         Self { window: Window::open(source, Screen(sender)), views }
     }
 
-    /// The first view that is as wanted.
     fn until(&self, wanted: impl Fn(&View) -> bool) -> View {
         loop {
             let view = self.views.recv_timeout(Duration::from_secs(5)).expect("the window shows it");

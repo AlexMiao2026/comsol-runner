@@ -1,5 +1,4 @@
-//! A notice is only a wake-up. Resume from the last flushed change even if
-//! several notices coalesced, a read timed out or the helper went away.
+//! Notices can merge or disappear. Resume from the last flushed change.
 use super::{Failure, Frame, Runner, Scope, output_error, write};
 use crate::shared::transient;
 use comsolq_shared::connection::{Connection, SILENCE, Unreachable};

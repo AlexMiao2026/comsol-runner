@@ -7,7 +7,6 @@ import Settings
 import Shared
 import SwiftUI
 
-/// The frame around the pages: their names, the time, whether the engine answers, and the note after a change.
 struct WindowFrame: View {
     let view: WindowView?
     let send: (Intent) -> Void

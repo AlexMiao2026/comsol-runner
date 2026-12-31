@@ -1,6 +1,4 @@
-//! Columns that stand below each other.
-
-/// The columns named in `right` end at the same place, all others begin at the same place.
+/// Only columns in `right` are right-aligned.
 pub fn table(rows: &[Vec<String>], right: &[usize]) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns)

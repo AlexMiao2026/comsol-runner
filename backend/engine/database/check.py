@@ -90,8 +90,6 @@ def add_machine(db, **values):
     db.execute(f"INSERT INTO machine ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
 
 
-# ------------------------------------------------------------------ rules
-
 def check_rules():
     db = connect(":memory:")
     db.executescript(SCHEMA)
@@ -155,40 +153,38 @@ def check_rules():
         finally:
             db.execute("ROLLBACK TO try")
 
-    db.execute("UPDATE job SET state = 'stopped', ended_at = 1 WHERE id = 'J5'")     # removed from the queue
-    db.execute("UPDATE job SET state = 'waiting', ended_at = NULL WHERE id = 'J5'")  # and undone
+    db.execute("UPDATE job SET state = 'stopped', ended_at = 1 WHERE id = 'J5'")
+    db.execute("UPDATE job SET state = 'waiting', ended_at = NULL WHERE id = 'J5'")
     start(db, "J6"); finish(db, "J6", "failed")
     add_job(db, 30, fingerprint="f6")                                                # same work after a failure
     db.execute("UPDATE job SET latest = 0 WHERE id = 'J2'")
-    add_job(db, 31, fingerprint="f2", again_of="J2")                                 # run again on purpose
+    add_job(db, 31, fingerprint="f2", again_of="J2")
     db.execute("UPDATE warning SET told_at = ?", (NOW,))                             # nothing else was running
     tell(db, 1, "warning")
-    requeue(db, "J1", "restart")                                                     # the machine restarted
+    requeue(db, "J1", "restart")
     start(db, "J1", number=2, gpu=1)
-    start(db, "J9")                                                                  # its solver asked for more than was free
+    start(db, "J9")
     db.execute("UPDATE attempt SET request_mb = 19000 WHERE job_id = 'J9'")
     requeue(db, "J9", "no room")
     start(db, "J9", number=2); finish(db, "J9")
-    db.execute(clean, (5, "owner", 2, "model"))                                      # cleaned after the end,
-    db.execute(UNDO_CLEANING, (2, 5))                                                # brought back,
-    db.execute(clean, (6, "owner", 2, "original"))                                   # and cleaned again
-    add_machine(db, id="lab-pc", name="Lab PC", address="lab", cores=32)             # a third computer
+    db.execute(clean, (5, "owner", 2, "model"))
+    db.execute(UNDO_CLEANING, (2, 5))
+    db.execute(clean, (6, "owner", 2, "original"))
+    add_machine(db, id="lab-pc", name="Lab PC", address="lab", cores=32)
     db.execute("UPDATE machine SET removed_at = 1 WHERE id = 'lab-pc'")
     db.execute("UPDATE attempt SET ended_at = ? WHERE job_id = 'J7'", (NOW + 1,))    # measured, still waiting
     db.execute("UPDATE job SET unknowns = 285840, elements = 68651 WHERE id = 'J7'")
-    start(db, "J7", number=2)                                                        # and then solved
-    db.execute("UPDATE job SET state = 'stopped', ended_at = 1 WHERE id = 'J8'")     # removed, its agent told,
+    start(db, "J7", number=2)
+    db.execute("UPDATE job SET state = 'stopped', ended_at = 1 WHERE id = 'J8'")
     tell(db, 8)
-    db.execute("UPDATE message SET withdrawn_at = 1 WHERE submission_id = 8")        # taken back,
+    db.execute("UPDATE message SET withdrawn_at = 1 WHERE submission_id = 8")
     db.execute("UPDATE job SET state = 'waiting', ended_at = NULL WHERE id = 'J8'")
-    start(db, "J8"); finish(db, "J8"); tell(db, 8)                                   # and told again at the real end
-    add_job(db, 40, id="J40.1", run=1)                                               # a batch of a script
-    add_run(db, 40, id="J40.2", run=2, script="plate.mph", study="std1", kind="eigen", gpu_able=0, fingerprint="f40b")  # and a model file
+    start(db, "J8"); finish(db, "J8"); tell(db, 8)
+    add_job(db, 40, id="J40.1", run=1)
+    add_run(db, 40, id="J40.2", run=2, script="plate.mph", study="std1", kind="eigen", gpu_able=0, fingerprint="f40b")
     db.execute("UPDATE job SET state='failed', ended_at=?, error_title='Too large for every computer.' WHERE id='J40.2'", (NOW,))
     print(f"Rules: {len(refused)} kinds of wrong data refused, 16 allowed changes accepted.")
 
-
-# ------------------------------------------------------------------ years of work
 
 def fill(db):
     random.seed(1)
@@ -332,8 +328,6 @@ def check_queries(db):
     return over_limit
 
 
-# ------------------------------------------------------------------ writes
-
 def in_transaction(db, *statements):
     db.execute("BEGIN IMMEDIATE")
     for sql, values in statements:
@@ -384,8 +378,6 @@ def check_writes(path):
     print(f"Timing, backup: {median / 1000:.1f} s, {copy.stat().st_size / 1e6:.0f} MB")
     db.close()
 
-
-# ------------------------------------------------------------------ killed while writing
 
 def write_until_killed(path):
     db = connect(path)

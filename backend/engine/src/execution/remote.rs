@@ -1,5 +1,4 @@
-//! Each reader waits for the writer between records. A failed transaction leaves
-//! one pending record per reader, even during a long catch-up after a disconnect.
+//! Each reader waits for commit, bounding uncommitted records to one per reader during catch-up.
 
 use super::{Link, Notice};
 use crate::shared::Result;

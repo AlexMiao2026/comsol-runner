@@ -1,5 +1,3 @@
-//! What more than one page uses.
-
 pub mod job;
 pub use comsolq_shared::queue::RunCounts;
 mod storage;
@@ -25,13 +23,10 @@ pub fn owner_work(action: work::Action, dry_run: bool) -> Request {
     work::Request { context, action }.into()
 }
 
-/// What an intent leads to, apart from what the page remembers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Next {
     Draw,
-    /// The engine has to do it.
     Ask(Request),
-    /// Another page shows this job or computer.
     Show(PageName, String),
 }
 

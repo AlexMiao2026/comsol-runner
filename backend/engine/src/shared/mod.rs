@@ -1,5 +1,3 @@
-//! What the parts of the engine have in common.
-
 pub mod database;
 pub mod doors;
 pub mod history;

@@ -205,8 +205,7 @@ pub fn change(
     state: &State,
     inputs: &comsolq_engine::schedule::Inputs,
 ) -> Result<Report> {
-    // The queue thread refreshes state before each operation. Check again on drop,
-    // even if a newer state has not yet reached the window.
+    // Recheck on drop because the window can lag behind the queue.
     if let Action::Move { expected: Some(before), .. } = &request.action
         && *before != WaitingOrder::of(state)
     {

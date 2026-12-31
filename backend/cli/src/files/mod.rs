@@ -1,5 +1,3 @@
-//! The commands of the page Files.
-
 use crate::shared::{Args, Failure, Runner, absolute, fields, job, table};
 use comsolq_pages::files::{FilesIntent, FilesView, FolderRow, Memory, Order};
 use comsolq_pages::shared::Next;

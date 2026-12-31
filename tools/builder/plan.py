@@ -32,8 +32,7 @@ CHECKS = sorted([*CARGO, *DEFERRED, "pages-apart", "colours", "links", "example"
                  "workflow", "history", "package", "scenarios", "database", "rules", "regression"])
 
 REGRESSION = "explicit host regression (tools/builder/test.py run --full)"
-# Focused Cargo ignores replay cases. Host regression runs them with the replay program.
-# An edit to a file in REPLAY_FILES also selects the deferred replay check. Other edits keep the gap only.
+# Focused runs skip replay. Only edits to REPLAY_FILES also defer it.
 REPLAY = {
     "runs": f"Worker replay cases in runs::worker are ignored here. They run in {REGRESSION}.",
     "submission": f"Submission replay cases are ignored here. They run in {REGRESSION}.",
@@ -78,7 +77,6 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
         if suite:
             preferences.append(suite.execution["preferredMode"])
             tier = max(suite.tier, tier)
-            # The edited file holds ignored replay cases that this run cannot reach.
             reasons[path] = [*suite.checks, *(["replay"] if path in REPLAY_FILES and "replay" not in suite.checks
                                               else [])]
             selected.update(reasons[path])

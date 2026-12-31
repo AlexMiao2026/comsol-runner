@@ -8,7 +8,6 @@ import { act } from "./jobAction";
 
 type Controls = { controls: QueueControls };
 
-/** Rows, individual runs and the bulk bar use exactly the options the page supplies. */
 export function Field({ target, field }: { target: string | null; field: QueueField }) {
   const picked = field.options.findIndex((option) => option.picked);
   const current = field.options[picked];

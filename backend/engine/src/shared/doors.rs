@@ -1,4 +1,4 @@
-//! The way in. Every connection has a thread, and what comes in goes to the engine one after the other.
+//! One thread per connection feeds a single engine queue.
 
 use super::preparation::Snapshots;
 use crate::gateway::{self, Intake};
@@ -16,7 +16,6 @@ pub enum Order<T> {
         intake: Intake,
         answer: Sender<Answer>,
     },
-    /// Wants every new state.
     Watch {
         states: SyncSender<Answer>,
     },

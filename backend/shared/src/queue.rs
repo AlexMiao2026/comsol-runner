@@ -1,5 +1,3 @@
-//! The page Queue: jobs and batches.
-
 use serde::{Deserialize, Serialize};
 
 pub mod progress;
@@ -8,7 +6,6 @@ pub mod watch;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    /// The whole queue: start nothing new, or go on.
     Pause { paused: bool },
     /// One consistent set of totals, optionally including the scheduler's forecast.
     Progress { scope: progress::Scope, eta: bool },
@@ -90,7 +87,6 @@ pub struct Candidate {
 /// Several runs that were handed in with one command.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Batch {
-    /// `J142`
     pub id: String,
     pub name: String,
 }
@@ -107,12 +103,10 @@ pub struct Job {
     pub batch: Option<String>,
     pub name: String,
     pub project: String,
-    /// Who handed it in.
     pub agent: String,
-    /// The script or the model file.
     pub file: String,
     pub params: Vec<Param>,
-    /// Those in which it differs from the other runs of its batch. A file of its own counts as one, `file`.
+    /// Batch differences include `file` when runs use different files.
     pub own: Vec<Param>,
     pub state: JobState,
     /// It waits and is held back. Others pass it.
@@ -165,7 +159,7 @@ impl Job {
         !self.is_active() && !self.is_waiting()
     }
 
-    /// The number of everything that was handed in with it, and the name of its folder.
+    /// The submission ID also names the shared folder.
     pub fn submission(&self) -> &str {
         self.batch.as_deref().unwrap_or(&self.id)
     }
@@ -204,9 +198,7 @@ pub struct Fixed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Gpu {
-    /// Only with it.
     On,
-    /// Without it.
     Off,
 }
 

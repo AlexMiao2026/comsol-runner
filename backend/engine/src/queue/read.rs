@@ -1,5 +1,3 @@
-//! Reading the queue from the database.
-
 use super::paused_by;
 use crate::shared::{Result, seconds};
 use comsolq_shared::queue::{Batch, Fixed, Gpu, Job, JobState, Param, Step};
@@ -139,7 +137,6 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
     })
 }
 
-/// The value that belongs to the word in a column.
 fn one_of<T: Copy>(row: &Row, column: &str, meanings: &[(&str, T)]) -> rusqlite::Result<T> {
     let word: String = row.get(column)?;
     let found = meanings.iter().find(|(name, _)| *name == word).map(|(_, value)| *value);

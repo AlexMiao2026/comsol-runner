@@ -1,18 +1,15 @@
-//! Everything that happened, in order, and taking a change back.
-
 use super::{Result, now};
 use comsolq_shared::{Answer, work::Context};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
-/// Who made a change, and what was typed for it.
 #[derive(Clone, Copy)]
 pub struct By<'a> {
     pub who: &'a str,
     pub command: Option<&'a str>,
 }
 
-/// Writes down a change together with it, and returns its number. `before` holds the old values.
+/// Record the previous values in the same transaction as the change.
 pub fn record(tx: &Transaction, by: By, kind: &str, text: &str, before: Option<&Value>) -> Result<i64> {
     tx.execute(
         "INSERT INTO event (time, who, kind, text, command, before) VALUES (?, ?, ?, ?, ?, ?)",
@@ -21,7 +18,7 @@ pub fn record(tx: &Transaction, by: By, kind: &str, text: &str, before: Option<&
     Ok(tx.last_insert_rowid())
 }
 
-/// Takes one change back. `restore` puts the old values in place and says in a sentence what is true again.
+/// `restore` returns the message shown after undo.
 pub fn undo(
     db: &mut Connection,
     by: By,

@@ -1,7 +1,6 @@
 import Backend
 import SwiftUI
 
-/// The same helper action beside a lane and in its computer's settings.
 public struct HelperButton: View {
     let control: HelperControl
     let action: (Bool) -> Void

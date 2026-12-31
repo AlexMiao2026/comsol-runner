@@ -1,5 +1,3 @@
-//! The page Settings: a card for each computer, with what it has and the most that COMSOL may use of it.
-
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +9,6 @@ use comsolq_shared::work::{Action, Machine as Command};
 use comsolq_shared::{Answer, Request, State, words};
 use serde::{Deserialize, Serialize};
 
-/// What the window remembers of this page.
 #[derive(Debug, Default)]
 pub struct Memory {
     pub(crate) focus: Option<String>,

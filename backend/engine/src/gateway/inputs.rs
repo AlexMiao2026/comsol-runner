@@ -1,5 +1,4 @@
-//! Only the submitting computer resolves script references. The coordinator compiles
-//! from the verified flat snapshot and never opens a source path from the wire.
+//! Resolve script paths only on the submitting host. Compile from the verified flat snapshot.
 
 use super::Origin;
 use crate::{shared::Result, submission};
@@ -142,8 +141,7 @@ pub(super) fn send(transfers: &Transfers, req: &mut work::Request, snapshot: Sna
     }
     let manifest = transfer::manifest(&root, names)?;
     if matches!(req.action, Action::Submit(_)) && !req.context.dry_run {
-        // An empty local receipt binds the project, path and submitted bytes. Only this exact
-        // combination can be used for an explicit rerun after originals have been cleaned.
+        // After cleaning, reruns require a local receipt matching the project, path and submitted bytes.
         worker::ensure_folder(&connection::home().join("input-receipts"))?;
         for entry in &manifest {
             if let Some(name) = entry.path.strip_prefix("input/") {

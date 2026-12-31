@@ -257,8 +257,7 @@ class Lab(unittest.TestCase):
     def lab(self, command):
         audit = Mock()
         audit.verify.return_value = {"states": {}, "attempts": 0}
-        # Skip the Windows-only steps through the lab's own os name. Patching os.name itself breaks
-        # pathlib and tempfile on Windows.
+        # Patch the lab's platform flag only. Changing os.name breaks pathlib and tempfile on Windows.
         with scratch("comsol-runner", "lab-") as folder, patch.object(lab, "command", command) as mocked, \
                 patch.object(lab, "Lab", MagicMock()), patch.object(lab, "flow"), patch.object(lab, "extended"), \
                 patch.object(lab, "audit", audit), patch.object(lab, "os", SimpleNamespace(name="posix")), quiet():

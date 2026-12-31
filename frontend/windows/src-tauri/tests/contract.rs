@@ -1,13 +1,10 @@
-//! `src/shared/contract.ts` has the types of the pages as TypeScript. This test compares it with the
-//! types of `backend/pages` and fails without writing when they differ. With `COMSOLQ_REFRESH_CONTRACT=1`
-//! the same test writes the file instead, so a renewal is always on purpose.
+//! Compare the page types with contract.ts. Only COMSOLQ_REFRESH_CONTRACT=1 allows writes.
 
 use comsolq_pages::{Intent, View};
 use std::collections::BTreeMap;
 use std::{env, fs, path::Path};
 use ts_rs::{Config, TS, TypeVisitor};
 
-/// Set to 1 to write `contract.ts` instead of only comparing it.
 const REFRESH: &str = "COMSOLQ_REFRESH_CONTRACT";
 
 const HEAD: &str = "\
@@ -33,7 +30,6 @@ impl TypeVisitor for Types {
     }
 }
 
-/// The whole text that `contract.ts` should have.
 fn wanted() -> String {
     let mut types = Types { config: Config::new(), found: BTreeMap::new() };
     types.visit::<View>();
@@ -43,7 +39,6 @@ fn wanted() -> String {
     format!("{HEAD}\n{body}\n")
 }
 
-/// The first line where the two texts differ, counted from 1, with both sides.
 fn first_difference(there: &str, wanted: &str) -> String {
     let mut old = there.lines();
     let mut new = wanted.lines();

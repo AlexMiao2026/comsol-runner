@@ -299,7 +299,6 @@ fn check_preparation_burst(count: u64) {
         release.push(go);
         pool.schedule(move || {
             let _ = began.send(());
-            // Bound the wait in case a regression makes submission block on a full queue.
             let _ = wait.recv_timeout(Duration::from_secs(30));
         })
         .unwrap();

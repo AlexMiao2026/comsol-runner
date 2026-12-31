@@ -1,4 +1,4 @@
-//! Report once or wait for the next change. A separate watch is open before the first query so no end is lost.
+//! Subscribe before querying so a completion cannot be missed.
 
 use super::{Failure, Runner};
 use comsolq_shared::connection::{self, Connection, SILENCE, Unreachable};
@@ -116,8 +116,7 @@ impl Runner {
         let query = self.call(Request { context: self.context.clone(), action }.into());
         let watch = self.call(Any::Notify);
         let home = self.home.clone();
-        // A Windows socket can block past its timeout. Keep the deadline on the command thread,
-        // including the handshake and the separate status query after each reconnect.
+        // Windows sockets can outlast their timeouts. Enforce one deadline across handshakes, reconnects and queries.
         let (send, reports) = sync_channel(0);
         thread::spawn(move || {
             let mut established = false;

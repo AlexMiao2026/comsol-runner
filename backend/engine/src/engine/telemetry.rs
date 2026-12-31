@@ -101,9 +101,8 @@ impl Recorder {
     }
 }
 
-/// Each older interval divides the next and fits at least twice in one of 72 bars
-/// at the corresponding preset (15 min, 1 h, 4 h or 24 h). This keeps continuous
-/// recording visible even if the peak jumps between the start and end of a bucket.
+/// Each interval divides the next and fits at least twice per bar at its 72-bar preset.
+/// This avoids gaps when consecutive peaks fall at opposite ends of their buckets.
 fn compact(samples: &mut Vec<Sample>, now: i64) {
     samples.retain(|s| s.0 >= now - RETENTION);
     let bucket = |t: i64| {

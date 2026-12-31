@@ -1,6 +1,4 @@
-//! `comsolq`: print the engine's answer, or watch for news with wait and show --follow.
-//!
-//! What it prints comes from the same pages as the windows, so all of them say the same.
+//! The CLI shares page text with both desktop apps.
 
 mod bridge;
 mod files;

@@ -1,10 +1,4 @@
 #!/bin/zsh
-# Builds the window for the Mac, with the engine inside: .generated/COMSOL runner.app
-#
-#   frontend/mac/build.sh            quick to build, for work on it
-#   frontend/mac/build.sh release    quick to run, for use
-#
-# With `--args --example` after `open "…/COMSOL runner.app"` it shows an afternoon that never happened.
 set -euo pipefail
 
 mac="${0:A:h}"
@@ -30,10 +24,10 @@ fi
 rust="${CARGO_TARGET_DIR:-$root/target}/$profile"
 library="$rust/libcomsol_runner_mac.a"
 framework="$made/BackendFFI.xcframework"
-# The oldest macOS it runs on, as in Package.swift, Info.plist and .cargo/config.toml.
+# Match Package.swift, Info.plist and .cargo/config.toml.
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
-# Copies a file only if it is another one, so that Swift builds no more than it has to.
+# Preserve timestamps to avoid unnecessary Swift builds.
 place() {
   cmp -s "$1" "$2" || cp "$1" "$2"
 }
@@ -76,7 +70,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$mac/App/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 cp "$mac/App/icon.icns" "$app/Contents/Resources/icon.icns"
-# `install` writes new files. One that runs would be ended if it was written over.
+# Use install to avoid overwriting a running executable.
 install -m 755 "$window" "$rust/comsolq-engine" "$app/Contents/MacOS/"
 codesign --force --sign - "$app/Contents/MacOS/comsolq-engine"
 codesign --force --sign - "$app"

@@ -1,5 +1,3 @@
-//! What the commands of all pages use: arguments, the way to the engine, tables.
-
 mod args;
 mod table;
 mod work;
@@ -17,7 +15,6 @@ use std::cell::Cell;
 use std::env;
 use std::path::{Path, PathBuf};
 
-/// Nothing was done, and this is why.
 #[derive(Debug)]
 pub struct Failure {
     pub text: String,
@@ -37,7 +34,6 @@ impl From<Unreachable> for Failure {
     }
 }
 
-/// The engine, and how the answer is wanted.
 pub struct Runner {
     pub home: PathBuf,
     pub json: bool,
@@ -81,7 +77,6 @@ impl Runner {
         }
     }
 
-    /// Asks for a change and says what came of it.
     pub fn change(&self, request: impl Into<Request>) -> Result<String, Failure> {
         let request = request.into();
         if self.context.dry_run && !matches!(request, Request::Undo { .. }) {
@@ -105,7 +100,6 @@ impl Runner {
     }
 }
 
-/// Some fields of the state, as JSON.
 pub fn fields(state: &State, names: &[&str]) -> String {
     let all = serde_json::to_value(state).unwrap_or_default();
     let some: serde_json::Map<String, Value> =

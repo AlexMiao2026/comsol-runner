@@ -1,12 +1,9 @@
-//! What the engine, the command and the window tell each other.
-//!
 //! ```text
 //!  comsolq, window ---- Call ----> engine      one line of JSON each, over a local socket
 //!                  <--- Answer ---
 //! ```
 //!
-//! Every page has its own requests and its own part of the [`State`]: [`queue`], [`files`] and [`settings`].
-//! A new action begins here. After that the compiler names every place that has to know it.
+//! The five pages share [`queue`], [`files`] and [`settings`] requests.
 
 pub mod connection;
 pub mod files;
@@ -19,7 +16,6 @@ pub mod work;
 
 use serde::{Deserialize, Serialize};
 
-/// A request and who makes it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     /// [`OWNER`], or an agent by the name of its program.
@@ -34,7 +30,6 @@ pub const OWNER: &str = "owner";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    /// The state, once.
     State,
     /// The state now and after every change, until the connection is closed.
     Watch,
@@ -49,7 +44,6 @@ pub enum Request {
         number: i64,
         context: work::Context,
     },
-    /// Ends the engine.
     Quit,
 }
 
@@ -98,7 +92,6 @@ pub enum Answer {
     },
     Index(std::collections::HashMap<String, Vec<files::Inside>>),
     Report(Box<work::Report>),
-    /// The files in the folder of a job.
     Inside {
         folder: String,
         files: Vec<files::Inside>,
@@ -115,12 +108,10 @@ impl Answer {
     }
 }
 
-/// Everything the engine knows that a page or a command shows. Times are seconds since 1970, memory and disk
-/// are in GB, files in MB.
+/// Times are Unix seconds unless specified. Memory and disk use GB, files use MB.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
-    /// The engine's clock.
     pub now: f64,
     /// Helper lifecycle changes are available only on the computer that owns the queue.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

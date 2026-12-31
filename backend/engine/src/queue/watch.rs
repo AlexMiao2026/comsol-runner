@@ -22,8 +22,7 @@ pub struct Journal {
     head: String,
 }
 
-// Keep the totals as of each change. Looking them up at delivery would give
-// an old pause, failure or completion the numbers of a later event.
+// Snapshot totals with each change so later events cannot alter older reports.
 #[derive(Serialize, Deserialize)]
 struct Entry<'a> {
     frame: Frame<'a>,

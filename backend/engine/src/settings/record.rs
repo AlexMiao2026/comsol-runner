@@ -51,7 +51,6 @@ impl Record {
     }
 
     pub fn new(id: String, name: String, address: Option<String>, info: Description) -> Self {
-        // Start with four fifths of RAM, rounded down to whole GB.
         let gb = (u64::from(info.memory_mb) * 4 / 5 / 1024).max(1);
         Self {
             id,
@@ -71,8 +70,7 @@ impl Record {
     pub fn refresh(&mut self, mut info: Description, keep_paths: bool) {
         if keep_paths {
             info.folder.clone_from(&self.info.folder);
-            // The remote helper only discovers the default installation. Custom remote paths
-            // have no verified version until the helper identifies the same folder.
+            // Custom remote paths lack a verified version until the helper detects the same installation.
             if !self.info.comsol.is_empty()
                 && self.info.comsol != info.comsol
                 && (self.address.is_none() || self.info.version.is_empty())

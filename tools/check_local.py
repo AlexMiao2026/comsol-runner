@@ -72,8 +72,7 @@ def check_process_identity(pid, created, name):
 
 @contextmanager
 def engine_process(root, env):
-    # An engine normally leaves its children running on exit. Contain even a hung
-    # compiler in a private Windows job so a test timeout cannot leave it behind.
+    # Contain the engine's children in a Windows job so even a hung compiler dies on timeout.
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateJobObjectW.restype = ctypes.c_void_p
     group = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))

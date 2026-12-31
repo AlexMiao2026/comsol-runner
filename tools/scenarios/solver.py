@@ -6,8 +6,7 @@ from check_local import compare, table
 from .catalog import ROOT
 from .node import digest, require
 
-# Keep the timing of a network fault independent of how fast a small mesh solves.
-# The script has already solved the model when it reaches this barrier.
+# Inject the network fault after the solve to keep timing independent of mesh size.
 BARRIER = """
     try {
       java.nio.file.Path home = java.nio.file.Paths.get(HOME_LITERAL);

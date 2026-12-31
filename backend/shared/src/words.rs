@@ -1,14 +1,10 @@
-//! Numbers, sizes and times in words, the same in the window, in the commands and in the engine's sentences.
-
 use chrono::{DateTime, Local, Timelike};
 
-/// `1 core`, `8 cores`
 pub fn plural(n: impl Into<i64>, word: &str) -> String {
     let n = n.into();
     format!("{} {word}{}", grouped(n), if n == 1 { "" } else { "s" })
 }
 
-/// `1,248`
 pub fn grouped(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
@@ -21,12 +17,11 @@ pub fn grouped(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// `6.4 GB`, `64 GB`
 pub fn gb(gb: f64) -> String {
     if gb >= 10.0 || gb.fract() == 0.0 { format!("{} GB", grouped(gb.round() as i64)) } else { format!("{gb:.1} GB") }
 }
 
-/// File sizes in MB, shown as `620 B`, `1.4 KB`, `8.2 MB`, `610 MB`, `1.2 GB`.
+/// Input is in MB.
 pub fn size(mb: f64) -> String {
     let kb = mb * 1024.0;
     match mb {
@@ -38,12 +33,10 @@ pub fn size(mb: f64) -> String {
     }
 }
 
-/// The parts that are not empty, with commas between them.
 pub fn listed<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> String {
     parts.into_iter().filter(|p| !p.as_ref().is_empty()).map(|p| p.as_ref().to_owned()).collect::<Vec<_>>().join(", ")
 }
 
-/// `under 1 min`, `12 min`, `1 h 5 min`
 pub fn span(seconds: f64) -> String {
     match (seconds / 60.0).round() as i64 {
         ..1 => "under 1 min".into(),
@@ -60,7 +53,6 @@ pub fn day(time: f64) -> chrono::NaiveDate {
     local(time).date_naive()
 }
 
-/// `14:05`
 pub fn clock(time: f64) -> String {
     let t = local(time);
     format!("{:02}:{:02}", t.hour(), t.minute())
@@ -72,7 +64,6 @@ pub fn clock_seconds(time: f64) -> String {
     format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second())
 }
 
-/// A time, with the date unless it is today: `14:05`, `21 Dec, 14:05`
 pub fn moment(time: f64, now: f64) -> String {
     if local(time).date_naive() == local(now).date_naive() {
         clock(time)
@@ -81,7 +72,6 @@ pub fn moment(time: f64, now: f64) -> String {
     }
 }
 
-/// `2026-12-22 14:05:09`, for a log
 pub fn stamp(time: f64) -> String {
     local(time).format("%Y-%m-%d %H:%M:%S").to_string()
 }

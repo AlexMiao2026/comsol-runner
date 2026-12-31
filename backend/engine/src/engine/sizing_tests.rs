@@ -98,9 +98,8 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     let mut data = serde_json::json!({});
     planning::preview(&engine.db, &engine.state, &engine.inputs, &mut data, &mut String::new(), &[])?;
     assert!(data["plan"][0]["why"].as_str().unwrap().contains("Being measured"));
-    // A newly runnable solve must win. Keep both reservations until their workers exit.
-    // It books no more than the two probes hold, so it fits whenever they do. Otherwise the free
-    // Windows commit of the test computer decides whether it can start.
+    // A runnable solve takes priority, but probes hold their reservations until exit.
+    // Keep it within the probes' combined booking to avoid depending on the host's free Windows commit.
     engine.db.execute("UPDATE job SET asked_cores=4, asked_memory_mb=8192 WHERE run=1", [])?;
     engine.changed.jobs = true;
     engine.refresh()?;

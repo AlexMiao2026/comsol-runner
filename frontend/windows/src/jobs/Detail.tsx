@@ -3,7 +3,6 @@ import type { Detail, Facts, Runs, SolverChart, Tile } from "../shared/contract"
 import { act } from "../shared/jobAction";
 import { Actions } from "../shared/JobControls";
 
-/** An open job: its runs, and the parameters, facts and log of one of them. */
 export function JobDetail({ job, archive, detail: { runs, facts, controls } }: { job: string; archive: boolean; detail: Detail }) {
   const detail = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -25,7 +24,6 @@ export function JobDetail({ job, archive, detail: { runs, facts, controls } }: {
   );
 }
 
-/** Two parameters make a table with one of them on each side. */
 function RunTiles({ runs: { corner, columns, sides, tiles } }: { runs: Runs }) {
   if (!columns.length) return <div className="runs">{tiles.map((tile) => <RunTile key={tile.run} tile={tile} named />)}</div>;
   return (

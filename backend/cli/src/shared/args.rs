@@ -1,5 +1,3 @@
-//! The words behind `comsolq`. Every command takes out what it knows, and nothing may be left over.
-
 use super::Failure;
 use std::path;
 use std::str::FromStr;
@@ -12,7 +10,6 @@ impl Args {
         Self(words.into_iter().map(Some).collect())
     }
 
-    /// Whether this option was given.
     pub fn flag(&mut self, name: &str) -> bool {
         let Some(at) = self.find(name) else { return false };
         self.0[at] = None;
@@ -33,7 +30,6 @@ impl Args {
         }
     }
 
-    /// What stands behind this option.
     pub fn value(&mut self, name: &str) -> Result<Option<String>, Failure> {
         let Some(at) = self.find(name) else { return Ok(None) };
         self.0[at] = None;
@@ -66,7 +62,6 @@ impl Args {
         Ok(Some(seconds))
     }
 
-    /// The same as a number.
     pub fn number<T: FromStr>(&mut self, name: &str) -> Result<Option<T>, Failure> {
         let parse = |text: String| {
             text.parse().map_err(|_| Failure::refused(format!("{name} needs a whole number, not \"{text}\".")))
@@ -74,7 +69,6 @@ impl Args {
         self.value(name)?.map(parse).transpose()
     }
 
-    /// The next word that is no option.
     pub fn word(&mut self) -> Option<String> {
         self.0.iter_mut().find(|slot| slot.as_ref().is_some_and(|word| !word.starts_with("--")))?.take()
     }

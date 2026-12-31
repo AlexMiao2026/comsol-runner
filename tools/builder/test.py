@@ -107,7 +107,6 @@ def run_checks(history, paths, result):
                 history.steps.append({"name": name, "status": "deferred"})
                 history.update(steps=history.steps)
             elif name in processes:
-                # The first check of a merged process runs it for all of its checks.
                 if processes[name]["checks"][0] == name:
                     run_cargo(history, processes[name])
             else:

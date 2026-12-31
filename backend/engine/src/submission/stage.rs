@@ -1,5 +1,3 @@
-//! The worker hashes captured inputs and starts the compiler or model reader.
-
 use super::{
     batch::{Item, Project},
     check::{self, Settings},

@@ -9,7 +9,6 @@ use comsolq_shared::{State, words};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-/// Ended jobs that are shown at first.
 const ENDED_FIRST: usize = 6;
 /// With more runs than this the strip puts them together by state.
 const STRIP: usize = 60;
@@ -430,7 +429,7 @@ pub(super) fn priority_hue(priority: Option<Priority>) -> u8 {
     }
 }
 
-/// The file and the parameters. In a batch the ones that differ come first, from the first to the last value.
+/// Show varying batch parameters first, in submission order.
 fn params(entry: &Entry) -> (String, Vec<Param>) {
     let first = entry.jobs[0];
     let param = |(name, value): &(String, String)| Param { name: name.clone(), value: value.clone(), varies: false };
@@ -452,7 +451,6 @@ fn params(entry: &Entry) -> (String, Vec<Param>) {
     (file, own.chain(shared).collect())
 }
 
-/// `0.4, 0.6, 0.8 mm` or `0.40 … 1.55 mm · 24 values` for one parameter in several runs.
 fn range(values: &[&str], word: &str) -> String {
     let mut all: Vec<&str> = Vec::new();
     for value in values {
@@ -491,7 +489,6 @@ fn progress_of_job(state: &State, job: &Job) -> Progress {
     }
 }
 
-/// Elapsed time and recorded outcomes.
 fn time(state: &State, job: &Job) -> (String, String) {
     if let Some(seen) = last_seen(state, job) {
         let status = if job.state == JobState::Stopping { "Stopping" } else { "Running" };
@@ -526,7 +523,6 @@ fn time(state: &State, job: &Job) -> (String, String) {
     }
 }
 
-/// What is wrong with it, or why it cannot start.
 fn remark(job: &Job) -> Option<Remark> {
     let (text, tone) = match () {
         () if !job.error.is_empty() => (&job.error, Tone::Bad),

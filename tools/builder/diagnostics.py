@@ -21,7 +21,6 @@ def open_log(run_id):
     return os.fdopen(fd, "w", encoding="utf-8", newline="")
 
 
-# One libtest case line, for example "test files::tests::copy ... ok" or "... ignored, reason".
 CASE = re.compile(r"test (.+?) \.\.\. (ok|FAILED|ignored)\b")
 OUTCOMES = {"ok": "passed", "FAILED": "failed", "ignored": "ignored"}
 
@@ -29,7 +28,7 @@ OUTCOMES = {"ok": "passed", "FAILED": "failed", "ignored": "ignored"}
 class Results:
     def __init__(self):
         self.counts = {}
-        # (name, outcome) for each Cargo case, in order. One process can report several targets.
+        # A single Cargo process can report multiple targets.
         self.cases = []
 
     def line(self, text):

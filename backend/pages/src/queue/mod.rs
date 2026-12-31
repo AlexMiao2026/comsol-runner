@@ -1,5 +1,3 @@
-//! The page Queue: actual runs on the time axis and the jobs still waiting.
-
 mod actions;
 mod controls;
 mod detail;
@@ -33,7 +31,6 @@ const HUES: usize = 5;
 /// The four presets in the desktop windows.
 pub const SPANS: [(u32, &str); 4] = [(15, "15 min"), (60, "1 hour"), (240, "4 hours"), (1440, "24 hours")];
 
-/// What the window remembers of this page.
 #[derive(Debug, Default)]
 pub struct Memory {
     /// The job or batch whose details are shown, and the run picked in it.
@@ -408,8 +405,7 @@ impl Memory {
         if selecting_project { self.first_project_run(state) } else { Next::Draw }
     }
 
-    /// The chart shares one time scale and slot assignment across projects. Keep loading its
-    /// chronological pages until a project that only has older history gets its first match.
+    /// Load shared history until the selected project has a match, even if it has only older runs.
     pub(crate) fn first_project_run(&mut self, state: &State) -> Next {
         if let Some(project) = &self.project
             && state.project_counts.contains_key(project)

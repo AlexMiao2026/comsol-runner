@@ -1,5 +1,3 @@
-//! The commands of the page Settings.
-
 mod engine;
 mod recording;
 pub use engine::engine;
@@ -12,7 +10,6 @@ use comsolq_shared::State;
 use comsolq_shared::settings::{Change, HelperState, Machine, Request};
 use comsolq_shared::work::{Action, Machine as Manage};
 
-/// Every computer, or a change to one of them.
 pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     let address = args.value("--ssh")?;
     let rename = args.value("--name")?;

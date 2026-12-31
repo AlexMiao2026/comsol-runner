@@ -1,5 +1,3 @@
-//! What this computer has, and what is in use on it.
-
 use comsolq_shared::settings::{Usage, Utilization};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -28,7 +26,6 @@ pub struct Computer {
 
 pub struct Comsol {
     pub folder: PathBuf,
-    /// `6.4`
     pub version: String,
 }
 
@@ -38,7 +35,7 @@ impl Computer {
             .with_cpu(CpuRefreshKind::nothing().with_usage())
             .with_memory(MemoryRefreshKind::nothing().with_ram());
         let mut system = System::new_with_specifics(what)?;
-        // The use of the processor is what happened between two looks.
+        // CPU usage needs two samples.
         thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL);
         system.refresh_cpu_usage();
         let cards = Gpus::new_with_refreshed_list().ok();
@@ -82,7 +79,6 @@ impl Computer {
         Ok(computer)
     }
 
-    /// Looks again at what is in use.
     pub fn look(&mut self) {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
@@ -185,7 +181,6 @@ pub const fn name() -> &'static str {
     }
 }
 
-/// `Windows 11`, `macOS 27`
 pub fn system() -> String {
     let version = System::os_version().unwrap_or_default();
     let number: String = version.chars().take_while(char::is_ascii_digit).collect();
@@ -193,7 +188,6 @@ pub fn system() -> String {
     format!("{name} {number}").trim_end().into()
 }
 
-/// `Intel Core i9-14900K` from `Intel(R) Core(TM) i9-14900K`
 fn short(brand: &str) -> String {
     let brand = brand.replace("(R)", "").replace("(TM)", "");
     brand.split(" CPU").next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")

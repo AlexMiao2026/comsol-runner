@@ -2,7 +2,6 @@ import Backend
 import Shared
 import SwiftUI
 
-/// An open job: its runs, and the parameters, facts and log of one of them.
 struct JobDetail: View {
     let row: Row
     let detail: Detail
@@ -43,7 +42,6 @@ struct JobDetail: View {
         }
     }
 
-    /// Two parameters make a table with one of them on each side.
     @ViewBuilder
     private func tiles(_ runs: Runs) -> some View {
         if runs.columns.isEmpty {

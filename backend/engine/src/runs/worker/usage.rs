@@ -1,5 +1,4 @@
-//! Per-attempt readings stay on the worker thread. Only significant changes and
-//! a two-second heartbeat reach the database owner.
+//! The worker sends only significant changes and a two-second heartbeat to the database thread.
 use super::{Event, Requests, Run, Sample, Spec, check_folder, detached, logs::Progress, paths};
 use crate::memory::RequestWatch;
 use crate::runs::Counters;

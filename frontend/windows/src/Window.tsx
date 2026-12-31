@@ -8,7 +8,6 @@ import { Settings } from "./settings/Settings";
 import type { Lost, Note, Page, View, TimelineOptions } from "./shared/contract";
 import { attach, send } from "./shared/runner";
 
-/** The frame around the pages: their names, the time, whether the engine answers, and the note after a change. */
 export function Window() {
   const [view, setView] = useState<View>();
   useEffect(() => attach(setView), []);

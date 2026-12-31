@@ -246,7 +246,6 @@ function AddComputer({ form: { connecting, help }, cancel }: { form: NewComputer
   );
 }
 
-/** A bar with a handle: the handle is the limit for COMSOL, the fill is what is in use. */
 function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
   const { limit, name, text, value, most } = gauge;
   const handle = useRef<HTMLInputElement>(null);
@@ -256,7 +255,7 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
   });
   useEffect(() => {
     const input = handle.current;
-    // React has no event for the moment when the handle is let go.
+    // Native change commits the drag on release.
     const drop = () => {
       held.current = false;
       if (input) act({ limit: { machine, limit, value: chosen(input) } });
@@ -291,7 +290,7 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
   );
 }
 
-/** The handle's way begins at 0, so that it stands at the end of what may be used. The least is 1. */
+/** Zero aligns the handle with the bar. The minimum choice is one. */
 function chosen(handle: HTMLInputElement) {
   const value = Math.max(1, Number(handle.value));
   handle.value = String(value);
@@ -302,7 +301,7 @@ function Switch({ label, on, set }: { label: string; on: boolean; set: (on: bool
   return <button type="button" role="switch" className="switch" aria-label={label} aria-checked={on} onClick={() => set(!on)}><i /></button>;
 }
 
-/** GB of disk that stay free. It counts when the field is left or with Enter. */
+/** Reserved disk space in GB. Commit on blur or Enter. */
 function Keep({ gb, set }: { gb: number; set: (gb: number) => void }) {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {

@@ -1,7 +1,6 @@
 import Backend
 import SwiftUI
 
-/// The window on a Mac. It draws what the pages in Rust say and passes on what the owner does.
 @main @MainActor
 enum Launch {
     static func main() {
@@ -92,7 +91,7 @@ final class Model {
     }
 }
 
-/// Takes the views to the main thread, in the order in which they come.
+/// Deliver views in order on the main thread.
 final class Screen: Drawing {
     private let draw: @MainActor (WindowView) -> Void
 

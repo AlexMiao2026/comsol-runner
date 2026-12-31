@@ -1,6 +1,5 @@
-//! The engine can exit between moving a result and recording the attempt in SQLite.
-//! Save the file identities before collection. A restart restores only those same files,
-//! then runs the normal log and output checks again.
+//! A crash can separate a file move from the SQLite commit. Record identities before collection.
+//! Restore only matching files and repeat the log and output checks.
 use super::paths::{EXPORTS, RUNNER, USAGE};
 use super::{End, Spec, check_folder, collect, identity, open_regular, paths};
 use crate::runs::command::{BATCH_LOG, SAVED_MODEL, SCRIPT_LOG};

@@ -2,7 +2,6 @@ import Backend
 import Shared
 import SwiftUI
 
-/// One grid aligns start and end times for running, queued and finished rows.
 struct JobColumns: Equatable {
     let gap: CGFloat
     let widths: [CGFloat]
@@ -342,7 +341,6 @@ private struct ProgressCell: View {
         }
     }
 
-    /// A part for every run.
     private var strip: some View {
         let runs = progress.parts.reduce(0) { $0 + $1.runs }
         return Canvas { context, size in

@@ -1,5 +1,3 @@
-//! Where the pages get the state from, and where their requests go.
-
 use crate::example::Example;
 use crate::window::{Event, PageName};
 use comsolq_shared::connection::{self, Connection, SILENCE, Unreachable};
@@ -16,7 +14,7 @@ const AGAIN_AFTER: Duration = Duration::from_secs(1);
 pub enum Source {
     /// The engine that works in this folder.
     Engine { home: PathBuf },
-    /// An afternoon that never happened, to look at the pages without an engine.
+    /// Preview the pages without an engine.
     Example,
 }
 
@@ -65,7 +63,6 @@ fn reading(request: &Request) -> Option<Read> {
     }
 }
 
-/// Whatever comes from there arrives as an event.
 pub(crate) struct Link {
     backend: Backend,
     news: Sender<Event>,

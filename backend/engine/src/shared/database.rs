@@ -179,7 +179,6 @@ pub fn maintain(home: &Path, log: &Log, quit: Receiver<()>) {
     }
 }
 
-/// A database that is gone after the test.
 #[cfg(test)]
 pub fn for_test() -> Connection {
     let mut db = Connection::open_in_memory().unwrap();

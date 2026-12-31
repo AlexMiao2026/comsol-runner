@@ -1,5 +1,3 @@
-//! The page Settings: every computer, and how much of it COMSOL may use.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,14 +150,12 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
-    /// `win`, `lab-pc`. It stays the same when the computer is renamed.
+    /// Stable across renames.
     pub id: String,
     pub name: String,
     /// What stands after `ssh`. `None`: this computer.
     pub address: Option<String>,
-    /// `Windows 11`
     pub system: String,
-    /// `Core i9`
     pub chip: String,
 
     pub cores: u32,
@@ -186,7 +182,6 @@ pub struct Machine {
     /// Where COMSOL is. Empty: it was not found.
     pub comsol: String,
     pub version: String,
-    /// Where its jobs run.
     pub folder: String,
 
     pub online: bool,
@@ -197,7 +192,6 @@ pub struct Machine {
     /// What the runner's own COMSOL runs use now.
     #[serde(rename = "use")]
     pub ours: Usage,
-    /// One of them has the GPU.
     pub gpu_in_use: bool,
     /// What all other programs use now.
     pub others: Usage,

@@ -1,5 +1,4 @@
-//! Only the helper knows the requested destination. Its receipt follows publication,
-//! so losing a connection leaves the results protected on the queue.
+//! Only the helper knows the destination. A receipt after publication protects results across disconnects.
 
 use super::{
     fetch::{self, Destination},

@@ -1,7 +1,4 @@
-//! One connection with independent requests in both directions.
-//!
-//! Each side has a reader, a writer and a timer. A handler can call back over the same connection
-//! while the reader continues delivering replies and answering heartbeats.
+//! Separate readers and writers let handlers call back while replies and heartbeats continue.
 
 mod io;
 #[cfg(test)]
@@ -111,8 +108,7 @@ impl Drop for Session {
 }
 
 impl Peer {
-    /// Exchange greetings off the engine thread. The last argument must interrupt both streams,
-    /// even during a failed greeting, for example by killing the SSH child.
+    /// Greet off the engine thread. `interrupt` must stop both streams even if the greeting fails.
     pub fn connect(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,

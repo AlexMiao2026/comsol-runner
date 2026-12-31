@@ -1,5 +1,3 @@
-//! The engine's own log, for the case that something is wrong with the engine itself.
-
 use super::now;
 use comsolq_shared::words;
 use std::fs::{self, OpenOptions};

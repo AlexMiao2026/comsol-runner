@@ -13,7 +13,6 @@ extension Look {
         }
     }
 
-    /// For counts and the bar below them.
     public var color: Color {
         switch self {
         case .running: Palette.accent

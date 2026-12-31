@@ -12,7 +12,7 @@ extension Color {
         self.init(.sRGB, red: part(16), green: part(8), blue: part(0))
     }
 
-    /// So much of this colour, the rest is the other one. As `color-mix(in oklab, …)` in the design.
+    /// Match the design's CSS color-mix(in oklab, …).
     public func on(_ other: Color, _ share: Double) -> Color {
         other.mix(with: self, by: share, in: .perceptual)
     }

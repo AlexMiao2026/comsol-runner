@@ -285,7 +285,6 @@ class Bridge(unittest.TestCase):
                 self.ask(self.queue, "resume")
                 self.assertFalse(self.ask(self.helper, "list")["paused"])
                 self.submit_remote("J1", 60)
-                # Keep this one CLI open while the coordinator stops and starts.
                 watch = client.submit(self.ask, self.helper, "wait", "J1", "--for", "22s")
                 attempt = self.remote_running("J1")
 

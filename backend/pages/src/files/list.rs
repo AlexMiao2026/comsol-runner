@@ -1,5 +1,4 @@
-//! The default order needs only the newest folders. Request a complete index only for
-//! a global sort, search or selection. The window receives one page of formatted rows.
+//! Global sorting, search and selection require a full index. The default view needs only recent folders.
 
 use super::{Folder, Inside, Kind, Memory, Next, State, tree, words, words_for};
 use serde::{Deserialize, Serialize};
@@ -136,8 +135,7 @@ impl Entry<'_> {
 }
 
 impl Memory {
-    /// Selections own their exact paths. A global sort can release its large manifest
-    /// when the page closes without losing a tick, a preview or the current position.
+    /// Selections own their paths so closing the page can free the manifest.
     pub(crate) fn leave(&mut self) {
         if self.list.is_some() && self.tick_on_read.is_empty() {
             self.suspended = true;

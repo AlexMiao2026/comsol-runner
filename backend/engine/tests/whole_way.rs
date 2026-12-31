@@ -1,5 +1,3 @@
-//! The real program, reached the way the command and the windows reach it.
-
 use comsolq_shared::connection::{Connection, PULSE, ask};
 use comsolq_shared::settings::Change;
 use comsolq_shared::{Answer, Call, Request, State, queue, settings, work::Context};

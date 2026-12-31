@@ -19,7 +19,6 @@ function applyChanges(previous: unknown, changes: unknown): unknown {
   return next;
 }
 
-/** From now on every new view is shown with this. The present one comes at once. */
 export function attach(show: (view: View) => void) {
   const screen = new Channel<View | { changes: unknown } | { title: string; clock: string; free: string; sidebar: View["sidebar"] }>();
   let current: View | undefined;

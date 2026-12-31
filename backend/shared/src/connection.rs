@@ -1,7 +1,4 @@
-//! The way to the engine: a local socket in the runner's own folder, and one line of JSON for each message.
-//!
-//! It is the same on Windows and on a Mac. Whoever may use the folder may use the socket, and that is only this
-//! user. Nothing listens on the network.
+//! One JSON line per message over a user-only local socket.
 
 use crate::{Answer, Call};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -45,27 +42,23 @@ pub fn home() -> PathBuf {
     }
 }
 
-/// One request and its answer.
 pub fn ask(home: &Path, call: &Call) -> Result<Answer, Unreachable> {
     let mut engine = Connection::open(home)?;
     engine.send(call)?;
     engine.receive()?.ok_or(Unreachable::NotRunning)
 }
 
-/// The first thing the engine says.
 #[derive(Serialize, Deserialize)]
 struct Greeting {
     protocol: u32,
 }
 
-/// One side of a connection.
 pub struct Connection {
     reader: BufReader<Socket>,
     writer: Socket,
 }
 
 impl Connection {
-    /// To the engine that works in this folder.
     pub fn open(home: &Path) -> Result<Self, Unreachable> {
         let socket = stream()?;
         socket.connect(&SockAddr::unix(home.join(SOCKET))?).map_err(|_| Unreachable::NotRunning)?;
@@ -124,7 +117,7 @@ impl Listener {
             TryLockError::WouldBlock => io::Error::new(io::ErrorKind::AddrInUse, "The engine is already running."),
             TryLockError::Error(error) => error,
         })?;
-        // With the lock in hand, a socket that is still there was left behind by an engine that crashed.
+        // With the lock held, any existing socket is stale.
         let path = home.join(SOCKET);
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != io::ErrorKind::NotFound
@@ -161,7 +154,6 @@ fn only_for_this_user(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Why there is no connection. As a text it is a sentence for people.
 #[derive(Debug)]
 pub enum Unreachable {
     NotRunning,

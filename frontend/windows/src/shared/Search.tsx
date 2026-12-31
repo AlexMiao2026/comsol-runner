@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-/** A search field. While somebody types in it, it keeps what they type. */
+/** Preserve the active draft across engine updates. */
 export function Search({ text, hint, label, find }: { text: string; hint: string; label: string; find: (text: string) => void }) {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {

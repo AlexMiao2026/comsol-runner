@@ -1,5 +1,3 @@
-//! The commands of the page Queue.
-
 mod commands;
 mod progress;
 mod timeline;
@@ -17,7 +15,6 @@ use std::collections::HashSet;
 
 const STATES: [Look; 6] = [Look::Running, Look::Waiting, Look::Paused, Look::Done, Look::Failed, Look::Stopped];
 
-/// What runs and what waits. With a filter also what has ended.
 pub fn list(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     let mut filters = Vec::new();
     let state = args.value("--state")?;

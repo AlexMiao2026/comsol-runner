@@ -1,5 +1,3 @@
-//! Starting the engine in the background, for the command and for the window.
-
 use crate::connection::{Connection, Unreachable};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -156,8 +154,7 @@ fn background() -> io::Result<Command> {
     Ok(engine)
 }
 
-/// A program on Windows gets every handle of its parent that is marked for it. The engine would keep the pipe open
-/// through which somebody reads the output of `comsolq engine start`, and they would wait until the engine ends.
+/// Inherited output handles would keep readers of `comsolq engine start` waiting until the engine exits.
 #[cfg(windows)]
 #[expect(
     unsafe_code,

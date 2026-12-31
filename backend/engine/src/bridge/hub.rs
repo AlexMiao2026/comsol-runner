@@ -1,5 +1,4 @@
-//! One reconnect loop per registered helper. Connections only become available to the
-//! scheduler after the queue verifies the registration and saves the new hardware.
+//! Each helper reconnects independently. Verify registration and save hardware before scheduling.
 
 #[cfg(test)]
 mod tests;
@@ -321,8 +320,7 @@ impl<T: Send + 'static> Supervisor<T> {
         if !self.allowed.load(Ordering::Acquire) {
             return Ok(());
         }
-        // The helper can forward a request as soon as it receives attach. Hold those
-        // requests until the queue accepts this registration or we close the link.
+        // Attach can trigger requests before registration is accepted. Hold them until then.
         {
             let mut ready = verified.lock().unwrap();
             self.attach(peer, helper).inspect_err(|_| peer.close())?;
@@ -354,8 +352,7 @@ struct Access<T> {
 
 type Reply<T> = std::result::Result<T, String>;
 
-// A lost queue is a disconnect, not an answer to the command. Closing before
-// returning keeps the relay from sending a refusal to a pending helper wait.
+// Close first so a lost queue cannot turn a pending wait into a refusal.
 fn disconnect(peer: &Peer) -> String {
     peer.close();
     "The queue stopped.".into()

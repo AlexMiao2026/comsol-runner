@@ -1,5 +1,3 @@
-//! The page Settings: the computers, and how much of each COMSOL may use.
-
 mod computer;
 mod manage;
 mod paths;
@@ -24,7 +22,6 @@ use rusqlite::{Connection, Row, Transaction, params};
 use serde_json::{Map, Value};
 use std::path::Path;
 
-/// Its changes in the history.
 pub const KIND: &str = "machine";
 /// What a change can set. The names stand in the history as well.
 const CHANGEABLE: [&str; 5] = ["core_limit", "memory_limit_mb", "gpu_allowed", "disk_keep_mb", "paused_by"];
@@ -39,7 +36,7 @@ pub(crate) fn connected(db: &Connection, id: &str, info: probe::Description) -> 
     saved.save(db)
 }
 
-/// Writes down what this computer has. What the owner has set stays, as long as the computer still has it.
+/// Keep owner settings within the detected hardware limits.
 pub fn register(db: &mut Connection, computer: &Computer) -> Result<()> {
     let info = probe::description(computer);
     let id = computer::id();
@@ -171,7 +168,6 @@ fn refused(has: &Record, change: &Change) -> Option<String> {
     }
 }
 
-/// The columns that change, with their new values.
 fn values(has: &Record, change: &Change, who: &str) -> Vec<(&'static str, Column)> {
     let number = |n: u32| Column::Integer(n.into());
     let [cores, memory, gpu, disk, paused] = CHANGEABLE;
@@ -306,7 +302,7 @@ mod tests {
         assert!(matches!(change(&mut db, OWNER, computer::id(), &limit).unwrap(), Answer::Done { .. }));
         register(&mut db, &computer).unwrap();
         assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 20);
-        computer.cores = 16; // another processor
+        computer.cores = 16;
         register(&mut db, &computer).unwrap();
         assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 16);
     }

@@ -9,7 +9,6 @@ import { List } from "./List";
 import "./queue.css";
 import { Schedule, TimelineControls } from "./Schedule";
 
-/** Queue status and actual runs above the waiting and ended jobs. */
 export function Queue({ view, options }: { view: QueueView; options: TimelineOptions }) {
   useEffect(() => cancelGesture, []);
   return (

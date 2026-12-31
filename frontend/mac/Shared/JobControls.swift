@@ -81,7 +81,6 @@ public struct FieldMenu: View {
     }
 }
 
-/// The queue grip and the Jobs list offer priority directly.
 public struct PriorityActions: View {
     let field: QueueField
     let id: String
@@ -153,7 +152,6 @@ public struct Commands: View {
     }
 }
 
-/// The same strip for a job, a run or several ticked jobs.
 public struct ControlStrip: View {
     let controls: QueueControls
     let act: JobAction

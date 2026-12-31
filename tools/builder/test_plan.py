@@ -254,7 +254,6 @@ class Routes(unittest.TestCase):
             plan([], checks=["gateway"])
 
     def test_other_replay_areas_have_distinct_gaps(self):
-        # Edits to a file with ignored replay cases defer replay. Product edits keep the gap only.
         areas = {"backend/engine/src/runs/worker/tests.rs": "Worker replay",
                  "backend/engine/src/runs/worker/remote/tests.rs": "Worker replay",
                  "backend/engine/src/submission/tests.rs": "Submission replay",
@@ -286,7 +285,6 @@ class Routes(unittest.TestCase):
             selection = plan([path])
             self.assertEqual(selection["checks"], ["page-frame", "window"])
             self.assertIn("Mac bridge", " ".join(selection["gaps"]))
-        # The unfiltered library absorbs the frame filter, and the window binary stays.
         self.assertEqual(plan(["backend/pages/src/jobs/mod.rs", "backend/pages/src/window.rs"])["checks"],
                          ["cli", "pages", "window"])
         self.assertEqual(plan(["backend/pages/src/projects/mod.rs", "backend/shared/src/work.rs"])["checks"],

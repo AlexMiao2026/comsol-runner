@@ -1,9 +1,5 @@
-//! The window on Windows. It hands every view to the page and every intent to `comsolq-pages`, and knows nothing
-//! of jobs, files or computers.
-//!
-//! `comsol-runner --example` shows an afternoon that never happened, without an engine.
+//! `--example` previews the pages without an engine.
 
-// Without a console window next to it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod changes;
@@ -30,7 +26,7 @@ enum Frame {
     Files { title: String, clock: String, free: String, sidebar: Sidebar },
 }
 
-/// Where the page listens. It asks again when it is loaded again.
+/// A reload replaces the listener.
 #[derive(Clone, Default)]
 struct Page(Arc<Mutex<Option<Listener>>>);
 

@@ -1,4 +1,4 @@
-//! An afternoon that never happened. `design/export-example.mjs` takes it from the simulated engine of the design.
+//! `design/export-example.mjs` captures this state from the simulated engine.
 
 use comsolq_shared::files::{self, Inside};
 use comsolq_shared::work::{Action, Report};
@@ -12,7 +12,6 @@ pub(crate) const READ_ONLY: &str = "This is an example. Nothing changes in it.";
 #[derive(Deserialize)]
 pub(crate) struct Example {
     pub state: State,
-    /// The files in each folder.
     inside: HashMap<String, Vec<Inside>>,
 }
 

@@ -1,5 +1,4 @@
-//! The helper can outlive any number of bridges. The first saved controls
-//! authorize exactly one start. Every later attachment is recovery only.
+//! The first saved controls authorize one start. Later connections only recover that attempt.
 use super::journal::Journal;
 use super::{Batch, Control, End, Order, Prepared, Read, Record, Update, check_key, command, files, paths};
 use crate::relay::Peer;
@@ -162,8 +161,7 @@ impl Helper {
                     attempt.lock().unwrap().ack(self, sequence)?;
                     self.attempts.lock().unwrap().remove(&key);
                 }
-                // The small receipt alone prevents a delayed re-launch. A
-                // lost reply can also retry this last bit of cleanup.
+                // Keep the receipt to block delayed launches and allow cleanup retries after a lost reply.
                 for name in ["events.jsonl", "controls.json", "order.json"] {
                     let path = dir.join(name);
                     if paths::exists(&path)? {
@@ -264,8 +262,7 @@ impl Attempt {
             tx.send(control).unwrap();
         }
         self.controls = Some(tx);
-        // If the helper itself shuts down, leave the child for recovery. A
-        // detached monitor must not turn into a failed terminal record.
+        // Leave the child for recovery. Detaching on shutdown must not record a failure.
         let journal = Arc::downgrade(&self.journal);
         let guard = helper.lock.clone();
         let inputs = self.order.inputs.clone();

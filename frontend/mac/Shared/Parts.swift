@@ -7,7 +7,6 @@ extension Font {
     public static let code = Font.system(size: Metrics.smallSize, design: .monospaced)
 }
 
-/// The usual button. A picked one stays lit.
 public struct PlainButton: ButtonStyle {
     let picked: Bool
     @State private var hovered = false
@@ -29,7 +28,7 @@ public struct PlainButton: ButtonStyle {
     }
 }
 
-/// A search field. While somebody types in it, it keeps what they type.
+/// Preserve the active draft across engine updates.
 public struct SearchField: View {
     let text: String
     let hint: String
@@ -66,7 +65,6 @@ public struct SearchField: View {
     }
 }
 
-/// Puts its parts in lines, as many in each as there is room for.
 public struct Flow: Layout {
     let gap: CGFloat
 
@@ -103,7 +101,6 @@ public struct Flow: Layout {
     }
 }
 
-/// The widths of columns: fixed ones, and shares of what is left with a smallest width.
 public struct Columns {
     public enum Width {
         case fixed(CGFloat)

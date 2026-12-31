@@ -55,7 +55,7 @@ def arguments():
     return opts
 
 
-# The one host regression of a full run. It runs before the lab build, and its failure fails the run.
+# Run host regression once before building the lab. Stop on failure.
 PROJECT = (sys.executable, "-B", "tools/builder/test.py", "run", "--full")
 
 

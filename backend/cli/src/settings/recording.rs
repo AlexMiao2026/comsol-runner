@@ -1,5 +1,3 @@
-//! Inspect system memory and control recording across the queue.
-
 use crate::shared::{Args, Failure, Output, Runner};
 use comsolq_pages::settings::Memory;
 use comsolq_shared::settings::{Recording, Request};

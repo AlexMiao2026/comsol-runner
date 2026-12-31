@@ -2,7 +2,6 @@ import Backend
 import Shared
 import SwiftUI
 
-/// A bar with a handle: the handle is the limit for COMSOL, the fill is what is in use.
 struct LimitBar: View {
     let gauge: LimitGauge
     let drag: (UInt32) -> Void
@@ -32,7 +31,6 @@ struct LimitBar: View {
                     Palette.accent.frame(width: width * gauge.ours)
                     Palette.hue(5).frame(width: width * gauge.others).frame(maxWidth: .infinity, alignment: .trailing)
                     Canvas { context, size in
-                        // One part for each core or GB, for every fourth where that would be too fine.
                         let step = gauge.most > 40 ? 4 : 1
                         for n in stride(from: step, to: Int(gauge.most), by: step) {
                             let x = size.width * CGFloat(n) / CGFloat(gauge.most)
@@ -79,7 +77,7 @@ struct LimitBar: View {
     }
 }
 
-/// GB of disk that stay free. It counts when the field is left or with Enter.
+/// Reserved disk space in GB. Commit on blur or Enter.
 struct KeepField: View {
     let gb: UInt32
     let set: (UInt32) -> Void

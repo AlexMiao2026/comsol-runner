@@ -1,4 +1,4 @@
-//! The one thread that owns the database and the state. It takes one order after the other.
+//! One thread owns the database and state.
 
 mod planning;
 mod preparation;
@@ -114,7 +114,6 @@ impl Engine {
         Ok(engine)
     }
 
-    /// Goes on until somebody asks it to end.
     pub fn work(mut self, listener: Listener, log: &Log) -> Result<()> {
         let (updates, orders) = doors::open(listener, |_| Ok(()));
         bridge::lifecycle::recover(&self.db)?;
@@ -349,7 +348,6 @@ impl Engine {
         Ok(answer)
     }
 
-    /// Every page knows how its own changes are taken back.
     fn undo(&mut self, by: history::By, number: i64, context: &work::Context) -> Result<Answer> {
         let mut changed = None;
         let mut folders = false;

@@ -1,5 +1,3 @@
-//! Changes to individual jobs, reports, and messages for the agent that submitted them.
-
 mod delivery;
 mod edit;
 mod mail;

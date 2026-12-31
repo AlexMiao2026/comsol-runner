@@ -2,7 +2,6 @@ import Backend
 import Shared
 import SwiftUI
 
-/// The frame places these controls beside the page tabs.
 public struct TimelineControls: View {
     let schedule: Schedule
     let options: TimelineOptions

@@ -27,7 +27,6 @@ BLOCKS = {
     "frontend/mac": PAGES,
     "design": PAGES,
 }
-# How a file reaches into the folder of another page, by its ending.
 REACHES = {
     ".rs": r"\b(?:crate|super|comsolq_pages|comsolq_shared)::(?:\{{[^;]*?\b)?{page}\b",
     ".ts": r"""["']\.\./{page}/""",
@@ -36,7 +35,7 @@ REACHES = {
     ".swift": r"(?im)^\s*import\s+{page}\b",
     ".js": r"""\bpanel\.page\(["']{page}["']\)""",
 }
-# Which of our crates each of them may use. No front end and no command ever touches the engine itself.
+# Clients cannot depend on the engine crate.
 USES = {
     "comsolq-shared": set(),
     "comsolq-engine": {"comsolq-shared"},
@@ -49,9 +48,6 @@ USES = {
 
 def read(path):
     return (ROOT / path).read_text("utf-8")
-
-
-# ---------------------------------------------------------------- rules
 
 
 def pages_apart():
@@ -150,9 +146,6 @@ def example():
     return []
 
 
-# ---------------------------------------------------------------- builds and tests
-
-
 def test_env(directory):
     env = {key: value for key, value in os.environ.items() if not key.startswith("COMSOLQ_")}
     # Replay requires the home to be a strict descendant of the child process's temp directory.
@@ -162,9 +155,7 @@ def test_env(directory):
     return env
 
 
-# The files with ignored engine cases that need the replay program, and the prefix of their cases:
-# 7 in the library and 11 in the program. Ordinary runs skip them, so an edit to one of these files
-# also selects the deferred replay check. Each prefix must match a passed case, so an empty one fails.
+# Edits to listed files defer replay. Host regression requires a passing case per prefix.
 REPLAY_FILES = {
     "backend/engine/src/runs/worker/tests.rs": "runs::worker::tests::replay_",
     "backend/engine/src/runs/worker/remote/tests.rs": "runs::worker::remote::tests::replay_",
@@ -205,8 +196,7 @@ def replay_listed(env):
 
 
 def replay_tests(history):
-    # Only ignored cases with a replay prefix run, never every ignored case. Without a valid replay
-    # home and program each of them fails before it launches anything.
+    # Run only replay cases. They require an isolated home and a validated replay program.
     what = "Rust: worker, sizing and submission with replay"
     program, problems = replay_program()
     if problems:
@@ -313,10 +303,10 @@ def project(history, rules_only):
                 "-p", "comsol-runner-windows", env=test_env(directory), filters=[CONTRACT_CASE])
         run("vite", "window for Windows: page", "npm", "run", "vite:build", cwd="frontend/windows", kind="build")
     run("format", "Rust: format", "cargo", "fmt", "--all", "--check")
-    # Tauri's libraries for the Mac are not used, so the window for Windows is left out there.
+    # The Tauri app targets Windows only.
     lint = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
     run("clippy", "Rust: lints", "cargo", "clippy", *lint, "--all-targets", "--", "-D", "warnings")
-    # On Windows the tests of its window already ran before the page build.
+    # Windows tests already ran before the page build.
     with scratch("comsol-runner", "cq-") as directory:
         run("rust", "Rust: tests", "cargo", "test", "--workspace", "--exclude", "comsol-runner-windows",
             env=test_env(directory))

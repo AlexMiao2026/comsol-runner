@@ -1,5 +1,3 @@
-//! The page Files: what lies in the job folders.
-
 mod clean;
 mod fetch;
 mod paths;
@@ -104,7 +102,6 @@ pub fn refresh(db: &Connection, folders: &mut Vec<Folder>) -> Result<()> {
     Ok(())
 }
 
-/// Every folder with the size of each kind of file.
 pub fn read(db: &Connection) -> Result<Vec<Folder>> {
     collect(db, false)
 }

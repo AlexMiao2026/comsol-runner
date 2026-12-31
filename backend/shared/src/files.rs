@@ -1,11 +1,8 @@
-//! The page Files: one folder for each job or batch, with five kinds of files.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    /// The files in one folder.
     Inside { folder: String },
     /// The command needs the path and contents together.
     Details { folder: String },
@@ -43,7 +40,6 @@ pub enum Kind {
     Original,
     /// Tables, pictures and animations.
     Results,
-    /// The solved model.
     Model,
     /// Of COMSOL and of the runner.
     Logs,
@@ -76,12 +72,11 @@ pub struct Folder {
     pub path: String,
     pub runs: u32,
     pub files: u32,
-    /// Some of its runs have not ended yet, so its files stay as they are.
+    /// Unfinished runs protect the entire folder from cleaning.
     pub open: bool,
     #[serde(rename = "endedAt")]
     pub ended_at: f64,
     pub sizes: Sizes,
-    /// It has results that nobody has copied into a project.
     pub unfetched: bool,
     /// A partial fetch changes the listing even while other results remain uncollected.
     #[serde(rename = "unfetchedCount")]

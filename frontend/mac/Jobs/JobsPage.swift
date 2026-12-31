@@ -2,7 +2,6 @@ import Backend
 import Shared
 import SwiftUI
 
-/// The list and inspector scroll independently, keeping the current run in view.
 public struct JobsPage: View {
     let view: JobsView
     let send: (Intent) -> Void
