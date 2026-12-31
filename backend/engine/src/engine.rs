@@ -82,6 +82,9 @@ impl Engine {
                 db.execute("UPDATE machine SET job_folder = ? WHERE address IS NULL", [folder.to_str()])?;
             }
         }
+        if let Err(error) = files::recover(&db) {
+            Log::of(home).write(&error.to_string());
+        }
         let mut engine = Self::load(db, computer)?;
         engine.delivery.configure(home);
         Ok(engine)

@@ -8,7 +8,7 @@ pub mod size;
 #[cfg(test)]
 mod tests;
 mod usage;
-pub use paths::{check_folder, ensure_folder, identity, open_regular, reserved};
+pub use paths::{check_folder, ensure_folder, identity, open_linked_pair, open_regular, reserved};
 
 use super::command::{self, BATCH_LOG, SCRIPT_LOG, STATUS};
 use super::logs;

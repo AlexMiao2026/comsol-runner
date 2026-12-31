@@ -1,7 +1,7 @@
 //! A database name is never an instruction to follow a link or to replace a file.
 
 use crate::shared::Result;
-use comsolq_engine::runs::worker::{identity, open_regular};
+use comsolq_engine::runs::worker::{identity, open_linked_pair, open_regular};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
@@ -83,6 +83,12 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
+    pub(super) fn read(file: &File) -> Result<Self> {
+        let info = file.metadata()?;
+        let (volume, index, _) = identity(file)?;
+        Ok(Self { volume, index, bytes: info.len(), modified: info.modified()? })
+    }
+
     pub fn same_file(self, other: Self) -> bool {
         self.volume == other.volume && self.index == other.index
     }
@@ -98,9 +104,22 @@ pub(super) fn open(path: &Path) -> Result<Option<(File, Stamp)>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("Cannot read {}: {error}", path.display()).into()),
     };
-    let info = file.metadata()?;
-    let (volume, index, _) = identity(&file)?;
-    Ok(Some((file, Stamp { volume, index, bytes: info.len(), modified: info.modified()? })))
+    let stamp = Stamp::read(&file)?;
+    Ok(Some((file, stamp)))
+}
+
+pub(super) fn pair(first: &Path, second: &Path, stamp: Stamp) -> Result<File> {
+    for path in [first, second] {
+        let folder = parent(path)?;
+        if directory(folder)? != folder {
+            return Err(format!("Missing folder: {}.", folder.display()).into());
+        }
+    }
+    let file = open_linked_pair(first, second)?;
+    if Stamp::read(&file)? != stamp {
+        return Err(format!("{} has changed.", first.display()).into());
+    }
+    Ok(file)
 }
 
 pub(super) fn check(path: &Path, expected: Option<Stamp>) -> Result<()> {
@@ -124,11 +143,15 @@ pub(super) fn digest(mut source: File, mut dest: impl Write) -> Result<String> {
 }
 
 /// Neither rename nor copy has portable no-clobber semantics. Both paths are on one volume.
-fn transfer(from: &Path, to: &Path, stamp: Stamp) -> Result<()> {
+pub(super) fn transfer(from: &Path, to: &Path, stamp: Stamp) -> Result<()> {
     check(from, Some(stamp))?;
     check(to, None)?;
     fs::hard_link(from, to).map_err(|error| format!("Cannot move {} to {}: {error}", from.display(), to.display()))?;
+    #[cfg(test)]
+    super::work_tests::interrupt("linked");
+    pair(from, to, stamp)?;
     if let Err(error) = fs::remove_file(from) {
+        pair(from, to, stamp)?;
         fs::remove_file(to)?;
         return Err(error.into());
     }
@@ -138,6 +161,8 @@ fn transfer(from: &Path, to: &Path, stamp: Stamp) -> Result<()> {
 /// The caller keeps this guard until SQLite has committed, including for a history undo.
 #[derive(Default)]
 pub struct Restored {
+    pub(super) journal: Option<(PathBuf, Stamp)>,
+    uncertain: bool,
     moves: Vec<(PathBuf, PathBuf, Stamp)>,
     dirs: Vec<PathBuf>,
     backups: Vec<(PathBuf, Stamp)>,
@@ -153,8 +178,13 @@ impl Restored {
             fs::create_dir(&next)?;
             self.dirs.push(next.clone());
         }
-        transfer(from, to, stamp)?;
+        if let Err(error) = transfer(from, to, stamp) {
+            self.uncertain = check(from, Some(stamp)).is_err() || check(to, None).is_err();
+            return Err(error);
+        }
         self.moves.push((from.to_owned(), to.to_owned(), stamp));
+        #[cfg(test)]
+        super::work_tests::interrupt(if self.moves.len() == 1 { "first" } else { "last" });
         Ok(())
     }
 
@@ -168,8 +198,20 @@ impl Restored {
         Ok(())
     }
 
+    fn finish_journal(&mut self) {
+        if let Some((path, stamp)) = self.journal.take()
+            && check(&path, Some(stamp)).is_ok()
+        {
+            // A failed removal is safe. Recovery will verify the event.
+            let _ = fs::remove_file(path);
+        }
+    }
+
     pub fn commit(mut self) {
+        #[cfg(test)]
+        super::work_tests::interrupt("committed");
         self.moves.clear();
+        self.finish_journal();
         self.dirs.clear();
         for (backup, stamp) in self.backups.drain(..) {
             if check(&backup, Some(stamp)).is_ok() {
@@ -181,8 +223,12 @@ impl Restored {
 
 impl Drop for Restored {
     fn drop(&mut self) {
+        let mut reverted = !self.uncertain;
         for (from, to, stamp) in self.moves.drain(..).rev() {
-            let _ = transfer(&to, &from, stamp);
+            reverted &= transfer(&to, &from, stamp).is_ok();
+        }
+        if reverted {
+            self.finish_journal();
         }
         for dir in self.dirs.drain(..).rev() {
             if directory(&dir).is_ok() {

@@ -3,11 +3,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Request {
-    Inside { folder: String },
+    Inside {
+        folder: String,
+    },
     /// The command needs the path and contents together.
-    Details { folder: String },
+    Details {
+        folder: String,
+    },
     /// Read several folders together for search and bulk selection.
-    Index { folders: Vec<Search> },
+    Index {
+        folders: Vec<Search>,
+    },
 }
 
 /// Only words that were not found in the folder metadata still need to match a path.

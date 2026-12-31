@@ -6,7 +6,7 @@ mod work;
 #[cfg(test)]
 mod work_tests;
 
-pub use clean::{KIND, expire, undo};
+pub use clean::{KIND, expire, recover, undo};
 pub use paths::Restored;
 pub use remote::Receiving;
 #[cfg(test)]

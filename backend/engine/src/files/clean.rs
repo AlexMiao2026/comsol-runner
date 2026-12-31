@@ -1,5 +1,8 @@
 //! The event is the trash manifest. Only move the recorded files and never sweep a directory.
 
+mod recovery;
+pub use recovery::recover;
+
 use super::paths::{self, Restored, Stamp};
 use super::work::Entry;
 use crate::shared::{Result, history, now};
@@ -18,6 +21,8 @@ struct Deletion {
     at: i64,
     files: Vec<Entry>,
     stamps: Vec<Stamp>,
+    #[serde(default)]
+    hashes: Vec<String>,
 }
 
 fn trash(file: &Entry, event: i64, index: usize) -> PathBuf {
@@ -30,10 +35,15 @@ pub(super) fn delete(
     event: i64,
     files: &[Entry],
     stamps: &[Stamp],
+    hashes: &[String],
     changes: &mut Restored,
 ) -> Result<()> {
     let at = now();
-    let before = json!({"event":event,"at":at,"files":files,"stamps":stamps});
+    let mut before = json!({"event":event,"at":at,"files":files,"stamps":stamps,"hashes":hashes});
+    for (i, file) in files.iter().enumerate() {
+        paths::check(&trash(file, event, i), None)?;
+    }
+    recovery::save(tx, false, &mut before, files, changes)?;
     tx.execute("UPDATE event SET before=?,time=? WHERE id=?", params![before.to_string(), at, event])?;
     let mut mark = tx.prepare_cached(
         "UPDATE file SET state='deleted',deleted_at=?,deleted_by=? WHERE submission_id=? AND category=? AND path=?",
@@ -47,7 +57,7 @@ pub(super) fn delete(
 
 impl Deletion {
     /// Recheck the manifest against the database and the file identity before trusting its path.
-    fn verify(&self, db: &Connection, restore: bool) -> Result<()> {
+    fn verify_rows(&self, db: &Connection, deleted: bool) -> Result<()> {
         if self.event <= 0 || self.files.len() != self.stamps.len() || self.files.is_empty() {
             return Err("Incomplete trash record.".into());
         }
@@ -55,9 +65,10 @@ impl Deletion {
             "SELECT EXISTS(SELECT 1 FROM file f JOIN submission s ON f.submission_id=s.id
              JOIN submission_source x ON x.submission_id=s.id
              WHERE s.id=? AND s.folder=? AND f.category=? AND f.path=? AND f.job_id IS ? AND f.bytes=?
-             AND f.sha256 IS ? AND f.deleted_at=? AND f.state='deleted')",
+             AND f.sha256 IS ? AND f.deleted_at IS ? AND f.state=? AND (f.fetched_at IS NOT NULL)=?
+             AND (f.deleted_at IS NULL OR f.deleted_by=(SELECT who FROM event WHERE id=?)))",
         )?;
-        for (i, (file, stamp)) in self.files.iter().zip(&self.stamps).enumerate() {
+        for file in &self.files {
             let original = file.path()?;
             let matches: bool = query.query_row(
                 params![
@@ -68,13 +79,24 @@ impl Deletion {
                     file.job,
                     i64::try_from(file.bytes)?,
                     file.sha256,
-                    self.at
+                    deleted.then_some(self.at),
+                    if deleted { "deleted" } else { &file.state },
+                    file.fetched,
+                    self.event
                 ],
                 |r| r.get(0),
             )?;
             if !matches || !matches!(file.state.as_str(), "ready" | "bad") {
                 return Err(format!("The record for {} has changed.", original.display()).into());
             }
+        }
+        Ok(())
+    }
+
+    fn verify(&self, db: &Connection, restore: bool) -> Result<()> {
+        self.verify_rows(db, true)?;
+        for (i, (file, stamp)) in self.files.iter().zip(&self.stamps).enumerate() {
+            let original = file.path()?;
             let saved = trash(file, self.event, i);
             if restore {
                 paths::check(&original, None)?;
@@ -94,9 +116,21 @@ pub fn undo(tx: &Transaction, before: &Value, restored: &mut Restored, dry_run: 
     if now().saturating_sub(removed.at) >= WINDOW {
         return Err("The ten minutes to undo this cleaning have passed.".into());
     }
+    if !dry_run {
+        recover(tx)?;
+    }
     removed.verify(tx, true)?;
     if dry_run {
         return Ok(format!("Would restore {} files.", removed.files.len()));
+    }
+    let mut manifest = before.clone();
+    recovery::save(tx, true, &mut manifest, &removed.files, restored)?;
+    if tx.execute(
+        "UPDATE event SET before=? WHERE id=? AND kind=? AND undone_at IS NULL AND before=?",
+        params![manifest.to_string(), removed.event, KIND, before.to_string()],
+    )? != 1
+    {
+        return Err("The cleaning record has changed.".into());
     }
     let mut update = tx.prepare_cached(
         "UPDATE file SET state=?,deleted_at=NULL,deleted_by=NULL WHERE submission_id=? AND category=? AND path=?",
@@ -127,6 +161,7 @@ fn discard(db: &Connection, number: i64, before: &str, cutoff: i64) -> Result<()
 }
 
 pub fn expire(db: &mut Connection) -> Result<()> {
+    recover(db)?;
     let cutoff = now().saturating_sub(WINDOW);
     let mut query = db.prepare_cached(
         "SELECT id,before FROM event WHERE kind=? AND time<=? AND before IS NOT NULL AND undone_at IS NULL ORDER BY id",

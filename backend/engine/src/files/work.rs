@@ -23,7 +23,7 @@ pub(super) struct Entry {
     pub state: String,
     pub bytes: u64,
     pub sha256: Option<String>,
-    fetched: bool,
+    pub(super) fetched: bool,
 }
 
 impl Entry {
@@ -80,6 +80,7 @@ pub struct Prepared {
     remote: Option<String>,
     preview: Option<String>,
     stamps: Vec<paths::Stamp>,
+    hashes: Vec<String>,
     copies: Vec<fetch::Copy>,
 }
 
@@ -271,6 +272,7 @@ pub fn prepare(source: Source) -> Result<Prepared> {
         serde_json::to_writer(digest, &(&source.runs, &source.notes))?;
     }
     let mut stamps = Vec::new();
+    let mut hashes = Vec::new();
     let mut copies = Vec::new();
     let mut destinations = HashSet::new();
     for entry in &source.files {
@@ -300,6 +302,9 @@ pub fn prepare(source: Source) -> Result<Prepared> {
             target.compare(&hash)?;
             copies.push(target);
         }
+        if source.dest.is_none() {
+            hashes.push(hash);
+        }
         stamps.push(stamp);
     }
     if shipment.is_none()
@@ -310,15 +315,18 @@ pub fn prepare(source: Source) -> Result<Prepared> {
     }
     let preview = preview.map(|digest| format!("{:x}", digest.finalize()));
     let remote = shipment.map(|s| s.send(&source.runs, source.dry)).transpose()?;
-    Ok(Prepared { source, preview, stamps, copies, remote })
+    Ok(Prepared { source, preview, stamps, hashes, copies, remote })
 }
 
 pub fn commit(db: &mut Connection, by: history::By, request: &Request, prepared: Prepared) -> Result<Report> {
-    let Prepared { source, preview, stamps, copies, remote } = prepared;
+    let Prepared { source, preview, stamps, hashes, copies, remote } = prepared;
     if let Action::Clean { preview: Some(expected), .. } = &request.action
         && preview.as_ref() != Some(expected)
     {
         return Err("The files or selection changed. Preview again before deleting.".into());
+    }
+    if source.dest.is_none() && !source.dry {
+        clean::recover(db)?;
     }
     let tx = db.transaction()?;
     if snapshot(&tx, request, source.time)? != source {
@@ -373,7 +381,7 @@ pub fn commit(db: &mut Connection, by: history::By, request: &Request, prepared:
     if fetch {
         fetch::publish(&tx, &source.files, &copies, &mut changes)?;
     } else {
-        clean::delete(&tx, by, event, &source.files, &stamps, &mut changes)?;
+        clean::delete(&tx, by, event, &source.files, &stamps, &hashes, &mut changes)?;
         report.undo = Some(event);
         report.message.push_str("\nUndo is available for 10 minutes.");
     }

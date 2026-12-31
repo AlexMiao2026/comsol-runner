@@ -108,6 +108,20 @@ pub fn open_regular(path: &Path) -> io::Result<File> {
 }
 
 pub(super) fn open_checked(path: &Path, append: bool) -> io::Result<File> {
+    open_with_links(path, append, 1)
+}
+
+/// During a file move both names must refer to the same regular file.
+pub fn open_linked_pair(first: &Path, second: &Path) -> io::Result<File> {
+    let file = open_with_links(first, false, 2)?;
+    let other = open_with_links(second, false, 2)?;
+    if identity(&file)? != identity(&other)? {
+        return Err(io::Error::other("The two names refer to different files."));
+    }
+    Ok(file)
+}
+
+fn open_with_links(path: &Path, append: bool, links: u64) -> io::Result<File> {
     let info = path.symlink_metadata()?;
     if !info.is_file() || linked(&info) {
         return Err(io::Error::other(format!("{} is not a regular file.", path.display())));
@@ -126,8 +140,9 @@ pub(super) fn open_checked(path: &Path, append: bool) -> io::Result<File> {
     }
     let file = options.open(path)?;
     let info = file.metadata()?;
-    if !info.is_file() || linked(&info) || identity(&file)?.2 != 1 {
-        return Err(io::Error::other(format!("{} must be a regular file without links.", path.display())));
+    if !info.is_file() || linked(&info) || identity(&file)?.2 != links {
+        let expected = if links == 1 { "without links" } else { "with exactly two hard links" };
+        return Err(io::Error::other(format!("{} must be a regular file {expected}.", path.display())));
     }
     Ok(file)
 }
