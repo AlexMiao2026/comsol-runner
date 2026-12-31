@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { JobChoice, JobFilter, JobsView, Row } from "../shared/contract";
-import { PriorityMenu, Stop } from "../shared/JobControls";
+import { PriorityMenu, Stop, type PriorityPopup } from "../shared/JobControls";
 import { Priority } from "../shared/Priority";
 import { Search } from "../shared/Search";
 import { send } from "../shared/runner";
@@ -42,7 +42,7 @@ export function Jobs({ view }: { view: JobsView }) {
 }
 
 function Choice({ row }: { row: JobChoice }) {
-  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const [menu, setMenu] = useState<PriorityPopup>();
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (row.picked) button.current?.scrollIntoView({ block: "nearest" });
@@ -55,7 +55,7 @@ function Choice({ row }: { row: JobChoice }) {
           if (!row.priority) return;
           event.preventDefault();
           open();
-          setMenu({ x: event.clientX, y: event.clientY });
+          setMenu({ at: { x: event.clientX, y: event.clientY }, target: row.id, field: row.priority, expected: row.expected });
         }}>
         <span className="job-tile">{row.displayId}</span>
         <span className="identity">
@@ -63,7 +63,7 @@ function Choice({ row }: { row: JobChoice }) {
           <span><small>{row.machine}</small><small>{row.cores}</small><Priority hue={row.priorityHue} /><small>{row.progress}</small></span>
         </span>
       </button>
-      {menu && row.priority && <PriorityMenu field={row.priority} target={row.id} at={menu} close={() => setMenu(undefined)} />}
+      {menu && <PriorityMenu {...menu} close={() => setMenu(undefined)} />}
     </>
   );
 }

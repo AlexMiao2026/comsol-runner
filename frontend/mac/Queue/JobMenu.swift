@@ -15,7 +15,7 @@ struct JobMenu: View {
         if let controls, !controls.fields.isEmpty {
             Divider()
             ForEach(controls.fields, id: \.kind) { field in
-                FieldMenu(field: field, target: controls.target, act: act).submenu
+                FieldMenu(field: field, expected: controls.expected, act: act).submenu
             }
         }
     }

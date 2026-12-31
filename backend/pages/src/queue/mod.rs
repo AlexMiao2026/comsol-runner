@@ -125,11 +125,12 @@ pub enum QueueIntent {
     TickAll {
         ticked: bool,
     },
-    /// A missing target means all ticked entries.
+    /// Use the exact runs and settings shown when the editor opened.
     Edit {
-        target: Option<String>,
+        expected: String,
         value: QueueEdit,
     },
+    /// A missing target means all ticked entries.
     Command {
         target: Option<String>,
         command: QueueCommand,
@@ -378,7 +379,7 @@ impl Memory {
             RefreshLog => return self.show_log(state, true),
             Tick { id, ticked } => self.tick(state, id, ticked),
             TickAll { ticked } => self.tick_all(state, ticked),
-            Edit { target, value } => return self.edit(state, target.as_deref(), value),
+            Edit { expected, value } => return Self::edit(&expected, value),
             Command { target, command } => return self.command(state, target.as_deref(), command),
             ConfirmStop { keep, note } => return self.confirm(state, keep, note),
             CancelStop => self.stop = None,

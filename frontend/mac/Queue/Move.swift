@@ -7,12 +7,22 @@ private extension EnvironmentValues {
 }
 
 struct JobGrip: View {
+    private struct Popup: Identifiable {
+        let id: String
+        let field: QueueField
+        let expected: String
+    }
+
     let row: Row
     let field: QueueField
     let act: Act
-    @State private var menu = false
+    @State private var menu: Popup?
     @Environment(\.movingJob) private var moving
     @FocusState private var focused: Bool
+
+    private func openMenu() {
+        menu = Popup(id: row.id, field: field, expected: row.controls.expected)
+    }
 
     var body: some View {
         Canvas { context, _ in
@@ -29,17 +39,17 @@ struct JobGrip: View {
         .focusable()
         .focused($focused)
         .onTapGesture {
-            if !moving { focused = true; menu = true }
+            if !moving { focused = true; openMenu() }
         }
         .onKeyPress(keys: [.upArrow, .downArrow]) { key in
             act(.step(id: row.id, down: key.key == .downArrow))
             return .handled
         }
-        .onKeyPress(keys: [.space, .return]) { _ in menu = true; return .handled }
-        .popover(isPresented: $menu) {
+        .onKeyPress(keys: [.space, .return]) { _ in openMenu(); return .handled }
+        .popover(item: $menu) { popup in
             VStack(alignment: .leading, spacing: 8) {
-                PriorityActions(field: field, id: row.id) { intent in
-                    menu = false
+                PriorityActions(field: popup.field, id: popup.id, expected: popup.expected) { intent in
+                    menu = nil
                     act(intent)
                 }
             }
@@ -54,7 +64,7 @@ struct JobGrip: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Move \(row.displayId) or set priority")
         .accessibilityValue(row.place.map { "Place \($0)" } ?? "")
-        .accessibilityAction { menu = true }
+        .accessibilityAction { openMenu() }
         .accessibilityAdjustableAction { direction in
             act(.step(id: row.id, down: direction == .increment))
         }

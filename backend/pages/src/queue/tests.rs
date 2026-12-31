@@ -24,8 +24,13 @@ fn command(id: &str, command: QueueCommand) -> QueueIntent {
     QueueIntent::Command { target: Some(id.into()), command }
 }
 
-fn edit(id: &str, value: QueueEdit) -> QueueIntent {
-    QueueIntent::Edit { target: Some(id.into()), value }
+fn edit(controls: &QueueControls, value: QueueEdit) -> QueueIntent {
+    QueueIntent::Edit { expected: controls.expected.clone(), value }
+}
+
+fn guarded(next: Next) -> (Vec<String>, Changes) {
+    let Action::GuardedSet { expected, change } = action(next, false) else { panic!("Expected a guarded edit") };
+    (expected.into_iter().map(|job| job.id).collect(), change)
 }
 
 fn preview(view: &QueueView) -> &Row {

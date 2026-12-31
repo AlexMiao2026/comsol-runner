@@ -2,7 +2,7 @@
 
 use crate::shared::{Args, Failure, Output, Runner, absolute, job};
 use comsolq_shared::queue::{Gpu, Param, Priority, Request};
-use comsolq_shared::work::{Action, Changes, Choice, Measure, ModelKind, Place, Submit, Tell};
+use comsolq_shared::work::{Action, Changes, Choice, EditState, Measure, ModelKind, Place, Submit, Tell};
 use std::time::Duration;
 
 pub fn pause(runner: &Runner, args: Args, paused: bool) -> Result<Output, Failure> {
@@ -57,11 +57,19 @@ pub fn inbox(mut args: Args) -> Result<Action, Failure> {
 
 pub fn change(mut args: Args, again: bool) -> Result<Action, Failure> {
     let change = changes(&mut args)?;
+    let guard = if again { None } else { args.value("--expect")? };
     let jobs = args.jobs(true)?;
     if again {
         Ok(Action::Again { jobs, change })
     } else if change == Changes::default() {
         Err(Failure::refused("Say what to set, for example --cores 8 or --priority high."))
+    } else if let Some(guard) = guard {
+        let expected: Vec<EditState> = serde_json::from_str(&guard)
+            .map_err(|_| Failure::refused("Give --expect an array of complete editState values from show --json."))?;
+        if jobs.iter().ne(expected.iter().map(|job| &job.id)) {
+            return Err(Failure::refused("Name the exact runs in --expect, in the same order."));
+        }
+        Ok(Action::GuardedSet { expected, change })
     } else {
         Ok(Action::Set { jobs, change })
     }

@@ -46,6 +46,8 @@ pub struct QueueBulk {
 pub struct QueueControls {
     /// Job, batch or run number. None for all ticked entries.
     pub target: Option<String>,
+    // The window returns this snapshot unchanged, even if another view has arrived.
+    pub expected: String,
     pub fields: Vec<QueueField>,
     pub group: Option<u32>,
     pub keep: Option<QueueCheck>,

@@ -83,6 +83,46 @@ fn finished_clips_reveal_their_own_run_even_after_collapsing_finished() {
 }
 
 #[test]
+fn edits_keep_the_runs_and_values_shown_before_a_new_frame() {
+    use comsolq_shared::work::EditState;
+
+    let mut state = Example::load().state;
+    let mut page = Memory::default();
+    let index = state.jobs.iter().position(|j| j.id == "J145").unwrap();
+    state.jobs[index].set.cores = Some(4);
+    page.act(QueueIntent::Tick { id: "J145".into(), ticked: true }, &state);
+    let original = EditState::of(&state.jobs[index]);
+    let controls = page.desktop(&state).bulk.unwrap().controls;
+    let cores = QueueEdit::Cores { count: Some(2) };
+    let submit = |page: &mut Memory, state: &State, controls: &QueueControls| {
+        let next = page.act(edit(controls, cores.clone()), state);
+        let Action::GuardedSet { expected, change } = action(next, false) else { panic!() };
+        assert_eq!(change.cores, Some(Setting::Fixed(2)));
+        expected
+    };
+    state.now += 2.0;
+    assert_eq!(page.desktop(&state).bulk.unwrap().controls.expected, controls.expected);
+    state.jobs[index].set.cores = Some(8);
+    let fresh = page.desktop(&state).bulk.unwrap().controls;
+    assert_eq!(submit(&mut page, &state, &controls), std::slice::from_ref(&original));
+    assert_eq!(submit(&mut page, &state, &fresh), [EditState::of(&state.jobs[index])]);
+
+    page.act(QueueIntent::TickAll { ticked: false }, &state);
+    page.act(QueueIntent::Tick { id: "J142".into(), ticked: true }, &state);
+    state.jobs[index].state = JobState::Running;
+    assert_ne!(page.desktop(&state).bulk.unwrap().controls.expected, controls.expected);
+    assert_eq!(submit(&mut page, &state, &controls), std::slice::from_ref(&original));
+    state.jobs[index].id = "J999".into();
+    assert_eq!(submit(&mut page, &state, &controls), [original]);
+
+    for expected in ["", "[]", "not a snapshot"] {
+        let intent = QueueIntent::Edit { expected: expected.into(), value: QueueEdit::High };
+        assert!(matches!(page.act(intent, &state), Next::Refuse(_)));
+    }
+    assert!(serde_json::from_value::<QueueIntent>(json!({"edit":{"target":"J145","value":"high"}})).is_err());
+}
+
+#[test]
 fn jobs_batches_and_runs_edit_only_the_right_fields_and_runs() {
     let state = Example::load().state;
     let mut page = Memory::default();
@@ -97,19 +137,27 @@ fn jobs_batches_and_runs_edit_only_the_right_fields_and_runs() {
     let controls = &row.detail.as_ref().unwrap().controls;
     assert_eq!(controls.target.as_deref(), Some("J142.15"));
     assert_eq!(kinds(controls), [Machine, Cores, Ram, Priority]);
-    let set = page.act(edit("J142", QueueEdit::Cores { count: None }), &state);
-    let Action::Set { jobs, change } = action(set, false) else { panic!() };
+    let set = page.act(edit(&row.controls, QueueEdit::Cores { count: None }), &state);
+    let (jobs, change) = guarded(set);
     assert_eq!(jobs, (14..=24).map(|i| format!("J142.{i}")).collect::<Vec<_>>());
     assert_eq!(change, Changes { cores: Some(Setting::Auto), ..Default::default() });
-    let set = page.act(edit("J142.15", QueueEdit::Memory { gb: Some(12) }), &state);
-    let Action::Set { jobs, change } = action(set, false) else { panic!() };
+    let set = page.act(edit(controls, QueueEdit::Memory { gb: Some(12) }), &state);
+    let (jobs, change) = guarded(set);
     assert_eq!(jobs, ["J142.15"]);
     assert_eq!(change.memory, Some(Setting::Fixed(12)));
-    assert_eq!(page.act(edit("J142.13", QueueEdit::Low), &state), Next::Draw);
-    let set = page.act(edit("J142", QueueEdit::Keep { keep: true }), &state);
-    let Action::Set { jobs, change } = action(set, false) else { panic!() };
+    let running = view.active.iter().find(|r| r.id == "J142.13").unwrap();
+    assert!(running.controls.fields.is_empty() && running.controls.expected.is_empty());
+    page.act(QueueIntent::Pick { run: "J142.15".into() }, &state);
+    let batch = page.view(&state);
+    let detail = &preview(&batch).detail.as_ref().unwrap().controls;
+    let set = page.act(edit(detail, QueueEdit::Keep { keep: true }), &state);
+    let (jobs, change) = guarded(set);
     assert_eq!(jobs.len(), 11);
     assert_eq!(change.keep_model, Some(true));
+    page.act(QueueIntent::Pick { run: "J142.13".into() }, &state);
+    let running = page.view(&state).selected.unwrap().detail.unwrap().controls;
+    let (jobs, _) = guarded(page.act(edit(&running, QueueEdit::Keep { keep: true }), &state));
+    assert_eq!(jobs, ["J142.13"]);
 }
 
 #[test]
@@ -161,8 +209,8 @@ fn next_up_links_to_visible_rows_and_keeps_the_selected_run_when_a_batch_splits(
     let cores = menu.fields.iter().find(|f| f.kind == QueueFieldKind::Cores).unwrap();
     for n in [3, 5, 6] {
         let value = cores.options.iter().find(|o| o.name == n.to_string()).unwrap().edit.clone().unwrap();
-        let set = page.act(QueueIntent::Edit { target: menu.target.clone(), value }, &state);
-        let Action::Set { jobs, change } = action(set, false) else { panic!() };
+        let set = page.act(edit(menu, value), &state);
+        let (jobs, change) = guarded(set);
         assert_eq!(jobs, ["J142.15"]);
         assert_eq!(change.cores, Some(Setting::Fixed(n)));
     }
@@ -174,7 +222,7 @@ fn next_up_links_to_visible_rows_and_keeps_the_selected_run_when_a_batch_splits(
     page.act(QueueIntent::Find { text: "J142.15".into() }, &state);
     let grouped = page.view(&state);
     assert_eq!(value(preview(&grouped), "Run"), Some("J142.15"));
-    assert_eq!(value(preview(&grouped), "Note"), Some("Waiting for resources."));
+    assert_eq!(value(preview(&grouped), "Note"), Some("Waiting for cores on Mac."));
     assert!(value(preview(&grouped), "Parameters").unwrap().contains("gap=1.10 mm"));
     let [row] = grouped.rows.as_slice() else { panic!() };
     assert_eq!(row.id, "J142");
@@ -248,13 +296,15 @@ fn select_all_respects_the_filter_and_changes_only_live_runs() {
     assert!(view.tick_all.unwrap().checked);
     page.act(QueueIntent::Find { text: String::new() }, &state);
     page.act(QueueIntent::Tick { id: "J145".into(), ticked: true }, &state);
-    assert!(page.view(&state).tick_all.unwrap().mixed);
-    let set = page.act(QueueIntent::Edit { target: None, value: QueueEdit::Gpu { on: Some(true) } }, &state);
-    let Action::Set { jobs, change } = action(set, false) else { panic!() };
+    let view = page.view(&state);
+    assert!(view.tick_all.unwrap().mixed);
+    let controls = &view.bulk.unwrap().controls;
+    let set = page.act(edit(controls, QueueEdit::Gpu { on: Some(true) }), &state);
+    let (jobs, change) = guarded(set);
     assert_eq!(jobs, ["J145"]);
     assert_eq!(change.gpu, Some(Setting::Fixed(queue::Gpu::On)));
-    let set = page.act(QueueIntent::Edit { target: None, value: QueueEdit::High }, &state);
-    let Action::Set { jobs, change } = action(set, false) else { panic!() };
+    let set = page.act(edit(controls, QueueEdit::High), &state);
+    let (jobs, change) = guarded(set);
     assert_eq!(jobs.len(), 12);
     assert_eq!(change.priority, Some(queue::Priority::High));
     for job in state.jobs.iter_mut().filter(|j| j.submission() == "J142") {
@@ -275,14 +325,12 @@ fn mixed_targets_priorities_and_held_retries_are_not_edited_with_siblings() {
     let view = page.view(&state);
     assert_eq!(view.rows.iter().find(|r| r.id == "J143.3").unwrap().progress.text, "Restarts after J146.");
     assert!(!view.rows.iter().any(|r| r.id == "J147"));
-    let Action::Set { jobs, .. } = action(page.act(edit("J143", QueueEdit::High), &state), false) else { panic!() };
+    let row = view.rows.iter().find(|r| r.id == "J143").unwrap();
+    let (jobs, _) = guarded(page.act(edit(&row.controls, QueueEdit::High), &state));
     assert_eq!(jobs, (4..=12).map(|n| format!("J143.{n}")).collect::<Vec<_>>());
     page.act(QueueIntent::Tick { id: "J143.3".into(), ticked: true }, &state);
-    let Action::Set { jobs, .. } =
-        action(page.act(QueueIntent::Edit { target: None, value: QueueEdit::Low }, &state), false)
-    else {
-        panic!()
-    };
+    let controls = page.view(&state).bulk.unwrap().controls;
+    let (jobs, _) = guarded(page.act(edit(&controls, QueueEdit::Low), &state));
     assert_eq!(jobs, ["J143.3"]);
     state.jobs.iter_mut().find(|j| j.id == "J143.4").unwrap().priority = queue::Priority::High;
     assert!(!page.view(&state).rows.iter().any(|r| r.id == "J143"));

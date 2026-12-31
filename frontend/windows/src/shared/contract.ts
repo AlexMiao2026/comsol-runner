@@ -168,7 +168,7 @@ export type HelperControl = { label: string, hint: string, connect: boolean, ena
  * What the owner does.
  */
 export type Intent = { "show": { page: PageName, } } | { "preferences": { machine: string | null, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "projects": ProjectsIntent } | { "projectQueue": { name: string, } } | { "projectFiles": { name: string, } } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
-export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, progress: string, cores: string, picked: boolean, };
+export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, expected: string, progress: string, cores: string, picked: boolean, };
 export type JobFilter = "all" | "running" | "queued" | "finished" | "failed" | "stopped";
 export type JobMetric = { title: string, value: string, context: string, priority: number | null, };
 export type JobsIntent = { "inspect": { id: string, } } | { "browse": { finished: boolean, } } | { "filter": { filter: JobFilter, } } | { "find": { text: string, } } | "reverse";
@@ -271,14 +271,14 @@ export type QueueControls = {
 /**
  * Job, batch or run number. None for all ticked entries.
  */
-target: string | null, fields: Array<QueueField>, group: number | null, keep: QueueCheck | null, buttons: Array<QueueButton>, };
+target: string | null, expected: string, fields: Array<QueueField>, group: number | null, keep: QueueCheck | null, buttons: Array<QueueButton>, };
 export type QueueEdit = { "machine": { id: string | null, } } | { "cores": { count: number | null, } } | { "memory": { gb: number | null, } } | { "gpu": { on: boolean | null, } } | "cutoff" | "high" | "medium" | "low" | { "keep": { keep: boolean, } };
 export type QueueField = { hint: string, kind: QueueFieldKind, label: string, options: Array<QueueOption>, };
 export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu";
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { target: string | null, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { expected: string, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
 export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.

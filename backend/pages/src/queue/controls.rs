@@ -3,6 +3,7 @@
 use super::Memory;
 use super::list::{Data, priority, priority_hue};
 use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
+use comsolq_shared::work::EditState;
 use comsolq_shared::{State, words};
 
 const CORES: [u32; 15] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 24, 32, 48, 64];
@@ -60,8 +61,14 @@ pub(super) fn view(data: &Data, jobs: &[&Job], target: Option<&str>, location: L
             }
         }
     }
+    // An active run can change only its own model choice, never that of a waiting group.
+    let editable = jobs.iter().copied().filter(|j| j.is_waiting() || (!row && target == Some(&j.id) && j.is_active()));
     if !row {
-        view.keep = QueueCheck::from(jobs.iter().filter(|j| !j.is_ended()).filter_map(|j| j.keep_model));
+        view.keep = QueueCheck::from(editable.clone().filter_map(|j| j.keep_model));
+    }
+    if !waiting.is_empty() || view.keep.is_some() {
+        let expected: Vec<_> = editable.map(EditState::of).collect();
+        view.expected = serde_json::to_string(&expected).expect("Edit settings contain only JSON values");
     }
     let running = jobs.iter().filter(|j| j.state == JobState::Running).count();
     if running > 0 {

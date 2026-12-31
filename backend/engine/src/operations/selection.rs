@@ -125,10 +125,29 @@ fn merge<T: Clone>(change: &Option<Choice<T>>, current: &Option<T>) -> Option<T>
     }
 }
 
-/// Check all choices on the same computer. It may be offline or paused temporarily.
 pub fn choices(db: &Connection, change: &Changes, current: &Fixed, gpu_able: bool) -> Result<Fixed> {
+    choices_for(db, change, current, gpu_able, MachineMatch::NameOrId)
+}
+
+pub(super) enum MachineMatch {
+    NameOrId,
+    ExactId,
+}
+
+/// Check all choices on the same computer. It may be offline or paused temporarily.
+pub(super) fn choices_for(
+    db: &Connection,
+    change: &Changes,
+    current: &Fixed,
+    gpu_able: bool,
+    matching: MachineMatch,
+) -> Result<Fixed> {
     let machine = match &change.machine {
-        Some(Choice::Fixed(name)) => Some(resolve(db, name)?),
+        Some(Choice::Fixed(name)) => Some(match matching {
+            MachineMatch::NameOrId => resolve(db, name)?,
+            // A computer removed since the editor opened must not redirect the job to a similar name.
+            MachineMatch::ExactId => name.clone(),
+        }),
         Some(Choice::Auto) => None,
         None => current.machine.clone(),
     };
@@ -151,6 +170,15 @@ pub fn choices(db: &Connection, change: &Changes, current: &Fixed, gpu_able: boo
         |r| r.get::<_, bool>(0),
     )?;
     if !fits {
+        if let Some(Choice::Fixed(id)) = &change.machine
+            && matches!(matching, MachineMatch::ExactId)
+            && !db.prepare_cached("SELECT 1 FROM machine WHERE id=? AND removed_at IS NULL")?.exists([id])?
+        {
+            return Err(format!(
+                "Computer ID {id} is unavailable. No jobs changed. Review the computers and try again."
+            )
+            .into());
+        }
         return Err("No matching computer allows these cores, memory and GPU. See comsolq machine.".into());
     }
     Ok(Fixed { machine, cores, memory, gpu })

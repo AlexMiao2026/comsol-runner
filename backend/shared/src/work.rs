@@ -1,7 +1,7 @@
 //! Work requested by a command or a window. Only the engine expands a batch or chooses where to run it.
 
 use crate::files::Kind;
-use crate::queue::{Gpu, Param, Priority};
+use crate::queue::{Fixed, Gpu, Job, JobState, Param, Priority};
 use crate::settings::Change;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,6 +42,11 @@ pub enum Action {
     },
     Set {
         jobs: Vec<String>,
+        change: Changes,
+    },
+    /// A separate action makes an older engine refuse the edit instead of ignoring the guard.
+    GuardedSet {
+        expected: Vec<EditState>,
         change: Changes,
     },
     Move {
@@ -188,6 +193,45 @@ impl WaitingOrder {
                 })
                 .collect(),
         )
+    }
+}
+
+/// The exact run and editable values seen when the editor opened. Clock and usage changes do not matter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditState {
+    pub id: String,
+    pub state: JobState,
+    pub attempts: i64,
+    #[serde(deserialize_with = "edit_settings")]
+    pub set: Fixed,
+    pub priority: Priority,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub keep_model: Option<bool>,
+    pub can_use_gpu: bool,
+}
+
+// Missing settings must not be interpreted as explicit automatic choices in a guard.
+fn edit_settings<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Fixed, D::Error> {
+    let fields = Value::deserialize(input)?;
+    let fixed = Fixed::deserialize(&fields).map_err(serde::de::Error::custom)?;
+    if fields != serde_json::json!(fixed) {
+        return Err(serde::de::Error::custom("Expected the complete set of job settings."));
+    }
+    Ok(fixed)
+}
+
+impl EditState {
+    pub fn of(job: &Job) -> Self {
+        Self {
+            id: job.id.clone(),
+            state: job.state,
+            attempts: job.attempts,
+            set: job.set.clone(),
+            priority: job.priority,
+            keep_model: job.keep_model,
+            can_use_gpu: job.can_use_gpu,
+        }
     }
 }
 

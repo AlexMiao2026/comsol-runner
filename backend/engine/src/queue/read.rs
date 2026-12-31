@@ -30,6 +30,7 @@ pub fn read(db: &Connection) -> Result<Queue> {
            UNION SELECT submission_id FROM recent
          )
          SELECT j.*, s.name AS batch_name, s.project, s.agent,
+                (SELECT count(*) FROM attempt WHERE job_id = j.id) AS attempts,
                 a.machine_id, a.cores, a.memory_mb, a.gpu, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
                 (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY w.raised_at LIMIT 1) AS warning,
                 (SELECT max(m.sent_at) FROM message m WHERE m.submission_id = s.id AND m.kind = 'ended' AND m.withdrawn_at IS NULL) AS told_at
@@ -97,6 +98,7 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
         params: params(row)?,
         own: Vec::new(),
         state,
+        attempts: row.get("attempts")?,
         paused: row.get::<_, Option<String>>("paused_by")?.is_some(),
         priority: crate::shared::database::priority(row)?,
         restart_after: None,

@@ -244,6 +244,7 @@ pub fn show(
             text.push(format!("{id} {status} {stage} {}%", percent / 10 * 10));
         } else {
             if let Some(live) = state.jobs.iter().find(|j| j.id == id) {
+                job["editState"] = json!(comsolq_shared::work::EditState::of(live));
                 let fields = serde_json::to_value(live)?;
                 for key in [
                     "set",

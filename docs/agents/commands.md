@@ -423,6 +423,26 @@ Changes a waiting job, or the runs of a batch that still wait. `auto` gives a ch
 running job keeps its cores and computer, because COMSOL cannot change them. `--keep-model` and
 `--keep-model off` work until the job ends.
 
+To protect a decision based on an earlier view, save the `editState` of each run you reviewed.
+Pass them as a JSON array with `--expect`. Use exact run numbers in the same order. For example,
+in a shell with `jq`:
+
+```sh
+seen=$(comsolq show J146 --json | jq -c '[.data.jobs[].editState]')
+printf '%s\n' "$seen"
+comsolq set J146 --expect "$seen" --cores 2
+```
+
+For a group, use the same selection in both commands, such as `show J142.1 J142.4 --json`
+and `set J142.1 J142.4 --expect "$seen" --priority high`. A batch number cannot stand in for its runs.
+With `--expect`, give `--machine` an exact computer ID from `comsolq machine --json` or use `auto`.
+Plain `set` also accepts an unambiguous name prefix.
+
+If a run was replaced, changed state, started another attempt, lost eligibility or changed a setting
+you are editing, the engine refuses the whole group. A clock tick, a new usage reading or an edit to another
+setting does not invalidate the saved values. Review the conflict and use a fresh `show`
+before deciding again. Never retry a refused edit by dropping `--expect`.
+
 ```text
 $ comsolq set J146 --priority high --cores 8
 J146 set to priority high, 8 cores
@@ -482,7 +502,8 @@ Keep the new number from the answer. Suppose `again J142.4` creates `J151`.
 | Command | Which run or folder |
 |---|---|
 | `wait J142`, `fetch J142 --to DIR` | The whole batch with J151 in place of run 4. |
-| `wait J142.4`, `fetch J142.4 --to DIR` | J151. Edits with `set`, `move`, `pause` and `resume` also follow replacements. |
+| `wait J142.4`, `fetch J142.4 --to DIR` | J151. Plain `set`, `move`, `pause` and `resume` also follow replacements. |
+| `set J142.4 --expect … --cores 2` | Refused. Review J151 before choosing to edit it. |
 | `stop J142.4`, `again J142.4` | Refused. Use J151 explicitly. |
 | `clean J142 model --dry-run` | Only the original J142 folder. J151 has its own folder. |
 

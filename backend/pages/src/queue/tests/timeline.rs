@@ -26,7 +26,7 @@ fn a_waiting_row_moves_to_the_chart_then_keeps_its_slot_and_actions_at_completio
         priorities.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
         ["Cutoff", "High", "Mid", "Low"]
     );
-    let Action::Set { change, .. } = action(page.act(edit(&id, QueueEdit::Cutoff), &state), false) else { panic!() };
+    let (_, change) = guarded(page.act(edit(&waiting.rows[0].controls, QueueEdit::Cutoff), &state));
     assert_eq!(change.priority, Some(queue::Priority::Cutoff));
 
     state.jobs[0].state = JobState::Running;

@@ -47,6 +47,7 @@ pub struct JobChoice {
     pub machine: String,
     pub priority_hue: u8,
     pub priority: Option<QueueField>,
+    pub expected: String,
     pub progress: String,
     pub cores: String,
     pub picked: bool,
@@ -184,6 +185,7 @@ impl Memory {
                 machine: row.machine.clone(),
                 priority_hue: row.priority_hue,
                 priority: row.controls.fields.iter().find(|f| f.kind == QueueFieldKind::Priority).cloned(),
+                expected: row.controls.expected.clone(),
                 progress: if row.progress.percent.is_empty() {
                     row.elapsed.clone()
                 } else {

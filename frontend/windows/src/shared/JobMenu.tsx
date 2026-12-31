@@ -6,13 +6,14 @@ import { Priority } from "./Priority";
 
 type Props = {
   target: string;
+  expected: string;
   at: { x: number; y: number };
   close: () => void;
 } & ({ direct: QueueField } | { fields: QueueField[]; inspect: () => void });
 
 /** The grip opens Priority directly. Context menus start with the job and its editable fields. */
 export function JobMenu(props: Props) {
-  const { at, target, close } = props;
+  const { at, target, expected, close } = props;
   const menu = useRef<HTMLDivElement>(null);
   const [kind, setKind] = useState<QueueFieldKind>();
   const previous = useRef<QueueFieldKind>(undefined);
@@ -78,7 +79,7 @@ export function JobMenu(props: Props) {
           <button type="button" role="menuitemradio" aria-checked={picked} key={name} tabIndex={-1}
             onClick={() => {
               menu.current?.hidePopover();
-              if (!picked) act({ edit: { target, value: edit } });
+              if (!picked) act({ edit: { expected, value: edit } });
             }}>
             {hue === null ? name :
               <span className={`priority-label priority-${hue}`}><Priority hue={hue} />{"direct" in props && "Set to "}{name}</span>}

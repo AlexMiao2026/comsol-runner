@@ -26,6 +26,7 @@ pub fn owner_work(action: work::Action, dry_run: bool) -> Request {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Next {
     Draw,
+    Refuse(String),
     Ask(Request),
     Show(PageName, String),
 }

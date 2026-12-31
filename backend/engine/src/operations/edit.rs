@@ -1,10 +1,11 @@
 //! One transaction for the selected runs, the event and any end messages.
-use super::{KIND, choices, messages, select};
+use super::selection::{MachineMatch, choices_for};
+use super::{KIND, messages, select};
 use crate::engine;
 use crate::shared::{Result, history, now};
 use comsolq_shared::State;
 use comsolq_shared::queue::{Fixed, Gpu, Priority};
-use comsolq_shared::work::{Action, Changes, Context, Place, Report, Request, WaitingOrder};
+use comsolq_shared::work::{Action, Changes, Context, EditState, Place, Report, Request, WaitingOrder};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -83,10 +84,10 @@ impl Row {
         Ok(())
     }
 
-    fn set(&mut self, db: &Connection, change: &Changes) -> Result<()> {
+    fn set(&mut self, db: &Connection, change: &Changes, matching: MachineMatch) -> Result<()> {
         if self.state == "waiting" {
             if change.machine.is_some() || change.cores.is_some() || change.memory.is_some() || change.gpu.is_some() {
-                self.fixed = choices(db, change, &self.fixed, self.gpu_able)?;
+                self.fixed = choices_for(db, change, &self.fixed, self.gpu_able, matching)?;
             }
             if let Some(priority) = change.priority {
                 self.priority = crate::shared::database::priority_code(priority);
@@ -96,6 +97,45 @@ impl Row {
             self.keep = keep;
         }
         Ok(())
+    }
+
+    fn check_edit(&self, db: &Connection, seen: &EditState, change: &Changes) -> Result<()> {
+        let keep_only =
+            change.keep_model.is_some() && *change == Changes { keep_model: change.keep_model, ..Changes::default() };
+        let current = if !self.latest {
+            "is no longer current".into()
+        } else if self.end.is_some() || json!(seen.state) != self.state || (self.state != "waiting" && !keep_only) {
+            format!("is now {}", self.state)
+        } else if seen.attempts != self.attempts {
+            format!("has started another attempt and is now {}", self.state)
+        } else if change.cores.is_some() && seen.set.cores != self.fixed.cores {
+            self.fixed.cores.map_or_else(
+                || "now has cores set to auto".into(),
+                |n| format!("now requests {}", comsolq_shared::words::plural(n, "core")),
+            )
+        } else if change.memory.is_some() && seen.set.memory != self.fixed.memory {
+            self.fixed.memory.map_or_else(|| "now has memory set to auto".into(), |gb| format!("now requests {gb} GB"))
+        } else if change.machine.is_some() && seen.set.machine != self.fixed.machine {
+            format!("now targets {}", self.fixed.machine.as_deref().unwrap_or("any computer"))
+        } else if change.gpu.is_some() && seen.can_use_gpu != self.gpu_able {
+            if self.gpu_able { "can now use the GPU".into() } else { "can no longer use the GPU".into() }
+        } else if change.gpu.is_some() && seen.set.gpu != self.fixed.gpu {
+            let gpu = match self.fixed.gpu {
+                None => "auto",
+                Some(Gpu::On) => "on",
+                Some(Gpu::Off) => "off",
+            };
+            format!("now has GPU set to {gpu}")
+        } else if change.priority.is_some() && crate::shared::database::priority_code(seen.priority) != self.priority {
+            let priority =
+                db.query_row("SELECT priority FROM job WHERE id=?", [&self.id], crate::shared::database::priority)?;
+            format!("now has {priority:?} priority")
+        } else if change.keep_model.is_some() && seen.keep_model != Some(self.keep) {
+            format!("now has Keep model {}", if self.keep { "on" } else { "off" })
+        } else {
+            return Ok(());
+        };
+        Err(format!("{} {current}. No jobs changed. Review the current values and try again.", self.id).into())
     }
 }
 
@@ -115,6 +155,14 @@ fn selected(tx: &Transaction, action: &Action, context: &Context) -> Result<Vec<
         }
         Action::Stop { jobs, .. } | Action::Move { jobs, expected: Some(_), .. } => {
             super::select_current(tx, jobs, context)
+        }
+        Action::GuardedSet { expected, .. } => {
+            let ids: Vec<_> = expected.iter().map(|job| job.id.clone()).collect();
+            // A batch label can expand to runs the editor never saw. Duplicate IDs also lose their pairing.
+            if super::select_current(tx, &ids, context)? != ids {
+                return Err("Choose each exact run once. No jobs changed.".into());
+            }
+            Ok(ids)
         }
         Action::Set { jobs, .. } | Action::Move { jobs, .. } | Action::Pause { jobs, .. } => {
             select(tx, jobs, context, true)
@@ -214,10 +262,14 @@ pub fn change(
     let tx = db.transaction()?;
     let ids = selected(&tx, &request.action, &request.context)?;
     let mut jobs = Vec::new();
-    for id in &ids {
+    for (index, id) in ids.iter().enumerate() {
         let row = Row::read(&tx, id)?;
         let applicable =
             match &request.action {
+                Action::GuardedSet { expected, change } => {
+                    row.check_edit(&tx, &expected[index], change)?;
+                    true
+                }
                 Action::Move { expected: Some(_), .. } if row.state != "waiting" => {
                     return Err(format!("{id} is no longer waiting. No jobs were moved.").into());
                 }
@@ -252,7 +304,7 @@ pub fn change(
             reordered = reorder(&tx, &request.context, &mut jobs, place, *priority)?;
             "Moved"
         }
-        Action::Set { change, .. } if *change != Changes::default() => "Changed",
+        Action::Set { change, .. } | Action::GuardedSet { change, .. } if *change != Changes::default() => "Changed",
         Action::Pause { paused, .. } => {
             if *paused {
                 "Paused"
@@ -267,9 +319,10 @@ pub fn change(
         let was = Row::read(&tx, &row.id)?;
         let mut forced = false;
         match &request.action {
-            Action::Set { change, .. } => row.set(&tx, change)?,
+            Action::Set { change, .. } => row.set(&tx, change, MachineMatch::NameOrId)?,
+            Action::GuardedSet { change, .. } => row.set(&tx, change, MachineMatch::ExactId)?,
             Action::Move { machine, .. } => {
-                row.set(&tx, &Changes { machine: machine.clone(), ..Changes::default() })?
+                row.set(&tx, &Changes { machine: machine.clone(), ..Changes::default() }, MachineMatch::NameOrId)?
             }
             Action::Pause { paused, .. } => {
                 if *paused != row.paused.is_some() {

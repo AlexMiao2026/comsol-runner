@@ -104,7 +104,7 @@ public struct JobsPage: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if let field = item.priority { PriorityActions(field: field, id: item.id, act: act) }
+            if let field = item.priority { PriorityActions(field: field, id: item.id, expected: item.expected, act: act) }
         }
         .accessibilityAddTraits(item.picked ? .isSelected : [])
         .help(item.about)

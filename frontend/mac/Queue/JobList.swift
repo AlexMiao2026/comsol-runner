@@ -284,7 +284,7 @@ struct JobRow: View {
     @ViewBuilder
     private func cell(_ kind: QueueFieldKind, _ text: String, priorityHue: UInt8? = nil) -> some View {
         if let field = row.controls.fields.first(where: { $0.kind == kind }) {
-            FieldMenu(field: field, target: row.controls.target, act: act)
+            FieldMenu(field: field, expected: row.controls.expected, act: act)
         } else {
             HStack(spacing: 4) {
                 if let priorityHue { PriorityMark(priorityHue) }

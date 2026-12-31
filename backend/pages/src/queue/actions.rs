@@ -1,9 +1,9 @@
-//! Resolve the target again at the click. Never turn a waiting removal into a confirmed stop on a redraw.
+//! Edits carry their original selection. A waiting removal can never become a confirmed stop on a redraw.
 
 use super::{Memory, QueueCheck, QueueCommand, QueueEdit, Row, list, timeline};
 use crate::shared::{Next, owner_work};
 use comsolq_shared::queue::{Gpu, Job, JobState, Priority};
-use comsolq_shared::work::{Action, Changes, Choice, Place};
+use comsolq_shared::work::{Action, Changes, Choice, EditState, Place};
 use comsolq_shared::{State, words};
 use std::collections::HashSet;
 
@@ -129,17 +129,17 @@ impl Memory {
         jobs
     }
 
-    pub(super) fn edit(&self, state: &State, target: Option<&str>, value: QueueEdit) -> Next {
-        let mut jobs = self.selected(state, target);
-        jobs.retain(|j| match &value {
-            QueueEdit::Keep { .. } => {
-                (j.is_waiting() || (target == Some(&j.id) && j.is_active())) && j.keep_model.is_some()
-            }
-            QueueEdit::Gpu { .. } => j.is_waiting() && j.can_use_gpu,
-            _ => j.is_waiting(),
+    pub(super) fn edit(snapshot: &str, value: QueueEdit) -> Next {
+        let invalid = || Next::Refuse("Cannot check this edit. Review the jobs and try again.".into());
+        let Ok(mut expected) = serde_json::from_str::<Vec<EditState>>(snapshot) else { return invalid() };
+        // The GPU and model choices can apply to only part of the original selection.
+        expected.retain(|j| match &value {
+            QueueEdit::Keep { .. } => j.keep_model.is_some(),
+            QueueEdit::Gpu { .. } => j.can_use_gpu,
+            _ => true,
         });
-        if jobs.is_empty() {
-            return Next::Draw;
+        if expected.is_empty() {
+            return invalid();
         }
         let mut change = Changes::default();
         match value {
@@ -153,7 +153,7 @@ impl Memory {
             QueueEdit::Low => change.priority = Some(Priority::Low),
             QueueEdit::Keep { keep } => change.keep_model = Some(keep),
         }
-        ask(Action::Set { jobs: ids(&jobs), change })
+        ask(Action::GuardedSet { expected, change })
     }
 
     pub(super) fn command(&mut self, state: &State, target: Option<&str>, command: QueueCommand) -> Next {

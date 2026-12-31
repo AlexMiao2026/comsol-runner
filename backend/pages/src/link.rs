@@ -33,6 +33,17 @@ impl Question {
     pub fn read(&self) -> bool {
         reading(&self.request).is_some()
     }
+
+    pub fn edit_error<'a>(&self, answer: &'a Answer) -> Option<&'a str> {
+        if !matches!(&self.request, Request::Work(work) if matches!(work.action, Action::GuardedSet { .. })) {
+            return None;
+        }
+        match answer {
+            Answer::Refused { message } => Some(message),
+            Answer::Report(report) if report.code != 0 => Some(&report.message),
+            _ => None,
+        }
+    }
 }
 
 /// Reads update separate parts of a page. A new log must not displace an answer about history.

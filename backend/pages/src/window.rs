@@ -207,6 +207,7 @@ struct Posted {
     page: PageName,
     change: u64,
     cleaning: bool,
+    late_edit: bool,
     until: Instant,
 }
 
@@ -236,7 +237,7 @@ impl Desk {
         loop {
             let mut draw = false;
             let mut readings_only = self.compact && self.page == PageName::Queue;
-            let first = match self.notes.last() {
+            let first = match self.notes.iter().min_by_key(|posted| posted.until) {
                 Some(posted) => inbox.recv_timeout(posted.until.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -465,6 +466,10 @@ impl Desk {
     fn go_on(&mut self, origin: PageName, next: Next) {
         match next {
             Next::Draw => {}
+            Next::Refuse(message) => {
+                let change = self.link.new_change();
+                self.post(origin, change, Answer::refused(message), false);
+            }
             Next::Ask(request) => self.link.ask(origin, request),
             Next::Show(PageName::Files, job) => {
                 self.show(PageName::Files, None);
@@ -503,6 +508,14 @@ impl Desk {
         if handled || (question.read() && page != self.page) {
             return;
         }
+        if !self.link.latest(change)
+            && let Some(message) = question.edit_error(&answer)
+        {
+            // The newer change can finish on either side of this refusal. Keep its Undo separate.
+            let note = Note { text: format!("An earlier edit failed. {message}"), bad: true, undo: None };
+            self.insert(Posted { note, page, change, cleaning: false, late_edit: true, until: Instant::now() + NOTE });
+            return;
+        }
         let cleaning = matches!(request, Request::Work(work) if matches!(work.action, Action::Clean { .. }));
         self.post(page, change, answer, cleaning);
     }
@@ -521,7 +534,9 @@ impl Desk {
         };
         let cleaning = cleaning && undo.is_some();
         if self.link.latest(change) {
-            self.notes.retain(|posted| posted.cleaning || (posted.change == change && posted.note.undo.is_some()));
+            self.notes.retain(|posted| {
+                posted.cleaning || posted.late_edit || (posted.change == change && posted.note.undo.is_some())
+            });
         } else if !cleaning {
             return;
         }
@@ -535,8 +550,22 @@ impl Desk {
             NOTE
         };
         let note = Note { text, bad, undo: undo.map(|number| number.to_string()) };
-        let index = self.notes.partition_point(|posted| posted.change <= change);
-        self.notes.insert(index, Posted { note, page, change, cleaning, until: Instant::now() + time });
+        self.insert(Posted { note, page, change, cleaning, late_edit: false, until: Instant::now() + time });
+    }
+
+    fn insert(&mut self, entry: Posted) {
+        let index = self.notes.partition_point(|posted| posted.change <= entry.change);
+        self.notes.insert(index, entry);
+    }
+
+    fn visible_note(&self) -> Option<Note> {
+        let (latest, earlier) = self.notes.split_last()?;
+        let mut note = latest.note.clone();
+        for conflict in earlier.iter().rev().filter(|posted| posted.late_edit) {
+            note.text = format!("{}\n{}", conflict.note.text, note.text);
+            note.bad = true;
+        }
+        Some(note)
     }
 
     fn expire(&mut self, now: Instant) {
@@ -599,7 +628,7 @@ impl Desk {
             },
             lost: self.lost.as_ref().map(|why| self.lost(why)),
             example: self.link.is_example(),
-            note: self.notes.last().map(|posted| posted.note.clone()),
+            note: self.visible_note(),
         }
     }
 
@@ -791,6 +820,73 @@ mod tests {
         let Some(Page::Jobs(view)) = desk.view().page else { panic!() };
         assert_eq!(view.selected.unwrap().id, "J144");
         assert_eq!(opened(&queen(&mut desk)).as_deref(), Some("J141"));
+    }
+
+    #[test]
+    fn a_concurrent_edit_conflict_is_visible_in_either_reply_order_and_keeps_the_newer_undo() {
+        for conflict_first in [true, false] {
+            let (mut desk, inbox) = example();
+            let Some(Page::Queue(queue)) = desk.view().page else { panic!() };
+            let edit = |desk: &mut Desk, index: usize| {
+                let expected = queue.rows[index].controls.expected.clone();
+                desk.act(Intent::Queue(QueueIntent::Edit { expected, value: queue::QueueEdit::Low }));
+                let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+                question
+            };
+            let first = edit(&mut desk, 0);
+            let second = edit(&mut desk, 1);
+            let refusal = Answer::refused("The first job has started.");
+            let success = Answer::done("Changed the second job.", Some(42));
+            if conflict_first {
+                desk.answered(first, refusal);
+                assert!(desk.view().note.unwrap().bad);
+                desk.answered(second, success);
+            } else {
+                desk.answered(second, success);
+                desk.answered(first, refusal);
+            }
+            let note = desk.view().note.unwrap();
+            assert!(note.bad && note.text.contains("first job has started") && note.text.contains("second job"));
+            assert_eq!(note.undo.as_deref(), Some("42"));
+            desk.expire(desk.notes[0].until);
+            let note = desk.view().note.unwrap();
+            assert!(!note.bad && note.text == "Changed the second job.");
+            desk.act(Intent::Undo { number: note.undo.unwrap() });
+            let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+            assert!(matches!(question.request, Request::Undo { number: 42, .. }));
+        }
+    }
+
+    #[test]
+    fn job_edit_conflicts_keep_the_selected_job_and_show_its_current_settings() {
+        use crate::queue::QueueEdit;
+        let (mut desk, inbox) = example();
+        let id = "J145";
+        desk.act(Intent::Jobs(JobsIntent::Inspect { id: id.into() }));
+        desk.take(inbox.try_recv().unwrap());
+        let Some(Page::Jobs(open)) = desk.view().page else { panic!() };
+        let row = open.selected.unwrap();
+        let controls = row.detail.unwrap().controls;
+        assert_eq!(controls.expected, open.rows.iter().find(|row| row.picked).unwrap().expected);
+        assert!(!controls.expected.is_empty());
+        let state = desk.state.as_mut().unwrap();
+        state.jobs.iter_mut().find(|job| job.id == id).unwrap().set.cores = Some(8);
+        desk.act(Intent::Queue(QueueIntent::Edit {
+            expected: controls.expected.clone(),
+            value: QueueEdit::Cores { count: Some(2) },
+        }));
+        let Event::Answer(question, _) = inbox.try_recv().unwrap() else { panic!() };
+        let message = "J145 now requests 8 cores. Review the current values and try again.";
+        desk.answered(question, Answer::refused(message));
+        let view = desk.view();
+        let note = view.note.unwrap();
+        assert!(note.bad && note.undo.is_none() && note.text == message);
+        let Some(Page::Jobs(current)) = view.page else { panic!() };
+        let selected = current.selected.unwrap();
+        assert_eq!(selected.id, id);
+        assert_eq!(selected.cores, "8");
+        assert_ne!(selected.detail.unwrap().controls.expected, controls.expected);
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]

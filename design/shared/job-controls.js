@@ -20,14 +20,40 @@
     return el("span", { class: "priority-label priority-" + priority }, priorityMark(priority), PRIORITY[priority] || "Unknown");
   }
 
-  /* A list to choose from. Its texts may change while it is on the page. */
-  function choice(label, run) {
-    const node = el("select", { "aria-label": label, on: { change: () => run(node.value) } });
+  function edit(jobs, change) {
+    const expected = jobs.filter((j) => !("gpu" in change) || j.canUseGpu)
+      .map(({ id, state, priority, set, keepModel, canUseGpu }) => ({ id, state, priority, set, keepModel, canUseGpu }));
+    return send({ action: "guardedSet", expected, change });
+  }
+
+  /* Hold the displayed jobs through a pointer or keyboard edit. Every redraw gets a fresh snapshot. */
+  function bindEdit(node, settings, beforeChange) {
+    let shown, editing = false;
+    node.addEventListener("pointerdown", () => { editing = true; });
+    node.addEventListener("keydown", (event) => { editing = event.key !== "Escape" && event.key !== "Tab"; });
+    node.addEventListener("blur", () => { editing = false; });
+    node.addEventListener("change", () => {
+      editing = false;
+      const change = settings(node.value);
+      beforeChange?.();
+      edit(shown, change);
+    });
+    return (jobs) => {
+      if (editing) return false;
+      shown = jobs;
+      return true;
+    };
+  }
+
+  function choice(label, settings, beforeChange) {
+    const node = el("select", { "aria-label": label });
+    const show = bindEdit(node, settings, beforeChange);
     return {
       node,
-      update(options, value) {
+      update(options, value, jobs) {
+        if (!show(jobs)) return;
         redraw(node, options, () => options.map(([v, text]) => new Option(text, v)));
-        if (node.value !== value && document.activeElement !== node) node.value = value;
+        if (node.value !== value) node.value = value;
       },
     };
   }
@@ -46,24 +72,24 @@
     const values = options.filter((n) => n <= max);
     if (Number.isFinite(fixed) && !values.includes(fixed)) values.push(fixed);
     const mixed = fixed === "mixed" ? [["mixed", "Different"]] : [];
-    field.update([["", auto], ...mixed, ...values.map((n) => [String(n), n + unit])], String(fixed || ""));
+    field.update([["", auto], ...mixed, ...values.map((n) => [String(n), n + unit])], String(fixed || ""), jobs);
   }
 
   function memoryAndGpu(fields, jobs) {
     resource(fields.memory, jobs, "memory", MEMORY, "memoryLimit", " GB");
     const fixed = common(jobs, (j) => j.set.gpu);
     const mixed = fixed === "mixed" ? [["mixed", "Different"]] : [];
-    fields.gpu.update([["", "Auto"], ...mixed, ["on", "On"], ["off", "Off"]], fixed || "");
+    fields.gpu.update([["", "Auto"], ...mixed, ["on", "On"], ["off", "Off"]], fixed || "", jobs);
   }
 
 
-  function makeFields(change) {
+  function makeFields(beforeChange) {
     const fields = {
-      machine: choice("Platform", (value) => change({ machine: value || null })),
-      cores: choice("CPU cores", (value) => change({ cores: Number(value) || null })),
-      memory: choice("Memory", (value) => change({ memory: Number(value) || null })),
-      gpu: choice("GPU", (value) => change({ gpu: value || null })),
-      priority: choice("Priority", (priority) => change({ priority })),
+      machine: choice("Platform", (value) => ({ machine: value || null }), beforeChange),
+      cores: choice("CPU cores", (value) => ({ cores: Number(value) || null }), beforeChange),
+      memory: choice("Memory", (value) => ({ memory: Number(value) || null }), beforeChange),
+      gpu: choice("GPU", (value) => ({ gpu: value || null }), beforeChange),
+      priority: choice("Priority", (priority) => ({ priority }), beforeChange),
     };
     const priority = fields.priority.node;
     priority.className = "priority";
@@ -74,8 +100,8 @@
 
   function updateFields(fields, waiting) {
     const { priority, set } = waiting[0];
-    fields.machine.update([["", "Any"], ...panel.state.machines.map((m) => [m.id, m.name])], set.machine || "");
-    fields.priority.update(Object.entries(PRIORITY), priority);
+    fields.machine.update([["", "Any"], ...panel.state.machines.map((m) => [m.id, m.name])], set.machine || "", waiting);
+    fields.priority.update(Object.entries(PRIORITY), priority, waiting);
     const wrapper = fields.priority.wrapper;
     if (wrapper.dataset.level !== priority) {
       wrapper.dataset.level = priority;
@@ -126,7 +152,7 @@
     const buttons = Object.entries(PRIORITY).map(([priority, label]) => {
       const item = button("Set to " + label, "", () => {
         menu.hidePopover();
-        if (priority !== entry.priority) send({ action: "set", jobs: entry.waiting.map((j) => j.id), priority });
+        if (priority !== entry.priority) edit(entry.waiting, { priority });
       });
       item.prepend(priorityMark(priority));
       item.setAttribute("role", "menuitemradio");
@@ -150,5 +176,5 @@
     items[(items.indexOf(event.target) + step + items.length) % items.length].focus();
   });
 
-  Object.assign(panel, { CORES, choice, makeFields, updateFields, priorityMark, priorityLabel, askStop, showPriority, placeNear });
+  Object.assign(panel, { CORES, choice, bindEdit, makeFields, updateFields, priorityMark, priorityLabel, askStop, showPriority, placeNear });
 })();

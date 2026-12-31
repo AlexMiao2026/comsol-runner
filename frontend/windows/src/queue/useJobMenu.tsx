@@ -8,22 +8,23 @@ export function inspect(id: string) {
 }
 
 export function useJobMenu(inspectId: string, controls: QueueControls | null) {
-  const [at, setAt] = useState<{ x: number; y: number }>();
+  const [opened, setOpened] = useState<{ at: { x: number; y: number }; controls: QueueControls | null; id: string }>();
   // A batch row can preview a single run while its fields still edit the waiting group.
-  const target = controls?.target ?? inspectId;
+  const open = (x: number, y: number) => setOpened({ at: { x, y }, controls, id: inspectId });
   const triggers = {
     onContextMenu(event: MouseEvent) {
       event.preventDefault();
-      setAt({ x: event.clientX, y: event.clientY });
+      open(event.clientX, event.clientY);
     },
     onKeyDown(event: KeyboardEvent) {
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
       event.preventDefault();
       const box = (event.target as Element).getBoundingClientRect();
-      setAt({ x: box.left, y: box.bottom });
+      open(box.left, box.bottom);
     },
   };
-  const menu = at && <JobMenu at={at} target={target} fields={controls?.fields ?? []}
-    inspect={() => inspect(inspectId)} close={() => setAt(undefined)} />;
+  const menu = opened && <JobMenu at={opened.at} target={opened.controls?.target ?? opened.id}
+    expected={opened.controls?.expected ?? ""} fields={opened.controls?.fields ?? []}
+    inspect={() => inspect(opened.id)} close={() => setOpened(undefined)} />;
   return { triggers, menu };
 }

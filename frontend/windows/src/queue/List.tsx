@@ -4,7 +4,7 @@ import { Icon } from "../shared/Icon";
 import { Windowed } from "../shared/Windowed";
 import { Tick } from "../shared/Tick";
 import { act } from "../shared/jobAction";
-import { Commands, Field, PriorityMenu } from "../shared/JobControls";
+import { Commands, Field, PriorityMenu, type PriorityPopup } from "../shared/JobControls";
 import { Priority } from "../shared/Priority";
 import { dragRow } from "./drag";
 import { inspect, useJobMenu } from "./useJobMenu";
@@ -69,7 +69,7 @@ function Header({ tickAll }: Pick<QueueView, "tickAll">) {
 
 const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number }) {
   const { id, look, preview, controls, movable } = row;
-  const [gripMenu, setGripMenu] = useState<{ x: number; y: number }>();
+  const [gripMenu, setGripMenu] = useState<PriorityPopup>();
   const priority = controls.fields.find((field) => field.kind === "priority");
   const element = useRef<HTMLDivElement>(null);
   const opened = preview.length > 0;
@@ -81,7 +81,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
   const open = () => act({ open: { id: selected ?? id } });
   const inline = (kind: QueueFieldKind, text: string) => {
     const field = controls.fields.find((field) => field.kind === kind);
-    return field ? <Field target={controls.target} field={field} /> : <span title={text}>{text}</span>;
+    return field ? <Field target={controls.target} expected={controls.expected} field={field} /> : <span title={text}>{text}</span>;
   };
   const classes = ["row", `hue-${row.hue}`, look, opened && "opened", row.ticked && "ticked", row.boundary && "boundary"];
   return (
@@ -91,7 +91,8 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
           {movable ? (
             <button type="button" className="grip" onClick={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
-              setGripMenu({ x: box.left, y: box.bottom });
+              if (priority) setGripMenu({ at: { x: box.left, y: box.bottom }, target: controls.target ?? id,
+                field: priority, expected: controls.expected });
             }}
               title="Drag or use the arrow keys to move. Click to set priority."
               aria-haspopup="menu" aria-expanded={Boolean(gripMenu)}
@@ -121,7 +122,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
         <div className="c-memory" role="cell">{inline("memory", row.memory)}</div>
         <div className="c-gpu" role="cell">{inline("gpu", row.gpuText)}</div>
         <div className="c-priority" role="cell">
-          {priority ? <Field target={controls.target} field={priority} /> :
+          {priority ? <Field target={controls.target} expected={controls.expected} field={priority} /> :
             <span className={"priority-label priority-" + row.priorityHue}><Priority hue={row.priorityHue} />{row.priority}</span>}
         </div>
         <div className="progress" role="cell" title={[row.progress.text, row.progress.more, row.progress.remark?.text, row.nextHint].filter(Boolean).join("\n")}>
@@ -146,7 +147,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
         ))}
       </div>}
       {menu}
-      {gripMenu && priority && <PriorityMenu field={priority} target={controls.target ?? id} at={gripMenu} close={() => setGripMenu(undefined)} />}
+      {gripMenu && <PriorityMenu {...gripMenu} close={() => setGripMenu(undefined)} />}
     </div>
   );
 });

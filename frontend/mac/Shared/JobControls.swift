@@ -18,12 +18,12 @@ public extension View {
 /// Use each option's own edit, even for an automatic value or a mixed selection.
 public struct FieldMenu: View {
     let field: QueueField
-    let target: String?
+    let expected: String
     let act: JobAction
 
-    public init(field: QueueField, target: String?, act: @escaping JobAction) {
+    public init(field: QueueField, expected: String, act: @escaping JobAction) {
         self.field = field
-        self.target = target
+        self.expected = expected
         self.act = act
     }
 
@@ -44,7 +44,7 @@ public struct FieldMenu: View {
         ForEach(Array(field.options.enumerated()), id: \.offset) { _, option in
             if let edit = option.edit {
                 Button {
-                    if !option.picked { act(.edit(target: target, value: edit)) }
+                    if !option.picked { act(.edit(expected: expected, value: edit)) }
                 } label: {
                     if option.picked { Label(option.name, systemImage: "checkmark") }
                     else { Text(option.name) }
@@ -84,11 +84,13 @@ public struct FieldMenu: View {
 public struct PriorityActions: View {
     let field: QueueField
     let id: String
+    let expected: String
     let act: JobAction
 
-    public init(field: QueueField, id: String, act: @escaping JobAction) {
+    public init(field: QueueField, id: String, expected: String, act: @escaping JobAction) {
         self.field = field
         self.id = id
+        self.expected = expected
         self.act = act
     }
 
@@ -96,7 +98,7 @@ public struct PriorityActions: View {
         Text("\(id) · \(field.label)").font(.strong)
         ForEach(Array(field.options.enumerated()), id: \.offset) { _, option in
             if let edit = option.edit {
-                Button { act(.edit(target: id, value: edit)) } label: {
+                Button { act(.edit(expected: expected, value: edit)) } label: {
                     if let hue = option.hue { PriorityMark(hue) }
                     if option.picked { Label("Set to \(option.name)", systemImage: "checkmark") }
                     else { Text("Set to \(option.name)") }
@@ -165,7 +167,7 @@ public struct ControlStrip: View {
         ForEach(controls.fields, id: \.kind) { field in
             HStack(spacing: 5) {
                 Text(field.label).foregroundStyle(Palette.dim)
-                FieldMenu(field: field, target: controls.target, act: act).frame(maxWidth: 170)
+                FieldMenu(field: field, expected: controls.expected, act: act).frame(maxWidth: 170)
             }
             .padding(.horizontal, 7)
             .frame(minHeight: 28)
@@ -174,8 +176,10 @@ public struct ControlStrip: View {
         if let keep = controls.keep {
             HStack(spacing: 5) {
                 Tick("Keep solved model", checked: keep.checked, mixed: keep.mixed) {
-                    act(.edit(target: controls.target, value: .keep(keep: $0)))
+                    act(.edit(expected: controls.expected, value: .keep(keep: $0)))
                 }
+                // A press on the old selection must never finish on a new one.
+                .id(controls.expected)
                 Text("Keep solved model")
             }
             .frame(minHeight: 28)

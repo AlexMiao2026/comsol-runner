@@ -116,20 +116,25 @@ impl Live {
     }
 
     #[track_caller]
-    fn until<T>(&self, start: Instant, limit: Duration, read: impl Fn(&Page, Option<&str>) -> Option<T>) -> T {
+    fn until_view<T>(&self, start: Instant, limit: Duration, read: impl Fn(&View) -> Option<T>) -> T {
         loop {
             let remaining = limit.checked_sub(start.elapsed()).expect("The page took too long.");
             let view = self.views.recv_timeout(remaining).expect("Expected another view.");
             assert!(!view.example);
-            if let Some(note) = &view.note {
-                assert!(!note.bad, "{}", note.text);
-            }
-            if let Some(page) = &view.page
-                && let Some(value) = read(page, view.note.as_ref().and_then(|n| n.undo.as_deref()))
-            {
+            if let Some(value) = read(&view) {
                 return value;
             }
         }
+    }
+
+    #[track_caller]
+    fn until<T>(&self, start: Instant, limit: Duration, read: impl Fn(&Page, Option<&str>) -> Option<T>) -> T {
+        self.until_view(start, limit, |view| {
+            if let Some(note) = &view.note {
+                assert!(!note.bad, "{}", note.text);
+            }
+            read(view.page.as_ref()?, view.note.as_ref().and_then(|n| n.undo.as_deref()))
+        })
     }
 
     #[track_caller]
@@ -182,8 +187,12 @@ fn edit_queue(run: &Replay, live: &Live) {
         live.queue(start, |q| q.rows.len() == count && q.rows.iter().all(|r| r.look == Look::Waiting));
     }
     let start = live.send(Intent::Queue(QueueIntent::TickAll { ticked: true }));
-    live.queue(start, |q| q.bulk.is_some() && q.rows.iter().all(|r| r.ticked == Some(true)));
-    let start = live.send(Intent::Queue(QueueIntent::Edit { target: None, value: QueueEdit::High }));
+    let expected = live.until(start, UPDATE, |page, _| {
+        let Page::Queue(q) = page else { return None };
+        let bulk = q.bulk.as_ref()?;
+        q.rows.iter().all(|r| r.ticked == Some(true)).then(|| bulk.controls.expected.clone())
+    });
+    let start = live.send(Intent::Queue(QueueIntent::Edit { expected, value: QueueEdit::High }));
     live.queue(start, |q| q.rows.len() == 2 && q.rows.iter().all(|r| r.priority == "High"));
     let list = run.ask(&["list"]);
     assert_eq!(list["jobs"][0]["priority"], "high");
@@ -309,12 +318,33 @@ fn edit_waiting_batch(run: &Replay, live: &Live) {
             && q.counts.iter().any(|c| c.look == Look::Waiting && c.jobs == u64::from(RUNS))
             && q.rows.iter().any(|r| r.id == batch && r.look == Look::Waiting && r.priority == priority)
     };
-    live.queue(Instant::now(), |q| waiting(q, "Mid"));
+    let original = live.until(Instant::now(), UPDATE, |page, _| {
+        let Page::Queue(q) = page else { return None };
+        let row = q.rows.iter().find(|r| r.id == batch)?;
+        waiting(q, "Mid").then(|| row.controls.expected.clone())
+    });
 
     let start = Instant::now();
     run.ask(&["set", batch, "--priority", "high"]);
     live.queue(start, |q| waiting(q, "High"));
     assert!(start.elapsed() < UPDATE);
+
+    // Submit what the menu held before the command. Only a deliberate retry can use the fresh view.
+    let edit = |expected| Intent::Queue(QueueIntent::Edit { expected, value: QueueEdit::Low });
+    let start = live.send(edit(original));
+    let fresh = live.until_view(start, UPDATE, |view| {
+        let note = view.note.as_ref().filter(|note| note.bad)?;
+        assert!(note.text.contains(batch) && note.text.to_lowercase().contains("high"), "{}", note.text);
+        assert!(note.undo.is_none());
+        let Page::Queue(q) = view.page.as_ref()? else { return None };
+        assert!(waiting(q, "High"));
+        Some(q.rows.iter().find(|r| r.id == batch)?.controls.expected.clone())
+    });
+    let start = live.send(edit(fresh));
+    live.until_view(start, UPDATE, |view| {
+        let Page::Queue(q) = view.page.as_ref()? else { return None };
+        (waiting(q, "Low") && view.note.as_ref()?.undo.is_some()).then_some(())
+    });
 }
 
 #[test]

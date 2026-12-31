@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { QueueCommand, QueueControls, QueueField, StopPrompt } from "./contract";
 import { Icon, type Shape } from "./Icon";
 import { JobMenu } from "./JobMenu";
@@ -8,7 +8,14 @@ import { act } from "./jobAction";
 
 type Controls = { controls: QueueControls };
 
-export function Field({ target, field }: { target: string | null; field: QueueField }) {
+type FieldProps = Pick<QueueControls, "target" | "expected"> & { field: QueueField };
+
+export function Field(props: FieldProps) {
+  // Keep both the option indices and their runs stable while the native picker is in use.
+  const [editing, setEditing] = useState<FieldProps>();
+  const { target, field, expected } = editing ?? props;
+  const begin = () => setEditing(editing ?? props);
+  const end = () => setEditing(undefined);
   const picked = field.options.findIndex((option) => option.picked);
   const current = field.options[picked];
   const select = (
@@ -17,9 +24,14 @@ export function Field({ target, field }: { target: string | null; field: QueueFi
       aria-label={`${field.label} for ${target ?? "ticked jobs"}`}
       title={[current?.name, field.hint].filter(Boolean).join("\n")}
       value={picked}
+      onFocus={begin}
+      onPointerDown={begin}
+      onKeyDown={event => event.key === "Escape" || event.key === "Tab" ? end() : begin()}
+      onBlur={end}
       onChange={(event) => {
         const value = field.options[event.currentTarget.selectedIndex]?.edit;
-        if (value !== undefined && value !== null) act({ edit: { target, value } });
+        end();
+        if (value !== undefined && value !== null) act({ edit: { expected, value } });
       }}
     >
       {field.options.map(({ name, edit, hue }, i) => (
@@ -32,16 +44,16 @@ export function Field({ target, field }: { target: string | null; field: QueueFi
   );
 }
 
-type PriorityProps = {
+export type PriorityPopup = {
   target: string;
   field: QueueField;
+  expected: string;
   at: { x: number; y: number };
-  close: () => void;
 };
 
 /** Use the same choices as the inline field, including its current selection and warning. */
-export function PriorityMenu({ target, field, at, close }: PriorityProps) {
-  return <JobMenu target={target} at={at} close={close} direct={field} />;
+export function PriorityMenu({ field, ...props }: PriorityPopup & { close: () => void }) {
+  return <JobMenu {...props} direct={field} />;
 }
 
 const icons: Partial<Record<QueueCommand, Shape>> = {
@@ -67,16 +79,17 @@ export function Commands({ controls: { target, buttons }, compact }: Controls & 
 }
 
 export function Actions({ controls, children }: Controls & { children: ReactNode }) {
-  const { target, fields, keep } = controls;
+  const { target, fields, keep, expected } = controls;
   return (
     <>
       <div className="fields">
         {fields.map((field) => (
-          <label key={field.kind}>{field.label}<Field target={target} field={field} /></label>
+          <label key={field.kind}>{field.label}<Field target={target} expected={expected} field={field} /></label>
         ))}
+        {/* Replacing the entire label cancels a press if the runs change before release. */}
         {keep && (
-          <label className="check">
-            <Tick {...keep} onChange={(event) => act({ edit: { target, value: { keep: { keep: event.currentTarget.checked } } } })} />
+          <label className="check" key={expected}>
+            <Tick {...keep} onChange={(event) => act({ edit: { expected, value: { keep: { keep: event.currentTarget.checked } } } })} />
             Keep the solved model
           </label>
         )}

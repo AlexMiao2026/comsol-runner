@@ -109,6 +109,9 @@ pub struct Job {
     /// Batch differences include `file` when runs use different files.
     pub own: Vec<Param>,
     pub state: JobState,
+    /// Includes ended attempts, so a return to waiting is visible to an open editor.
+    #[serde(default)]
+    pub attempts: i64,
     /// It waits and is held back. Others pass it.
     pub paused: bool,
     /// A Cutoff run that must finish before this job restarts.

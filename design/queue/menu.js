@@ -25,10 +25,7 @@
     const waiting = entry.waiting.filter((job) => entry.id === id || job.id === id);
     const box = target.getBoundingClientRect();
     const place = () => placeNear(menu, event?.clientX ?? box.left, event?.clientY ?? box.bottom);
-    const fields = makeFields((settings) => {
-      menu.hidePopover();
-      panel.send({ action: "set", jobs: waiting.map((job) => job.id), ...settings });
-    });
+    const fields = makeFields(() => menu.hidePopover());
     if (waiting.length) updateFields(fields, waiting);
 
     function options(key, select) {

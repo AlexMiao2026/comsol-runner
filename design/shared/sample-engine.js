@@ -503,23 +503,29 @@
 
   const SETTINGS = ["machine", "cores", "memory", "gpu"];
 
+  function settingText(key, value) {
+    switch (key) {
+      case "machine": return value ? `on ${machineOf(value).name}` : "on any computer";
+      case "cores": return value ? count(value, "core") : "cores chosen by the runner";
+      case "memory": return value ? `${value} GB` : "memory chosen by the runner";
+      case "gpu": return { on: "with the GPU", off: "without the GPU" }[value] || "GPU if it helps";
+      case "priority": return `priority ${value}`;
+      case "keepModel": return `Keep model ${value ? "on" : "off"}`;
+    }
+  }
+
   /* Changes that can be tried out before they are made. */
   const changes = {
     set(command) {
+      const keys = [...SETTINGS, "priority"].filter((key) => key in command);
       const jobs = find(command.jobs).filter((j) => j.state === "waiting");
       if (!jobs.length) return { ok: false, message: "A running job keeps its settings." };
       jobs.forEach((job) => {
         for (const key of SETTINGS) if (key in command) job.set[key] = command[key];
         if (command.priority) job.priority = command.priority;
       });
-      const words = [
-        "machine" in command ? (command.machine ? `on ${machineOf(command.machine).name}` : "on any computer") : "",
-        "cores" in command ? (command.cores ? count(command.cores, "core") : "cores chosen by the runner") : "",
-        "memory" in command ? (command.memory ? `${command.memory} GB` : "memory chosen by the runner") : "",
-        "gpu" in command ? { on: "with the GPU", off: "without the GPU" }[command.gpu] || "GPU if it helps" : "",
-        command.priority ? `priority ${command.priority}` : "",
-      ];
-      return { ok: true, message: `${who(jobs)}: ${words.filter(Boolean).join(", ")}.` };
+      const words = keys.map((key) => settingText(key, command[key]));
+      return { ok: true, message: `${who(jobs)}: ${words.join(", ")}.` };
     },
     /* At a boundary, either neighbouring priority is valid. */
     move(command) {
@@ -553,6 +559,29 @@
   };
 
   const actions = {
+    guardedSet({ expected, change }) {
+      const invalid = { ok: false, message: "Cannot check this edit. Review the jobs and try again." };
+      if (!Array.isArray(expected) || !expected.length || !change) return invalid;
+      const jobs = expected.map((job) => job?.id);
+      const keys = Object.keys(change);
+      if (jobs.some((id) => !id) || new Set(jobs).size !== jobs.length || keys.length !== 1 ||
+          ![...SETTINGS, "priority", "keepModel"].includes(keys[0])) return invalid;
+      const [key] = keys;
+      const keepOnly = key === "keepModel";
+      for (const seen of expected) {
+        const job = sim.jobs.find((j) => j.id === seen.id);
+        const refuse = (why) => ({ ok: false, message: `${seen.id} ${why}. No jobs changed. Review the current values and try again.` });
+        if (!job) return refuse("is no longer in the queue");
+        if (job.state !== seen.state || isEnded(job) || (!keepOnly && job.state !== "waiting")) return refuse("is now " + job.state);
+        if ("gpu" in change && !job.gpuStep) return refuse("cannot use the GPU");
+        if (keepOnly && !job.model) return refuse("has no model to keep");
+        const fixed = SETTINGS.includes(key);
+        const value = fixed ? job.set[key] : job[key];
+        if (value !== (fixed ? seen.set?.[key] : seen[key])) return refuse(`has a new setting · ${settingText(key, value)}`);
+      }
+      if (keepOnly) return actions.keepModel({ jobs, keep: change.keepModel });
+      return run({ action: "set", jobs, ...change });
+    },
     pause({ jobs: ids, paused }) {
       const jobs = find(ids).filter((j) => j.state === "waiting" && j.paused !== paused);
       if (!jobs.length) return { ok: false, message: "Only waiting jobs can be paused." };

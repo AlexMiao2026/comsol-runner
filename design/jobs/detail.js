@@ -3,7 +3,7 @@
   "use strict";
 
   const { el, button, setText, redraw, isActive, isWaiting, isEnded, machineOf, plural, gb, listed, moment,
-    send, hueOf, PRIORITY, span, jobOf } = panel;
+    send, hueOf, PRIORITY, span } = panel;
   const jobsPage = panel.page("jobs");
   const view = jobsPage.selection;
 
@@ -31,15 +31,13 @@
     const params = el("div", { class: "params" });
     const runs = el("div", { class: "runs" });
     const facts = el("div", { class: "facts" });
-    const fields = panel.makeFields((settings) => {
-      send({ action: "set", jobs: shownJobs().filter(isWaiting).map((j) => j.id), ...settings });
-    });
-    const keep = el("input", { type: "checkbox", on: { change: () => send({ action: "keepModel", jobs: shownJobs().filter((j) => !isEnded(j)).map((j) => j.id), keep: keep.checked }) } });
+    const fields = panel.makeFields();
+    const keep = el("input", { type: "checkbox" });
+    const showKeep = panel.bindEdit(keep, () => ({ keepModel: keep.checked }));
     const controls = el("div", { class: "fields" },
       Object.values(fields).map((f) => el("label", null, f.node.getAttribute("aria-label"), f.wrapper || f.node)),
       el("label", { class: "check" }, keep, "Keep the solved model"));
     const buttons = el("div", { class: "buttons" });
-    const shownJobs = () => (view.run ? [jobOf(view.run)] : panel.entries.find((e) => e.id === id).jobs).filter(Boolean);
 
     return {
       node: el("div", { class: "detail" }, params, runs, el("div", { class: "foot" }, buttons, controls), facts),
@@ -63,8 +61,10 @@
         }
         if (waiting.length) panel.updateFields(fields, waiting);
         keep.parentElement.hidden = !solves.length;
-        keep.checked = solves.length > 0 && solves.every((j) => j.keepModel);
-        keep.indeterminate = !keep.checked && solves.some((j) => j.keepModel);
+        if (showKeep(solves)) {
+          keep.checked = solves.length > 0 && solves.every((j) => j.keepModel);
+          keep.indeterminate = !keep.checked && solves.some((j) => j.keepModel);
+        }
         redraw(buttons, [jobs.map((j) => [j.id, j.state, j.paused, j.canStop])], () => buttonsFor(jobs, jobs[0].batch || id));
       },
     };

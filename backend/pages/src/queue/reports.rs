@@ -296,6 +296,7 @@ impl Archived {
             params,
             own: vec![],
             state: self.state,
+            attempts: 0,
             paused: false,
             restart_after: None,
             priority: self.priority,

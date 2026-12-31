@@ -36,7 +36,6 @@
 
   const toggle = (set, id) => (set.has(id) ? set.delete(id) : set.add(id));
   const waitingIds = (id) => panel.entries.find((e) => e.id === id).waiting.map((j) => j.id);
-  const change = (id, settings) => send(Object.assign({ action: "set", jobs: waitingIds(id) }, settings));
 
   function drawResources(entry, fields, texts) {
     const { waiting, priority } = entry;
@@ -90,7 +89,7 @@
     const number = el("code");
     const title = el("b");
     const opener = el("button", { type: "button", class: "name", on: { click: () => queue.open(id) } }, title);
-    const fields = panel.makeFields((settings) => change(id, settings));
+    const fields = panel.makeFields();
     const texts = {};
     const times = ["start", "end", "elapsed"].map(() => el("div", { class: "c-time", role: "cell" }));
     times[2].classList.add("elapsed");
@@ -190,17 +189,12 @@
   // ------------------------------------------------------------------ several at once
 
   const bulk = {
-    priority: choice("Priority of the ticked jobs", (value) => bulkSet({ priority: value })),
-    machine: choice("Computer of the ticked jobs", (value) => bulkSet({ machine: value === "auto" ? null : value })),
-    cores: choice("Cores of the ticked jobs", (value) => bulkSet({ cores: value === "auto" ? null : Number(value) })),
+    priority: choice("Priority of the ticked jobs", (value) => ({ priority: value })),
+    machine: choice("Computer of the ticked jobs", (value) => ({ machine: value === "auto" ? null : value })),
+    cores: choice("Cores of the ticked jobs", (value) => ({ cores: value === "auto" ? null : Number(value) })),
   };
   const tickedJobs = () => panel.entries.filter((e) => view.ticked.has(e.id)).flatMap((e) => e.waiting);
   const bulkIds = (test) => tickedJobs().filter(test).map((j) => j.id);
-
-  function bulkSet(settings) {
-    for (const field of Object.values(bulk)) field.node.value = "";
-    send(Object.assign({ action: "set", jobs: bulkIds(isWaiting) }, settings));
-  }
 
   const bulkText = el("b");
   $("bulk").append(
@@ -220,9 +214,9 @@
     const jobs = tickedJobs();
     setText(bulkText, `${view.ticked.size} ticked${jobs.length > view.ticked.size ? `, ${plural(jobs.length, "run")}` : ""}`);
     const most = Math.max(...panel.state.machines.map((m) => m.coreLimit));
-    bulk.priority.update([["", "Priority"], ...Object.entries(PRIORITY)], "");
-    bulk.machine.update([["", "Computer"], ["auto", "Any computer"], ...panel.state.machines.map((m) => [m.id, m.name])], "");
-    bulk.cores.update([["", "Cores"], ["auto", "Auto"], ...CORES.filter((n) => n <= most).map((n) => [String(n), plural(n, "core")])], "");
+    bulk.priority.update([["", "Priority"], ...Object.entries(PRIORITY)], "", jobs);
+    bulk.machine.update([["", "Computer"], ["auto", "Any computer"], ...panel.state.machines.map((m) => [m.id, m.name])], "", jobs);
+    bulk.cores.update([["", "Cores"], ["auto", "Auto"], ...CORES.filter((n) => n <= most).map((n) => [String(n), plural(n, "core")])], "", jobs);
   }
 
   $("tick-all").addEventListener("change", (e) => {

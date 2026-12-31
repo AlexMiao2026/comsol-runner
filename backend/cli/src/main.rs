@@ -30,6 +30,7 @@ comsolq wait [JOB ...] [--for 25m]      or   wait --wake
 comsolq inbox [--all]
 comsolq set|again JOB ... [--priority cutoff|high|medium|low] [--cores N] [--memory GB] [--machine NAME]
                           [--gpu on|off] [--keep-model [off]]    use auto to clear a fixed choice
+            set only     [--expect JSON]    array of editState values from show --json, in run order
 comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
                      [--priority cutoff|high|medium|low]
 comsolq pause|resume [JOB ...]          without jobs this controls the whole queue

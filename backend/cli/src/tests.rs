@@ -98,6 +98,32 @@ fn auto_is_distinct_from_omitting_a_setting_even_over_json() {
 }
 
 #[test]
+fn guarded_set_carries_the_reviewed_runs_and_never_falls_back_to_plain_set() {
+    let run = |id| {
+        json!({
+            "id":id, "state":"waiting", "attempts":0, "priority":"medium", "keepModel":false, "canUseGpu":true,
+            "set":{"cores":4, "machine":null, "memory":null, "gpu":null}
+        })
+    };
+    let seen = json!([run("J2.1"), run("J2.3")]);
+    let command = |jobs: &str, guard: &Value| args(&format!("{jobs} --cores 2 --expect {guard}"));
+    let action = queue::change(command("J2.1 J2.3", &seen), false).unwrap();
+    let wire = json!(action);
+    assert_eq!(wire["guardedSet"]["expected"], seen);
+    assert!(wire.get("set").is_none());
+    let Action::GuardedSet { change, .. } = serde_json::from_value(wire).unwrap() else { panic!() };
+    assert_eq!(change.cores, Some(Choice::Fixed(2)));
+    for jobs in ["J2.1", "J2", "J2.3 J2.1", "J2.1 J2.3 J3"] {
+        assert!(queue::change(command(jobs, &seen), false).is_err());
+    }
+    assert!(queue::change(command("J2.1 J2.3", &seen), true).is_err());
+    assert!(queue::change(args("J2.1 --cores 2 --expect invalid"), false).is_err());
+    let mut incomplete = run("J2.1");
+    incomplete["set"].as_object_mut().unwrap().remove("cores");
+    assert!(queue::change(command("J2.1", &json!([incomplete])), false).is_err());
+}
+
+#[test]
 fn bad_options_never_reach_the_engine() {
     assert!(queue::change(args("J1 --cores 0"), false).is_err());
     assert!(queue::move_jobs(args("J1 --first --before J2")).is_err());

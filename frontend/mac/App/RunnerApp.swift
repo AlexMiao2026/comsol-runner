@@ -32,6 +32,12 @@ struct RunnerContent: View {
         WindowFrame(view: model.view, send: model.send)
             .frame(minWidth: 960, minHeight: 600)
             .preferredColorScheme(.dark)
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                model.beginMenu()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                DispatchQueue.main.async { model.endMenu() }
+            }
     }
 }
 
@@ -41,6 +47,7 @@ final class Model {
     @ObservationIgnored private var runner: Runner?
 
     @ObservationIgnored private var visible = false
+    @ObservationIgnored private var menuDepth = 0
     @ObservationIgnored private var latest: WindowView?
     #if DEBUG
     @ObservationIgnored weak var capture: ExampleCapture?
@@ -64,7 +71,7 @@ final class Model {
                 return
             }
             #endif
-            if visible { self.view = view } else { latest = view }
+            if visible && menuDepth == 0 { self.view = view } else { latest = view }
         } status: { [weak self] title, clock, free, sidebar in
             guard let self, var current = self.view, case .files(var files) = current.page else { return }
             current.title = title
@@ -80,7 +87,25 @@ final class Model {
     func watch(_ window: NSWindow?) {
         visible = window?.occlusionState.contains(.visible) == true
         runner?.setVisible(visible: visible)
-        if visible, let latest {
+        showLatest()
+    }
+
+    // Keep SwiftUI from rebinding native menu actions while AppKit tracks a choice.
+    func beginMenu() {
+        switch view?.page {
+        case .queue, .jobs: menuDepth += 1
+        default: break
+        }
+    }
+
+    func endMenu() {
+        guard menuDepth > 0 else { return }
+        menuDepth -= 1
+        showLatest()
+    }
+
+    private func showLatest() {
+        if visible, menuDepth == 0, let latest {
             self.latest = nil
             view = latest
         }
