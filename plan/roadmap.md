@@ -14,6 +14,9 @@ before has passed its checks and the owner agrees. Requirement numbers are from
 The tables below keep the original acceptance checks. The build covers M1 through M3 with some
 checks still open. See [Testing the runner](../docs/testing.md) for repeatable checks.
 
+The proposed [queue reliability plan](2026-12-31-queue-reliability/plan.md) covers interrupted
+runs, file recovery, concurrent edits, wait reasons and finish times.
+
 | Area | Evidence so far | Still to check |
 |---|---|---|
 | M1 Queue | Tests use a stand-in for COMSOL, including failures, stops and recovery. Scheduler tests cover 10,000 seeded queues. | Full crash and power-loss tests, live sessions, login recovery and memory pressure with unfamiliar models. |
