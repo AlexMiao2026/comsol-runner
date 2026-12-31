@@ -1,6 +1,6 @@
 # Queue reliability plan
 
-31 December 2026 · Proposed only · Reviewed at `b6b0583` · [Roadmap](../roadmap.md) · [Testing](../../docs/testing.md)
+31 December 2026 · Implemented · [Verification](verification.md) · [Roadmap](../roadmap.md) · [Testing](../../docs/testing.md)
 
 **Goal.** Keep track of work that may still be running, protect files and edits, and tell the owner and agents why a job waits and when it may finish. These changes serve existing [requirements](../requirements.md) for scheduling, stopping jobs, recovery, editing and file management.
 
@@ -15,7 +15,7 @@ window or command -> selected jobs + expected state -> engine checks -> change o
 queue state -> shared scheduling decisions -> starts / wait reasons / finish estimates
 ```
 
-The first two phases address possible crash or I/O failures identified in source review. Reproduce each with a stand-in before choosing the fix. Record any case the current code already handles. Phases 3 and 4 can proceed independently after the recovery rules are clear. Phase 5 uses the same scheduling decisions as phase 4. The numbers below are local phases. The requirement numbers in the original roadmap keep their meaning.
+The descriptions below refer to the original review at `b6b0583`. The [verification record](verification.md) covers the failures reproduced with stand-ins, the cases that already worked and the checks after each change. Phase 5 uses the same scheduling decisions as phase 4. The numbers below are local phases. The requirement numbers in the original roadmap keep their meaning.
 
 ## 1. Confirm the end of an attempt before releasing it
 

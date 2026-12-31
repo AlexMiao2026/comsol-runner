@@ -128,6 +128,24 @@ The command and both windows use the same queue. A submitted script or model fol
 3. `operations/` handles changes and messages. `files/` lists, fetches and cleans files. A wait can
    follow a replacement run. Cleaning a named run targets its own folder.
 
+## Queue recovery and edits
+
+- After a possible launch, a lost connection or refused stop leaves the attempt unconfirmed.
+  The queue keeps its booking, stop request and last committed event number. A detached controller
+  retries the same attempt with increasing delays up to a minute. Usage alone cannot confirm a stop.
+  On Windows, repair of an empty or partial identity journal requires a matching process in the saved
+  Windows job, a verified creation time and a matching journal prefix. A process ID alone is unsafe.
+- Before clean or undo moves a file, `files/` saves `file-move.json` beside the database. At startup
+  and before another move, it checks the operation against the committed event, folder ownership and
+  both file names. It finishes committed moves and reverses uncommitted ones. A conflict keeps the
+  record and pauses cleaning while the rest of the queue can run.
+- Queen and Jobs send the exact runs and expected values captured when the controls were drawn.
+  `operations/` checks identity, eligibility and edited fields in the write transaction. One stale
+  row rejects the group. Clock updates alone leave the edit valid. The CLI can request the same guard.
+- `schedule/` keeps a stable main wait reason and details for each eligible computer and CPU or GPU
+  choice. Offline capacity is unknown. The read-only forecast tries waiting jobs in dispatch order
+  at each simulated release. A smaller job can use an early opening without changing live bookings.
+
 ## One queue across computers
 
 The queue engine opens an SSH connection to `comsolq bridge` on a registered computer. The bridge
@@ -138,6 +156,7 @@ there uses the helper's local socket. The helper forwards requests to the queue 
   replies in both directions. `gateway/` handles commands whose project files live on the helper.
 - `runs/transfer/` checks files against a manifest. `runs/worker/` records numbered events so the
   queue can catch up after a disconnect. The helper keeps outputs until the queue has recorded the
-  result and acknowledged it.
+  result and acknowledged it. If the helper cannot save an event, check its storage and restart
+  the helper to reopen the saved journal. Keep the run folder intact.
 
 See the [roadmap](plan/roadmap.md) for the limits of local replay and the checks on real computers.

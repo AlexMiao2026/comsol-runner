@@ -124,6 +124,25 @@ host regression runs the ignored ones, using the prefixes in
   file in `REPLAY_FILES` also selects `replay`, so it stays `partial`.
 - Host regression first lists the ignored engine cases and fails if a `replay_` case matches no prefix.
 
+### Queue reliability
+
+Use stand-ins and keep the same private home across restarts within each case.
+
+- In replay, `replay_refused_stop_keeps_the_same_worker_and_booking` checks a failed stop with
+  the link still open. Expect one attempt, its booking until confirmation and one end. Run the
+  Windows worker tests separately on Windows for empty, partial and mismatched process identities.
+  Check that recovery neither launches a second worker nor stops an unrelated process.
+- The [undo tests](../backend/engine/src/files/work_tests/undo.rs) interrupt clean and undo after
+  linking, during moves and after commit. Restart twice and check both names, contents and the undo
+  deadline. On a conflict, preserve both files and `file-move.json`. Check ownership and contents
+  before resolving the conflict, then retry recovery. Never clear the trash to force recovery.
+- In page editing and operations tests, change four cores to eight while an old control requests
+  two. Expect eight to survive, even in a group. Review the new value and retry from a fresh view.
+  Check intervening starts, replacements and a clock update.
+- Capacity tests reverse the computer order and compare wait reasons and watched changes.
+  Dispatch tests free four cores at 10 seconds and four more at 100. The smaller job runs from
+  10 to 160, then the eight-core job finishes at 180. Check the original queue stays unchanged.
+
 ### Host regression replaces a focused selection
 
 A path that needs T3 replaces the focused checks with `regression`. The plan lists the replaced
@@ -445,6 +464,17 @@ No engine or COMSOL installation is needed.
 For changes to queries, updates or rendering, measure before and after on the same quiet computer.
 Use the same build profile and sample sizes. Finish all builds and tests first. Run each measurement
 alone and record the versions, counts and timings.
+
+For the ignored `measure_large_queue_forecast` benchmark, set `RUN_HISTORY_SOURCE` as above
+and use a fresh empty `COMSOLQ_HOME`. Run this check alone. The [queue comparison](../plan/2026-12-31-queue-reliability/verification.md#forecast-cost)
+uses the default test profile. Compare the timed calls inside the test, excluding compilation.
+
+```text
+python3 -B tools/run_history.py --root . --project comsolrunner --module schedule -- cargo test --locked -j 2 -p comsolq-engine --lib -- schedule::tests::measure_large_queue_forecast --exact --ignored --nocapture --test-threads=1
+```
+
+Check that one test ran. Record the median and maximum of 15 samples for each queue of 10,000
+jobs with uniform requests, mixed requests and distinct memory estimates.
 
 - **Database**. Run `py -3 backend/engine/database/check.py` (Mac uses `python3`). Allow about 20 seconds
   and local disk for 12,000 jobs. It fails on accepted wrong data, a bad query plan, a changed job
