@@ -6,6 +6,7 @@ use crate::shared::Result;
 
 impl Engine {
     pub(super) fn dispatch(&mut self, pool: &Pool) -> Result<()> {
+        self.workers.reattach(&self.db, pool.receiver())?;
         let mut manifest_changed = self.changed.jobs || self.changed.folders;
         let notify = self.changed.any();
         self.refresh()?;

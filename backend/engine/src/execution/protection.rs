@@ -84,6 +84,9 @@ impl Workers {
                 }
                 let Some(job) = state.jobs.iter_mut().find(|j| j.id == monitor.id && j.is_active()) else { continue };
                 machine.gpu_in_use |= job.gpu;
+                if let Some(reason) = &monitor.unconfirmed {
+                    job.warning = super::events::confirmation(reason, active.stop.is_some() || monitor.pressure_stop);
+                }
                 job.paused = monitor.frozen_at.is_some();
                 if job.paused {
                     job.stage = "Paused to protect memory".into();

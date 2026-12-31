@@ -191,7 +191,7 @@ fn replay_usage_and_live_controls() -> Result {
         tx.send(Control::Cap(256))?;
     }
     let mut samples = Vec::new();
-    let end = run(spec, rx, |event| {
+    let end = run_checked(spec, rx, |event| {
         if let Event::Usage(sample) = event {
             if sample.warning.is_some() && !cfg!(target_os = "linux") {
                 tx.send(Control::Kill).unwrap();
@@ -238,7 +238,7 @@ fn replay_failures_are_not_successful_exit_codes() -> Result {
         let root = tempfile::tempdir_in(&home)?;
         let spec = fixture(root.path(), false, case)?;
         let (_tx, rx) = channel();
-        let end = run(spec, rx, |_| true)?;
+        let end = run_checked(spec, rx, |_| true)?;
         assert_eq!(end.exit, Some(0));
         assert!(end.error.as_ref().is_some_and(|e| e.contains(reason)), "{case}: {end:?}");
         assert!(end.files.iter().any(|a| a.path == SCRIPT_LOG));
@@ -257,7 +257,7 @@ fn replay_with_keep_changed_during_a_solve() -> Result {
     let spec = fixture(root.path(), true, "")?;
     let (tx, rx) = channel();
     let mut events = vec![];
-    let end = run(spec, rx, |e| {
+    let end = run_checked(spec, rx, |e| {
         if matches!(e, Event::Started { .. }) {
             tx.send(Control::Keep(true)).unwrap();
         }
@@ -280,22 +280,21 @@ fn replay_reattach_by_journal_and_stop() -> Result {
         let mut spec = fixture(root.path(), false, "slow")?;
         let (_tx, rx) = channel();
         let mut saved = (0, 0);
-        assert!(
-            execute(&mut spec, &rx, &mut |e| {
+        assert!(matches!(
+            run_checked(spec.clone(), rx, |e| {
                 if let Event::Started { pid, created } = e {
                     saved = (pid, created);
                 }
                 false
-            })
-            .is_err()
-        );
+            }),
+            Err(RunError::Unconfirmed(_))
+        ));
         assert_ne!(saved, (0, 0));
         assert!(spec.recover((saved.0, saved.1 + 1)).is_err());
         spec.resume = Some(if kill { saved } else { (0, 0) });
-        spec.params.pop();
         let (tx, rx) = channel();
         let mut signaled = false;
-        let end = run(spec, rx, |e| {
+        let end = run_checked(spec, rx, |e| {
             if let Event::Started { pid, created } = e {
                 assert_eq!(saved, (pid, created));
             }
@@ -345,14 +344,28 @@ fn replay_completed_during_restart_does_not_launch_twice() -> Result {
     let root = tempfile::tempdir_in(&home)?;
     let mut spec = fixture(root.path(), false, "")?;
     let (_tx, rx) = channel();
-    assert!(execute(&mut spec, &rx, &mut |event| !matches!(event, Event::Collecting)).is_err());
+    assert!(run_checked(spec.clone(), rx, |event| !matches!(event, Event::Collecting)).is_err());
     spec.resume = Some((0, 0));
-    spec.params.pop();
-    let end = run(spec, rx, |event| {
+    let (_tx, rx) = channel();
+    let end = run_checked(spec, rx, |event| {
         assert!(!matches!(event, Event::Started { .. }));
         true
     })?;
     assert!(end.error.is_none(), "{end:?}");
     assert!(end.files.iter().any(|file| file.path == "tip.csv"));
+    Ok(())
+}
+
+#[test]
+fn only_a_new_attempt_can_fail_before_launch() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut spec = fixture(root.path(), false, "")?;
+    spec.patterns.clear();
+    let (_tx, rx) = channel();
+    assert!(matches!(run_checked(spec.clone(), rx, |_| true), Err(RunError::BeforeLaunch(_))));
+    spec.resume = Some((0, 0));
+    let (tx, rx) = channel();
+    tx.send(Control::Kill)?;
+    assert!(matches!(run_checked(spec, rx, |_| true), Err(RunError::Unconfirmed(_))));
     Ok(())
 }

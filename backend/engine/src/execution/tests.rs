@@ -194,3 +194,65 @@ fn a_late_manifest_write_cannot_hide_a_new_failure_or_its_files() -> Result<()> 
     assert!(files.iter().any(|file| file["state"] == "missing" && file["bytes"].is_null()));
     Ok(())
 }
+
+#[test]
+fn a_detached_controller_keeps_its_booking_and_retries_only_recovery() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut db = completed_siblings()?;
+    let folder = root.path().canonicalize()?.join("J2");
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+    let run = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    let attempt = run.attempt;
+    let mut workers = Workers::default();
+    let (controls, _rx) = mpsc::channel();
+    workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: run.monitor });
+    let update = Update::outcome(Err(RunError::Unconfirmed("The worker lost its identity.".into())));
+    let detached = Notice::local(attempt, update);
+    assert!(detached.needs_retry());
+    workers.update(&mut db, &detached)?;
+    assert!(workers.busy());
+    assert!(workers.active[&attempt].monitor.retry_at.is_some());
+    assert_eq!(workers.active[&attempt].monitor.retry_delay, Duration::from_secs(1));
+    workers.reattach(&db, |_| panic!("Retried during backoff."))?;
+    db.execute("UPDATE job SET state='stopping' WHERE id='J2.3'", [])?;
+    workers.active.get_mut(&attempt).unwrap().monitor.retry_at = Some(Instant::now());
+    let (tx, rx) = mpsc::channel();
+    workers.reattach(&db, move |notice| tx.send(notice).is_ok())?;
+    // A missing folder cannot establish what happened to the original worker.
+    let issue = rx.recv_timeout(Duration::from_secs(5))?;
+    assert!(matches!(issue.update, Update::Unconfirmed { detached: true, .. }), "{:?}", issue.update);
+    workers.update(&mut db, &issue)?;
+    assert_eq!(workers.active[&attempt].monitor.retry_delay, Duration::from_secs(2));
+    let pending = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(pending.spec.group, run.spec.group);
+    assert_eq!(pending.stop, Some(false));
+    assert!(workers.busy());
+    assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, i64>(0))?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_rejoined_worker_does_not_confirm_a_pending_stop_with_usage() -> Result<()> {
+    let mut db = completed_siblings()?;
+    let run = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    let attempt = run.attempt;
+    db.execute("UPDATE job SET state='stopping' WHERE id='J2.3'", [])?;
+    let (controls, _rx) = mpsc::channel();
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, Active { controls, keep: false, stop: Some(false), monitor: run.monitor });
+    let failure = Notice::local(attempt, Update::outcome(Err(RunError::Unconfirmed("Cannot write the stop.".into()))));
+    for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
+        for event in [Event::Started { pid: 12, created: 345 }, Event::Usage(worker::Sample::default())] {
+            workers.update(&mut db, &Notice::local(attempt, Update::Event(event)))?;
+        }
+        workers.update(&mut db, &failure)?;
+        assert_eq!(workers.active[&attempt].monitor.retry_delay, Duration::from_secs(seconds));
+    }
+    let warnings = db.query_row(
+        "SELECT count(*) FROM event WHERE kind='warning' AND text LIKE '%Cannot write the stop.%'",
+        [],
+        |r| r.get::<_, u32>(0),
+    )?;
+    assert_eq!(warnings, 1);
+    Ok(())
+}

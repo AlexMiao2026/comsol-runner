@@ -146,7 +146,7 @@ fn arguments(class: &str, script: &str, study: Option<&str>, params: &[Param]) -
 }
 
 impl Spec {
-    fn launch(&self, requests: &mut Requests) -> io::Result<Run> {
+    fn launch(&self, requests: &mut Requests, launched: &mut bool, usage: &mut usage::Monitor) -> io::Result<Run> {
         let args = arguments(&self.class, &self.script, self.study.as_deref(), &self.params)?;
         let call =
             command::Comsol::new(&self.comsol)?.batch(&self.work, &self.class, self.cores, self.java_io, &args)?;
@@ -158,13 +158,14 @@ impl Spec {
             &self.work.join(SCRIPT_LOG),
             &self.group,
             requests.cap.take(),
+            launched,
         )?;
         if let Err(e) = serde_json::to_writer(&mut journal, run.identity())
             .map_err(io::Error::other)
             .and_then(|()| journal.sync_all())
         {
-            run.terminate()?;
-            return Err(io::Error::other(format!("Cannot save the process identity. {e}")));
+            // Keep the trusted handle. Started can still save this identity in the queue or helper.
+            usage.warning(format!("Cannot save the process identity in the run folder. {e}"));
         }
         Ok(run)
     }
@@ -175,12 +176,8 @@ impl Spec {
         if id.job != self.group || id.pid < 2 || id.created == 0 || (saved != (0, 0) && saved != (id.pid, id.created)) {
             return Err(io::Error::other("The saved process does not match this attempt."));
         }
-        match Run::reopen(&id) {
-            Ok(run) => Ok(Some(run)),
-            // It may have finished while the engine was down. Never start it again.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
+        // It may have finished while the engine was down. Never start it again.
+        Run::recover(&id)
     }
 }
 
@@ -304,9 +301,7 @@ fn monitor(
             }
         } else if requests.stop && !killed {
             // Startup can replace an early stop request with COMSOL's initial status.
-            if let Err(e) = request_stop(spec) {
-                end.error = Some(format!("Cannot ask COMSOL to stop. {e}"));
-            }
+            request_stop(spec).map_err(|e| io::Error::other(format!("Cannot ask COMSOL to stop. {e}")))?;
         }
         match controls.recv_timeout(Duration::from_millis(250)) {
             Ok(control) => requests.push(control),
@@ -337,13 +332,42 @@ fn request_stop(spec: &Spec) -> io::Result<()> {
     command::stop(&spec.work)
 }
 
-/// Dropping the control sender or returning false detaches. The next engine can reopen the same run.
-pub fn run(mut spec: Spec, controls: Receiver<Control>, mut send: impl FnMut(Event) -> bool) -> Result<End, String> {
-    let id = spec.id.clone();
-    execute(&mut spec, &controls, &mut send).map_err(|e| format!("Cannot run {id}. {e}"))
+#[derive(Debug)]
+pub enum RunError {
+    BeforeLaunch(String),
+    Unconfirmed(String),
 }
 
-fn execute(spec: &mut Spec, controls: &Receiver<Control>, send: &mut impl FnMut(Event) -> bool) -> io::Result<End> {
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BeforeLaunch(reason) | Self::Unconfirmed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+/// Dropping the control sender or returning false detaches. The next engine can reopen the same run.
+pub fn run_checked(
+    mut spec: Spec,
+    controls: Receiver<Control>,
+    mut send: impl FnMut(Event) -> bool,
+) -> Result<End, RunError> {
+    // The platform sets this immediately after spawning, before even reading the creation time.
+    let mut launched = spec.resume.is_some();
+    execute(&mut spec, &controls, &mut send, &mut launched).map_err(|error| {
+        let reason = format!("Cannot run {}. {error}", spec.id);
+        if launched { RunError::Unconfirmed(reason) } else { RunError::BeforeLaunch(reason) }
+    })
+}
+
+fn execute(
+    spec: &mut Spec,
+    controls: &Receiver<Control>,
+    send: &mut impl FnMut(Event) -> bool,
+    launched: &mut bool,
+) -> io::Result<End> {
     check_folder(&spec.folder)?;
     if let Some(home) = command::replay_home()?
         && !spec.folder.canonicalize()?.starts_with(home)
@@ -390,7 +414,7 @@ fn execute(spec: &mut Spec, controls: &Receiver<Control>, send: &mut impl FnMut(
         }
         None => {
             usage = usage::Monitor::open(spec)?;
-            Some(spec.launch(&mut requests)?)
+            Some(spec.launch(&mut requests, launched, &mut usage)?)
         }
     };
     let exit = if process.is_none() { recovery::restore(spec)? } else { None };

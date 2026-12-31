@@ -17,14 +17,17 @@ pub use launch::check_mode;
 use monitor::Monitor;
 
 use crate::shared::{Result, history, now};
+#[cfg(test)]
+use comsolq_engine::runs::worker::End;
 use comsolq_engine::runs::worker::remote::{Link, run as follow};
-use comsolq_engine::runs::worker::{self, Control, End, Event};
+use comsolq_engine::runs::worker::{self, Control, Event, RunError};
 use comsolq_engine::schedule::{Inputs, Start};
 use comsolq_shared::State;
 use rusqlite::{Connection, Transaction, params};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 pub(crate) fn record(tx: &Transaction, id: &str, kind: &str, message: &str) -> Result<()> {
     let by = history::By { who: "engine", command: None };
@@ -52,7 +55,7 @@ struct Active {
 
 impl Active {
     fn signal(&mut self, keep: bool, stop: Option<bool>) {
-        // A disconnected worker has already sent its end, possibly still waiting in the inbox.
+        // The database keeps the latest requests even when a controller is detached.
         if self.keep != keep {
             let _ = self.controls.send(Control::Keep(keep));
             self.keep = keep;
@@ -81,7 +84,7 @@ impl Notice {
     }
 
     pub fn needs_retry(&self) -> bool {
-        self.cursor.is_some() || matches!(self.update, Update::End(_))
+        self.cursor.is_some() || matches!(self.update, Update::End(_) | Update::Unconfirmed { .. })
     }
 }
 
@@ -110,6 +113,32 @@ impl Workers {
             } else {
                 None
             };
+            self.attach(run, link, send.clone());
+        }
+        Ok(())
+    }
+
+    /// A detached controller leaves its booking in place while the actor waits to rejoin it.
+    pub fn reattach(&mut self, db: &Connection, send: impl Fn(Notice) -> bool + Clone + Send + 'static) -> Result<()> {
+        let now = Instant::now();
+        let due: Vec<_> = self
+            .active
+            .iter()
+            .filter_map(|(&attempt, active)| active.monitor.retry_at.filter(|&at| at <= now).map(|_| attempt))
+            .collect();
+        for attempt in due {
+            let mut run = launch::resume(db, attempt)?;
+            let link = if run.monitor.remote {
+                let Some(link) = self.links.get(&run.monitor.machine) else { continue };
+                Some(link.clone())
+            } else {
+                None
+            };
+            let prior = &self.active[&attempt].monitor;
+            run.monitor.unconfirmed.clone_from(&prior.unconfirmed);
+            run.monitor.retry_delay = prior.retry_delay;
+            run.monitor.cap = prior.cap;
+            run.monitor.freeze = prior.freeze;
             self.attach(run, link, send.clone());
         }
         Ok(())
@@ -159,8 +188,12 @@ impl Workers {
         if let Some(mb) = active.monitor.cap {
             let _ = active.controls.send(Control::Cap(mb));
         }
+        if let Some(freeze) = active.monitor.freeze {
+            let _ = active.controls.send(Control::Freeze(freeze));
+        }
         active.signal(spec.keep_model, stop.or_else(|| active.monitor.pressure_stop.then_some(true)));
         self.active.insert(attempt, active);
+        let resume = spec.resume.is_some();
         let post = send.clone();
         let result = thread::Builder::new().name(spec.id.clone()).spawn(move || {
             let run = || match link {
@@ -171,27 +204,28 @@ impl Workers {
                         spec,
                         receive,
                         heard,
-                        |error| post(Notice::local(attempt, Update::DeliveryBlocked(error))),
+                        |issue| post(Notice::local(attempt, issue)),
                         |record| remote::ingest(attempt, &group, record, &post),
                     )
                     .map(|()| None)
                 }
-                None => {
-                    worker::run(spec, receive, |event| post(Notice::local(attempt, Update::Event(event)))).map(Some)
-                }
+                None => worker::run_checked(spec, receive, |event| post(Notice::local(attempt, Update::Event(event))))
+                    .map(Some),
             };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-                .unwrap_or_else(|_| Err("The worker stopped unexpectedly. Check the run folder.".into()));
-            let end = match result {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| {
+                Err(RunError::Unconfirmed("The worker stopped unexpectedly. Check the run folder.".into()))
+            });
+            let result = match result {
                 Ok(None) => return,
-                Ok(Some(end)) => end,
-                Err(error) => End { error: Some(error), ..End::default() },
+                Ok(Some(end)) => Ok(end),
+                Err(error) => Err(error),
             };
-            post(Notice::local(attempt, Update::End(end)));
+            post(Notice::local(attempt, Update::outcome(result)));
         });
         if let Err(e) = result {
-            let end = End { error: Some(format!("Cannot start a worker. {e}")), ..End::default() };
-            send(Notice::local(attempt, Update::End(end)));
+            let reason = format!("Cannot start a worker. {e}");
+            let error = if resume { RunError::Unconfirmed(reason) } else { RunError::BeforeLaunch(reason) };
+            send(Notice::local(attempt, Update::outcome(Err(error))));
         }
     }
 
@@ -229,14 +263,27 @@ impl Workers {
         };
         // Keep the in-memory readings at the same boundary as the durable cursor on a failed write.
         let mut monitor = active.monitor.clone();
-        let change = if let Update::Event(Event::Usage(sample)) = &notice.update {
+        let mut change = if let Update::Unconfirmed { reason, detached } = &notice.update {
+            if *detached {
+                monitor.retry_delay = (monitor.retry_delay * 2).clamp(Duration::from_secs(1), Duration::from_secs(60));
+                monitor.retry_at = Some(Instant::now() + monitor.retry_delay);
+                monitor.sample = None;
+                monitor.sample_ms = None;
+            }
+            if monitor.unconfirmed.as_ref() == Some(reason) {
+                Change::None
+            } else {
+                monitor.unconfirmed = Some(reason.clone());
+                events::apply(&tx, attempt, &notice.update, time, false)?
+            }
+        } else if let Update::Event(Event::Usage(sample)) = &notice.update {
             let current = if monitor.remote {
                 self.samples.get(&monitor.machine).and_then(|s| s.gpu_used_mb)
             } else {
                 self.gpu_now
             };
             let gpu = sample.gpu_mb.or_else(|| monitor.gpu(current));
-            monitor.read_usage(&tx, attempt, sample, gpu, std::time::Instant::now(), time)?
+            monitor.read_usage(&tx, attempt, sample, gpu, Instant::now(), time)?
         } else {
             let mut change = events::apply(&tx, attempt, &notice.update, time, notice.cursor.is_some())?;
             if !matches!(change, Change::None) {
@@ -252,6 +299,13 @@ impl Workers {
             }
             change
         };
+        // A rejoined worker reports its identity and usage before attempting a pending stop.
+        if matches!(notice.update, Update::Event(_)) && active.stop.is_none() && !monitor.pressure_stop {
+            monitor.retry_delay = Duration::ZERO;
+            if monitor.unconfirmed.take().is_some() {
+                change = Change::Stage;
+            }
+        }
         tx.commit()?;
         active.monitor = monitor;
         if let Some(cursor) = &notice.cursor {

@@ -14,6 +14,7 @@ pub(super) struct Journal {
     pub finished: bool,
     pub identity: Option<(u32, u64)>,
     failed: Option<String>,
+    pub detached: Option<String>,
 }
 
 impl Journal {
@@ -24,7 +25,8 @@ impl Journal {
         }
         let file = paths::open_checked(&path, true)?;
         let mut reader = BufReader::new(file.try_clone()?);
-        let mut journal = Self { file, offsets: vec![0], finished: false, identity: None, failed: None };
+        let mut journal =
+            Self { file, offsets: vec![0], finished: false, identity: None, failed: None, detached: None };
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -82,7 +84,14 @@ impl Journal {
             }
             return Ok(());
         }
-        self.write(update).inspect_err(|error| self.failed = Some(format!("Cannot save a run event. {error}")))
+        self.write(update).map_err(|error| {
+            // A partial write can leave the file ahead of the index. Refuse reads and receipts until reopen.
+            let reason = format!(
+                "Cannot save a run event. Check storage on the helper computer, then restart the helper to reopen the saved journal. {error}"
+            );
+            self.failed = Some(reason.clone());
+            io::Error::new(error.kind(), reason)
+        })
     }
 
     fn write(&mut self, update: Update) -> io::Result<()> {

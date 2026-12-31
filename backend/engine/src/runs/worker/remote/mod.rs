@@ -11,7 +11,7 @@ mod tests;
 pub use client::{Link, ack, run};
 pub use server::Server;
 
-use super::{Control, End, Event, Spec, command, paths};
+use super::{Control, End, Event, RunError, Spec, command, paths};
 use crate::runs::transfer::Manifest;
 use comsolq_shared::queue::Param;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,22 @@ pub enum Update {
     /// The queue could not save the helper's files. This never advances the journal.
     #[serde(skip)]
     DeliveryBlocked(String),
+    /// A local observation. Only a numbered worker event can confirm a remote end.
+    #[serde(skip)]
+    Unconfirmed {
+        reason: String,
+        detached: bool,
+    },
+}
+
+impl Update {
+    pub fn outcome(result: Result<End, RunError>) -> Self {
+        match result {
+            Ok(end) => Self::End(end),
+            Err(RunError::BeforeLaunch(error)) => Self::End(End { error: Some(error), ..End::default() }),
+            Err(RunError::Unconfirmed(reason)) => Self::Unconfirmed { reason, detached: true },
+        }
+    }
 }
 
 // Only the random part of the queue's process group is portable.

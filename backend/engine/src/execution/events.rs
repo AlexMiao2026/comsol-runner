@@ -28,6 +28,11 @@ pub(super) fn save(db: &mut rusqlite::Connection, attempt: i64, update: &Update)
     Ok(change)
 }
 
+pub(super) fn confirmation(reason: &str, stopping: bool) -> String {
+    let what = if stopping { "The stop" } else { "The worker's status" };
+    format!("{what} needs confirmation. {reason} The queue will check again.")
+}
+
 pub(super) fn apply(tx: &Transaction, attempt: i64, update: &Update, time: i64, receipt: bool) -> Result<Change> {
     let Some((id, stage)) = tx
         .query_row(
@@ -58,6 +63,16 @@ pub(super) fn apply(tx: &Transaction, attempt: i64, update: &Update, time: i64, 
         }
         Update::Event(Event::Collecting) if stage == "start" || stage == "run" => advance(tx, attempt, &id, "collect")?,
         Update::Event(_) => Change::None,
+        Update::Unconfirmed { reason, .. } => {
+            let stopping = tx.query_row(
+                "SELECT j.state='stopping' OR c.pressure_stop IS NOT NULL FROM run_control c
+                 JOIN attempt a ON a.id=c.attempt_id JOIN job j ON j.id=a.job_id WHERE a.id=?",
+                [attempt],
+                |r| r.get(0),
+            )?;
+            record(tx, &id, "warning", &format!("{id} {}", confirmation(reason, stopping)))?;
+            Change::Stage
+        }
         Update::DeliveryBlocked(error) => {
             record(
                 tx,

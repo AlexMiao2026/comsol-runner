@@ -275,22 +275,26 @@ fn an_automatic_retry_can_move_to_a_larger_computer() -> Result<()> {
     Ok(())
 }
 
+fn replay_job(tmp: &tempfile::TempDir, source: &[u8]) -> Result<(Connection, std::path::PathBuf)> {
+    let folder = tmp.path().join("J2");
+    for path in ["original", "other/J2.3", "results", "model", "logs"] {
+        fs::create_dir_all(folder.join(path))?;
+    }
+    fs::write(folder.join("original/Clip.java"), source)?;
+    fs::write(folder.join("other/J2.3/Clip.class"), [&[0xca, 0xfe, 0xba, 0xbe][..], source].concat())?;
+    let db = completed_siblings()?;
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+    add_helper(&db)?;
+    register(&db)?;
+    Ok((db, folder))
+}
+
 #[test]
 #[ignore = "needs the replay program; run by host regression"]
 fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Result<()> {
     let home = comsolq_engine::runs::command::required_replay_home()?;
     let tmp = tempfile::tempdir_in(home)?;
-    let folder = tmp.path().join("J2");
-    for path in ["original", "other/J2.3", "results", "model", "logs"] {
-        fs::create_dir_all(folder.join(path))?;
-    }
-    let source = b"//RUN kind load\n//RUN out force.csv\n";
-    fs::write(folder.join("original/Clip.java"), source)?;
-    fs::write(folder.join("other/J2.3/Clip.class"), [&[0xca, 0xfe, 0xba, 0xbe][..], source].concat())?;
-    let mut db = completed_siblings()?;
-    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
-    add_helper(&db)?;
-    register(&db)?;
+    let (mut db, folder) = replay_job(&tmp, b"//RUN kind load\n//RUN out force.csv\n")?;
     let transfers = Transfers::default();
     let server = Server::new(tmp.path().join("helper"), Default::default(), transfers.clone())?;
     let (ack, received) = mpsc::channel();
@@ -425,5 +429,84 @@ fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Resul
     assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE job_id='J2.3'", [], |r| r.get::<_, i64>(0))?, 1);
     assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, i64>(0))?, 1);
     again.close();
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs the replay program; run by host regression"]
+fn replay_refused_stop_keeps_the_same_worker_and_booking() -> Result<()> {
+    let tmp = tempfile::tempdir_in(comsolq_engine::runs::command::required_replay_home()?)?;
+    let (mut db, _) = replay_job(&tmp, b"//RUN kind sweep\n//RUN out force.csv\n//REPLAY slow\n")?;
+    let transfers = Transfers::default();
+    let server = Server::new(tmp.path().join("helper"), Default::default(), transfers.clone())?;
+    let (peer, _other) = pair(move |peer, method, data| {
+        if method.starts_with("transfer.") { transfers.handle(method, data) } else { server.handle(peer, method, data) }
+    })?;
+    let mut workers = Workers::default();
+    link(&mut workers, Some(peer.clone()))?;
+    let (tx, rx) = mpsc::channel();
+    let computer = settings::Computer::read()?;
+    let initial = state(&db, &computer)?;
+    let start = Start { gpu: true, ..request() };
+    assert!(workers.start(&mut db, &initial, &inputs(), &start, move |notice| tx.send(notice).is_ok())?);
+    let first = rx.recv_timeout(WAIT)?;
+    assert!(matches!(first.update, Update::Event(Event::Started { .. })), "{:?}", first.update);
+    let run = launch::recover(&db)?.pop().unwrap();
+    let key = run.spec.group.split("comsolq-").last().unwrap();
+    let dir = tmp.path().join("helper/.remote").join(key);
+    // The reader is waiting for the first commit. Refuse the next write without closing the link.
+    let controls = dir.join("controls.json");
+    let saved = dir.join("saved.json");
+    fs::rename(&controls, &saved)?;
+    fs::create_dir(&controls)?;
+    db.execute("UPDATE job SET state='stopping' WHERE id='J2.3'", [])?;
+    workers.signal(&db)?;
+    workers.update(&mut db, &first)?;
+    let mut heard = 1;
+    let warning = loop {
+        let next = rx.recv_timeout(WAIT)?;
+        if next.cursor.is_none() {
+            break next;
+        }
+        workers.update(&mut db, &next)?;
+        heard += 1;
+    };
+    workers.update(&mut db, &warning)?;
+    assert!(peer.alive());
+    assert!(!fs::read_to_string(dir.join("events.jsonl"))?.contains("\"End\""));
+    fs::remove_dir(&controls)?;
+    fs::rename(saved, controls)?;
+    assert!(workers.busy(), "A refused stop ended a live worker. {:?}", warning.update);
+    let pending = launch::recover(&db)?.pop().unwrap();
+    assert_eq!(pending.attempt, run.attempt);
+    assert_eq!(pending.spec.group, run.spec.group);
+    assert_eq!(pending.heard, heard);
+    assert_eq!(pending.stop, Some(false));
+    assert!(pending.spec.gpu);
+    let mut current = state(&db, &computer)?;
+    workers.account(&mut current, &mut inputs(), &computer);
+    assert!(current.machine("lab").unwrap().gpu_in_use);
+    let job = current.jobs.iter().find(|j| j.id == "J2.3").unwrap();
+    assert_eq!((job.cores, job.memory), (Some(start.cores), Some(start.memory)));
+    assert!(job.warning.contains("stop needs confirmation"), "{}", job.warning);
+    assert!(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM event WHERE kind='warning' AND text LIKE '%stop%confirm%')",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    let messages =
+        |db: &Connection| db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, i64>(0));
+    assert_eq!(messages(&db)?, 0);
+    while workers.busy() {
+        let next = rx.recv_timeout(WAIT)?;
+        assert!(!matches!(next.update, Update::Event(Event::Started { .. })));
+        if let Update::End(end) = &next.update {
+            assert!(end.stopped, "{end:?}");
+        }
+        workers.update(&mut db, &next)?;
+    }
+    assert_eq!(messages(&db)?, 1);
+    assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE job_id='J2.3'", [], |r| r.get::<_, i64>(0))?, 1);
+    peer.close();
     Ok(())
 }

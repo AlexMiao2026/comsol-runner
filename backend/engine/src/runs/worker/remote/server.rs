@@ -1,9 +1,9 @@
 //! The first saved controls authorize one start. Later connections only recover that attempt.
 use super::journal::Journal;
-use super::{Batch, Control, End, Order, Prepared, Read, Record, Update, check_key, command, files, paths};
+use super::{Batch, Control, Order, Prepared, Read, Record, Update, check_key, command, files, paths};
 use crate::relay::Peer;
 use crate::runs::transfer::Transfers;
-use crate::runs::worker::{self, Requests, check_folder, ensure_folder, open_regular};
+use crate::runs::worker::{self, Requests, RunError, check_folder, ensure_folder, open_regular};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -243,6 +243,19 @@ impl Attempt {
     }
 
     fn attach(&mut self, helper: &Helper, resume: bool) -> io::Result<()> {
+        if let Err(error) = self.spawn(helper, resume) {
+            let reason = format!("Cannot start a helper worker. {error}");
+            let mut journal = self.journal.lock().unwrap();
+            if resume {
+                journal.detached = Some(reason);
+            } else {
+                journal.append(Update::outcome(Err(RunError::BeforeLaunch(reason))))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn(&mut self, helper: &Helper, resume: bool) -> io::Result<()> {
         let mut spec = self.order.local(&self.dir, &helper.comsol)?;
         let (tx, rx) = mpsc::channel();
         let requests = &self.saved.requests;
@@ -271,23 +284,28 @@ impl Attempt {
             let solve = || {
                 if !resume {
                     for name in ["logs", "results", "model"] {
-                        ensure_folder(&spec.folder.join(name)).map_err(|e| e.to_string())?;
+                        ensure_folder(&spec.folder.join(name)).map_err(|e| RunError::BeforeLaunch(e.to_string()))?;
                     }
-                    if files::inputs(&spec).map_err(|e| e.to_string())? != inputs {
-                        return Err("The staged files do not match the job.".into());
+                    if files::inputs(&spec).map_err(|e| RunError::BeforeLaunch(e.to_string()))? != inputs {
+                        return Err(RunError::BeforeLaunch("The staged files do not match the job.".into()));
                     }
                 }
-                worker::run(spec, rx, |event| {
+                worker::run_checked(spec, rx, |event| {
                     journal.upgrade().is_some_and(|j| j.lock().unwrap().append(Update::Event(event)).is_ok())
                 })
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(solve))
-                .unwrap_or_else(|_| Err("The helper worker stopped unexpectedly.".into()));
-            let end = result.unwrap_or_else(|error| End { error: Some(error), ..End::default() });
-            if let Some(journal) = journal.upgrade()
-                && let Err(error) = journal.lock().unwrap().append(Update::End(end))
-            {
-                eprintln!("Cannot save the end of the run. {error}");
+                .unwrap_or_else(|_| Err(RunError::Unconfirmed("The helper worker stopped unexpectedly.".into())));
+            if let Some(journal) = journal.upgrade() {
+                let mut journal = journal.lock().unwrap();
+                match Update::outcome(result) {
+                    Update::Unconfirmed { reason, .. } => journal.detached = Some(reason),
+                    end => {
+                        if let Err(error) = journal.append(end) {
+                            eprintln!("Cannot save the end of the run. {error}");
+                        }
+                    }
+                }
             }
         })?;
         Ok(())
@@ -307,8 +325,9 @@ impl Attempt {
                 self.download = Some(helper.transfers.outgoing(&spec.folder, list).map_err(io::Error::other)?);
             }
         }
-        if !finished && read.serial > self.saved.serial {
-            let first = self.saved.serial == 0;
+        let changed = !finished && read.serial > self.saved.serial;
+        let first = self.saved.serial == 0;
+        if changed {
             if first {
                 let spec = self.order.local(&self.dir, &helper.comsol)?;
                 check_folder(&spec.folder)?;
@@ -323,6 +342,14 @@ impl Attempt {
             let saved = Saved { serial: read.serial, requests };
             save(&self.dir, "controls.json", &saved)?;
             self.saved = saved;
+        }
+        // Commit an escalation before rejoining. A failed save must leave the previous reason intact.
+        let detached = self.journal.lock().unwrap().detached.take();
+        if let Some(reason) = detached {
+            self.attach(helper, true)?;
+            return Err(io::Error::other(reason));
+        }
+        if changed {
             if first {
                 self.attach(helper, false)?;
             } else if let Some(tx) = &self.controls {

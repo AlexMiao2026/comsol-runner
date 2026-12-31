@@ -12,8 +12,8 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, FILETIME, GetLastError, HANDLE,
+    HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, IsProcessInJob, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
@@ -95,7 +95,7 @@ pub struct Run {
 impl Run {
     /// Both output streams go to a new file. Only this run may use the job name.
     pub fn start(program: &Path, args: &[OsString], folder: &Path, output: &Path, job_name: &str) -> io::Result<Self> {
-        Self::start_with_cap(program, args, folder, output, job_name, None)
+        Self::start_with_cap(program, args, folder, output, job_name, None, &mut false)
     }
 
     pub(super) fn start_with_cap(
@@ -105,6 +105,7 @@ impl Run {
         output: &Path,
         job_name: &str,
         cap: Option<u64>,
+        launched: &mut bool,
     ) -> io::Result<Self> {
         let name = wide(job_name)?;
         if job_name.is_empty() {
@@ -125,13 +126,8 @@ impl Run {
         // SAFETY: The job and its name are still live. The new handle is ours.
         let pin = unsafe { own(OpenJobObjectW(JOB_OBJECT_QUERY, 1, name.as_ptr()))? };
         let (pid, process) = launch(program, args, folder, output, &job, Some(&pin))?;
-        let created = match creation_time(&process) {
-            Ok(time) => time,
-            Err(error) => {
-                end_job(&job)?;
-                return Err(error);
-            }
-        };
+        *launched = true;
+        let created = creation_time(&process)?;
         Ok(Self { identity: Identity { pid, created, job: job_name.into() }, process, job })
     }
 
@@ -147,29 +143,35 @@ impl Run {
     }
 
     pub fn reopen(identity: &Identity) -> io::Result<Self> {
-        let name = wide(&identity.job)?;
-        // Keep the same process handle for all checks and the wait, even if the process exits in between.
-        // SAFETY: Both calls give us new handles or null. The job name stays live and is terminated.
-        let (process, job) = unsafe {
-            let access = JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE | JOB_OBJECT_SET_ATTRIBUTES;
-            let job = own(OpenJobObjectW(access, 0, name.as_ptr()))?;
-            if empty(&job)? {
-                return Err(io::ErrorKind::NotFound.into());
+        Self::recover(identity)?.ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    pub(super) fn recover(identity: &Identity) -> io::Result<Option<Self>> {
+        let Some(job) = open_job(&identity.job)? else {
+            // A Local job from a different login session may be invisible here.
+            if still_running(identity)? {
+                return Err(io::Error::other("The saved process is running but its Windows job is unavailable."));
             }
-            let process = own(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, identity.pid))?;
-            (process, job)
+            return Ok(None);
         };
-        let mut member = 0;
-        // SAFETY: Both handles allow queries and the output is a writable BOOL.
-        check(unsafe { IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut member) })?;
-        if member == 0 || creation_time(&process)? != identity.created {
+        let run = Self::member(job, &identity.job, identity.pid)?;
+        if run.identity.created != identity.created {
             return Err(io::Error::other("The process does not match the saved run."));
         }
-        let run = Self { identity: identity.clone(), process, job };
-        if run.poll()?.is_ready() {
-            return Err(io::ErrorKind::NotFound.into());
+        Ok(run.poll()?.is_pending().then_some(run))
+    }
+
+    fn member(job: OwnedHandle, group: &str, pid: u32) -> io::Result<Self> {
+        // Keep both handles through the checks and the wait. A PID can be reused.
+        let process = open_process(pid)?;
+        let mut member = 0;
+        // SAFETY: Both handles are live and the output is a writable BOOL.
+        check(unsafe { IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut member) })?;
+        if member == 0 {
+            return Err(io::Error::other("The process is outside the saved Windows job."));
         }
-        Ok(run)
+        let created = creation_time(&process)?;
+        Ok(Self { identity: Identity { pid, created, job: group.into() }, process, job })
     }
 
     pub fn identity(&self) -> &Identity {
@@ -224,6 +226,38 @@ impl Run {
             _ => Ok(Poll::Pending),
         }
     }
+}
+
+fn open_process(pid: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: A successful open gives us a new handle with query and wait access only.
+    unsafe { own(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)) }
+}
+
+fn still_running(identity: &Identity) -> io::Result<bool> {
+    let process = match open_process(identity.pid) {
+        Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return Ok(false),
+        result => result?,
+    };
+    if creation_time(&process)? != identity.created {
+        return Ok(false);
+    }
+    // SAFETY: This is the same process handle used to verify the saved creation time.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+        WAIT_TIMEOUT => Ok(true),
+        WAIT_OBJECT_0 => Ok(false),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+fn open_job(group: &str) -> io::Result<Option<OwnedHandle>> {
+    let name = wide(group)?;
+    let access = JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE | JOB_OBJECT_SET_ATTRIBUTES;
+    // SAFETY: The terminated name stays live and the returned handle is ours.
+    let job = match unsafe { own(OpenJobObjectW(access, 0, name.as_ptr())) } {
+        Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => return Ok(None),
+        result => result?,
+    };
+    Ok((!empty(&job)?).then_some(job))
 }
 
 fn empty(job: &OwnedHandle) -> io::Result<bool> {
@@ -484,6 +518,7 @@ mod tests {
             &folder.path().join("family.log"),
             &group,
             Some(256),
+            &mut false,
         )?;
         // SAFETY: Only our descendant signals the event, after committing its test data.
         assert_eq!(unsafe { WaitForSingleObject(ready.as_raw_handle(), 5000) }, WAIT_OBJECT_0);

@@ -2,6 +2,7 @@
 use super::{Batch, Control, End, Order, Prepared, Read, Record, Spec, Update, files, token};
 use crate::relay::{Error, Peer};
 use crate::runs::transfer;
+use crate::runs::worker::{Event, RunError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -36,28 +37,28 @@ impl Link {
 enum Failure {
     Retry,
     Blocked(String),
-    Stop(String),
+    Refused(String),
 }
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         match error {
             Error::Closed | Error::Timeout | Error::Busy => Self::Retry,
-            _ => Self::Stop(error.to_string()),
+            _ => Self::Refused(error.to_string()),
         }
     }
 }
 
 fn call<T: DeserializeOwned>(peer: &Peer, method: &str, body: Value) -> Result<T, Failure> {
     let value = peer.call_checked(method, body, TIMEOUT)?;
-    serde_json::from_value(value).map_err(|e| Failure::Stop(e.to_string()))
+    serde_json::from_value(value).map_err(|e| Failure::Refused(e.to_string()))
 }
 
 fn transfer_error(peer: &Peer, message: String) -> Failure {
     if !peer.alive() || message == Error::Timeout.to_string() || message == Error::Busy.to_string() {
         Failure::Retry
     } else {
-        Failure::Stop(message)
+        Failure::Refused(message)
     }
 }
 
@@ -69,6 +70,8 @@ struct Follow<'a> {
     after: u64,
     serial: u64,
     finished: bool,
+    possible_launch: bool,
+    identity: Option<(u32, u64)>,
 }
 
 impl Follow<'_> {
@@ -88,13 +91,19 @@ impl Follow<'_> {
         }
     }
 
-    fn wait(&mut self, delay: Duration) -> bool {
+    fn wait(&mut self, delay: Duration, backoff: bool) -> bool {
         let start = Instant::now();
         loop {
             match self.controls.recv_timeout(delay.saturating_sub(start.elapsed())) {
-                // Controls cannot change a finished run or shorten the delay between downloads.
-                Ok(_) if self.finished && start.elapsed() < delay => continue,
-                Ok(control) => self.queue(control),
+                Ok(control) => {
+                    if !self.finished {
+                        self.queue(control);
+                    }
+                    // Repeated cap changes must not turn a refused request into a busy loop.
+                    if backoff && start.elapsed() < delay {
+                        continue;
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => return false,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -104,16 +113,16 @@ impl Follow<'_> {
 
     fn deliver(&self, peer: &Peer, download: Option<&str>, end: &mut End) -> Result<(), Failure> {
         use transfer::PullError;
-        let list = files::outputs(self.spec, end).map_err(|e| Failure::Stop(e.to_string()))?;
+        let list = files::outputs(self.spec, end).map_err(|e| Failure::Refused(e.to_string()))?;
         if list.is_empty() {
             return Ok(());
         }
-        let download = download.ok_or_else(|| Failure::Stop("Missing files.".into()))?;
+        let download = download.ok_or_else(|| Failure::Refused("Missing files.".into()))?;
         let stage = self.spec.category("other").join(format!(".download-{}", self.order.key));
         let blocked = |error: std::io::Error| Failure::Blocked(error.to_string());
         if !stage.try_exists().map_err(blocked)? {
             transfer::pull_checked(peer, download, &stage, &list).map_err(|error| match error {
-                PullError::Invalid(message) => Failure::Stop(message),
+                PullError::Invalid(message) => Failure::Refused(message),
                 PullError::Relay(error) => error.into(),
                 PullError::Local(error) => blocked(error),
             })?;
@@ -123,11 +132,11 @@ impl Follow<'_> {
 
     fn session(&mut self, peer: &Peer, send: &mut impl FnMut(Record) -> bool) -> Result<(), Failure> {
         if peer.replay() != self.order.replay {
-            return Err(Failure::Stop(Error::Replay.to_string()));
+            return Err(Failure::Refused(Error::Replay.to_string()));
         }
-        let identity = self.spec.resume.filter(|id| *id != (0, 0));
-        let known = self.after > 0 || self.finished;
-        let prepared: Prepared = call(peer, "worker.prepare", json!([self.order, known, identity]))?;
+        let prepared: Prepared =
+            call(peer, "worker.prepare", json!([self.order, self.possible_launch, self.identity]))?;
+        self.possible_launch |= prepared.serial > 0;
         if let Some(upload) = prepared.upload {
             transfer::push(peer, &upload, &self.spec.folder, &self.order.inputs)
                 .map_err(|e| transfer_error(peer, e))?;
@@ -136,7 +145,8 @@ impl Follow<'_> {
         self.serial = self.serial.max(prepared.serial);
         while self.receive() {
             if !self.pending.is_empty() {
-                self.serial = self.serial.checked_add(1).ok_or_else(|| Failure::Stop("Too many controls.".into()))?;
+                self.serial =
+                    self.serial.checked_add(1).ok_or_else(|| Failure::Refused("Too many controls.".into()))?;
             }
             let request = Read {
                 key: self.order.key.clone(),
@@ -144,26 +154,35 @@ impl Follow<'_> {
                 serial: self.serial,
                 controls: self.pending.clone(),
             };
+            // The first read authorizes launch. A lost or refused reply proves nothing about the child.
+            self.possible_launch = true;
             let reply: Batch = call(peer, "worker.read", json!(request))?;
             self.pending.clear();
             let empty = reply.records.is_empty();
             for mut record in reply.records {
                 if record.sequence != self.after + 1 {
-                    return Err(Failure::Stop("The helper returned events out of sequence.".into()));
+                    return Err(Failure::Refused("The helper returned events out of sequence.".into()));
                 }
                 record.at_ms = record.at_ms.saturating_sub(peer.skew_ms());
                 if let Update::End(end) = &mut record.update {
                     self.finished = true;
                     self.deliver(peer, reply.download.as_deref(), end)?;
                 } else if self.finished {
-                    return Err(Failure::Stop("The helper changed the final event.".into()));
+                    return Err(Failure::Refused("The helper changed the final event.".into()));
+                }
+                if let Update::Event(Event::Started { pid, created }) = &record.update {
+                    let identity = (*pid, *created);
+                    if self.identity.is_some_and(|id| id != identity) {
+                        return Err(Failure::Refused("The helper returned a different process.".into()));
+                    }
+                    self.identity = Some(identity);
                 }
                 self.after = record.sequence;
                 if !send(record) || self.finished {
                     return Ok(());
                 }
             }
-            if empty && !self.wait(INTERVAL) {
+            if empty && !self.wait(INTERVAL, false) {
                 break;
             }
         }
@@ -178,34 +197,59 @@ pub fn run(
     spec: Spec,
     controls: Receiver<Control>,
     after: u64,
-    mut blocked: impl FnMut(String) -> bool,
+    mut report: impl FnMut(Update) -> bool,
     mut send: impl FnMut(Record) -> bool,
-) -> Result<(), String> {
-    let order = Order::from_spec(&spec).map_err(|e| e.to_string())?;
+) -> Result<(), RunError> {
+    let possible_launch = spec.resume.is_some() || after > 0;
+    let order = Order::from_spec(&spec).map_err(|e| {
+        if possible_launch { RunError::Unconfirmed(e.to_string()) } else { RunError::BeforeLaunch(e.to_string()) }
+    })?;
     let pending = vec![Control::Keep(spec.keep_model)];
-    let mut follow = Follow { spec: &spec, order, controls, pending, after, serial: 0, finished: false };
+    let mut follow = Follow {
+        spec: &spec,
+        order,
+        controls,
+        pending,
+        after,
+        serial: 0,
+        finished: false,
+        possible_launch,
+        identity: spec.resume.filter(|id| *id != (0, 0)),
+    };
     let mut delay = Duration::from_secs(1);
     let mut reported = None;
     while follow.receive() {
         let Some(peer) = link.wait() else { continue };
-        match follow.session(&peer, &mut send) {
+        let committed = follow.after;
+        let result = follow.session(&peer, &mut send);
+        if follow.after != committed {
+            delay = Duration::from_secs(1);
+            reported = None;
+        }
+        match result {
             Ok(()) => break,
-            Err(Failure::Stop(message)) => return Err(message),
-            Err(Failure::Blocked(message)) => {
-                // Read the same End again. A partial install may have moved some files already.
+            Err(Failure::Refused(message)) if !follow.possible_launch => {
+                return Err(RunError::BeforeLaunch(message));
+            }
+            Err(Failure::Retry) if !follow.wait(INTERVAL, true) => break,
+            Err(Failure::Retry) => {}
+            Err(Failure::Refused(message) | Failure::Blocked(message)) => {
                 if reported.as_ref() != Some(&message) {
-                    if !blocked(message.clone()) {
+                    let issue = if follow.finished {
+                        Update::DeliveryBlocked(message.clone())
+                    } else {
+                        Update::Unconfirmed { reason: message.clone(), detached: false }
+                    };
+                    if !report(issue) {
                         break;
                     }
                     reported = Some(message);
                 }
-                if !follow.wait(delay) {
+                if !follow.wait(delay, true) {
                     break;
                 }
                 delay = (delay * 2).min(Duration::from_secs(60));
             }
-            Err(Failure::Retry) if !follow.wait(INTERVAL) => break,
-            Err(Failure::Retry) => {}
         }
     }
     Ok(())

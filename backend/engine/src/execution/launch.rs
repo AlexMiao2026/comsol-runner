@@ -115,9 +115,13 @@ pub(super) fn recover(db: &Connection) -> Result<Vec<Run>> {
     let mut rows = query.query([])?;
     let mut runs = vec![];
     while let Some(row) = rows.next()? {
-        runs.push(read(db, row.get(0)?, true)?);
+        runs.push(resume(db, row.get(0)?)?);
     }
     Ok(runs)
+}
+
+pub(super) fn resume(db: &Connection, attempt: i64) -> Result<Run> {
+    read(db, attempt, true)
 }
 
 fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {

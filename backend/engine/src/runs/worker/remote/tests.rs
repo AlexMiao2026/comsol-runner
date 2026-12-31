@@ -171,7 +171,8 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         spec.clone(),
         rx,
         0,
-        |error| {
+        |issue| {
+            let Update::DeliveryBlocked(error) = issue else { panic!("{issue:?}") };
             assert!(error.contains("already exists"), "{error}");
             fs::rename(&conflict, tmp.path().join("saved")).unwrap();
             true
@@ -209,7 +210,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         spec.clone(),
         rx,
         last.sequence - 1,
-        |e| panic!("{e}"),
+        |e| panic!("{e:?}"),
         |record| {
             let Update::End(end) = record.update else { panic!("Repeated a committed event") };
             assert!(end.files.iter().any(|f| f.path == spec.relative("runner-1.log")));
@@ -251,7 +252,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
     fs::write(dir.join("controls.json"), serde_json::to_vec(&controls)?)?;
     let mut journal = journal::Journal::open(&dir)?;
     let (_tx, rx) = channel();
-    let detached = worker::run(local, rx, |event| {
+    let detached = worker::run_checked(local, rx, |event| {
         journal.append(Update::Event(event)).unwrap();
         false
     });
@@ -273,7 +274,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
         spec.clone(),
         rx,
         1,
-        |e| panic!("{e}"),
+        |e| panic!("{e:?}"),
         |record| {
             match record.update {
                 Update::Event(Event::Started { .. }) => panic!("Repeated the start after recovery."),
@@ -289,5 +290,106 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
     )?;
     assert!(found && ended);
     assert!(spec.category("model").join("partial.mph").is_file());
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs the replay program; run by host regression"]
+fn replay_only_a_fresh_prepare_refusal_can_end_an_attempt() -> Result {
+    let tmp = tempfile::tempdir_in(command::required_replay_home()?)?;
+    let mut spec = job(tmp.path(), false, "")?;
+    let link = Link::default();
+    let (tx, requests) = channel();
+    let (peer, _other) = Peer::pair(
+        |_, _, _| Err("No reverse calls.".into()),
+        move |_, method, body| {
+            tx.send((method.to_string(), body)).unwrap();
+            Err("The helper cannot find this attempt.".into())
+        },
+    );
+    link.set(Some(peer.clone()));
+    for resume in [None, Some((0, 0)), Some((12, 345))] {
+        spec.resume = resume;
+        let (_tx, rx) = channel();
+        let mut issues = Vec::new();
+        let result = run(
+            &link,
+            spec.clone(),
+            rx,
+            0,
+            |issue| {
+                issues.push(issue);
+                false
+            },
+            |_| panic!("A refusal cannot confirm a worker event."),
+        );
+        let (method, body) = requests.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(method, "worker.prepare");
+        assert_eq!(body[1], resume.is_some());
+        if resume.is_some() {
+            result?;
+            assert!(matches!(issues.as_slice(), [Update::Unconfirmed { detached: false, .. }]));
+        } else {
+            assert!(matches!(result, Err(RunError::BeforeLaunch(_))));
+            assert!(issues.is_empty());
+        }
+    }
+    peer.close();
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs the replay program; run by host regression"]
+fn replay_force_stop_reaches_a_worker_after_an_ordinary_stop_failed() -> Result {
+    let tmp = tempfile::tempdir_in(command::required_replay_home()?)?;
+    let spec = job(tmp.path(), false, "slow")?;
+    let helper = tmp.path().join("helper");
+    let dir = helper.join(".remote").join(token(&spec.group)?);
+    let status = Order::from_spec(&spec)?.local(&dir, Path::new(""))?.work.join(command::STATUS);
+    let transfers = Transfers::default();
+    let server = Server::new(helper, PathBuf::new(), transfers.clone())?;
+    let (peer, _other) = pair(server, transfers, None);
+    let link = Link::default();
+    link.set(Some(peer.clone()));
+    let (tx, rx) = channel();
+    let mut refused = false;
+    let mut started = false;
+    let mut ended = false;
+    run(
+        &link,
+        spec.clone(),
+        rx,
+        0,
+        |issue| {
+            let Update::Unconfirmed { reason, .. } = issue else { panic!("{issue:?}") };
+            assert!(reason.contains("Cannot ask COMSOL to stop"), "{reason}");
+            refused = true;
+            tx.send(Control::Kill).unwrap();
+            true
+        },
+        |record| {
+            match record.update {
+                Update::Event(Event::Started { .. }) => {
+                    assert!(!started);
+                    started = true;
+                    fs::create_dir(&status).unwrap();
+                    tx.send(Control::Stop).unwrap();
+                }
+                Update::End(end) => {
+                    assert!(end.stopped && !ended, "{end:?}");
+                    ended = true;
+                }
+                _ => {}
+            }
+            true
+        },
+    )?;
+    assert!(started && refused && ended);
+    assert!(status.is_dir(), "No repair should be needed to force a stop.");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("controls.json"))?)?;
+    assert_eq!(saved["requests"]["stop"], true);
+    assert_eq!(saved["requests"]["kill"], true);
+    assert!(!spec.category("results").join("tip.csv").exists());
+    peer.close();
     Ok(())
 }

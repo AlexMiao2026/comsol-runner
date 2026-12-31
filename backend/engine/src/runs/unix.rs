@@ -25,6 +25,24 @@ pub(super) struct Run {
     child: Option<Child>,
 }
 
+impl Drop for Run {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else { return };
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        // The monitor detached. Only this parent can reap its child, even if another monitor takes over.
+        let result = std::thread::Builder::new().name("wait for detached worker".into()).spawn(move || {
+            if let Err(error) = child.wait() {
+                eprintln!("Cannot wait for the detached worker. {error}");
+            }
+        });
+        if let Err(error) = result {
+            eprintln!("Cannot start a thread to wait for the detached worker. {error}");
+        }
+    }
+}
+
 struct Leader {
     created: u64,
     zombie: bool,
@@ -41,6 +59,7 @@ impl Run {
         output: &Path,
         job: &str,
         cap: Option<u64>,
+        launched: &mut bool,
     ) -> io::Result<Self> {
         if cap.is_some() {
             return Err(no_cap());
@@ -54,6 +73,7 @@ impl Run {
             .stdout(log)
             .process_group(0)
             .spawn()?;
+        *launched = true;
         let pid = child.id();
         let created = match leader(pid) {
             Ok(info) => info.created,
@@ -73,7 +93,7 @@ impl Run {
 
     pub(super) fn start_measurement(call: &super::command::Invocation, output: &Path, _: u64) -> io::Result<Self> {
         // The measurement worker watches resident memory on systems without a job cap.
-        Self::start_with_cap(&call.program, &call.args, &call.folder, output, "measure", None)
+        Self::start_with_cap(&call.program, &call.args, &call.folder, output, "measure", None, &mut false)
     }
 
     /// Keep the leader unreaped until the whole group has been signalled. Its PID cannot be reused.
@@ -103,10 +123,13 @@ impl Run {
         Ok(())
     }
 
-    pub fn reopen(identity: &Identity) -> io::Result<Self> {
+    pub fn recover(identity: &Identity) -> io::Result<Option<Self>> {
         let run = Self { identity: identity.clone(), child: None };
-        run.verify()?;
-        Ok(run)
+        match run.verify() {
+            Ok(_) => Ok(Some(run)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn verify(&self) -> io::Result<bool> {
@@ -206,4 +229,32 @@ fn leader(pid: u32) -> io::Result<Leader> {
     }
     let ticks = fields.get(19).and_then(|s| s.parse::<u64>().ok()).ok_or_else(invalid)?;
     Ok(Leader { created: ticks, zombie: fields[0] == "Z", frozen: fields[0] == "T" })
+}
+
+#[test]
+fn a_detached_worker_is_reaped_without_waiting_for_other_children() -> io::Result<()> {
+    use std::time::{Duration, Instant};
+
+    let folder = tempfile::tempdir()?;
+    let run = Run::start_with_cap(
+        Path::new("/bin/sleep"),
+        &["10".into()],
+        folder.path(),
+        &folder.path().join("worker.log"),
+        "detached-worker",
+        None,
+        &mut false,
+    )?;
+    let saved = run.identity().clone();
+    drop(run);
+    let mut other = Command::new("/bin/sh").args(["-c", "exit 17"]).spawn()?;
+    let mut recovered = Run::recover(&saved)?.expect("the worker is still running");
+    recovered.terminate()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while recovered.poll()?.is_pending() || leader(saved.pid).is_ok() {
+        assert!(Instant::now() < deadline, "the detached child was not reaped");
+        std::thread::park_timeout(Duration::from_millis(5));
+    }
+    assert_eq!(other.wait()?.code(), Some(17));
+    Ok(())
 }
