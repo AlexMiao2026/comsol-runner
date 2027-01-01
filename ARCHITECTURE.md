@@ -23,10 +23,20 @@ passes job rows and actions between them using the types in `backend/pages/src/s
 
 | | Queen | Jobs | Projects | Files | Settings | Shared code | Frame |
 |---|---|---|---|---|---|---|---|
-| `design/` | `queue/` | `jobs/` | `projects/` | `files/` | `settings/` | `shared/` | `index.html`, `shared/window.js` |
+| `design/` | `queue/` | `jobs/` | `projects/` | `files/` | `settings/` | `shared/` | `app.html`, `shared/window.js` |
 | `backend/pages/src/` | `queue/` | `jobs/` | `projects/` | `files/` | `settings/` | `shared/` | `window.rs`, `link.rs` |
 | `frontend/windows/src/` | `queue/` | `jobs/` | `projects/` | `files/` | `settings/` | `shared/` | `Window.tsx` |
 | `frontend/mac/` | `Queue/` | `Jobs/` | `Projects/` | `Files/` | `Settings/` | `Shared/` | `App/` |
+
+The design opens from disk. Each page folder has a single HTML layout named after its folder.
+[The window](design/app.html) loads the layouts once through local frames and keeps their controllers
+and the sample engine alive across page changes. Opening a page directly selects it in the same window.
+[The audit](design/index.html) changes the preview size and asks the window to measure its own layout.
+
+```text
+design/index.html -> app.html -> queue/queue.html, jobs/jobs.html, projects/projects.html,
+                                  files/files.html, settings/settings.html
+```
 
 Projects combines job rows and folder totals, and routes navigation through the frame.
 The engine and CLI group operations by domain. Queen and Jobs use the same queue and job commands.

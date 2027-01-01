@@ -41,7 +41,7 @@ Rust page before desktop drawing. Running files from two unrelated projects rema
 | Result | Where |
 |---|---|
 | requirements, design, roadmap | this folder |
-| the five pages to click through, on simulated data | [`design/index.html`](../design/index.html) |
+| the five pages to click through, on simulated data | [`design/app.html`](../design/app.html) |
 | database, tried out with 12,000 jobs | [`backend/engine/database/`](../backend/engine/database/README.md) |
 | guide, commands and example script for agents | [`docs/agents/`](../docs/agents/README.md) |
 | script that runs a model file, tried out | [`RunModel.java`](../backend/engine/src/runs/RunModel.java) |

@@ -5,77 +5,7 @@
   const { $, el, button, redraw, isActive, isWaiting, icon, send } = panel;
   const STATES = [["running", "running", runningNow], ["waiting", "queued", isWaiting], ["done", "done", (j) => j.state === "done"], ["failed", "failed", (j) => j.state === "failed"], ["stopped", "stopped", (j) => j.state === "stopped"]];
 
-  const queue = panel.addPage("queue", "Queen", `
-    <div class="queue-summary">
-      <div class="mast"><div class="intro"><h2>Queen</h2><label class="project-picker"><select id="projects" aria-label="Filter by project"></select></label></div><button type="button" id="pause-queue"></button></div>
-      <div id="counts" role="group" aria-label="Jobs by state"></div>
-    </div>
-    <div class="timeline-card">
-      <div class="timeline-top"><h2>Run timeline</h2><div id="history">
-    <button id="compress-idle" type="button" aria-pressed="false">Compress idle</button>
-    <div class="segments" role="group" aria-label="Zoom">
-      <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-      <select id="zoom" aria-label="Timeline range"></select>
-      <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
-    </div>
-    <div class="segments">
-      <button type="button" id="earlier" title="Earlier" aria-label="Earlier">←</button>
-      <button type="button" id="later" title="Later" aria-label="Later">→</button>
-      <button type="button" id="live-time">Live</button>
-    </div>
-  </div>
-</div>
-    <div id="tracks" role="group" aria-label="Run timeline">
-      <div class="scale">
-        <span class="computer-heading">Computer</span>
-        <button type="button" id="axis" aria-label="Zoom in on the time axis"></button>
-        <b id="now"></b><span class="next-heading" id="next-heading">Next up</span>
-      </div>
-      <div id="lanes"></div>
-    </div>
-    </div>
-    <div id="job-menu" class="priority-menu" role="menu" aria-label="Job actions" popover></div>
-
-    <div class="tools" id="tools">
-      <h2>Job queue</h2>
-      <button type="button" id="reset-filter" hidden></button>
-      <label class="search-jobs"><input type="search" id="find" placeholder="Find jobs" aria-label="Find jobs by name, file or value"></label>
-    </div>
-    <div class="tools" id="bulk" hidden></div>
-
-    <div id="list" class="table" role="table" aria-label="Job queue">
-      <div class="cells head" role="row">
-        <div role="columnheader"></div>
-        <div class="c-tick" role="columnheader"><input type="checkbox" id="tick-all" aria-label="Tick all shown queued jobs"></div>
-        <div class="c-id" role="columnheader">ID</div>
-        <div class="c-name" role="columnheader">Job</div>
-        <div class="c-project" role="columnheader">Project</div>
-        <div class="c-machine" role="columnheader">Platform</div>
-        <div class="c-cores" role="columnheader">CPU</div>
-        <div class="c-memory" role="columnheader">RAM</div>
-        <div class="c-gpu" role="columnheader">GPU</div>
-        <div class="c-priority" role="columnheader">Priority</div>
-        <div class="progress" role="columnheader">Status</div>
-        <div class="c-time" role="columnheader">Start time</div>
-        <div class="c-time" role="columnheader">End time</div>
-        <div class="c-time elapsed" role="columnheader">Elapsed</div>
-        <div class="c-act" role="columnheader"></div>
-      </div>
-      <div id="active" role="rowgroup"></div>
-      <div id="rows" role="rowgroup"></div>
-      <p class="none" id="no-jobs" hidden>No active or queued jobs.</p>
-      <div class="finished-heading">
-        <button type="button" class="small plain" id="toggle-finished" aria-controls="ended"></button>
-      </div>
-      <div id="ended" role="rowgroup">
-        <div id="ended-rows"></div>
-        <p class="none" id="no-ended" hidden>No finished jobs.</p>
-        <button type="button" class="small" id="older-runs" hidden>Show older runs</button>
-      </div>
-    </div>
-
-    <div id="drop-line" aria-hidden="true" hidden></div>
-    <div id="drop" role="status" hidden></div>`);
+  const queue = panel.page("queue");
 
   const selection = panel.makeSelection();
   const view = {

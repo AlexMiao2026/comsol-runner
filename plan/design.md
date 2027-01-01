@@ -1,7 +1,7 @@
 # Design
 
 This design updates the original [requirements](requirements.md). See the
-[interactive design](../design/index.html) on simulated data, the [database](../backend/engine/database/README.md),
+[interactive design](../design/app.html) on simulated data, the [database](../backend/engine/database/README.md),
 the [example script](../docs/agents/TipSweep.java), the
 [script for model files](../backend/engine/src/runs/RunModel.java) and the
 [standard cases](../backend/engine/src/memory/MemoryCases.java) for memory. The architecture describes
@@ -711,17 +711,17 @@ SQLite, opened only by the engine: tables, decisions and test results are in its
 
 ## Pages
 
-Both desktop windows follow the [V2 design](../design/index.html) with Projects
+Both desktop windows follow the [app preview](../design/app.html) with Projects
 between Jobs and Files. The sidebar lists pages and computers. Individual projects appear inside
 Projects. Every page has a plain dark header without artwork.
 
 | Page | Shows | What the owner does there |
 |---|---|---|
-| Queen | A shared timeline, active jobs, queued jobs and a collapsible Finished section. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
-| Jobs | A searchable list with its own status filter. The selected job shows its parameters, resources, progress and log. | reverse the list, inspect a batch run, edit a waiting job, stop or retry a run, show its files |
-| [Projects](../design/previews/Projects.png) | A searchable list and a detail pane like Jobs. The selected project shows counts by status, jobs and storage by category. | filter and sort projects, inspect a job, open Queen or Files filtered to this project |
-| [Files](../design/previews/Files.png) | A sortable file list with name, type, project, job, category, size, creation time and last change. Tree keeps the folder hierarchy and folder totals. | search, sort by any column, switch views with the same selection, copy paths, show in folder, [remove and undo](#cleaning) |
-| Settings | Timeline options, memory recording and a card for each computer with connection details, usage and limits. | choose a range and sample interval, change limits or folders, control the GPU and new jobs, connect or remove a helper |
+| [Queen](../design/queue/queue.html) | A shared timeline, active jobs, queued jobs and a collapsible Finished section. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
+| [Jobs](../design/jobs/jobs.html) | A searchable list with its own status filter. The selected job shows its parameters, resources, progress and log. | reverse the list, inspect a batch run, edit a waiting job, stop or retry a run, show its files |
+| [Projects](../design/projects/projects.html) | A searchable list and a detail pane like Jobs. The selected project shows counts by status, jobs and storage by category. | filter and sort projects, inspect a job, open Queen or Files filtered to this project |
+| [Files](../design/files/files.html) | A sortable file list with name, type, project, job, category, size, creation time and last change. Tree keeps the folder hierarchy and folder totals. | search, sort by any column, switch views with the same selection, copy paths, show in folder, [remove and undo](#cleaning) |
+| [Settings](../design/settings/settings.html) | Timeline options, memory recording and a card for each computer with connection details, usage and limits. | choose a range and sample interval, change limits or folders, control the GPU and new jobs, connect or remove a helper |
 
 - **Files** opens a page of 100 files, starting with the newest job number. Global sorts and
   searches can read more folders. Times come from the stored copy on the queue host when the

@@ -5,29 +5,7 @@
 
   const { $, el, machineIcon, button, setText, redraw, keyed, closedText, plural, gb, listed, send } = panel;
 
-  const page = panel.addPage("settings", "Settings", `
-    <aside class="settings-nav" aria-label="Settings sections">
-      <h3>Computers</h3>
-      <div id="machine-picks"></div>
-      <select id="pref-select" aria-label="Settings section"></select>
-      <button type="button" id="add-machine"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>Add a computer</button>
-      <h3>Preferences</h3>
-      <div id="preferences"></div>
-    </aside>
-    <div id="settings-detail" class="settings-detail">
-      <div id="machines"></div>
-      <div id="pref-detail"></div>
-        <form id="add-form" hidden>
-          <h2>Add a computer</h2>
-          <label class="field"><span>Name</span><input type="text" id="new-name" required maxlength="24" placeholder="Lab PC"></label>
-          <label class="field"><span>SSH address</span><input type="text" id="new-address" required spellcheck="false" placeholder="lab"></label>
-          <p>Use the address you use with SSH. The runner checks the computer and looks for COMSOL.</p>
-          <div class="buttons">
-            <button type="button" class="plain" id="add-cancel">Cancel</button>
-            <button type="submit" class="solid" id="add-connect">Connect</button>
-          </div>
-        </form>
-    </div>`);
+  const page = panel.page("settings");
 
   // ------------------------------------------------------------------ parts of a card
 

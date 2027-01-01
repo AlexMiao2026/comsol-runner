@@ -1,7 +1,7 @@
 # Panel, commands, progress and live updates
 
-Read on 2026-12-22 and compared with the [prototype](../../design/index.html) and [design](../../plan/design.md) of
-that day. **What became of it:** the [contradictions](#contradictions) were resolved the same day. The owner then
+These findings concern the prototype and plan of 2026-12-22. For current behavior, see
+[the app preview](../../design/app.html) and [the page specifications](../../plan/design.md#pages). **What became of it:** the [contradictions](#contradictions) were resolved the same day. The owner then
 asked for a desktop app with a dark panel and dragging, controlled mainly by commands. So the panel has drag to
 reorder, three priorities instead of four, no phone layout, and gets its state from the engine instead of polling.
 **[V]** vendor: the maker's documentation or a specification. **[A]** anecdote: user reports. **[M]**
@@ -104,13 +104,15 @@ every 5 s [V]. The SSH tunnel needs its own check for dead connections (`ServerA
 
 ## Contradictions
 
+The table records the old prototype. Its file names refer to that revision only.
+
 | Where | It says | Finding |
 |---|---|---|
 | design, Progress 5; `timeLeft` in `sample-feed.js` | 8 % with earlier runs, wider without | Wrong basis, see the table above [M] |
 | design, Commands, `wait` | 1 for failed or stopped | No code for a lost tunnel or "still running"; unattended Claude Code stops long waits [V] |
 | design, Commands, `watch` | progress as it happens | Every line is an event for Claude Code, for at most 30 min [V] |
 | design, Access | a token with every request | Rules out `EventSource`, not polling [N] |
-| `panel.js`, `index.html` | "It keeps running there", "Running jobs continue" | Cannot be known without contact [N] |
+| Original connection banner | "It keeps running there", "Running jobs continue" | Cannot be known without contact [N] |
 | `panel.js`, stop dialog | "Takes about 3 seconds" | Longer in a large factorization (design); later exports do not run ([run history](run-history.md)) [M] |
 | `panel.css`, phone layout | a phone can use the panel | The runner listens on `127.0.0.1` only; a phone has no tunnel [M] |
 | `panel.js`, empty queue | `submit … --kind --steps --out` | In the design these are lines in the script [M] |

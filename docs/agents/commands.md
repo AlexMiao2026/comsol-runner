@@ -753,7 +753,7 @@ covers a controlled engine restart on Windows.
 
 ## The pages as commands
 
-This maps the [interactive draft](../../design/index.html) to commands.
+This maps the [app preview](../../design/app.html) to commands.
 
 | On the page Queen | Command |
 |---|---|

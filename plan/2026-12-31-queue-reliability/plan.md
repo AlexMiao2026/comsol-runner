@@ -84,6 +84,6 @@ The [scheduler](../../backend/engine/src/schedule/mod.rs) retains the last faile
 
 ## Scope and checks
 
-Use the existing [page boundaries](../../ARCHITECTURE.md). For visible changes, update the [interactive design](../../design/index.html) first and keep commands and both windows in step. The existing [rerun guide](../../docs/agents/problems.md) already covers retrying named runs and submitting changed scripts. This plan adds no new batch action, workflow graph, build-style request ledger or automatic retry policy.
+Use the existing [page boundaries](../../ARCHITECTURE.md). For visible changes, update the [interactive design](../../design/app.html) first and keep commands and both windows in step. The existing [rerun guide](../../docs/agents/problems.md) already covers retrying named runs and submitting changed scripts. This plan adds no new batch action, workflow graph, build-style request ledger or automatic retry policy.
 
 For each implementation phase, preview the changed paths with `python3 -B tools/builder/test.py plan --paths <files>` and run the selected checks once. Record the run ID, evidence reused, time and outstanding checks. Use a new empty `COMSOLQ_HOME` for each engine scenario. Keep it for the intentional restart within that scenario. Use stand-ins for workers and helpers. Record any missing Windows or replay coverage separately. No live or remote solves are part of this plan.

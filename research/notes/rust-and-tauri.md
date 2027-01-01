@@ -13,7 +13,7 @@ Task Scheduler / launchd --starts--> engine --starts--> COMSOL (one job object o
 ```
 
 **Changed after this note was written:** the computer with the queue opens the SSH connection to every other
-one, not the Mac to Windows. And the app is one window with three pages, without an icon beside the clock and
+one, not the Mac to Windows. And the app is one window with [five pages](../../plan/design.md#pages), without an icon beside the clock and
 without notices. What stands below about these two is not used. The last table shows what else was
 [built differently](#built-differently).
 

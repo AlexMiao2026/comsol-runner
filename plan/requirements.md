@@ -3,7 +3,8 @@
 The owner answered the first questions on 2026-12-22. Still open are the licence type (Q1) and three
 questions that came up later (Q6 to Q8).
 The original requests are quoted below. The requirements also reflect the later approved
-[Queue design](../design/index.html). Everything marked **derived** was added from the run
+[five-page design](../design/app.html). The later approval adds Jobs and Projects to the
+three pages in the original requests below. Everything marked **derived** was added from the run
 history or the standing rules.
 
 ## What the owner asked for
@@ -58,7 +59,7 @@ differ from earlier ones.
 | User | Does |
 |---|---|
 | AI agents (Claude Code, Codex) on every computer, by command | submit, wait, read results, change priority and cores, stop |
-| The owner, on the three pages or by command | watch, change the order, stop, clean up files, set limits, add a computer |
+| The owner, on the five pages or by command | watch, change the order, stop, clean up files, set limits, add a computer |
 
 ## Requirements
 
@@ -70,11 +71,11 @@ differ from earlier ones.
 | R4 | 3 | Agents submit, set priority and cores, stop one, stop many. Try Cutoff, High, Medium and Low in that order, then submission order within each unless reordered. | Each action has a command with JSON output. A bulk stop ends exactly the selected jobs and leaves no COMSOL process behind. [Cutoff](design.md#cutoff) uses free capacity first, then interrupts only necessary lower-priority runs on one computer. Each stopped attempt remains visible when the job retries from scratch. |
 | R5 | 4 | Each job lists its output files in advance: data files or COMSOL exports. | Listed files arrive in the job's output folder. If one is missing or empty the job is reported as failed, even when COMSOL returns exit code 0. |
 | R6 | 5 | Live state and percentage. | A change reaches the panel and the agent within 3 seconds. Within an attempt the percentage never goes down, and for sweeps stays within 10 points of the real elapsed share. |
-| R7 | 5, 6, 7, 29, 30, 35, 36 | A desktop app with a dark background and exactly three pages: queue, files, settings. On Windows made with Tauri, on the Mac in native Swift. | It opens in a window of its own and stays usable in a narrow one. Text has at least 11 px and a contrast of 4.5:1. Both show the same and can do the same. |
+| R7 | 5, 6, 7, 29, 30, 35, 36 | A desktop app with a dark background and five pages including Queen, Jobs, Projects, Files and Settings. On Windows made with Tauri, on the Mac in native Swift. | It opens in a window of its own and stays usable in a narrow one. Text has at least 11 px and a contrast of 4.5:1. Both show the same and can do the same. |
 | R8 | 8 | A database keeps queue, history and measurements. | A power cut loses nothing that was reported as saved. With 12,000 jobs no question of the panel takes longer than 50 ms. |
 | R9 | 9 | Drag waiting rows to reorder them. Edit priority, cores, memory, computer and GPU in place. | The effect is shown before the job is dropped, applies within 3 seconds and can be undone until the job starts. All of it also works with the keyboard. |
 | R10 | 10, 11 | Measure CPU, memory and disk on every computer and the GPU on Windows, COMSOL apart from other programs. | Within a minute of another program taking 8 cores, starts respect the reduced capacity. When it ends, those cores can be used again. |
-| R11 | 12, 34 | Everything on the three pages has a command. | For each row of the [table](../docs/agents/commands.md#the-pages-as-commands), page and command have the same effect. |
+| R11 | 12, 34 | Everything on the five pages has a command. | For each row of the [table](../docs/agents/commands.md#the-pages-as-commands), page and command have the same effect. |
 | R12 | 13, 34 | A guide teaches an AI agent to use the runner. | An agent that has read only the [guide](../docs/agents/README.md) submits a sweep, waits, deals with a failure and fetches the results without help. |
 | R13 | 14 | Each running job is watched: step, percentage, time left, and whether it is stuck, hard to converge, slower than usual, above its memory, working on the disk, or not using its GPU. | Each warning comes on a prepared bad run and stays away in 20 good ones. A missing or empty file makes the job failed. |
 | R14 | 15, 36 | One native engine in Rust holds all logic. The windows and the commands only use it. | A window can be closed or removed without any effect on queue and jobs. No rule exists twice. |

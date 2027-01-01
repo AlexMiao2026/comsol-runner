@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-scene="forecast">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COMSOL runner</title>
+<link rel="stylesheet" href="shared/look.css">
+<link rel="stylesheet" href="shared/jobs.css">
+<link rel="stylesheet" href="queue/queue.css">
+<link rel="stylesheet" href="jobs/jobs.css">
+<link rel="stylesheet" href="queue/axis.css">
+<link rel="stylesheet" href="files/files.css">
+<link rel="stylesheet" href="settings/settings.css">
+<link rel="stylesheet" href="shared/dusk.css">
+<link rel="stylesheet" href="queue/dusk.css">
+<link rel="stylesheet" href="jobs/dusk.css">
+<link rel="stylesheet" href="shared/storage.css">
+<link rel="stylesheet" href="projects/projects.css">
+<link rel="stylesheet" href="files/dusk.css">
+<link rel="stylesheet" href="settings/dusk.css">
+<link rel="stylesheet" href="shared/review.css">
+</head>
+<body inert>
+
+<header class="rail" id="rail">
+  <div class="brand" title="COMSOL runner · Sample data">
+    <svg width="27" height="27" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path d="M2 9 14 2l12 7-12 7z" fill="#ffc6a9"/>
+      <path d="m2 9 12 7v10L2 19z" fill="#d98a70"/>
+      <path d="m26 9-12 7v10l12-7z" fill="#fcad8b"/>
+      <path d="m1 14 13 7.5L27 14M7.6 5l12.8 7.4v6" stroke="#101011" stroke-width="2.5"/>
+    </svg>
+    <h1>COMSOL runner</h1>
+    <button id="fold" type="button" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="rail" title="Collapse sidebar">
+      <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2.6"/><path d="M8 3v14"/></svg>
+    </button>
+  </div>
+  <div class="rail-scroll">
+    <div class="rail-title">Workspace</div>
+    <nav aria-label="Pages"></nav>
+    <div class="rail-group">
+      <div class="rail-title">Computers</div>
+      <div id="computers" role="group" aria-label="Computer settings"></div>
+    </div>
+  </div>
+  <div class="rail-end">
+    <button type="button" id="memory-settings" aria-label="Open memory recording settings">
+      <span class="ram-title">Memory use <span>↗</span></span>
+      <span id="recording-summary"></span>
+      <span id="sparks"></span>
+    </button>
+    <footer class="sample-status"><p id="live"></p><span>Sample data</span></footer>
+  </div>
+</header>
+<div class="workspace">
+<div id="lost" hidden>
+  <p><b>The engine does not answer.</b> Running COMSOL jobs go on without it.</p>
+  <button type="button" class="small" id="start-engine">Start it</button>
+</div>
+
+<main></main>
+</div>
+<dialog id="stop-dialog" aria-labelledby="stop-title"></dialog>
+<div id="priority-menu" class="priority-menu" role="menu" aria-label="Set priority" popover></div>
+<div id="toast" role="status"></div>
+
+<!-- Load the shared engine and frame before the five page layouts and controllers. -->
+<script src="shared/page.js"></script>
+<script src="shared/words.js"></script>
+<script src="shared/sample-engine.js"></script>
+<script src="shared/window.js"></script>
+<script src="shared/rail.js"></script>
+<script src="shared/jobs.js"></script>
+<script src="shared/storage.js"></script>
+<script src="shared/job-controls.js"></script>
+<script src="shared/start.js"></script>
+<script src="shared/audit.js"></script>
+</body>
+</html>

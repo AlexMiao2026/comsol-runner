@@ -37,7 +37,7 @@ is only documented, and what is not verified.
 
 The owner's requests came after three of the notes were written. The [interface note](notes/interfaces.md)
 advises against dragging and for four priorities, a phone layout and polling. The design has dragging
-and three priorities, is a desktop window with three pages, and gets its state from the engine. The
+and three priorities, is a desktop window with [five pages](../plan/design.md#pages), and gets its state from the engine. The
 [note on Rust and Tauri](notes/rust-and-tauri.md) also looked at an icon beside the clock and notices. The
 owner wants neither.
 

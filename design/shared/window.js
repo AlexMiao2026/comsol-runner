@@ -46,20 +46,16 @@
 
   // ------------------------------------------------------------------ pages
 
-  /* Add a page. The object that comes back belongs to the files of its folder, which give it `draw()`,
-   * called after every change while the page is shown, and `arrive(what)` if another page leads to it. */
-  function addPage(id, name, html) {
+  // Each controller supplies draw() and, for links from other pages, arrive(what).
+  function addPage(id, layout) {
+    const main = document.querySelector("main");
+    main.insertAdjacentHTML("beforeend", layout);
+    const name = $(`page-${id}`).getAttribute("aria-label");
     const tab = button([panel.icon("to" + id), el("span", null, name)], "", () => show(id));
     tab.setAttribute("aria-label", name);
     tab.title = name;
     tab.id = `to-${id}`;
     document.querySelector("nav").append(tab);
-    const section = el("section", { id: `page-${id}`, class: "page", hidden: true, "aria-label": name });
-    section.innerHTML = html;
-    if (id !== "queue") {
-      section.prepend(el("div", { class: "mast" }, el("h2", null, name)));
-    }
-    document.querySelector("main").append(section);
     pages.set(id, { draw() {}, arrive() {} });
     return pages.get(id);
   }
@@ -69,6 +65,7 @@
     shown = id;
     draw();
     if (what) pages.get(id).arrive(what);
+    window.dispatchEvent(new Event("pagechange"));
   }
 
   function draw() {

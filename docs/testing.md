@@ -460,7 +460,12 @@ This tests a controlled exit only. Forced crashes, login and reboot are outside 
 
 ## Visual checks
 
-For a page change update the [interactive draft](../design/index.html) first. Use the
+For a page change update its [HTML layout](../ARCHITECTURE.md#one-folder-for-each-page) first.
+Open it directly, then check navigation in [the preview](../design/app.html). In the
+[layout audit](../design/index.html), select the minimum and desktop sizes, or enter a custom width
+and height. Switch to the light review palette and back. Check that selections survive and choose
+**Check layout** to inspect overflow, clipping and text below 11 px. Review intentional ellipses
+individually. Compare the default dark preview with native windows for product changes. Use the
 [example commands](../README.md#build-and-run) to open both real windows. Compare all five pages at
 normal and minimum widths (400 on Windows, 960 on Mac). Check wrapping below 860 on Windows, readable
 labels, reachable controls, matching actions, at least 11 px text and 4.5:1 contrast. Allow several
@@ -475,14 +480,14 @@ changes, removal previews and saved preferences.
 | Files | Select a single file, then a folder. Check copied paths and partial ticks. Open Remove and verify the modal shows the expected paths, total and warnings. Escape must cancel. With isolated test files, confirm and undo, then compare file contents. |
 | Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Compare the recording interval, current RAM and pressure with `comsolq recording --json`. |
 
-After Queen changes, allow two more minutes with the [interactive design](../design/index.html).
+After Queen changes, allow two more minutes with the [Queen page](../design/queue/queue.html).
 No engine or COMSOL installation is needed.
 
 1. Choose a project, then a status and a search term. Check the project counts, matching bars,
    queue positions and finished rows. Clear all three filters. At 24 hours, check the IDs of short runs.
 2. In Settings, lower the Windows core limit from 24 to 16. Check that slots 17–24 disappear and
    earlier slots keep their jobs. Restore 24 and check the hidden parts return.
-3. Open the [offline example](../design/index.html#scene=offline). The Mac's progress and elapsed
+3. Open the [offline example](../design/app.html#scene=offline). The Mac's progress and elapsed
    times should hold steady. Check the running count excludes these rows. Click the dot by Mac,
    verify the Mac card opens and choose **Reconnect**. Check CPU readings on both computers
    and a GPU reading on Windows only.

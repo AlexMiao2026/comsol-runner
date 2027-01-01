@@ -17,6 +17,11 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
   field in its view.
 - **Keep the five approved pages** Queen (`queue` in code), Jobs, Projects, Files and Settings.
   The [current design](plan/design.md#pages) supersedes the original three-page limit.
+- Keep one interactive HTML file in each [design page folder](ARCHITECTURE.md#one-folder-for-each-page).
+  [app.html](design/app.html) owns the window. [index.html](design/index.html) hosts layout checks.
+  Use [the design guide](design/README.md) for file roles and A/B. The light preview is for review only.
+  Keep experiments in [design/test/](design/test/README.md) under `YYYY-MM-DD-test-<topic>/`.
+  Keep past designs in Git.
 - **Nothing unfinished is shown.** No button without an effect, and no text about something that does not exist.
 - **Everything on a page has a command.** Agents work with commands only.
 - **Text on the pages** has at least 11 px and a contrast of 4.5:1. Dark only. Red and amber are for failures

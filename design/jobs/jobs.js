@@ -4,27 +4,7 @@
 
   const { $, el, button, redraw, keyed, resources, times, hueOf,
     STATUS, priorityMark, priorityLabel, isEnded, matchesText } = panel;
-  const page = panel.addPage("jobs", "Jobs", `
-    <aside aria-label="Job list">
-      <input type="search" id="job-query" placeholder="Find jobs" aria-label="Find jobs">
-      <div class="job-filters">
-        <select id="job-filter" aria-label="Job status">
-          <option value="all">All</option>
-          <option value="running">Running</option>
-          <option value="queued">Queued</option>
-          <option value="finished">Finished</option>
-          <option value="failed">Failed</option>
-          <option value="stopped">Stopped</option>
-        </select>
-        <button type="button" id="job-reverse" class="small plain" aria-pressed="false">⇅ Reverse</button>
-      </div>
-      <div class="job-choices">
-        <div id="job-options"></div>
-        <button type="button" id="jobs-more" class="small">Show older runs</button>
-      </div>
-    </aside>
-    <div id="inspection"></div>
-    <p class="none" id="no-matches">No jobs match this selection.</p>`);
+  const page = panel.page("jobs");
   const selection = panel.makeSelection();
   let reverse = false;
 

@@ -1,6 +1,6 @@
 [package]
 name = "comsolq-pages"
-description = "The three pages of the COMSOL runner: what they show and what can be done on them"
+description = "Views and actions for the five COMSOL runner pages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,0 +1,80 @@
+/* Only the audit host requests this contrast study. Both native windows use look.css. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #edf0f4;
+  --sidebar: #f8f9fb;
+  --panel: #fff;
+  --raised: #eff2f6;
+  --hover: #dfe6ef;
+  --line: #d4dae2;
+  --edge: #adb6c3;
+  --text: #161b23;
+  --dim: #485261;
+  --accent: #883d15;
+  --ok: #006341;
+  --warn: #804900;
+  --bad: #982034;
+  --bad-fill: #ffe6eb;
+  --priority-low: #4b5261;
+  --priority-mid: #174d90;
+  --priority-high: #663798;
+  --priority-cutoff: #96225d;
+
+  body { background: var(--page); }
+  .rail { background: var(--sidebar); border-color: var(--line); }
+  .rail-scroll button, .rail-title, .side-item .icon, .spark-labels .trace { color: var(--dim); }
+  .rail-scroll button:hover:enabled, .rail-scroll button:is([aria-current="page"], [aria-pressed="true"]) {
+    background: var(--hover); color: var(--text);
+  }
+  #memory-settings, #find, #projects, input, select, #drop, .priority-menu, #toast p {
+    background: var(--panel); color: var(--text); border-color: var(--edge);
+  }
+  #toast p.bad, .issue { color: var(--bad); background: var(--bad-fill); }
+  input[type=checkbox]:is(:checked,:indeterminate) { background: var(--text); }
+  input[type=checkbox]:checked:before { border-color: var(--panel); }
+  input[type=checkbox]:indeterminate:before { background: var(--panel); }
+  .hue-0, .kind-original { --hue: #184a86; }
+  .hue-1, .kind-results { --hue: #005839; }
+  .hue-2, .kind-model { --hue: #563691; }
+  .hue-3, .kind-logs { --hue: #84335e; }
+  .hue-4, .kind-other { --hue: #025768; }
+  .hue-5 { --hue: var(--dim); }
+
+  #page-queue .running { --state: var(--ok); }
+  #page-queue .waiting { --state: var(--priority-mid); }
+  #page-queue :is(.done,.stopped) { --state: var(--dim); }
+  #counts .count, #history button, #zoom, .next-heading, .lane-name h3 .icon, .clip-cores,
+  .ram-strip > b, .c-machine, .c-time { color: var(--text); }
+  #counts .count:hover, #counts .count[aria-pressed=true], #history .segments, .history-grid, .progress-grid,
+  #list .row.lit:not(.opened) > .cells, #list .row:hover > .cells, #list .row.opened { background: var(--raised); }
+  #history button:disabled, .slots span, .ram-history i.good, .grip { color: var(--dim); }
+  #list .row { border-color: var(--line); }
+  #page-queue .table > .head { background: var(--raised); color: var(--dim); }
+  #tracks.show-now { --divider: var(--text); }
+  .c-id code { color: var(--hue); }
+  .plot .tick, .matrix i:not(.filled), .usage span { background: var(--line); }
+  .usage i { background: var(--dim); }
+  .plot .clip { --tint: var(--hue); }
+  .plot .clip.running.actual, .plot .clip.next { background: color-mix(in srgb, var(--hue) 10%, white); }
+  .plot .clip.failed { background: var(--bad-fill); --tint: var(--bad); }
+
+  .job-choice:hover:enabled, .job-choice[aria-pressed=true], .project-choice:hover:enabled,
+  .project-choice[aria-pressed=true], .run-link:hover:enabled, .settings-nav button[aria-pressed=true] {
+    border-color: var(--line); background: var(--hover);
+  }
+  .job-tile { color: var(--hue); background: color-mix(in srgb, var(--hue) 10%, white); }
+  .metrics div, .job-heading h2 .running, .param, .tile, .project-metrics div, .job-modes,
+  #project-columns, #file-modes, .file-head, .file-node.open, .file-node:hover,
+  .settings-nav .icon:first-child, .card header .icon, .card header .state { background: var(--raised); }
+  .facts pre, .param.varies i, .project-metrics small, .run-state, .run-elapsed, .machine-summary .metric > span,
+  #file-modes button, .file-head button, .file-node .file-owner, .file-job, .file-type, .file-category,
+  .file-bytes, .file-node .file-date, .file-date span { color: var(--dim); }
+  .tile.running, .tile.running:hover:enabled { background: var(--raised); }
+  .tile.failed, .tile.failed span { background: var(--bad-fill); color: var(--bad); }
+  .tile.stopped { background: var(--raised); }
+  .tile.running span, .tile.done span { color: var(--text); }
+  #page-projects .waiting { color: var(--priority-mid); }
+  .file-node, .file-node.root { border-color: var(--line); }
+  .file-node.checked { background: var(--hover); }
+  .settings-nav button[aria-pressed=true] .icon:first-child { background: var(--panel); }
+}

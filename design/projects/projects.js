@@ -2,43 +2,7 @@
 (function () {
   "use strict";
   const { $, el, icon, button, keyed, redraw, setText, plural, show, isActive, isWaiting, isEnded } = panel;
-  const page = panel.addPage("projects", "Projects", `
-    <aside class="project-list" aria-label="Project list">
-      <label class="project-search"><input id="project-query" type="search" aria-label="Find projects" placeholder="Find projects"></label>
-      <div class="project-filters">
-        <select id="project-filter" aria-label="Filter projects">
-          <option value="all">All projects</option><option value="running">Running jobs</option>
-          <option value="queued">Queued jobs</option><option value="failed">Failed jobs</option>
-          <option value="idle">Idle projects</option>
-        </select>
-        <button id="project-sort" class="plain" title="Sort by project name">⇅ Sort</button>
-      </div>
-      <div id="project-options"></div>
-    </aside>
-    <div class="project-body" id="project-body">
-      <article class="project-card">
-        <div class="project-heading">
-          <div class="project-identity" id="project-identity"></div>
-          <div class="buttons"><button id="project-queue">View queue</button><button id="project-files" class="solid">View files</button></div>
-        </div>
-        <div class="project-metrics" id="project-metrics"></div>
-      </article>
-      <article class="project-jobs">
-        <div class="project-job-head"><h3>Jobs</h3>
-          <div class="job-modes" role="group" aria-label="Jobs in this project">
-            <button data-mode="all">All</button><button data-mode="active">Active</button>
-            <button data-mode="waiting">Queued</button><button data-mode="ended">Finished</button>
-          </div>
-        </div>
-        <div class="project-columns" id="project-columns">
-          <span>Job</span><span>Platform</span><span>CPU</span><span>Priority</span><span>Status</span><span>Elapsed</span><span></span>
-        </div>
-        <div id="project-runs"></div>
-        <p class="none" id="project-no-runs" hidden>No matching jobs.</p>
-      </article>
-      <article class="storage" id="project-storage"></article>
-    </div>
-    <p class="none" id="no-projects" hidden>No projects match this selection.</p>`);
+  const page = panel.page("projects");
   let selected = "", mode = "all", order = 0;
   const hasLiveData = job => isActive(job) && !job.lastSeen;
   function projects() {

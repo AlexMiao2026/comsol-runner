@@ -1,4 +1,4 @@
-/* The V2 preview uses a plain dark header on every page. */
+/* The app uses a plain dark header on every page. */
 :root {
   font-size:13px; font-family:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,Arial,sans-serif;
   scrollbar-color:#414146 transparent; scrollbar-width:thin;

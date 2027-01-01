@@ -2,26 +2,7 @@
 (function () {
   "use strict";
   const { $, el, button, icon, plural, redraw, send, size, categories, showStorage } = panel;
-  const page = panel.addPage("files", "Files", `
-    <div class="storage" id="storage"></div>
-    <div class="file-tools">
-      <div id="file-modes" aria-label="File view" role="group">
-        <button id="as-list">List</button><button id="as-tree">Tree</button>
-      </div>
-      <div class="file-info" id="file-info"></div>
-      <label class="file-search"><input id="file-query" type="search" placeholder="Find jobs or files" aria-label="Find jobs or files"></label>
-      <select id="file-project" aria-label="Project"></select>
-      <div class="file-actions"><button id="copy-files">Copy path</button><button class="danger" id="remove-files">Remove</button></div>
-    </div>
-    <div class="file-note" id="file-note" hidden></div>
-    <div class="table file-table" id="file-table">
-      <div class="head file-head" id="file-head">
-        <input type="checkbox" id="file-all" aria-label="Select all matching finished files">
-      </div>
-      <div id="file-rows"></div>
-      <button type="button" id="more-files" hidden>Show more files</button>
-    </div>
-    <dialog class="file-review" id="file-review" aria-labelledby="file-question"></dialog>`);
+  const page = panel.page("files");
   const expanded = new Set(), foldedMatches = new Set(), checked = new Set(), copied = new Set();
   const perPage = 100;
   let project = "", query = "", order = "modifiedAt", descending = true, unfetched = false;
