@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "schedule-api",
+  "paths": [
+    "backend/engine/src/schedule/mod.rs"
+  ],
+  "checks": [
+    "schedule",
+    "engine"
+  ],
+  "tier": 2,
+  "priority": 1
+}

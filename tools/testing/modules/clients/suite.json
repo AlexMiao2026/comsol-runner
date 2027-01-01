@@ -9,7 +9,8 @@
   "checks": [
     "workflow",
     "history",
-    "replay"
+    "replay",
+    "bridge-folders"
   ],
   "tier": 1,
   "priority": 2,

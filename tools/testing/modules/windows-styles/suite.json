@@ -5,8 +5,7 @@
     "frontend/windows/src/**/*.css"
   ],
   "checks": [
-    "pages-apart",
-    "colours"
+    "pages-apart"
   ],
   "tier": 1,
   "priority": 1

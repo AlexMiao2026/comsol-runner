@@ -6,6 +6,7 @@ Small fake outputs only. Nothing here starts Cargo, a build, an engine or a lab.
 from contextlib import contextmanager
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -150,7 +151,7 @@ class Grouping(unittest.TestCase):
     def test_one_process_per_group_and_deferred_replay(self):
         history = Mock(steps=[], wrong=0, returncode=0, log=None)
         history.report.return_value = []
-        result = {"checks": ["adapter", "files", "memory", "operations", "replay"]}
+        result = test.plan([], checks=["adapter", "files", "memory", "operations", "replay"])
         with patch.object(test, "run_cargo") as cargo:
             self.assertEqual(test.run_checks(history, [], result), 1)
         self.assertEqual([call.args[1]["checks"] for call in cargo.call_args_list], [["files", "operations"], ["memory"]])
@@ -171,37 +172,119 @@ class Grouping(unittest.TestCase):
 
 
 class Host(unittest.TestCase):
-    def test_replay_runs_only_ignored_replay_cases_with_evidence(self):
-        history = Mock()
-        with patch.object(host, "replay_program", return_value=(Path("replay"), [])):
-            host.replay_tests(history)
-        args, kwargs = history.run.call_args
-        tail = list(args[args.index("--") + 1:])
-        self.assertEqual(tail, ["--ignored", *host.REPLAY_CASES])
-        self.assertTrue(all(case.endswith("::replay_") for case in host.REPLAY_CASES))
-        self.assertEqual(list(kwargs["filters"]), list(host.REPLAY_CASES))
-        self.assertEqual(kwargs["env"]["COMSOLQ_REPLAY"], "replay")
-        self.assertIn("COMSOLQ_HOME", kwargs["env"])
-        # The listing guard runs first, in the same private home.
-        self.assertEqual(history.inspect.call_args.args[0], "replay-list")
+    def test_page_source_is_read_once_for_all_other_pages(self):
+        with scratch("comsol-runner", "pages-") as directory:
+            root = Path(directory)
+            page = root / "design/jobs"
+            page.mkdir(parents=True)
+            source = page / "list.css"
+            source.write_text("../settings/a ../files/b", encoding="utf-8")
+            (page / "ignored.other").touch()
+            with patch.object(host, "ROOT", root), patch.object(host, "BLOCKS", {"design": ("jobs", "queue")}), \
+                    patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+                findings = host.pages_apart()
+                read.assert_called_once_with(source, "utf-8")
+                self.assertEqual(findings, ["design/jobs/list.css uses the page files. Shared things belong into shared.",
+                                            "design/jobs/list.css uses the page settings. Shared things belong into shared.",
+                                            "design has no folder queue"])
+                read.side_effect = PermissionError("unreadable")
+                with self.assertRaises(PermissionError):
+                    host.pages_apart()
 
-    def test_ignored_replay_case_outside_the_prefixes_is_named(self):
-        listing = "\n".join([
-            "runs::worker::tests::replay_reads_logs: test", "gateway::tests::replay_fetch: test",
-            "runs::worker::size::measure_one: test", "runs::worker::size::tests: test",
-            "files::tests::replay_new_case: test", "3 tests, 0 benchmarks",
-            "shared::doors::replay_door: test", "queue::replay_helper: bench"])
-        self.assertEqual(host.unlisted_replay(listing), ["files::tests::replay_new_case"])
-        self.assertEqual(host.unlisted_replay("0 tests, 0 benchmarks\n"), [])
-        done = subprocess.CompletedProcess([], 0, stdout=listing, stderr="")
-        with patch.object(host.subprocess, "run", return_value=done) as run:
-            problems = host.replay_listed({})
-        self.assertEqual(run.call_args.args[0][-3:], ["--", "--ignored", "--list"])
-        self.assertEqual(len(problems), 1)
-        self.assertIn("files::tests::replay_new_case", problems[0])
-        failed = subprocess.CompletedProcess([], 101, stdout="", stderr="error: could not compile")
-        with patch.object(host.subprocess, "run", return_value=failed):
-            self.assertIn("could not compile", host.replay_listed({})[0])
+    def test_replay_runs_only_listed_cases_in_the_same_home(self):
+        expected = [prefix + "a" for prefix in host.REPLAY_CASES] + [host.REPLAY_CASES[0] + "b"]
+        listing = [name + ": test" for name in expected] + ["files::work_tests::move_child: test"]
+        passed = [f"test {name} ... ok" for name in expected]
+        history = History()
+        with patch.object(host, "replay_program", return_value=(Path("replay"), [])), \
+                patch.object(checks, "relay", side_effect=[output(0, *listing)(), output(0, *passed)()]) as relay, quiet():
+            host.replay_tests(history)
+        self.assertEqual([step["status"] for step in history.steps], ["passed", "passed"])
+        first, second = relay.call_args_list
+        self.assertEqual(first.args[0][-3:], ["--", "--ignored", "--list"])
+        self.assertEqual(first.args[0][:-3], second.args[0][:second.args[0].index("--")])
+        self.assertEqual(second.args[0][-len(host.REPLAY_CASES)-1:], ["--ignored", *host.REPLAY_CASES])
+        self.assertIs(first.args[2], second.args[2])
+        self.assertEqual(first.args[2]["COMSOLQ_REPLAY"], "replay")
+        self.assertIn("COMSOLQ_HOME", first.args[2])
+        self.assertEqual(history.report()[1]["filters"][host.REPLAY_CASES[0]]["passed"], 2)
+
+    def test_invalid_replay_list_blocks_execution(self):
+        listing = [prefix + "a: test" for prefix in host.REPLAY_CASES]
+        for code, lines in ((0, []), (0, listing[:-1]), (0, [*listing, listing[0]]),
+                            (0, [*listing, host.REPLAY_CASES[0] + "bad: malformed"]),
+                            (0, [*listing, "files::tests::replay_new_case: test"]), (101, listing), (-2, listing)):
+            history = History()
+            with self.subTest(code=code, lines=lines), quiet(), \
+                    patch.object(host, "replay_program", return_value=(Path("replay"), [])), \
+                    patch.object(checks, "relay", return_value=output(code, *lines)()) as relay:
+                if code == -2:
+                    with self.assertRaises(KeyboardInterrupt):
+                        host.replay_tests(history)
+                    self.assertEqual(history.steps[0]["status"], "cancelled")
+                else:
+                    host.replay_tests(history)
+                    self.assertEqual([step["status"] for step in history.steps], ["failed", "blocked"])
+                self.assertEqual(history.returncode, code)
+                relay.assert_called_once()
+
+    def test_a_sibling_pass_cannot_replace_an_expected_replay_case(self):
+        prefix = host.REPLAY_CASES[0]
+        a, b = prefix + "a", prefix + "b"
+        ok = f"test {b} ... ok"
+        for tail in ([], [ok, ok], [ok, f"test {b} ... FAILED"], [f"test {b} ... ignored, helper"],
+                     [f"test {b} ... FAILED"], [ok + " invalid"], [ok, f"test {b}_extra ... ok"]):
+            history = History()
+            with self.subTest(tail=tail), quiet(), patch.object(checks, "relay", output(0, f"test {a} ... ok", *tail)):
+                self.assertFalse(history.run("replay-tests", "replay", "cargo", "test", filters=[prefix],
+                                             required=[a, b], exact=True))
+                self.assertEqual(history.steps[0]["status"], "failed")
+
+    def test_generated_contract_is_read_only_and_blocks_its_consumer_on_failure(self):
+        for platform, passed in (("win32", True), ("win32", False), ("darwin", False)):
+            history = Mock(steps=[], wrong=0, returncode=0, log=None)
+            history.run.return_value = passed
+            selection = test.plan(["frontend/windows/src/shared/contract.ts"], platform=platform)
+            with patch.dict(os.environ, COMSOLQ_REFRESH_CONTRACT="1"):
+                test.run_checks(history, [], selection)
+            calls = history.run.call_args_list
+            self.assertEqual([call.args[0] for call in calls],
+                             (["contract"] if platform == "win32" else []) + (["typescript"] if passed else []))
+            if platform == "win32":
+                self.assertEqual(calls[0].args[-3:], ("comsol-runner-windows", "--test", "contract"))
+                self.assertEqual(calls[0].kwargs["required"], [host.CONTRACT_CASE])
+                self.assertNotIn("COMSOLQ_REFRESH_CONTRACT", calls[0].kwargs["env"])
+            else:
+                self.assertEqual(selection["status"], "partial")
+            if not passed:
+                self.assertIn({"name": "typescript", "status": "blocked"}, history.steps)
+
+    def test_host_specific_parent_cases_are_required_even_in_regression(self):
+        windows = self.full(windows=True)
+        rust = next(call for call in windows.run.call_args_list if call.args[0] == "rust")
+        required = rust.kwargs["required"]
+        self.assertFalse(any(name.endswith(("::child", "::stand_in")) for name in required))
+        with patch.object(host, "WINDOWS", True), quiet(), \
+                patch.object(checks, "relay", output(0, "test runs::worker::other ... ok")):
+            history = History()
+            test.execute(history, "runs", [])
+            self.assertEqual(history.steps[0]["status"], "failed")
+            for name in required:
+                self.assertIn(name, history.text.getvalue())
+        for name in ("runs-windows", "runs-linux"):
+            selection = test.plan([], checks=[name], platform="darwin")
+            history = Mock(steps=[], wrong=0, returncode=0, log=None)
+            test.run_checks(history, [], selection)
+            self.assertEqual(selection["status"], "partial")
+            history.run.assert_not_called()
+            self.assertEqual(history.steps, [{"name": name, "status": "deferred"}])
+
+    def test_python_selection_requires_a_real_pass(self):
+        for lines in ([], ["Ran 0 tests in 0.001s"], ["Ran 1 test in 0.001s", "OK (skipped=1)"]):
+            history = History()
+            with quiet(), patch.object(checks, "relay", output(0, *lines)):
+                test.execute(history, "bridge-folders", [])
+            self.assertEqual(history.steps[0]["status"], "failed")
 
     def test_missing_replay_program_fails_before_cargo(self):
         for case in (host.replay_tests, host.live_pages):
@@ -242,6 +325,10 @@ class Host(unittest.TestCase):
         rust = history.run.call_args_list[steps.index("rust")].args
         self.assertEqual(rust[-2:], ("--exclude", "comsol-runner-windows"))
         self.assertIn("workflow-execution", steps)
+        self.assertNotIn("bridge-folders", steps)
+        failed = self.full(windows=True, passed=lambda name: name != "windows-rust")
+        self.assertIn({"name": "vite", "status": "blocked"}, failed.steps)
+        self.assertNotIn("vite", [call.args[0] for call in failed.run.call_args_list])
 
     def test_failed_replay_build_blocks_its_dependants(self):
         history = self.full(passed=lambda name: name != "replay")

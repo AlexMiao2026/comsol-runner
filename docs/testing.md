@@ -68,9 +68,28 @@ Check `status` and `gaps` as well as the exit code. The `adapter` and `replay` c
 deferred. A run that selects one ends `partial` with exit code 1 until that work is verified
 separately. A review needs no execution and an incomplete selection is blocked.
 
-Schedule and memory edits filter engine unit tests. Changes to shared messages include the
+Use these examples with `python3 -B tools/builder/test.py plan --paths` from the root.
+The first six paths are relative to `backend/engine/src/`.
+
+| Input | Selection and limits |
+|---|---|
+| `files/clean.rs` or `files/clean/recovery.rs` | T3 for the cleanup code and all its children. A daily run stays incomplete, including a mixed edit with an undo test. |
+| `files/work_tests/undo.rs` | `files` alone, including the interrupted move parents. Never start their ignored child directly. |
+| `runs/windows.rs` or `runs/windows/resources.rs` | `runs` on Windows with exact job and restart cases. Other hosts defer `runs-windows`. |
+| `runs/unix.rs`, `runs/unix/mac.rs`, `runs/unix/linux.rs` | The shared file needs macOS or Linux. Each child needs its own OS. A mixed common worker edit still runs local cases. |
+| `schedule/mod.rs` | T2 with `schedule` and the `engine` binary filter. A scheduler test leaf alone keeps the library filter. |
+| `schedule/forecast.rs` | T2 with `schedule` and `queue`. With both public files changed, the binary filters share one process. |
+| `tools/test_check_history.py` or `tools/test_scenarios.py` | Only the edited test script. Adding the workflow runner or a scenario implementation restores its consumers. |
+| `tools/scenarios/node.py` or `tools/scenarios/remote.py` | `history`, `scenarios` and the two `bridge-folders` checks. The combined Bridge script also keeps deferred replay. |
+
+Use `plan --module lab` to see the same history, scenario and separate `test-lab` build
+requirements as a lab source edit. A gap grants no permission to build or run a workload.
+The worker evaluates platform requirements again. A name in `deferred` keeps the result
+partial even after local regression. Check the same input on the named host.
+
+Ordinary schedule and memory edits filter engine unit tests. Changes to shared messages include the
 engine, pages and CLI. Use the explicit Builder adapter verification for recipe changes. Missing
-checks remain incomplete. Database or cleanup changes require explicit host regression with
+checks remain incomplete. Database schema or production cleanup changes require explicit host regression with
 `--node release` or `--full`. Builder `test full` also checks that build inputs are idle. Qualify
 releases on both hosts. Keep scenario runs separate.
 Use explicit Mac host regression for `Package.swift`, the native bridge and app build inputs.
@@ -98,7 +117,9 @@ The library tests are those inside `backend/pages/src`. The window test is
 | `window.rs` or what the pages share | All library tests, the window test and the CLI. |
 | What an action does in the engine, its files or watched updates | Also replay. The [live page test](../backend/pages/tests/live.rs) runs only in host regression. The planner does not ask for it, so decide this yourself. |
 | A field of a view or an action | Also native: the Windows contract test on Windows and the Mac bridge build on a Mac. |
-| TypeScript, Swift or styles of a window | `typescript`, `swift` or `colours`. `swift` checks syntax only. A deleted file, or a changed target, bridge or public type, needs a Mac build. Check the look with [visual checks](#visual-checks). |
+| Generated `frontend/windows/src/shared/contract.ts`, including deletion | `pages-apart` and the Windows `contract` comparison before `typescript`. A missing or stale file fails. Other hosts defer the comparison and block the consumer. |
+| Styles | Ordinary CSS selects `pages-apart`. Both `files/files.css` lists add `colours`. The design palette, generated tokens and generator keep `colours`. |
+| Other TypeScript or Swift | `pages-apart` and `typescript` or `swift`. `swift` checks syntax only. A deleted file, or a changed target, bridge or public type, needs a Mac build. Check the look with [visual checks](#visual-checks). |
 
 The Windows contract test compares `frontend/windows/src/shared/contract.ts` with the types of
 the pages and writes nothing. To renew the file on purpose, run this in PowerShell, then review
@@ -111,6 +132,7 @@ Remove-Item Env:COMSOLQ_REFRESH_CONTRACT
 ```
 
 Host regression on Windows runs this test before the page build, which checks TypeScript once.
+Both verification routes remove the refresh flag from the child environment.
 
 ### Replay cases
 
@@ -125,7 +147,9 @@ host regression runs the ignored ones, using the prefixes in
 - Runs, submission, execution, engine sizing and shared door edits run their other cases. `gaps`
   names the replay cases left out. Such a run can pass, but it does not cover them. An edit to a
   file in `REPLAY_FILES` also selects `replay`, so it stays `partial`.
-- Host regression first lists the ignored engine cases and fails if a `replay_` case matches no prefix.
+- Host regression lists ignored engine cases once. Unknown prefixes, missing groups and duplicate
+  names fail discovery. Each listed replay case must pass exactly once in the same private home.
+  A passing sibling cannot cover a missing, ignored or failed case.
 
 ### Queue reliability
 
@@ -149,7 +173,7 @@ Use stand-ins and keep the same private home across restarts within each case.
 ### Host regression replaces a focused selection
 
 A path that needs T3 replaces the focused checks with `regression`. The plan lists the replaced
-checks in `retained` and keeps the reasons and gaps of each path. `adapter` stays deferred. `--full`
+checks in `retained` and keeps the reasons and gaps of each path. `adapter` and unmet host requirements stay deferred. `--full`
 takes no path list, so it records that it certifies no particular change. To keep what each path
 asks for, run
 
@@ -327,7 +351,8 @@ Allow tens of seconds per integration check with local processes and temporary f
   separate temporary homes through a local bridge. Only the queue may create a database.
   Four cases start processes: a reconnecting watch, concurrent submissions, the helper's stop
   and reconnect, and jobs with transfers both ways. Two more cases check the private folders and
-  need no build: `python3 -B tools/check_bridge.py BridgeFolders`.
+  need no build. Preview `python3 -B tools/builder/test.py plan --check bridge-folders` and use
+  `run` with the same selector. Full regression runs the combined script once.
   With solving paused, 33 CLI clients submit at once from both ends. All must succeed on
   the first try. Both `list` and the Queen view from `timeline --slots --json` must show the
   same 33 distinct waiting jobs on both clients, with no solve attempts.

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "history-tests",
+  "paths": [
+    "tools/test_check_history.py"
+  ],
+  "checks": [
+    "history"
+  ],
+  "tier": 1,
+  "priority": 3
+}

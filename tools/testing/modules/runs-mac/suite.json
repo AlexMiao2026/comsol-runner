@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "runs-mac",
+  "paths": [
+    "backend/engine/src/runs/unix/mac.rs"
+  ],
+  "checks": [
+    "runs-mac"
+  ],
+  "tier": 1,
+  "priority": 1
+}

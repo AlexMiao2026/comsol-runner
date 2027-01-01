@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "scenarios-tests",
+  "paths": [
+    "tools/test_scenarios.py"
+  ],
+  "checks": [
+    "scenarios"
+  ],
+  "tier": 1,
+  "priority": 3
+}

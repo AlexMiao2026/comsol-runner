@@ -61,9 +61,15 @@ def cargo_processes(names):
 
 
 def run_cargo(history, process):
+    required = []
+    if "runs" in process["checks"]:
+        required.extend(host.worker_cases())
+    if "contract" in process["checks"]:
+        required.append(host.CONTRACT_CASE)
     with scratch("comsol-runner", "focus-") as folder:
-        history.run(process["name"], process["name"], "cargo", "test", "--locked", "-p", *process["args"],
-                    env=host.test_env(folder), filters=process["filters"], checks=process["checks"])
+        return history.run(process["name"], process["name"], "cargo", "test", "--locked", "-p", *process["args"],
+                           env=host.test_env(folder), filters=process["filters"], checks=process["checks"],
+                           required=required)
 
 
 def execute(history, name, paths):
@@ -83,32 +89,42 @@ def execute(history, name, paths):
         history.run(name, name, "xcrun", "swiftc", "-frontend", "-parse", *files)
     elif name == "workflow":
         host.workflow(history.run)
+    elif name == "bridge-folders":
+        history.run(name, name, sys.executable, "-B", "tools/check_bridge.py", "BridgeFolders",
+                    validate=host.python_cases)
     elif name == "database":
         # A synthetic SQLite database only. No engine and no COMSOL.
         history.run(name, "the database with 12,000 jobs", sys.executable, "-B", "backend/engine/database/check.py")
     else:
         script = {"history": "test_check_history", "package": "test_package_helper",
                   "scenarios": "test_scenarios"}[name]
-        history.run(name, name, sys.executable, "-B", f"tools/{script}.py")
+        history.run(name, name, sys.executable, "-B", f"tools/{script}.py", validate=host.python_cases)
 
 
-def stage(checks):
+def stage(checks, deferred=DEFERRED):
     """The recorded stage. Deferred steps run nothing, so they do not make a run focused."""
-    run = tuple(name for name in checks if name not in DEFERRED)
+    run = tuple(name for name in checks if name not in deferred)
     return {("rules",): "rules", ("regression",): "regression"}.get(run, "focused")
 
 
 def run_checks(history, paths, result):
-    processes = {name: process for process in cargo_processes([n for n in result["checks"] if n in CARGO])
+    deferred = result["deferred"]
+    cargo = [name for name in result["checks"] if name in CARGO and name not in deferred]
+    processes = {name: process for process in cargo_processes(cargo)
                  for name in process["checks"]}
+    contract_ready = "contract" not in result["checks"]
     try:
         for name in result["checks"]:
-            if name in DEFERRED:
+            if name in deferred:
                 history.steps.append({"name": name, "status": "deferred"})
                 history.update(steps=history.steps)
             elif name in processes:
                 if processes[name]["checks"][0] == name:
-                    run_cargo(history, processes[name])
+                    passed = run_cargo(history, processes[name])
+                    if name == "contract":
+                        contract_ready = passed
+            elif name == "typescript" and not contract_ready:
+                host.blocked(history, name)
             else:
                 execute(history, name, paths)
     except KeyboardInterrupt:
@@ -167,7 +183,8 @@ def main(argv=None):
     if any(not p.strip() or PureWindowsPath(p).anchor or ".." in Path(p).parts for p in paths):
         raise ValueError("Use repository-relative paths.")
     paths = sorted({Path(path).as_posix() for path in paths})
-    result = plan(paths, node, args.rules, modules=args.module, checks=args.check, mode=args.mode, reason=args.reason)
+    result = plan(paths, node, args.rules, modules=args.module, checks=args.check, mode=args.mode,
+                  reason=args.reason, platform=sys.platform)
     code = 0
     if args.action == "run":
         finish = dispatch("comsolrunner", __file__, argv[1:], receipt=True, execution=result["execution"])
@@ -177,8 +194,8 @@ def main(argv=None):
             result["status"] = "review"
         else:
             with redirect_stdout(sys.stderr), recorded_run(
-                Checks, host.ROOT, execution=result["execution"], stage=stage(result["checks"]), tier=result["tier"],
-                modules=result["checks"]
+                Checks, host.ROOT, execution=result["execution"], stage=stage(result["checks"], result["deferred"]),
+                tier=result["tier"], modules=result["checks"]
             ) as history:
                 result.update(runId=history.run_id, steps=history.steps)
                 code = run_checks(history, paths, result)

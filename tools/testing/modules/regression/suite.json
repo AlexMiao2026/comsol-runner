@@ -7,6 +7,7 @@
     "Cargo.lock",
     "backend/engine/src/shared/database.rs",
     "backend/engine/src/files/clean.rs",
+    "backend/engine/src/files/clean/**",
     "backend/engine/database/**",
     "backend/engine/Cargo.toml",
     "backend/engine/examples/replay.rs",

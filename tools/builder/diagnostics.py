@@ -1,5 +1,6 @@
 """Stream both child pipes without putting tool text into JSON summaries."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
@@ -21,7 +22,7 @@ def open_log(run_id):
     return os.fdopen(fd, "w", encoding="utf-8", newline="")
 
 
-CASE = re.compile(r"test (.+?) \.\.\. (ok|FAILED|ignored)\b")
+CASE = re.compile(r"test (.+?) \.\.\. (ok|FAILED|ignored(?:, .*)?)$")
 OUTCOMES = {"ok": "passed", "FAILED": "failed", "ignored": "ignored"}
 
 
@@ -30,10 +31,16 @@ class Results:
         self.counts = {}
         # A single Cargo process can report multiple targets.
         self.cases = []
+        self.listed = []
+        self.malformed_listing = []
 
     def line(self, text):
-        if case := CASE.match(text):
-            self.cases.append((case[1], case[2]))
+        if text.rstrip().endswith(": test"):
+            self.listed.append(text.rstrip().removesuffix(": test"))
+        elif re.match(r"^(?:\w+::)+replay_", text) and not text.rstrip().endswith(": bench"):
+            self.malformed_listing.append(text.strip())
+        elif case := CASE.match(text):
+            self.cases.append((case[1], case[2].partition(",")[0]))
         elif summary := re.match(r"Ran (\d+) tests? in ", text):
             self.counts = {"tests": int(summary[1]), "skipped": 0, "failed": 0}
         elif self.counts and re.match(r"(?:OK|FAILED) \(", text):
@@ -44,6 +51,16 @@ class Results:
             passed, failed, ignored = map(int, summary.groups())
             for key, value in (("tests", passed + failed + ignored), ("failed", failed), ("skipped", ignored)):
                 self.counts[key] = self.counts.get(key, 0) + value
+
+    def required_cases(self, names, *, exact=False):
+        expected = set(names)
+        observed = Counter(name for name, _ in self.cases)
+        passed = {name for name, outcome in self.cases if outcome == "ok"}
+        problems = [f"Expected one pass for {name}" for name in sorted(expected)
+                    if name not in passed or observed[name] != 1]
+        if exact:
+            problems.extend(f"Unexpected case {name}" for name in sorted(observed.keys() - expected))
+        return problems
 
     def evidence(self, filters):
         """Passed, failed and ignored cases for each filter. Ignored cases never count as passes."""

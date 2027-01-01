@@ -71,7 +71,8 @@ class Checks(Run):
             begin = time.monotonic()
             self.say(what, check(), time.monotonic() - begin if show_time else None)
 
-    def run(self, name, what, *command, cwd=".", env=None, kind="test", filters=None, checks=None):
+    def run(self, name, what, *command, cwd=".", env=None, kind="test", filters=None, checks=None,
+            required=(), exact=False, validate=None):
         """Run one process as one step. With filters, each filter needs a passed case whose name
         contains it, even on exit code 0. An empty filter accepts any passed case. Ignored cases never count."""
         with self.step(name, kind) as item:
@@ -98,6 +99,11 @@ class Checks(Run):
                     problems += [f"Failed case {case}" for case, outcome in results.cases if outcome == "FAILED"]
                     problems += [f"No passed test matches {key}" if key else "No matching tests passed. Review the filter."
                                  for key, counts in evidence.items() if not counts["passed"]]
+            if not code:
+                if required or exact:
+                    problems.extend(results.required_cases(required, exact=exact))
+                if validate:
+                    problems.extend(validate(results))
             self.say(what, problems, time.monotonic() - begin)
             if item["status"] == "cancelled":
                 raise KeyboardInterrupt

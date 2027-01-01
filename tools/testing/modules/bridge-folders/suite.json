@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "bridge-folders",
+  "paths": [
+    "tools/scenarios/node.py",
+    "tools/scenarios/remote.py"
+  ],
+  "checks": [
+    "scenarios",
+    "history",
+    "bridge-folders"
+  ],
+  "tier": 1,
+  "priority": 1
+}

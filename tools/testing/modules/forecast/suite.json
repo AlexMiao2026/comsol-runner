@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "forecast",
+  "paths": [
+    "backend/engine/src/schedule/forecast.rs"
+  ],
+  "checks": [
+    "schedule",
+    "queue"
+  ],
+  "tier": 2,
+  "priority": 1
+}

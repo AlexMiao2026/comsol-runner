@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "file-hues",
+  "paths": [
+    "design/files/files.css",
+    "frontend/windows/src/files/files.css"
+  ],
+  "checks": [
+    "pages-apart",
+    "colours"
+  ],
+  "tier": 1,
+  "priority": 2
+}

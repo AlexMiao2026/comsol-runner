@@ -44,15 +44,25 @@ class Declarations(unittest.TestCase):
             "backend/pages/src/jobs/list.rs": ["page-frame", "window"],
             "backend/pages/src/projects/mod.rs": ["page-frame", "window"],
             "backend/engine/src/gateway/inputs.rs": ["replay", "whole-way"],
-            "tools/check_jobs.py": ["history", "replay", "workflow"],
-            "tools/check_bridge.py": ["history", "replay", "workflow"],
-            "tools/check_clients.py": ["history", "replay", "workflow"],
+            "tools/check_jobs.py": ["bridge-folders", "history", "replay", "workflow"],
+            "tools/check_bridge.py": ["bridge-folders", "history", "replay", "workflow"],
+            "tools/check_clients.py": ["bridge-folders", "history", "replay", "workflow"],
             "backend/pages/examples/lab_screen.rs": ["history", "scenarios"],
             "tools/builder/test_execution.py": ["workflow"],
             "design/previews/example.js": [],
             "design/export-example.mjs": ["example", "pages-apart"],
             "frontend/windows/src/shared/tokens.css": ["colours"],
-            "frontend/windows/src/style.css": ["colours", "pages-apart"],
+            "frontend/windows/src/style.css": ["pages-apart"],
+            "design/shared/look.css": ["colours"],
+            "design/files/files.css": ["colours", "pages-apart"],
+            "frontend/windows/src/files/files.css": ["colours", "pages-apart"],
+            "design/jobs/example.css": ["pages-apart"],
+            "tools/test_check_history.py": ["history"],
+            "tools/test_scenarios.py": ["scenarios"],
+            "tools/scenarios/remote.py": ["bridge-folders", "history", "scenarios"],
+            "tools/scenarios/node.py": ["bridge-folders", "history", "scenarios"],
+            "backend/engine/src/files/clean/recovery.rs": ["regression"],
+            "frontend/windows/src/shared/contract.ts": ["contract", "pages-apart", "typescript"],
             "frontend/mac/Shared/Tokens.swift": ["colours"],
             "frontend/mac/Queue/Chart.swift": ["pages-apart", "swift"],
             "tools/builder/src/build.rs": ["adapter", "workflow"],
@@ -67,6 +77,33 @@ class Declarations(unittest.TestCase):
         package = plan(["frontend/mac/Package.swift"])
         self.assertEqual(package["tier"], "T3")
         self.assertTrue(any("Mac" in gap for gap in package["gaps"]))
+
+    def test_host_requirements_survive_mixed_edits_and_regression(self):
+        root = "backend/engine/src/runs/"
+        for path, check, local, other in (
+                ("windows.rs", "runs-windows", "win32", "darwin"),
+                ("windows/resources.rs", "runs-windows", "win32", "linux"),
+                ("unix.rs", "runs-unix", "darwin", "win32"),
+                ("unix/mac.rs", "runs-mac", "darwin", "win32"),
+                ("unix/linux.rs", "runs-linux", "linux", "darwin")):
+            with self.subTest(path=path):
+                self.assertEqual(plan([root + path], platform=local)["checks"], ["runs"])
+                remote = plan([root + path], platform=other)
+                self.assertEqual(remote["checks"], [check])
+                self.assertEqual(remote["deferred"], [check])
+                mixed = [root + path, root + "worker/mod.rs"]
+                self.assertEqual(plan(mixed, platform=other)["checks"], ["runs", check])
+                full = plan(mixed, "release", platform=other)
+                self.assertEqual(full["checks"], ["regression", check])
+                self.assertEqual(full["deferred"], [check])
+                self.assertEqual(full["retained"], ["runs"])
+        self.assertEqual(plan([root + "unix.rs"], platform="linux")["checks"], ["runs"])
+        contract = "frontend/windows/src/shared/contract.ts"
+        for platform in ("win32", "darwin"):
+            pending = [] if platform == "win32" else ["contract"]
+            for node in ("edit", "release"):
+                self.assertEqual(plan([contract], node, platform=platform)["deferred"], pending)
+            self.assertEqual(plan([], checks=["contract"], platform=platform)["deferred"], pending)
 
     def test_only_declared_checks_and_relative_paths_are_accepted(self):
         with scratch("comsol-runner", "suite-") as root:
@@ -91,7 +128,7 @@ class Declarations(unittest.TestCase):
                 with redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(test.main(["plan", *args]), 0)
                 self.assertEqual(json.loads(output.getvalue())["checks"], checks)
-            for args in (["--module", "missing"], ["--check", "regression"], ["--check", "swift"],
+            for args in (["--module", "swift"], ["--module", "missing"], ["--check", "regression"], ["--check", "swift"],
                          ["--module", "files", "--node", "release"], ["--check", "files", "--full"]):
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(test.cli(["plan", *args]), 1)
@@ -168,6 +205,7 @@ class Selection(unittest.TestCase):
     def test_daily_never_builds_for_review_unknown_or_regression(self):
         for path, status in (("README.md", "review"), ("new/tool", "incomplete"),
                              ("frontend/mac/Package.swift", "incomplete"),
+                             ("backend/engine/src/files/clean/recovery.rs", "incomplete"),
                              ("backend/engine/src/shared/database.rs", "incomplete")):
             with patch.object(test, "Checks") as history, redirect_stdout(io.StringIO()) as output:
                 code = test.main(["run", "--json", "--paths", path])
@@ -344,6 +382,27 @@ class Routes(unittest.TestCase):
         self.assertTrue({"engine", "submission", "replay"} <= set(sample["checks"]))
         self.assertIn("Submission replay", " ".join(sample["gaps"]))
 
+    def test_suite_gaps_survive_module_selection_and_escalation(self):
+        for module, path in (("lab", "backend/engine/src/lab.rs"),
+                             ("lab", "backend/pages/examples/lab_screen.rs"),
+                             ("clients", "tools/check_bridge.py"),
+                             ("gateway", "backend/engine/src/gateway/mod.rs"),
+                             ("database-check", "backend/engine/database/check.py"),
+                             ("links", "docs/agents/TipSweep.java")):
+            by_path = plan([path])
+            by_module = plan([], modules=[module])
+            for key in ("checks", "tier", "execution", "gaps"):
+                self.assertEqual(by_path[key], by_module[key], path)
+            self.assertEqual(by_module["reasons"]["module:" + module], by_path["reasons"][path])
+        self.assertNotIn("test-lab", " ".join(plan([], checks=["scenarios"])["gaps"]))
+        paths = ["backend/engine/src/lab.rs", "backend/pages/examples/lab_screen.rs",
+                 "backend/engine/database/schema.sql", "tools/builder/src/build.rs"]
+        full = plan(paths, "release")
+        self.assertEqual(full["deferred"], ["adapter"])
+        self.assertEqual(full["retained"], ["history", "scenarios", "workflow"])
+        self.assertEqual(set(full["reasons"]), set(paths))
+        self.assertEqual(sum("test-lab" in gap for gap in full["gaps"]), 1)
+
     def test_test_leaves_keep_their_owner_without_unrelated_consumers(self):
         root = Path(host.ROOT)
         leaves = {"backend/engine/src/schedule/tests": (4, ["schedule"]),
@@ -372,14 +431,24 @@ class Routes(unittest.TestCase):
                     "backend/engine/src/files/work.rs": ["files", "whole-way"],
                     "backend/pages/src/queue/schedule/scale.rs": ["page-frame", "page-queue", "window"],
                     **{f"backend/engine/src/schedule/{name}.rs": ["schedule"]
-                       for name in ("mod", "forecast", "resources", "machine")}}
+                       for name in ("resources", "machine")},
+                    "backend/engine/src/schedule/mod.rs": ["engine", "schedule"],
+                    "backend/engine/src/schedule/forecast.rs": ["queue", "schedule"]}
         for path, checks in {**parents, **products}.items():
             self.assertEqual(plan([path])["checks"], checks, path)
         mixed = plan(["backend/engine/src/operations/tests/moves.rs", "backend/engine/src/operations/edit.rs"])
         self.assertEqual(mixed["checks"], ["operations", "whole-way"])
-        for path in ("backend/engine/src/files/clean.rs", "backend/engine/database/schema.sql"):
-            self.assertEqual(plan([path, "backend/engine/src/files/work_tests/cleaning.rs"])["checks"],
+        for path in ("backend/engine/src/files/clean.rs", "backend/engine/src/files/clean/recovery.rs",
+                     "backend/engine/database/schema.sql"):
+            self.assertEqual(plan([path, "backend/engine/src/files/work_tests/undo.rs"])["checks"],
                              ["regression"], path)
+
+    def test_shared_edits_restore_consumers(self):
+        for inputs, checks in (
+                (["tools/test_check_history.py", "tools/builder/test.py"], ["history", "workflow"]),
+                (["tools/test_scenarios.py", "tools/scenarios/remote.py"], ["bridge-folders", "history", "scenarios"]),
+                (["design/files/files.css", "design/queue/queue.css"], ["colours", "pages-apart"])):
+            self.assertEqual(plan(inputs)["checks"], checks, inputs)
 
     def test_replay_files_are_the_files_with_ignored_replay_cases(self):
         root = Path(host.ROOT)

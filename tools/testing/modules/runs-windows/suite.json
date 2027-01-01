@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "runs-windows",
+  "paths": [
+    "backend/engine/src/runs/windows.rs",
+    "backend/engine/src/runs/windows/**"
+  ],
+  "checks": [
+    "runs-windows"
+  ],
+  "tier": 1,
+  "priority": 1
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "contract",
+  "paths": [
+    "frontend/windows/src/shared/contract.ts"
+  ],
+  "checks": [
+    "contract",
+    "pages-apart",
+    "typescript"
+  ],
+  "tier": 2,
+  "priority": 1
+}

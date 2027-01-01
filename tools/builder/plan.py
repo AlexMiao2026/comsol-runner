@@ -1,5 +1,7 @@
 """Select the affected behavior and only the consumers that exercise its boundary."""
 
+import sys
+
 from builder.host import REPLAY_FILES
 from builder.queue_entry import execution
 from testing.suites import MANUAL, load, owner, review
@@ -16,6 +18,7 @@ CARGO = {
     **{name: ["comsolq-engine", *(["--lib"] if target == "lib" else ["--bin", "comsolq-engine"]),
               "--", name + "::"] for name, target in ENGINE.items()},
     "engine-shared": ["comsolq-engine", "--bin", "comsolq-engine", "--", "shared::"],
+    "contract": ["comsol-runner-windows", "--test", "contract"],
     "whole-way": ["comsolq-engine", "--test", "whole_way"],
     "cli": ["comsolq", "--bin", "comsolq"],
     "shared": ["comsolq-shared", "--lib"],
@@ -28,8 +31,16 @@ CARGO = {
 }
 # Selected but not run: the run stays partial until this work is verified separately.
 DEFERRED = ("adapter", "replay")
-CHECKS = sorted([*CARGO, *DEFERRED, "pages-apart", "colours", "links", "example", "swift", "typescript",
-                 "workflow", "history", "package", "scenarios", "database", "rules", "regression"])
+HOST_CHECKS = {
+    "runs-windows": ("win32",),
+    "runs-mac": ("darwin",),
+    "runs-linux": ("linux",),
+    "runs-unix": ("darwin", "linux"),
+    "contract": ("win32",),
+}
+CHECKS = sorted({*CARGO, *HOST_CHECKS, *DEFERRED, "pages-apart", "colours", "links", "example", "swift",
+                 "typescript", "workflow", "history", "package", "scenarios", "bridge-folders", "database",
+                 "rules", "regression"})
 
 REGRESSION = "explicit host regression (tools/builder/test.py run --full)"
 # Focused runs skip replay. Only edits to REPLAY_FILES also defer it.
@@ -44,20 +55,25 @@ REPLAY = {
 WIRE = ("backend/shared/", "backend/pages/src/")
 
 
-def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, reason=None):
+def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, reason=None, platform=sys.platform):
     suites = load(CHECKS)
     selected, unknown, reasons = set(), [], {}
     manual = {}
     preferences, obligations = [], []
     tier = 0
-    for name in modules:
-        if name not in suites:
-            raise ValueError(f"Unknown test module: {name}")
-        suite = suites[name]
+
+    def select(suite, source):
+        nonlocal tier
         tier = max(suite.tier, tier)
         preferences.append(suite.execution["preferredMode"])
         selected.update(suite.checks)
-        reasons["module:" + name] = suite.checks
+        reasons[source] = list(suite.checks)
+        obligations.extend(suite.gaps)
+
+    for name in modules:
+        if name not in suites:
+            raise ValueError(f"Unknown test module: {name}")
+        select(suites[name], "module:" + name)
     for name in checks:
         if name not in CHECKS or name in ("rules", "regression"):
             raise ValueError(f"Unknown focused check: {name}. Use --rules or --full for host checks.")
@@ -75,17 +91,27 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
             continue
         suite = owner(path, suites)
         if suite:
-            preferences.append(suite.execution["preferredMode"])
-            tier = max(suite.tier, tier)
-            reasons[path] = [*suite.checks, *(["replay"] if path in REPLAY_FILES and "replay" not in suite.checks
-                                              else [])]
-            selected.update(reasons[path])
-            obligations.extend(suite.gaps)
+            select(suite, path)
+            if path in REPLAY_FILES and "replay" not in reasons[path]:
+                selected.add("replay")
+                reasons[path].append("replay")
         elif review(path):
             preferences.append("standard")
             reasons[path] = ["review"]
         else:
             unknown.append(path)
+    deferred = set()
+    for check, platforms in HOST_CHECKS.items():
+        if check not in selected:
+            continue
+        if platform not in platforms:
+            deferred.add(check)
+            labels = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}
+            hosts = " or ".join(labels[key] for key in platforms)
+            obligations.append(f"{check} requires {hosts}. This host cannot verify it, even in regression.")
+        elif check.startswith("runs-"):
+            selected.remove(check)
+            selected.add("runs")
     if "pages" in selected:
         selected = {name for name in selected if not name.startswith("page-")}
     # Host regression replaces a focused selection. Keep what it replaced and what it cannot verify.
@@ -93,7 +119,7 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
     if rules:
         tier, selected = 1, {"rules"}
     elif node == "release" or tier == 3:
-        kept = selected & {"adapter"}
+        kept = selected & {"adapter", *deferred}
         retained = sorted(selected - kept - {"regression"})
         tier, selected = 3, {"regression", *kept}
     focused = set(retained) | selected
@@ -129,5 +155,6 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
     if "regression" in selected:
         gaps.append("Host regression only. Verify the other platform separately for a release.")
     return {"tier": f"T{tier}", "checks": sorted(selected), "retained": retained, "reasons": reasons,
+            "deferred": sorted(deferred | (selected & set(DEFERRED))),
             "unknown": unknown, "manual": manual, "gaps": list(dict.fromkeys(gaps)),
             "execution": execution(preferences, mode, reason)}

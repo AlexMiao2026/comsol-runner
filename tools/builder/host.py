@@ -60,8 +60,11 @@ def pages_apart():
                 continue
             for file in sorted(folders[page].rglob("*")):
                 reach = REACHES.get(file.suffix)
+                if not reach:
+                    continue
+                text = file.read_text("utf-8")
                 for other in PAGES:
-                    if reach and other != page and re.search(reach.format(page=other), file.read_text("utf-8")):
+                    if other != page and re.search(reach.format(page=other), text):
                         found.append(f"{file.relative_to(ROOT).as_posix()} uses the page {other}. Shared things belong into shared.")
     return found
 
@@ -155,7 +158,7 @@ def test_env(directory):
     return env
 
 
-# Edits to listed files defer replay. Host regression requires a passing case per prefix.
+# Edits to listed files defer replay. Host regression requires every listed replay case.
 REPLAY_FILES = {
     "backend/engine/src/runs/worker/tests.rs": "runs::worker::tests::replay_",
     "backend/engine/src/runs/worker/remote/tests.rs": "runs::worker::remote::tests::replay_",
@@ -179,20 +182,38 @@ def replay_program():
     return program.resolve(strict=True), []
 
 
-def unlisted_replay(listing):
-    """Ignored replay cases in the output of `--ignored --list` that no prefix in REPLAY_CASES selects."""
-    names = (line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test"))
-    return sorted(name for name in names if "replay_" in name and not any(case in name for case in REPLAY_CASES))
+def worker_cases():
+    if WINDOWS:
+        return (
+            "runs::windows::tests::measurement_has_a_hard_cap_and_ends_on_last_close",
+            "runs::windows::tests::job_limits_and_freeze_cover_descendants_after_restart",
+            "runs::windows::tests::reopen_only_the_live_run_and_end_only_its_job",
+            *("runs::worker::tests::windows_startup::" + case for case in (
+                "empty_journal", "partial_journal", "mismatched_identity",
+                "a_missing_job_does_not_prove_the_worker_exited", "failed_stop_keeps_the_same_process_alive",
+                "completed_during_restart")),
+        )
+    cases = ["runs::unix::a_detached_worker_is_reaped_without_waiting_for_other_children"]
+    if MAC:
+        cases.append("runs::unix::mac::group_permission_error_requires_a_single_exiting_leader")
+    return cases
 
 
-def replay_listed(env):
-    """A new ignored replay case outside the prefixes would never run, so name it before the run."""
-    done = subprocess.run([*REPLAY_TARGETS, "--", "--ignored", "--list"], cwd=ROOT, env=env,
-                          capture_output=True, text=True, encoding="utf-8")
-    if done.returncode:
-        return [f"Listing the ignored engine cases ended with {done.returncode}: {done.stderr.strip()[-2000:]}"]
-    return [f"The ignored case {name} matches no prefix in REPLAY_FILES in tools/builder/host.py."
-            for name in unlisted_replay(done.stdout)]
+def replay_listed(results, expected):
+    problems = [f"Invalid replay listing: {line}" for line in results.malformed_listing]
+    for name in results.listed:
+        if "replay_" not in name:
+            continue
+        if not name.startswith(REPLAY_CASES):
+            problems.append(f"The ignored case {name} matches no prefix in REPLAY_FILES.")
+        elif name in expected:
+            problems.append(f"Duplicate replay case {name}.")
+        else:
+            expected.add(name)
+    for prefix in REPLAY_CASES:
+        if not any(name.startswith(prefix) for name in expected):
+            problems.append(f"No ignored replay case listed for {prefix}.")
+    return problems
 
 
 def replay_tests(history):
@@ -205,9 +226,13 @@ def replay_tests(history):
     with scratch("comsol-runner", "cq-") as directory:
         env = test_env(directory)
         env["COMSOLQ_REPLAY"] = str(program)
-        history.inspect("replay-list", "every ignored replay case has a prefix", lambda: replay_listed(env))
+        expected = set()
+        if not history.run("replay-list", "list the ignored replay cases", *REPLAY_TARGETS, "--", "--ignored",
+                           "--list", env=env, validate=lambda results: replay_listed(results, expected)):
+            blocked(history, "replay-tests")
+            return
         history.run("replay-tests", what, *REPLAY_TARGETS, "--", "--ignored", *REPLAY_CASES,
-                    env=env, filters=REPLAY_CASES)
+                    env=env, filters=REPLAY_CASES, required=sorted(expected), exact=True)
 
 
 def live_pages(history):
@@ -230,10 +255,17 @@ def blocked(history, *names):
     history.update(steps=history.steps)
 
 
+def python_cases(results):
+    counts = results.counts
+    if counts.get("tests", 0) <= counts.get("skipped", 0) + counts.get("failed", 0):
+        return ["No Python test passed. Check the script and its selection."]
+    return []
+
+
 def workflow(run):
-    run("workflow", "selection and focused checks", sys.executable, "-B", "tools/builder/test_plan.py")
+    run("workflow", "selection and focused checks", sys.executable, "-B", "tools/builder/test_plan.py", validate=python_cases)
     run("workflow-execution", "grouped Cargo checks and their evidence", sys.executable, "-B",
-        "tools/builder/test_execution.py")
+        "tools/builder/test_execution.py", validate=python_cases)
 
 
 def by_command():
@@ -291,17 +323,20 @@ def project(history, rules_only):
 
     run = history.run
     run("package-helper", "Mac helper package", sys.executable, "-B", "tools/test_package_helper.py")
-    run("scenarios", "scenario timing, solver tolerances and SSH routes", sys.executable, "-B", "tools/test_scenarios.py")
+    run("scenarios", "scenario timing, solver tolerances and SSH routes", sys.executable, "-B", "tools/test_scenarios.py", validate=python_cases)
     workflow(run)
-    run("history", "check history", sys.executable, "-B", "tools/test_check_history.py")
+    run("history", "check history", sys.executable, "-B", "tools/test_check_history.py", validate=python_cases)
     if WINDOWS:
         if not (ROOT / "frontend/windows/node_modules").exists():
             raise RuntimeError("First `npm ci` in frontend/windows.")
         # Compare the generated contract before its consumer. vite:build checks TypeScript once.
         with scratch("comsol-runner", "cq-") as directory:
-            run("windows-rust", "window for Windows: Rust and generated contract", "cargo", "test", "--locked",
-                "-p", "comsol-runner-windows", env=test_env(directory), filters=[CONTRACT_CASE])
-        run("vite", "window for Windows: page", "npm", "run", "vite:build", cwd="frontend/windows", kind="build")
+            passed = run("windows-rust", "window for Windows: Rust and generated contract", "cargo", "test", "--locked",
+                         "-p", "comsol-runner-windows", env=test_env(directory), required=[CONTRACT_CASE])
+        if passed:
+            run("vite", "window for Windows: page", "npm", "run", "vite:build", cwd="frontend/windows", kind="build")
+        else:
+            blocked(history, "vite")
     run("format", "Rust: format", "cargo", "fmt", "--all", "--check")
     # The Tauri app targets Windows only.
     lint = ["--workspace"] if WINDOWS else ["--workspace", "--exclude", "comsol-runner-windows"]
@@ -309,7 +344,7 @@ def project(history, rules_only):
     # Windows tests already ran before the page build.
     with scratch("comsol-runner", "cq-") as directory:
         run("rust", "Rust: tests", "cargo", "test", "--workspace", "--exclude", "comsol-runner-windows",
-            env=test_env(directory))
+            env=test_env(directory), required=worker_cases())
     replay = run("replay", "Rust: replay", "cargo", "build", "-p", "comsolq-engine", "--example", "replay", kind="build")
     if replay:
         replay_tests(history)
@@ -319,8 +354,8 @@ def project(history, rules_only):
         history.inspect("command", "the engine by command", by_command, show_time=True)
         if replay:
             live_pages(history)
-            run("jobs", "jobs by command with replay", sys.executable, "tools/check_jobs.py")
-            run("bridge", "queue and helper by command with replay", sys.executable, "tools/check_bridge.py")
+            run("jobs", "jobs by command with replay", sys.executable, "tools/check_jobs.py", validate=python_cases)
+            run("bridge", "queue and helper by command with replay", sys.executable, "tools/check_bridge.py", validate=python_cases)
         else:
             blocked(history, "live-pages", "jobs", "bridge")
     else:

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "design-styles",
+  "paths": [
+    "design/**/*.css"
+  ],
+  "checks": [
+    "pages-apart"
+  ],
+  "tier": 1,
+  "priority": 1
+}
