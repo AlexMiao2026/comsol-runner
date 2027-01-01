@@ -1,7 +1,7 @@
 """Plan or run local checks. Preview and discovery do not build, start jobs or contact peers."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -9,10 +9,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from builder import host
+from builder import host, selection
 from builder.checks import Checks, shell_code, termination
 from builder.queue_entry import MODES, dispatch, recorded_run, require_caller
-from builder.plan import CARGO, CHECKS, DEFERRED, plan
+from builder.plan import CARGO, CHECKS, DEFERRED, plan, select
 from run_history import _outcome
 from scratch import scratch
 from testing.suites import MANUAL, load
@@ -60,16 +60,30 @@ def cargo_processes(names):
     return processes
 
 
-def run_cargo(history, process):
+CARGO_TEST = ("cargo", "test", "--locked", "-p")
+SWIFT = ("xcrun", "swiftc", "-frontend", "-parse")
+
+
+def required_cases(process):
+    """Cases a process must pass by name, besides the evidence of its filters."""
     required = []
     if "runs" in process["checks"]:
         required.extend(host.worker_cases())
     if "contract" in process["checks"]:
         required.append(host.CONTRACT_CASE)
+    return required
+
+
+def run_cargo(history, process):
     with scratch("comsol-runner", "focus-") as folder:
-        return history.run(process["name"], process["name"], "cargo", "test", "--locked", "-p", *process["args"],
+        return history.run(process["name"], process["name"], *CARGO_TEST, *process["args"],
                            env=host.test_env(folder), filters=process["filters"], checks=process["checks"],
-                           required=required)
+                           required=required_cases(process))
+
+
+def swift_inputs(paths):
+    return sorted(p for p in paths if p.startswith("frontend/mac/") and p.endswith(".swift")
+                  and (host.ROOT / p).is_file())
 
 
 def execute(history, name, paths):
@@ -82,11 +96,10 @@ def execute(history, name, paths):
     elif name == "typescript":
         history.run(name, name, "npm", "run", "check", cwd="frontend/windows")
     elif name == "swift":
-        files = sorted(p for p in paths if p.startswith("frontend/mac/") and p.endswith(".swift")
-                       and (host.ROOT / p).is_file())
+        files = swift_inputs(paths)
         if not files:
             raise ValueError("No Swift inputs remain. Review the removed files and affected callers.")
-        history.run(name, name, "xcrun", "swiftc", "-frontend", "-parse", *files)
+        history.run(name, name, *SWIFT, *files)
     elif name == "workflow":
         host.workflow(history.run)
     elif name == "bridge-folders":
@@ -107,26 +120,60 @@ def stage(checks, deferred=DEFERRED):
     return {("rules",): "rules", ("regression",): "regression"}.get(run, "focused")
 
 
-def run_checks(history, paths, result):
+def schedule(result, paths):
+    """What run_checks does with the selected checks, in its order, with the exact scope of each unit.
+
+    A deferred check runs nothing. Checks of one Cargo process form one unit. A unit starts only after
+    each unit it needs passed. Otherwise it is blocked.
+    """
     deferred = result["deferred"]
     cargo = [name for name in result["checks"] if name in CARGO and name not in deferred]
-    processes = {name: process for process in cargo_processes(cargo)
-                 for name in process["checks"]}
-    contract_ready = "contract" not in result["checks"]
+    processes = {name: process for process in cargo_processes(cargo) for name in process["checks"]}
+    units = []
+    for name in result["checks"]:
+        if name in deferred:
+            units.append({"id": name, "checks": [name], "deferred": True, "needs": []})
+        elif name in processes:
+            process = processes[name]
+            if process["checks"][0] == name:
+                split = process["args"].index("--") if "--" in process["args"] else len(process["args"])
+                required = [arg for case in required_cases(process) for arg in ("--require", case)]
+                units.append({"id": process["name"], "checks": process["checks"], "deferred": False, "needs": [],
+                              "process": process, "target": " ".join((*CARGO_TEST, *process["args"][:split])),
+                              "filters": [*process["args"][split + 1:], *required]})
+        else:
+            # Compare the generated contract before its consumer.
+            needs = ["contract"] if name == "typescript" and "contract" in result["checks"] else []
+            units.append({"id": name, "checks": [name], "deferred": False, "needs": needs,
+                          "target": " ".join(SWIFT) if name == "swift" else "",
+                          "filters": swift_inputs(paths) if name == "swift" else []})
+    return units
+
+
+@contextmanager
+def span(history, spans, name):
+    """Record which history steps one unit produced. An interrupted unit keeps no end."""
+    spans[name] = [len(history.steps), None]
+    yield
+    spans[name][1] = len(history.steps)
+
+
+def run_checks(history, paths, result, spans):
+    passed = {}
     try:
-        for name in result["checks"]:
-            if name in deferred:
+        for unit in schedule(result, paths):
+            name = unit["id"]
+            if unit["deferred"]:
                 history.steps.append({"name": name, "status": "deferred"})
                 history.update(steps=history.steps)
-            elif name in processes:
-                if processes[name]["checks"][0] == name:
-                    passed = run_cargo(history, processes[name])
-                    if name == "contract":
-                        contract_ready = passed
-            elif name == "typescript" and not contract_ready:
-                host.blocked(history, name)
-            else:
-                execute(history, name, paths)
+                continue
+            with span(history, spans, name):
+                if not all(passed.get(need) for need in unit["needs"]):
+                    host.blocked(history, name)
+                elif "process" in unit:
+                    passed[name] = run_cargo(history, unit["process"])
+                else:
+                    execute(history, name, paths)
     except KeyboardInterrupt:
         if _outcome(history.returncode) != "cancelled":
             history.returncode = 130
@@ -144,6 +191,25 @@ def run_checks(history, paths, result):
     if history.log:
         result.update(diagnosticRef=history.run_id + ".log", diagnosticsTruncated=False)
     return shell_code(code)
+
+
+def refusal(result, node):
+    """Why run stops before its first check, or None."""
+    if result["manual"] or result["unknown"]:
+        return "Manual or unmapped paths block the whole selection. Preview and run a separate focused scope."
+    if node != "release" and "regression" in result["checks"]:
+        return "Host regression runs only with --node release or --full."
+    return None
+
+
+def summary(native, detail, paths, args, node):
+    """The public selection of this plan for Builder."""
+    named = args.module or args.check or args.rules or node == "release"
+    kind = "paths" if args.paths else "module" if named else "worktree"
+    flags = (["--rules"] if args.rules else ["--full"] if args.full
+             else ["--node release"] if node == "release" else [])
+    return selection.summarize(host.ROOT, native, detail, schedule(native, paths),
+                               {"kind": kind, "paths": paths, "flags": flags}, refusal(native, node))
 
 
 class Parser(argparse.ArgumentParser):
@@ -183,25 +249,47 @@ def main(argv=None):
     if any(not p.strip() or PureWindowsPath(p).anchor or ".." in Path(p).parts for p in paths):
         raise ValueError("Use repository-relative paths.")
     paths = sorted({Path(path).as_posix() for path in paths})
-    result = plan(paths, node, args.rules, modules=args.module, checks=args.check, mode=args.mode,
-                  reason=args.reason, platform=sys.platform)
+    result, detail = select(paths, node, args.rules, modules=args.module, checks=args.check, mode=args.mode,
+                            reason=args.reason, platform=sys.platform)
     code = 0
-    if args.action == "run":
-        finish = dispatch("comsolrunner", __file__, argv[1:], receipt=True, execution=result["execution"])
-        if result["manual"] or result["unknown"] or (node != "release" and "regression" in result["checks"]):
-            result["status"], code = "incomplete", 1
-        elif not result["checks"]:
-            result["status"] = "review"
-        else:
-            with redirect_stdout(sys.stderr), recorded_run(
-                Checks, host.ROOT, execution=result["execution"], stage=stage(result["checks"], result["deferred"]),
-                tier=result["tier"], modules=result["checks"]
-            ) as history:
-                result.update(runId=history.run_id, steps=history.steps)
-                code = run_checks(history, paths, result)
-        if finish:
-            outcome = {"review": "skipped", "incomplete": "blocked"}.get(result["status"], result["status"])
-            finish(outcome, result.get("runId"), review=result["status"] == "review")
+    if args.action == "plan":
+        try:
+            published = {"selection": summary(result, detail, paths, args, node)}
+        except Exception as error:  # The native plan never depends on its summary.
+            print(f"Selection withheld. {type(error).__name__}: {error}", file=sys.stderr)
+            published = {}
+        print(json.dumps({**result, **published}, indent=2))
+        return code
+    # Read the path first. The queue hands over the receipt and removes the variable from the environment.
+    requested = os.environ.pop(selection.VARIABLE, None)
+    finish = dispatch("comsolrunner", __file__, argv[1:], receipt=True, execution=result["execution"])
+    # Only the Builder worker that asked for a selection records one, before anything runs.
+    published, spans = None, {}
+    if requested is not None and os.getenv("BUILDER_QUEUE_WORKER") == "1":
+        try:
+            published = summary(result, detail, paths, args, node)
+            selection.publish(requested, published)
+        except Exception as error:  # Builder asked for a selection. Without it nothing may run.
+            message = f"Cannot record the test selection. {type(error).__name__}: {error}"
+            print(json.dumps({"status": "incomplete", "error": message}))
+            return 2
+    if refusal(result, node):
+        result["status"], code = "incomplete", 1
+    elif not result["checks"]:
+        result["status"] = "review"
+    else:
+        with redirect_stdout(sys.stderr), recorded_run(
+            Checks, host.ROOT, execution=result["execution"], stage=stage(result["checks"], result["deferred"]),
+            tier=result["tier"], modules=result["checks"]
+        ) as history:
+            result.update(runId=history.run_id, steps=history.steps)
+            code = run_checks(history, paths, result, spans)
+    if finish:
+        outcome = {"review": "skipped", "incomplete": "blocked"}.get(result["status"], result["status"])
+        # A cancelled run reports no outcomes. Older Builders set no selection and get none.
+        reported = ({} if published is None or outcome == "cancelled"
+                    else {"outcomes": selection.outcomes(published, result.get("steps", []), spans)})
+        finish(outcome, result.get("runId"), review=result["status"] == "review", **reported)
     print(json.dumps(result, indent=2))
     return code
 

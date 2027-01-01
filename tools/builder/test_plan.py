@@ -1,18 +1,21 @@
 """Selection and execution contracts without builds, app launches or real queues."""
 
-from contextlib import redirect_stdout
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from builder import host, targets, test
-from builder.plan import CARGO, CHECKS, DEFERRED, plan
+from builder import host, selection, targets, test
+from builder.plan import CARGO, CHECKS, DEFERRED, HOST_CHECKS, plan, select
 from scratch import scratch
 from testing import suites
 
@@ -115,7 +118,9 @@ class Declarations(unittest.TestCase):
             for change in ({"checks": ["run command"]}, {"paths": ["../outside"]}, {"tier": True},
                            {"checks": ["regression"]}, {"execution": {"preferredMode": "direct"}},
                            {"execution": {"expectedDurationMs": -1}}, {"execution": {"expectedDurationMs": True}},
-                           {"gaps": "text"}, {"gaps": [" "]},
+                           {"gaps": "text"}, {"gaps": [" "]}, {"gaps": ["plain text"]},
+                           {"gaps": [{"kind": "host", "text": "x"}]}, {"gaps": [{"kind": "manual", "text": " "}]},
+                           {"gaps": [{"kind": "manual", "text": "x", "host": "windows"}]},
                            {"version": 2}, {"id": "other"}):
                 file.write_text(json.dumps({**data, **change}), encoding="utf-8")
                 with self.assertRaises(ValueError):
@@ -463,6 +468,349 @@ class Routes(unittest.TestCase):
         self.assertEqual(set(workloads["checks"]), set(CHECKS))
         self.assertEqual(set(workloads["modules"]), set(suites.load(CHECKS)))
         self.assertTrue(all(workloads["checks"][name] == "review" for name in DEFERRED))
+
+
+HEAD, SELECTOR = "1" * 40, "2" * 64
+# The runner reads these four checks through history.inspect. Everything else starts a process.
+READS = ("pages-apart", "colours", "links", "example")
+
+
+def summarized(paths=(), node="edit", platform="darwin", modules=(), checks=(), rules=False, full=False):
+    """The native plan and its summary, with a fixed commit and selector identity."""
+    paths = sorted(set(paths))
+    native, detail = select(paths, node, rules, modules=list(modules), checks=list(checks), platform=platform)
+    args = SimpleNamespace(paths=paths, module=list(modules), check=list(checks), rules=rules, full=full)
+    with patch.object(selection, "head", return_value=HEAD), patch.object(selection, "selector", return_value=SELECTOR):
+        return native, test.summary(native, detail, paths, args, node)
+
+
+def planned(*args):
+    with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+        code = test.main(["plan", *args])
+    return code, json.loads(output.getvalue()), errors.getvalue()
+
+
+def samples():
+    """Inputs taken from the rule sources: every declared path and glob, manual and replay inputs and prose."""
+    found = {"README.md", "docs/testing.md", "design/previews/example.js", "nowhere/new.bin", *suites.MANUAL,
+             *host.REPLAY_FILES}
+    for file in suites.MODULES.glob("*/suite.json"):
+        for pattern in json.loads(file.read_text(encoding="utf-8"))["paths"]:
+            found.add(pattern.replace("**/", "").replace("**", "sample/item.rs").replace("*", "sample"))
+    return sorted(found)
+
+
+def closed_by_regression(platform):
+    """Gaps that a host regression step on this platform verifies: deferred suite gaps and this host's windows."""
+    texts = {gap["text"] for file in suites.MODULES.glob("*/suite.json")
+             for gap in json.loads(file.read_text(encoding="utf-8")).get("gaps", ()) if gap["kind"] == "deferred"}
+    own = {"win32": "Use a Windows host for Tauri tests", "darwin": "Use a Mac for the native bridge"}.get(platform)
+    return lambda gap: gap in texts or bool(own) and gap.startswith(own)
+
+
+class Summary(unittest.TestCase):
+    """The public selection states the native plan exactly, derived here from the plan and the rule sources."""
+
+    def faithful(self, native, summary, node, platform):
+        checks, deferred = native["checks"], native["deferred"]
+        runnable = [name for name in checks if name not in deferred]
+        processes = {name: process["name"] for process in test.cargo_processes([n for n in runnable if n in CARGO])
+                     for name in process["checks"]}
+        units = list(dict.fromkeys(processes.get(name, name) for name in runnable))
+        refused = bool(native["manual"] or native["unknown"] or (node != "release" and "regression" in checks))
+        held = ["typescript"] if "typescript" in runnable and "contract" in deferred else []
+        self.assertEqual([step["id"] for step in summary["steps"]], [] if refused else [u for u in units if u not in held])
+        pending = {item["id"]: item for item in summary["pending"]}
+        structural = {**{name: "host" if name in HOST_CHECKS else "deferred" for name in deferred},
+                      **{"manual:" + path: "manual" for path in native["manual"]},
+                      **{"unmapped:" + path: "unmapped" for path in native["unknown"]},
+                      **({name: "deferred" for name in units} if refused else {name: "host" for name in held})}
+        review = sorted(key for key, names in native["reasons"].items() if names == ["review"])
+        if review:
+            structural["review"] = "review"
+            self.assertEqual(pending["review"]["paths"], review)
+        for key, kind in structural.items():
+            self.assertEqual(pending[key]["kind"], kind, key)
+        for name in deferred:
+            self.assertIn(pending[name]["reason"], native["gaps"], name)
+            if name in HOST_CHECKS:
+                platforms = HOST_CHECKS[name]
+                self.assertEqual(pending[name]["host"], "windows" if platforms == ("win32",) else
+                                 "macos" if platforms == ("darwin",) else "unix")
+        if refused:
+            self.assertTrue(all(pending[name]["reason"].startswith("Not run: ") for name in units))
+        carried = Counter(item["reason"] for item in summary["pending"])
+        note = [gap for gap in native["gaps"] if gap.startswith("No path list was given")]
+        regression = [step for step in summary["steps"] if step["id"] == "regression"]
+        closes = closed_by_regression(platform)
+        closed = [gap for gap in native["gaps"] if regression and closes(gap)]
+        for gap in native["gaps"]:
+            if gap in note:
+                self.assertTrue(summary["steps"])
+                self.assertTrue(all(gap in step["reasons"] for step in summary["steps"]))
+                self.assertEqual(carried[gap], 0)
+            elif gap in closed:
+                # The run that verifies it states it as a reason. It is not left pending.
+                self.assertEqual(sum(gap in step["reasons"] for step in summary["steps"]), 1, gap)
+                self.assertIn(gap, regression[0]["reasons"])
+                self.assertEqual(carried[gap], 0, gap)
+            else:
+                self.assertFalse(any(gap in step["reasons"] for step in summary["steps"]), gap)
+                self.assertEqual(carried[gap], sum(text == gap for text in native["manual"].values()) or 1, gap)
+        # Nothing extra: each other item carries one native gap.
+        extra = [item for item in summary["pending"] if item["id"] not in structural]
+        self.assertTrue(all(item["reason"] in native["gaps"] for item in extra))
+        self.assertEqual(len(extra), len({gap for gap in native["gaps"] if gap not in note and gap not in closed}
+                                         - {pending[key]["reason"] for key in structural}))
+        # A whole Cargo target runs every case. No filtered check of the same target survives beside it.
+        for process in test.cargo_processes([name for name in runnable if name in CARGO]):
+            self.assertTrue("" not in process["filters"] or process["filters"] == [""], process["name"])
+        for step in summary["steps"]:
+            self.assertEqual(step["kind"] == "inspect", step["id"] in READS, step["id"])
+            self.assertEqual(step["kind"] == "cargo", step["id"] in processes.values(), step["id"])
+        selection.check(summary)
+
+    def test_every_rule_input_appears_exactly_once(self):
+        inputs = samples()
+        self.assertGreater(len(inputs), 100)
+        for platform in ("darwin", "win32", "linux"):
+            for node in ("edit", "release"):
+                for path in inputs:
+                    with self.subTest(path=path, node=node, platform=platform):
+                        self.faithful(*summarized([path], node, platform), node, platform)
+                with self.subTest(node=node, platform=platform):
+                    self.faithful(*summarized(inputs, node, platform), node, platform)
+            for name in suites.load(CHECKS):
+                if name not in ("swift", "regression"):
+                    with self.subTest(module=name, platform=platform):
+                        self.faithful(*summarized(modules=[name], platform=platform), "edit", platform)
+            for name in sorted(set(CHECKS) - {"rules", "regression", "swift"}):
+                with self.subTest(check=name, platform=platform):
+                    self.faithful(*summarized(checks=[name], platform=platform), "edit", platform)
+            self.faithful(*summarized(rules=True, platform=platform), "edit", platform)
+            self.faithful(*summarized(node="release", platform=platform, full=True), "release", platform)
+
+    def test_each_duty_is_one_gap_and_keeps_its_declared_kind(self):
+        inputs = samples()
+        for paths, modules in ((inputs, ()), ((), sorted(set(suites.load(CHECKS)) - {"swift"}))):
+            native, detail = select(list(paths), modules=list(modules))
+            ids = [item["id"] for item in detail["duties"]]
+            self.assertEqual(len(ids), len(set(ids)))
+            self.assertEqual(list(dict.fromkeys(item["reason"] for item in detail["duties"])), native["gaps"])
+        declared = 0
+        for file in sorted(suites.MODULES.glob("*/suite.json")):
+            for index, gap in enumerate(json.loads(file.read_text(encoding="utf-8")).get("gaps", ()), 1):
+                with self.subTest(module=file.parent.name, gap=index):
+                    pending = {item["id"]: item for item in summarized(modules=[file.parent.name])[1]["pending"]}
+                    found = pending[f"gap:{file.parent.name}:{index}"]
+                    self.assertEqual((found["kind"], found["reason"], found["covers"]),
+                                     (gap["kind"], gap["text"], [file.parent.name]))
+                    declared += 1
+        self.assertEqual(declared, 5)
+
+    def test_host_regression_closes_what_waits_for_it_and_nothing_else(self):
+        gateway = summarized(["backend/engine/src/gateway.rs"])[1]
+        self.assertEqual(next(item for item in gateway["pending"] if item["id"] == "gap:gateway:1")["kind"], "deferred")
+        for path, gap in (("backend/engine/src/gateway.rs", "gap:gateway:1"), ("tools/check_jobs.py", "gap:clients:1"),
+                          ("docs/agents/TipSweep.java", "gap:links:1")):
+            with self.subTest(path=path):
+                native, release = summarized([path], "release")
+                (step,) = [step for step in release["steps"] if step["id"] == "regression"]
+                text = next(item["reason"] for item in select([path], "release")[1]["duties"] if item["id"] == gap)
+                self.assertIn(text, native["gaps"])
+                self.assertIn(text, step["reasons"])
+                self.assertNotIn(gap, [item["id"] for item in release["pending"]])
+        # Refused at T3, the regression step does not run, so its gaps stay pending.
+        daily = summarized(["backend/engine/src/files/clean/recovery.rs", "backend/engine/src/gateway.rs"])[1]
+        self.assertIn("gap:gateway:1", [item["id"] for item in daily["pending"]])
+        page, app = "frontend/windows/src/style.css", "frontend/mac/Queue/Chart.swift"
+        for platform, closed, other in (("win32", "gap:windows-frontend", "gap:mac-app"),
+                                        ("darwin", "gap:mac-app", "gap:windows-frontend")):
+            with self.subTest(platform=platform):
+                native, release = summarized([page, app], "release", platform)
+                pending = {item["id"]: item for item in release["pending"]}
+                self.assertNotIn(closed, pending)
+                self.assertEqual(pending[other]["kind"], "host")
+                self.assertEqual(pending[other]["host"], "macos" if other == "gap:mac-app" else "windows")
+                (step,) = release["steps"]
+                self.assertEqual(sum(gap in step["reasons"] for gap in native["gaps"] if gap.startswith("Use a ")), 1)
+        linux = {item["id"] for item in summarized([page, app], "release", "linux")[1]["pending"]}
+        self.assertLessEqual({"gap:windows-frontend", "gap:mac-app"}, linux)
+        for node in ("edit", "release"):
+            lab = {item["id"]: item for item in summarized(["tools/test_scenarios.py"], node)[1]["pending"]}
+            self.assertEqual(lab["gap:scenario-lab"]["kind"], "manual", node)
+
+    def test_a_schedule_change_runs_engine_and_schedule_and_keeps_host_replay(self):
+        native, summary = summarized(["backend/engine/src/schedule/mod.rs"])
+        engine, schedule = summary["steps"]
+        self.assertEqual((engine["id"], engine["target"], engine["filters"]),
+                         ("engine", "cargo test --locked -p comsolq-engine --bin comsolq-engine", ["engine::"]))
+        self.assertEqual((schedule["id"], schedule["target"], schedule["filters"]),
+                         ("schedule", "cargo test --locked -p comsolq-engine --lib", ["schedule::"]))
+        (replay,) = summary["pending"]
+        self.assertEqual((replay["id"], replay["kind"]), ("replay:engine", "deferred"))
+        self.assertEqual([replay["reason"]], native["gaps"])
+        leaf = summarized(["backend/engine/src/schedule/resources.rs"])[1]
+        self.assertEqual(([step["id"] for step in leaf["steps"]], leaf["pending"]), (["schedule"], []))
+        both = summarized(["backend/engine/src/schedule/mod.rs", "backend/engine/src/schedule/forecast.rs"])[1]
+        self.assertEqual([step["id"] for step in both["steps"]], ["engine queue", "schedule"])
+        self.assertEqual(both["steps"][0]["filters"], ["engine::", "queue::"])
+
+    def test_recovery_keeps_its_native_tier_and_never_reads_as_a_daily_check(self):
+        for paths in (["backend/engine/src/files/clean/recovery.rs"],
+                      ["backend/engine/src/files/clean/recovery.rs", "backend/engine/src/files/work_tests/undo.rs"]):
+            native, daily = summarized(paths)
+            self.assertEqual((native["tier"], native["checks"]), ("T3", ["regression"]))
+            self.assertEqual(daily["steps"], [])
+            pending = {item["id"]: item for item in daily["pending"]}
+            self.assertEqual(set(pending), {"regression", "gap:release", "gap:other-platform"})
+            self.assertEqual(pending["gap:release"]["kind"], "review")
+            self.assertEqual(pending["regression"]["kind"], "deferred")
+            self.assertIn("regression", pending["regression"]["covers"])
+            release = summarized(paths, "release")[1]
+            (step,) = release["steps"]
+            self.assertEqual((step["id"], step["kind"]), ("regression", "regression"))
+            self.assertEqual("files-tests" in step["covers"], len(paths) > 1)
+            self.assertEqual([item["id"] for item in release["pending"]], ["gap:other-platform"])
+            self.assertEqual(release["pending"][0]["host"], "windows")
+        self.assertEqual(summarized(["backend/engine/src/files/clean.rs"], "release", "win32")[1]["pending"][0]["host"],
+                         "macos")
+        self.assertNotIn("host", summarized(["backend/engine/src/files/clean.rs"], "release", "linux")[1]["pending"][0])
+
+    def test_reads_scheduling_launch_recovery_and_remote_stop_stay_apart(self):
+        reads = summarized(["frontend/windows/src/style.css", "design/files/files.css"])[1]
+        self.assertEqual({step["kind"] for step in reads["steps"]}, {"inspect"})
+        self.assertEqual(reads["pending"], [])
+        self.assertFalse({"regression", "files", "runs"} & {c for step in reads["steps"] for c in step["covers"]})
+        mac = summarized(["backend/engine/src/runs/windows.rs"], platform="darwin")[1]
+        self.assertEqual(mac["steps"], [])
+        self.assertEqual([(item["id"], item["kind"], item["host"]) for item in mac["pending"]],
+                         [("runs-windows", "host", "windows")])
+        with patch.object(host, "WINDOWS", True):
+            windows = summarized(["backend/engine/src/runs/windows.rs"], platform="win32")[1]
+        (runs,) = windows["steps"]
+        self.assertEqual(runs["covers"], ["runs-windows"])
+        self.assertEqual(runs["filters"][:2], ["runs::", "--require"])
+        self.assertIn("runs::windows::tests::reopen_only_the_live_run_and_end_only_its_job", runs["filters"])
+        remote = summarized(["backend/engine/src/execution/remote.rs"])[1]
+        self.assertEqual([step["id"] for step in remote["steps"]], ["execution", "whole-way"])
+        self.assertEqual([item["id"] for item in remote["pending"]], ["replay:execution"])
+        self.assertIn("Remote execution replay", remote["pending"][0]["reason"])
+        stop = summarized(["backend/engine/src/execution/remote_tests.rs"])[1]
+        self.assertEqual({item["id"] for item in stop["pending"]}, {"replay", "replay:execution"})
+
+    def test_a_consumer_of_a_deferred_comparison_is_pending(self):
+        contract = ["frontend/windows/src/shared/contract.ts"]
+        mac = summarized(contract, platform="darwin")[1]
+        self.assertEqual([step["id"] for step in mac["steps"]], ["pages-apart"])
+        pending = {item["id"]: item for item in mac["pending"]}
+        self.assertEqual(set(pending), {"contract", "typescript"})
+        self.assertEqual((pending["typescript"]["kind"], pending["typescript"]["host"]), ("host", "windows"))
+        windows = summarized(contract, platform="win32")[1]
+        self.assertEqual([(step["id"], step["needs"], step["host"]) for step in windows["steps"]],
+                         [("contract", [], "windows"), ("pages-apart", [], "any"), ("typescript", ["contract"], "any")])
+        self.assertEqual(windows["pending"], [])
+
+    def test_scope_is_exact(self):
+        whole = summarized(["backend/pages/src/window.rs"])[1]["steps"]
+        focused = summarized(["backend/pages/src/queue/list.rs"])[1]["steps"]
+        self.assertEqual([(s["id"], s["filters"]) for s in focused],
+                         [("page-frame page-queue", ["window::", "queue::"]), ("window", [])])
+        self.assertEqual(next(s for s in whole if s["id"] == "pages")["filters"], [])
+        self.assertEqual(next(s for s in whole if s["id"] == "pages")["target"], focused[0]["target"])
+        root = Path(host.ROOT)
+        swift = sorted(path.relative_to(root).as_posix() for path in (root / "frontend/mac").rglob("*.swift"))[:2]
+        (parse,) = [s for s in summarized([*swift, "frontend/mac/Gone.swift"])[1]["steps"] if s["id"] == "swift"]
+        self.assertEqual((parse["target"], parse["filters"]), ("xcrun swiftc -frontend -parse", swift))
+        self.assertEqual(test.swift_inputs([*swift, "frontend/mac/Gone.swift"]), swift)
+
+    def test_sources_name_the_input_kind_and_the_commit(self):
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=host.ROOT, text=True).strip()
+        with patch.object(test, "changed", return_value=["backend/engine/src/memory.rs"]):
+            for args, kind, paths in ((["--paths", "backend/engine/src/memory.rs"], "paths", ["backend/engine/src/memory.rs"]),
+                                      ([], "worktree", ["backend/engine/src/memory.rs"]),
+                                      (["--module", "memory"], "module", []), (["--check", "memory"], "module", []),
+                                      (["--rules"], "module", []), (["--full"], "module", []),
+                                      (["--node", "release"], "module", [])):
+                with self.subTest(args=args):
+                    code, document, errors = planned(*args)
+                    self.assertEqual((code, errors), (0, ""))
+                    self.assertEqual(document["selection"]["source"],
+                                     {"kind": kind, "paths": paths, "base": None, "head": commit})
+                    self.assertEqual((document["selection"]["project"], document["selection"]["root"]),
+                                     ("comsolrunner", "."))
+                    self.assertEqual(list(document)[-1], "selection")
+        self.assertEqual(planned("--rules")[1]["selection"]["steps"][0]["reasons"], ["--rules"])
+
+    def test_plan_output_is_native_beside_the_selection(self):
+        for args in (["--paths", "backend/engine/src/schedule/mod.rs"], ["--paths", "README.md", "nowhere/new.bin"],
+                     ["--module", "lab"], ["--full"]):
+            code, document, _ = planned(*args)
+            document.pop("selection")
+            paths = args[1:] if args[0] == "--paths" else []
+            native = plan(paths, "release" if args == ["--full"] else "edit", modules=args[1:] if args[0] == "--module" else ())
+            self.assertEqual((code, document), (0, native))
+
+    def test_an_unpublishable_selection_is_withheld_and_the_plan_stays(self):
+        long = "nowhere/" + "x" * 1020
+        many = [f"nowhere/{index:04d}/" + "y" * 90 for index in range(3000)]
+        for paths, reason in (([long], "1,024"), (["nowhere/a\tb.rs"], "unprintable"), (many, "262144")):
+            with self.subTest(reason=reason):
+                code, document, errors = planned("--paths", *paths)
+                self.assertEqual(code, 0)
+                self.assertNotIn("selection", document)
+                self.assertEqual(document, plan(sorted(paths)))
+                self.assertIn("Selection withheld.", errors)
+                self.assertIn(reason, errors)
+        with patch.object(selection, "summarize", side_effect=KeyError("bug")):
+            code, document, errors = planned("--paths", "README.md")
+        self.assertEqual((code, document), (0, plan(["README.md"])))
+        self.assertIn("KeyError", errors)
+
+    def test_publication_is_create_only_and_bounded(self):
+        _, summary = summarized(["backend/engine/src/schedule/mod.rs"])
+        with scratch("comsol-runner", "selection-") as folder:
+            target = Path(folder) / "selection.json"
+            selection.publish(str(target), summary)
+            self.assertEqual(json.loads(target.read_bytes()), summary)
+            with self.assertRaises(FileExistsError):
+                selection.publish(str(target), summary)
+            with self.assertRaises(ValueError):
+                selection.publish("selection.json", summary)
+            big = dict(summary, pending=[dict(id=f"unmapped:{i}", kind="unmapped", reason="r" * 1000)
+                                         for i in range(300)])
+            with self.assertRaises(ValueError):
+                selection.publish(str(Path(folder) / "big.json"), big)
+            self.assertFalse((Path(folder) / "big.json").exists())
+            longest = dict(summary, source=dict(summary["source"], paths=["a/" + "x" * 1022]))
+            selection.check(longest)
+            # A step may share its ID with a pending item, as Builder's reader allows.
+            selection.check(dict(summary, pending=[*summary["pending"], dict(summary["pending"][0], id="engine")]))
+            for broken in (dict(summary, steps=[*summary["steps"], summary["steps"][0]]),
+                           dict(summary, source=dict(summary["source"], paths=["a/" + "x" * 1023])),
+                           dict(summary, pending=[*summary["pending"], dict(summary["pending"][0])]),
+                           dict(summary, pending=[dict(summary["pending"][0], paths=["a.rs", "a.rs"])]),
+                           dict(summary, pending=[dict(summary["pending"][0], reason="x" * 1025)]),
+                           dict(summary, pending=[dict(summary["pending"][0], id="a\x1bb")]),
+                           dict(summary, source=dict(summary["source"], paths=["a/../b"]))):
+                with self.assertRaises(ValueError):
+                    selection.check(broken)
+
+    def test_selector_identifies_rule_content_without_line_endings(self):
+        with scratch("comsol-runner", "rules-") as folder:
+            root = Path(folder)
+            (root / "tools/builder").mkdir(parents=True)
+            (root / "tools/testing/modules/one").mkdir(parents=True)
+            (root / "tools/builder/plan.py").write_bytes(b"a\nb\n")
+            (root / "tools/testing/modules/one/suite.json").write_bytes(b"{}\n")
+            first = selection.selector(root)
+            (root / "tools/builder/plan.py").write_bytes(b"a\r\nb\r\n")
+            self.assertEqual(selection.selector(root), first)
+            (root / "tools/testing/modules/one/suite.json").write_bytes(b"{ }\n")
+            self.assertNotEqual(selection.selector(root), first)
+            (root / "tools/builder/notes.txt").write_bytes(b"not a rule")
+            (root / "tools/testing/modules/one/suite.json").write_bytes(b"{}\n")
+            self.assertEqual(selection.selector(root), first)
 
 
 if __name__ == "__main__":

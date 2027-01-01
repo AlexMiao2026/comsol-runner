@@ -17,5 +17,10 @@
       "release"
     ]
   },
-  "test": {}
+  "test": {
+    "paths": {
+      "type": "strings",
+      "allowEmpty": false
+    }
+  }
 }

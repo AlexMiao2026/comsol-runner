@@ -22,15 +22,21 @@ MANUAL = {
 }
 
 
+# A deferred gap is closed by another run, such as host regression. A manual one needs a person's decision.
+GAP_KINDS = ("deferred", "manual")
+
+
 @dataclass(frozen=True)
 class Suite:
+    id: str
     priority: int
     tier: int
     checks: list[str]
     patterns: list[re.Pattern]
     execution: dict
-    # Work the selected checks cannot prove, such as prepared programs, a test feature or another host.
-    gaps: tuple[str, ...] = ()
+    # Work the selected checks cannot prove, such as prepared programs, a test feature or another host,
+    # as (kind, text) pairs.
+    gaps: tuple[tuple[str, str], ...] = ()
 
 
 def _pattern(path):
@@ -57,10 +63,12 @@ def load(checks, root=MODULES):
                 or type(priority) is not int or (tier == 3) != (names == ["regression"])
                 or ("regression" in names and tier != 3)):
             raise ValueError(f"Invalid paths, checks or tier in {file}")
-        if not isinstance(gaps, list) or not all(isinstance(gap, str) and gap.strip() for gap in gaps):
+        if not isinstance(gaps, list) or not all(
+                isinstance(gap, dict) and set(gap) == {"kind", "text"} and gap["kind"] in GAP_KINDS
+                and isinstance(gap["text"], str) and gap["text"].strip() for gap in gaps):
             raise ValueError(f"Invalid gaps in {file}")
-        suites[name] = Suite(priority, tier, names, [_pattern(path) for path in paths],
-                             preference(data.get("execution", {})), tuple(gaps))
+        suites[name] = Suite(name, priority, tier, names, [_pattern(path) for path in paths],
+                             preference(data.get("execution", {})), tuple((gap["kind"], gap["text"]) for gap in gaps))
     missing = set(checks) - {"rules"} - {n for suite in suites.values() for n in suite.checks}
     if missing:
         raise ValueError(f"No suite declares checks: {sorted(missing)}")

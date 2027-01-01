@@ -55,25 +55,50 @@ REPLAY = {
 WIRE = ("backend/shared/", "backend/pages/src/")
 
 
+# Builder names hosts by family. A check for several Unix systems needs one of them.
+FAMILIES = {"win32": "windows", "darwin": "macos", "linux": "unix"}
+OTHER_RELEASE_HOST = {"darwin": "windows", "win32": "macos"}
+
+
+def family(platforms):
+    names = {FAMILIES[key] for key in platforms}
+    return names.pop() if len(names) == 1 else "unix"
+
+
 def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, reason=None, platform=sys.platform):
+    """The native plan. `select` also says what each of its gaps is for the public summary."""
+    return select(paths, node, rules, modules=modules, checks=checks, mode=mode, reason=reason, platform=platform)[0]
+
+
+def select(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, reason=None, platform=sys.platform):
+    """Return the native plan and its details: each duty with an ID and kind, in the order of the gaps,
+    the module that owns each path and the check that absorbed each check it replaced.
+
+    A duty of kind "note" describes the selected scope and is not work left to do.
+    """
     suites = load(CHECKS)
     selected, unknown, reasons = set(), [], {}
     manual = {}
     preferences, obligations = [], []
+    owners, absorbed = {}, {}
     tier = 0
 
-    def select(suite, source):
+    def duty(key, kind, text, **fields):
+        return dict(id=key, kind=kind, reason=text, **fields)
+
+    def select_suite(suite, source):
         nonlocal tier
         tier = max(suite.tier, tier)
         preferences.append(suite.execution["preferredMode"])
         selected.update(suite.checks)
         reasons[source] = list(suite.checks)
-        obligations.extend(suite.gaps)
+        obligations.extend(duty(f"gap:{suite.id}:{index}", kind, text, covers=[suite.id])
+                           for index, (kind, text) in enumerate(suite.gaps, 1))
 
     for name in modules:
         if name not in suites:
             raise ValueError(f"Unknown test module: {name}")
-        select(suites[name], "module:" + name)
+        select_suite(suites[name], "module:" + name)
     for name in checks:
         if name not in CHECKS or name in ("rules", "regression"):
             raise ValueError(f"Unknown focused check: {name}. Use --rules or --full for host checks.")
@@ -84,14 +109,16 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
         reasons["check:" + name] = [name]
     if "swift" in selected:
         raise ValueError("Use --paths to select Swift source files.")
-    for path in sorted(set(paths)):
+    inputs = sorted(set(paths))
+    for path in inputs:
         if path in MANUAL:
             manual[path] = MANUAL[path]
             reasons[path] = ["manual"]
             continue
         suite = owner(path, suites)
         if suite:
-            select(suite, path)
+            owners[path] = suite.id
+            select_suite(suite, path)
             if path in REPLAY_FILES and "replay" not in reasons[path]:
                 selected.add("replay")
                 reasons[path].append("replay")
@@ -108,11 +135,15 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
             deferred.add(check)
             labels = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}
             hosts = " or ".join(labels[key] for key in platforms)
-            obligations.append(f"{check} requires {hosts}. This host cannot verify it, even in regression.")
+            obligations.append(duty(check, "host",
+                                    f"{check} requires {hosts}. This host cannot verify it, even in regression.",
+                                    host=family(platforms), checks=[check]))
         elif check.startswith("runs-"):
             selected.remove(check)
             selected.add("runs")
+            absorbed[check] = "runs"
     if "pages" in selected:
+        absorbed.update((name, "pages") for name in selected if name.startswith("page-"))
         selected = {name for name in selected if not name.startswith("page-")}
     # Host regression replaces a focused selection. Keep what it replaced and what it cannot verify.
     retained = []
@@ -121,40 +152,76 @@ def plan(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None, r
     elif node == "release" or tier == 3:
         kept = selected & {"adapter", *deferred}
         retained = sorted(selected - kept - {"regression"})
+        absorbed.update((name, "regression") for name in retained)
         tier, selected = 3, {"regression", *kept}
     focused = set(retained) | selected
     if unknown or manual or rules or tier == 3:
         preferences = ["standard"]
-    gaps = list(dict.fromkeys(manual.values()))
+    duties = [duty("manual:" + path, "manual", text, paths=[path]) for path, text in manual.items()]
     if node == "release" and not (paths or modules or checks):
-        gaps.append("No path list was given, so this full run certifies no particular change. "
-                    "Use --paths <files> --node release to keep each path's obligations.")
-    if any(path.startswith("tools/login.") for path in paths):
-        gaps.append("Shared tests cover login consumers. Verify installation separately with approval.")
+        duties.append(duty("note:full-scope", "note",
+                           "No path list was given, so this full run certifies no particular change. "
+                           "Use --paths <files> --node release to keep each path's obligations."))
+    login = [path for path in inputs if path.startswith("tools/login.")]
+    if login:
+        duties.append(duty("gap:login", "manual",
+                           "Shared tests cover login consumers. Verify installation separately with approval.",
+                           paths=login))
     if "scenarios" in focused:
-        gaps.append("Scenario unit checks do not build the lab, run replay jobs or solve models.")
+        # Host regression reruns only the unit checks. An approved lab build closes this.
+        duties.append(duty("gap:scenario-lab", "manual",
+                           "Scenario unit checks do not build the lab, run replay jobs or solve models.",
+                           checks=["scenarios"]))
     if "replay" in selected:
-        gaps.append(f"Replay is deferred, so this run stays partial until {REGRESSION} passes.")
-    gaps.extend(text for name, text in REPLAY.items() if name in selected)
-    gaps.extend(obligations)
-    if any(path.startswith(WIRE) and "window" in reasons.get(path, ()) for path in paths):
-        gaps.append("Page views and shared messages reach both windows. If a field changed, run the Windows "
-                    "contract test and the Mac bridge build on their hosts.")
-    if any(path.startswith("frontend/windows/") for path in paths) and "regression" in selected:
-        gaps.append("Use a Windows host for Tauri tests, generated contracts and the Vite build.")
-    if any(path.startswith("frontend/mac/") for path in paths) and "regression" in selected:
-        gaps.append("Use a Mac for the native bridge and app build.")
+        duties.append(duty("replay", "deferred",
+                           f"Replay is deferred, so this run stays partial until {REGRESSION} passes.",
+                           checks=["replay"]))
+    duties.extend(duty("replay:" + name, "deferred", text, checks=[name])
+                  for name, text in REPLAY.items() if name in selected)
+    # A duty with `by` is closed by that step when it runs, and otherwise stays pending.
+    closes = {"by": "regression"} if "regression" in selected else {}
+    duties.extend(dict(item, **closes) if item["kind"] == "deferred" else item for item in obligations)
+    wire = [path for path in inputs if path.startswith(WIRE) and "window" in reasons.get(path, ())]
+    if wire:
+        duties.append(duty("gap:page-fields", "manual",
+                           "Page views and shared messages reach both windows. If a field changed, "
+                           "run the Windows contract test and the Mac bridge build on their hosts.", paths=wire))
+    windows = [path for path in inputs if path.startswith("frontend/windows/")]
+    if windows and "regression" in selected:
+        duties.append(duty("gap:windows-frontend", "host",
+                           "Use a Windows host for Tauri tests, generated contracts and the Vite build.",
+                           host="windows", paths=windows, **(closes if platform == "win32" else {})))
+    mac = [path for path in inputs if path.startswith("frontend/mac/")]
+    if mac and "regression" in selected:
+        duties.append(duty("gap:mac-app", "host", "Use a Mac for the native bridge and app build.",
+                           host="macos", paths=mac, **(closes if platform == "darwin" else {})))
     if "history" in selected:
-        gaps.append("History tests use doubles. Check affected native, replay, live and performance behavior separately.")
+        duties.append(duty("gap:history-doubles", "manual",
+                           "History tests use doubles. Check affected native, replay, live and "
+                           "performance behavior separately.", checks=["history"]))
     if "adapter" in selected:
-        gaps.append("Verify the changed build recipe with Builder verify comsolrunner separately.")
+        duties.append(duty("adapter", "deferred",
+                           "Verify the changed build recipe with Builder verify comsolrunner separately.",
+                           checks=["adapter"]))
     if "regression" in selected and node != "release":
-        gaps.append("Host regression includes builds. Review the selection and use --node release or --full.")
+        duties.append(duty("gap:release", "review",
+                           "Host regression includes builds. Review the selection and use --node release "
+                           "or --full.", checks=["regression"]))
     if "swift" in selected:
-        gaps.append("Swift syntax only. Verify native types and rendering separately.")
+        duties.append(duty("gap:swift-native", "manual",
+                           "Swift syntax only. Verify native types and rendering separately.", checks=["swift"]))
     if "regression" in selected:
-        gaps.append("Host regression only. Verify the other platform separately for a release.")
-    return {"tier": f"T{tier}", "checks": sorted(selected), "retained": retained, "reasons": reasons,
-            "deferred": sorted(deferred | (selected & set(DEFERRED))),
-            "unknown": unknown, "manual": manual, "gaps": list(dict.fromkeys(gaps)),
-            "execution": execution(preferences, mode, reason)}
+        other = OTHER_RELEASE_HOST.get(platform)
+        duties.append(duty("gap:other-platform", "host",
+                           "Host regression only. Verify the other platform separately for a release.",
+                           **({"host": other} if other else {})))
+    # Several paths may select the same suite. Each duty stays once, in the order of its first mention.
+    unique = {}
+    for item in duties:
+        unique.setdefault(item["id"], item)
+    duties = list(unique.values())
+    native = {"tier": f"T{tier}", "checks": sorted(selected), "retained": retained, "reasons": reasons,
+              "deferred": sorted(deferred | (selected & set(DEFERRED))),
+              "unknown": unknown, "manual": manual, "gaps": list(dict.fromkeys(item["reason"] for item in duties)),
+              "execution": execution(preferences, mode, reason)}
+    return native, {"duties": duties, "owners": owners, "absorbed": absorbed}

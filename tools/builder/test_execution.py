@@ -3,7 +3,7 @@
 Small fake outputs only. Nothing here starts Cargo, a build, an engine or a lab.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import io
 import json
 import os
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from builder import checks, diagnostics, host, lab, test
+from builder import checks, diagnostics, host, lab, selection, test
 from scratch import scratch
 
 
@@ -153,7 +153,7 @@ class Grouping(unittest.TestCase):
         history.report.return_value = []
         result = test.plan([], checks=["adapter", "files", "memory", "operations", "replay"])
         with patch.object(test, "run_cargo") as cargo:
-            self.assertEqual(test.run_checks(history, [], result), 1)
+            self.assertEqual(test.run_checks(history, [], result, {}), 1)
         self.assertEqual([call.args[1]["checks"] for call in cargo.call_args_list], [["files", "operations"], ["memory"]])
         self.assertEqual(history.steps, [{"name": "adapter", "status": "deferred"},
                                          {"name": "replay", "status": "deferred"}])
@@ -246,7 +246,7 @@ class Host(unittest.TestCase):
             history.run.return_value = passed
             selection = test.plan(["frontend/windows/src/shared/contract.ts"], platform=platform)
             with patch.dict(os.environ, COMSOLQ_REFRESH_CONTRACT="1"):
-                test.run_checks(history, [], selection)
+                test.run_checks(history, [], selection, {})
             calls = history.run.call_args_list
             self.assertEqual([call.args[0] for call in calls],
                              (["contract"] if platform == "win32" else []) + (["typescript"] if passed else []))
@@ -274,7 +274,7 @@ class Host(unittest.TestCase):
         for name in ("runs-windows", "runs-linux"):
             selection = test.plan([], checks=[name], platform="darwin")
             history = Mock(steps=[], wrong=0, returncode=0, log=None)
-            test.run_checks(history, [], selection)
+            test.run_checks(history, [], selection, {})
             self.assertEqual(selection["status"], "partial")
             history.run.assert_not_called()
             self.assertEqual(history.steps, [{"name": name, "status": "deferred"}])
@@ -337,6 +337,174 @@ class Host(unittest.TestCase):
         steps = [call.args[0] for call in history.run.call_args_list]
         self.assertIn("database", steps)
         self.assertNotIn("jobs", steps)
+
+
+class Recorded:
+    """A run record that keeps its steps in memory and writes nothing."""
+
+    def __init__(self):
+        self.run_id = "run-" + "a" * 32
+        self.steps, self.wrong, self.returncode, self.log = [], 0, 0, None
+        self.finished = None
+
+    def update(self, **fields):
+        pass
+
+    def finish(self, status, **fields):
+        self.finished = status
+
+    def report(self):
+        return list(self.steps)
+
+    def say(self, what, problems, seconds=None):
+        self.wrong += len(problems)
+
+
+class Reporting(unittest.TestCase):
+    """What a queued run tells Builder: its selection first, then one outcome per selected step."""
+
+    def setUp(self):
+        folder = scratch("comsol-runner", "report-")
+        self.folder = Path(folder.__enter__())
+        self.addCleanup(folder.__exit__, None, None, None)
+        self.target = self.folder / "selection.json"
+        self.started = []
+        self.finish = Mock()
+
+    def step(self, name, status="passed"):
+        def run(history, *args):
+            # Nothing may run before the selection is on disk.
+            self.started.append((name(*args) if callable(name) else name, self.target.exists()))
+            history.steps.append({"name": self.started[-1][0], "status": status})
+            return status == "passed"
+        return run
+
+    def main(self, *args, env=None, cargo=None, execute=None, worker=True):
+        environment = {"RUN_HISTORY_SOURCE": "claude", **({"BUILDER_QUEUE_WORKER": "1"} if worker else {}),
+                       **(env if env is not None else {selection.VARIABLE: str(self.target)})}
+        self.record = Recorded()
+        cargo = cargo or self.step(lambda process: process["name"])
+        execute = execute or self.step(lambda name, paths: name)
+        with patch.dict(os.environ, environment), patch.object(test, "dispatch", return_value=self.finish), \
+                patch.object(test, "recorded_run", return_value=nullcontext(self.record)) as recorded, \
+                patch.object(test, "run_cargo", side_effect=cargo), patch.object(test, "execute", side_effect=execute), \
+                patch("sys.stdout", io.StringIO()) as output:
+            if not worker:
+                # This file also runs inside a queued worker.
+                os.environ.pop("BUILDER_QUEUE_WORKER", None)
+            code = test.main(["run", *args])
+            self.assertNotIn(selection.VARIABLE, os.environ)
+        self.recorded = recorded
+        return code, json.loads(output.getvalue())
+
+    def preview(self, *args):
+        with patch("sys.stdout", io.StringIO()) as output:
+            self.assertEqual(test.main(["plan", *args]), 0)
+        return json.loads(output.getvalue())["selection"]
+
+    def test_the_selection_is_written_first_and_each_step_reports_once(self):
+        args = ("--paths", "backend/engine/src/schedule/mod.rs")
+        code, result = self.main(*args)
+        self.assertEqual((code, result["status"]), (0, "passed"))
+        self.assertEqual(self.started, [("engine", True), ("schedule", True)])
+        self.assertEqual(json.loads(self.target.read_bytes()), self.preview(*args))
+        self.finish.assert_called_once_with("passed", self.record.run_id, review=False, outcomes=[
+            {"id": "engine", "state": "passed"}, {"id": "schedule", "state": "passed"}])
+
+    def test_without_the_variables_the_receipt_is_unchanged(self):
+        for env, worker in (({}, True), ({selection.VARIABLE: str(self.target)}, False)):
+            with self.subTest(env=env, worker=worker):
+                self.finish.reset_mock()
+                code, _ = self.main("--paths", "backend/engine/src/schedule/mod.rs", env=env, worker=worker)
+                self.assertEqual(code, 0)
+                self.finish.assert_called_once_with("passed", self.record.run_id, review=False)
+                self.assertFalse(self.target.exists())
+
+    def test_an_unrecorded_selection_runs_nothing_and_leaves_no_receipt(self):
+        self.target.write_text("taken", encoding="utf-8")
+        for env in ({selection.VARIABLE: str(self.target)}, {selection.VARIABLE: "relative.json"}):
+            with self.subTest(env=env):
+                code, result = self.main("--paths", "backend/engine/src/schedule/mod.rs", env=env)
+                self.assertEqual((code, result["status"]), (2, "incomplete"))
+                self.assertIn("Cannot record the test selection", result["error"])
+                self.assertEqual(self.started, [])
+                self.recorded.assert_not_called()
+                self.finish.assert_not_called()
+        self.assertEqual(self.target.read_text(encoding="utf-8"), "taken")
+        with patch.object(selection, "summarize", side_effect=KeyError("bug")):
+            self.target.unlink()
+            self.assertEqual(self.main("--paths", "README.md")[0], 2)
+            self.assertFalse(self.target.exists())
+
+    def test_refused_and_review_runs_report_no_steps_and_say_why(self):
+        for path, status, review in (("backend/engine/src/files/clean/recovery.rs", "blocked", False),
+                                     ("research/memory_cases.py", "blocked", False),
+                                     ("nowhere/new.bin", "blocked", False), ("README.md", "skipped", True)):
+            with self.subTest(path=path):
+                self.target.unlink(missing_ok=True)
+                self.finish.reset_mock()
+                code, _ = self.main("--paths", path)
+                self.assertEqual(code, int(status == "blocked"))
+                self.finish.assert_called_once_with(status, None, review=review, outcomes=[])
+                published = json.loads(self.target.read_bytes())
+                self.assertEqual(published["steps"], [])
+                self.assertTrue(published["pending"])
+                self.assertEqual(self.started, [])
+
+    def test_a_cancelled_run_reports_no_outcomes(self):
+        def cancel(history, process):
+            history.steps.append({"name": process["name"], "status": "cancelled"})
+            raise KeyboardInterrupt
+        code, result = self.main("--paths", "backend/engine/src/schedule/mod.rs", cargo=cancel)
+        self.assertEqual((code, result["status"]), (130, "cancelled"))
+        self.finish.assert_called_once_with("cancelled", self.record.run_id, review=False)
+
+    def test_failed_interrupted_and_unstarted_units_never_pass(self):
+        def broken(history, name, paths):
+            history.steps.append({"name": name, "status": "passed"})
+            raise RuntimeError("First `npm ci` in frontend/windows.")
+        code, result = self.main("--paths", "docs/agents/TipSweep.java", execute=broken,
+                                 cargo=self.step(lambda process: process["name"], "failed"))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.finish.call_args.kwargs["outcomes"], [
+            {"id": "engine submission", "state": "failed"}, {"id": "links", "state": "failed"},
+            {"id": "scenarios", "state": "skipped"}])
+
+    def test_a_regression_that_did_not_really_run_is_not_passed(self):
+        paths = ("--paths", "backend/engine/src/files/clean/recovery.rs", "--node", "release")
+        with patch.object(host, "project") as project:
+            code, result = self.main(*paths, execute=test.execute)
+        project.assert_called_once()
+        # The native status only counts problems. The outcome shows that nothing ran.
+        self.assertEqual((code, result["status"]), (0, "passed"))
+        self.assertEqual(self.finish.call_args.kwargs["outcomes"], [{"id": "regression", "state": "skipped"}])
+
+        def partly(history, rules_only):
+            history.steps.append({"name": "pages", "status": "passed"})
+            raise RuntimeError("First `npm ci` in frontend/windows.")
+        self.target.unlink()
+        with patch.object(host, "project", side_effect=partly):
+            self.main(*paths, execute=test.execute)
+        self.assertEqual(self.finish.call_args.kwargs["outcomes"], [{"id": "regression", "state": "failed"}])
+
+    def test_states_follow_the_history_steps_of_each_unit(self):
+        steps = [{"status": status} for status in ("passed", "skipped", "failed", "passed", "blocked", "cancelled")]
+        for span, expected in ((None, "skipped"), ([0, None], "failed"), ([1, 1], "skipped"), ([0, 1], "passed"),
+                               ([0, 2], "partial"), ([0, 3], "failed"), ([4, 5], "blocked"), ([3, 6], "cancelled"),
+                               ([1, 2], "skipped")):
+            self.assertEqual(selection.state(steps, span), expected, span)
+
+    def test_a_consumer_blocked_at_run_time_reports_blocked(self):
+        result = test.plan(["frontend/windows/src/shared/contract.ts"], platform="win32")
+        history, spans = Recorded(), {}
+        summary = {"steps": [{"id": unit["id"]} for unit in test.schedule(result, [])]}
+        with patch.object(test, "run_cargo", side_effect=self.step("contract", "failed")), \
+                patch.object(test, "execute", side_effect=self.step(lambda name, paths: name)):
+            test.run_checks(history, [], result, spans)
+        self.assertEqual(selection.outcomes(summary, history.steps, spans), [
+            {"id": "contract", "state": "failed"}, {"id": "pages-apart", "state": "passed"},
+            {"id": "typescript", "state": "blocked"}])
+        self.assertEqual(list(spans), ["contract", "pages-apart", "typescript"])
 
 
 class Lab(unittest.TestCase):

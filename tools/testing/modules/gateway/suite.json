@@ -11,6 +11,6 @@
   ],
   "tier": 2,
   "gaps": [
-    "Gateway has only replay cases: queued edits, submit from the helper and fetch until the receiver acknowledges. They need the replay program and run only in explicit host regression (tools/builder/test.py run --full)."
+    {"kind": "deferred", "text": "Gateway has only replay cases: queued edits, submit from the helper and fetch until the receiver acknowledges. They need the replay program and run only in explicit host regression (tools/builder/test.py run --full)."}
   ]
 }

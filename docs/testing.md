@@ -184,6 +184,39 @@ python3 -B tools/builder/test.py plan --paths Cargo.toml tools/builder/src/main.
 This example retains `adapter` and `workflow` and still needs
 `Builder verify comsolrunner`. Proof from one host says nothing about the other.
 
+### What Builder reads
+
+`plan` adds a `selection` object after the native fields, in the format of Builder's
+`docs/schemas/v3/selection.schema.json`. Nothing else in the output changes. A queued run writes the
+same object when Builder sets both `BUILDER_QUEUE_WORKER=1` and `BUILDER_TEST_SELECTION`. It writes it
+after `dispatch` takes the receipt and before any check starts. If it cannot, it exits with code 2,
+runs nothing and leaves no receipt. The receipt then has one outcome per step. Without these
+variables, the run and its receipt are as before.
+
+```text
+plan.py: checks, deferred, gaps -> test.py schedule: units in run order -> selection.py
+  steps:   one per Cargo process, other check, host regression or --rules, with its exact command scope
+  pending: deferred checks, a consumer of a deferred check, each open gap, manual, unmapped and review paths
+run: history steps of each unit -> one outcome: passed, failed, blocked, partial or skipped
+```
+
+A Cargo step has the target before `--`, then its filters and each required case as `--require`.
+A whole target has no filter before those cases. Inspection steps (`pages-apart`, `colours`,
+`links`, `example`) only read files. They never stand for a process, a Windows launch or file
+recovery. A unit that raised or was interrupted failed. One that left no history step did not run,
+even if nothing counted a problem. A cancelled run reports no outcomes.
+
+Each gap is a pending item with the native text as its reason. Each manual path has its own. A gap
+that a selected step verifies is a reason of that step instead. Host regression closes the deferred
+suite gaps and the app gap of its own host: `gap:windows-frontend` on Windows, `gap:mac-app` on a
+Mac. The other host's app gap stays pending. Replay of a focused check, such as `replay:engine` for `schedule/mod.rs`, stays pending until host regression
+passes, so such a run ends `partial` in Builder. So do prose, a deferred check and every
+host-regression release, which still needs the other platform. A refused run, such as a daily
+`files/clean/recovery.rs` at T3, has no steps. Its units are pending with the reason, beside
+`gap:release` and `gap:other-platform`. The note that `--full` certifies no particular change is a
+reason of its step, not pending work. The source kind is `paths`, `worktree` for bare `run`, or
+`module` for `--module`, `--check`, `--rules` and release without paths.
+
 ### Reusing evidence
 
 Reuse a pass only while the sources, shared fixtures, dependencies, generated files, selected cases,
@@ -194,7 +227,9 @@ deferred, skipped or blocked step is never proof.
 ### Maintaining the selection
 
 Each [module](../tools/testing/modules/) declares repository paths, check IDs and the tier in
-`suite.json`. Optional `gaps` name work that those checks cannot prove.
+`suite.json`. Optional `gaps` name work that those checks cannot prove, each with a `kind` and a
+`text`. A `deferred` gap is closed by host regression. A `manual` gap needs a
+person's decision or approval.
 Optional `execution.preferredMode` is `quick` or `standard` (the default).
 Use Quick for independent, normally subsecond checks. An optional nonnegative integer
 `execution.expectedDurationMs` is an estimate and never stops a check. A single star matches within one path component and two stars match across directories.
