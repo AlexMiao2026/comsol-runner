@@ -50,6 +50,11 @@ Assert-RunnerFolder $bin
 Assert-RunnerFolder $marker
 Assert-RunnerFolder (Join-Path $bin '.added-to-path')
 $task = Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+$managed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Builder Apps\comsolrunner\current'
+if ($task -and $task.Actions.Count -eq 1 -and $task.Actions.Execute -eq "$managed\comsolq-engine.exe") {
+    if ($env:RUNNER_ACTION -notin 'start','disable') { throw 'Use Builder to manage the installed desktop.' }
+    $engine = $task.Actions.Execute
+}
 if ($task -and (!$installed -or $task.Actions.Execute -ne $engine)) {
     throw 'Another program owns the login task.'
 }

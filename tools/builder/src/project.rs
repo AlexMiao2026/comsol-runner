@@ -4,7 +4,6 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub(crate) const APP: &str = "COMSOL runner.app";
-pub(crate) const INSTALL: &str = "/Applications/COMSOL runner.app";
 pub(crate) const BUNDLE_ID: &str = "io.github.alexmiao2026.comsol-runner";
 const DEBUG: &str = "target/debug/comsol-runner.exe";
 const TIERS: [BuildTier; 3] = [BuildTier::Dist, BuildTier::Max, BuildTier::Release];

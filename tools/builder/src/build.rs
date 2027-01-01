@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use builder_core::{BuildError, BuildResult, BuildTier, Host, Runtime};
 
-use crate::project::{self, APP, BUNDLE_ID, INSTALL};
+use crate::project::{self, APP, BUNDLE_ID};
 use crate::ID;
 
 const WINDOWS: &str = "frontend/windows";
@@ -61,7 +61,7 @@ pub(crate) fn app_self(rt: &Runtime, args: &[String]) -> BuildResult<()> {
     let tier = app_self_tier(rt.host(), args)?;
     let built = compile(rt, Some(tier))?;
     let app = publish_mac(rt, &built, &Path::new("self-use").join(APP), false)?;
-    let installed = project::replace(rt, Path::new(INSTALL), false, || rt.install_macos_app(&app, &[BUNDLE_ID]))?;
+    let installed = rt.install_macos_app(&app, &[BUNDLE_ID])?;
     project::launch(rt, &installed)
 }
 
