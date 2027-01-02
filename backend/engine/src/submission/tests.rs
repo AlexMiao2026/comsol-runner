@@ -208,6 +208,7 @@ pub(crate) fn local(folder: &Path) -> Machine {
         gpu_load: None,
         memory_limit: 52,
         thresholds: Default::default(),
+        recording: Default::default(),
         gpu: None,
         gpu_allowed: false,
         disk: 100.,

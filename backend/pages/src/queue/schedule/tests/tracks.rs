@@ -141,7 +141,7 @@ fn an_offline_job_stops_at_its_last_report_and_becomes_live_again_in_place() {
     assert_eq!(restored.counts[0].jobs, 1);
     assert_eq!(bands(&restored.schedule, &id), bands(&connected.schedule, &id));
     assert_eq!(restored.schedule.lanes[remote].progress.len(), 1);
-    assert!(restored.schedule.lanes[remote].settings.is_none());
+    assert_eq!(restored.schedule.lanes[remote].settings.as_ref(), Some(&state.machines[remote].id));
 }
 
 #[test]

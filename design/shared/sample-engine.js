@@ -494,8 +494,9 @@
   function reading(machine, time, solver) {
     const totalMb = machine.memory * 1024;
     const usedMb = Math.min(totalMb, Math.round((solver + otherMemory(machine, time)) * 1024));
-    const free = (totalMb - usedMb) / totalMb;
-    const pressure = free < 0.03 ? "stop" : free < 0.05 ? "freeze" : free < 0.1 ? "hold" : "normal";
+    const above = limit => usedMb * 100 > totalMb * limit;
+    const pressure = above(machine.memoryStopPercent) ? "stop" : above(machine.memoryFreezePercent) ? "freeze"
+      : above(machine.memoryHoldPercent) ? "hold" : "normal";
     return { atMs: Math.round(time * 1000), usedMb, totalMb, pressure };
   }
 
@@ -504,7 +505,7 @@
       const history = sim.memoryHistory[machine.id] ??= [];
       const latest = history.at(-1)?.[0] ?? 0;
       if (history.length > 1300) history.splice(0, history.length - 1200);
-      if (!sim.recording.enabled || time > machine.lastSeen || time * 1000 < latest + sim.recording.interval * 1000) continue;
+      if (!machine.recording.enabled || time > machine.lastSeen || time * 1000 < latest + machine.recording.interval * 1000) continue;
       const active = sim.jobs.filter((j) => j.run?.machine === machine.id && j.run.start <= time && (!j.endedAt || time < j.endedAt));
       const used = active.reduce((sum, j) => sum + jobMemory(j, time), 0);
       const { atMs, usedMb, totalMb, pressure } = reading(machine, time, used);
@@ -525,13 +526,16 @@
       gpuLoad: machine.gpu ? load((gpuInUse ? 65 : 4) * wave) : null,
       others: { cores: machine.others.cores * wave, memory: otherMemory(machine, sim.now) },
       memoryMb: machine.memory * 1024,
+      commit: machine.online && machine.id === "win" ? {
+        atMs: Math.round(sim.now * 1000), freeMb: 19 * 1024, limitMb: 77 * 1024, pressure: "normal"
+      } : null,
       ram: machine.online ? reading(machine, sim.now, sum("memory")) : null,
     });
   }
 
   const snapshot = () => JSON.parse(JSON.stringify({
     experimentVersion: 1, projectCodes: sim.projectCodes, machineCodes: sim.machineCodes,
-    recording: sim.recording, memoryHistory: sim.memoryHistory,
+    memoryHistory: sim.memoryHistory,
     now: sim.now, paused: sim.paused, machines: sim.machines.map(publicMachine), projects: sim.projects, batches: sim.batches,
     jobs: sim.jobs.filter((j) => !(j.interrupted && isEnded(j))).map(publicJob), folders: sim.folders.map(publicFolder),
     runCounts: Object.fromEntries(["done", "failed", "stopped"].map((state) => [state, sim.history.filter((r) => r.state === state).length])),
@@ -703,12 +707,14 @@
       sim.machineCodes[id] = code;
       return { ok: true, message: `New runs on ${machineOf(id).name} use ${code}.` };
     },
-    record({ enabled, interval }) {
+    record({ machine: id, enabled, interval }) {
+      const machine = machineOf(id);
+      if (!machine) return { ok: false, message: "Choose a registered computer." };
       if (![2, 5, 10].includes(interval)) return { ok: false, message: "Choose a sample interval of 2, 5 or 10 seconds." };
-      const previous = sim.recording;
-      sim.recording = { enabled, interval };
-      const message = enabled ? `Recording memory every ${interval} seconds.` : "Recording is paused.";
-      return { ok: true, message, undo: remember(() => { sim.recording = previous; return "Undone."; }) };
+      const previous = machine.recording;
+      machine.recording = { enabled, interval };
+      const message = enabled ? `Recording on ${machine.name} every ${interval} seconds.` : `Recording paused on ${machine.name}.`;
+      return { ok: true, message, undo: remember(() => { machine.recording = previous; return "Undone."; }) };
     },
     machine(command) {
       const machine = machineOf(command.machine);
@@ -757,7 +763,7 @@
       for (let i = 2; Object.values(sim.machineCodes).includes(code); i++) code = "L" + i;
       sim.machineCodes[id] = code;
       sim.machines.push({
-        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.05,
+        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.05,
         gpu: { name: "RTX A5000", memory: 24, speed: 0.8 }, gpuAllowed: true, disk: 1630, diskTotal: 2000, diskKeep: 10, others: { cores: 0.6, memory: 6 },
         comsol: "/usr/local/comsol64/multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: sim.now,
       });
@@ -1047,19 +1053,19 @@
     undoLog.clear();
     silent = false;
     sim = {
-      begin: now, recording: { enabled: true, interval: 5 }, memoryHistory: {},
+      begin: now, memoryHistory: {},
       projectCodes: { FN: "fan-noise" }, machineCodes: { win: "W", mac: "M" },
       now, wall: performance.now(), speed: showForecast ? 1 : SPEED, random: seeded(26), nextId: 139, nextOrder: 1000, undoNumber: 0, nextBatch: 0,
       goesOn: !showForecast && scene !== "empty" && scene !== "python",
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,
       machines: [
         {
-          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreLimit: 24, memory: 64, memoryLimit: 52, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1,
+          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreLimit: 24, memory: 64, memoryLimit: 52, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1,
           gpu: { name: "RTX 4090", memory: 24, speed: 1 }, gpuAllowed: true, disk: 1249, diskTotal: 1860, diskKeep: 50, others: { cores: 0.9, memory: 9 },
           comsol: "C:\\Program Files\\COMSOL\\COMSOL64\\Multiphysics", version: "6.4", folder: "D:\\comsol-jobs", online: true, paused: false, lastSeen: now,
         },
         {
-          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreLimit: 12, memory: 48, memoryLimit: 36, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.35,
+          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreLimit: 12, memory: 48, memoryLimit: 36, recording: { enabled: true, interval: 10 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.35,
           gpu: null, gpuAllowed: false, disk: 212, diskTotal: 994, diskKeep: 20, others: { cores: 2.4, memory: 11 },
           comsol: "/Applications/COMSOL64/Multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: now,
         },

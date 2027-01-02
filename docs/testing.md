@@ -559,7 +559,7 @@ changes, removal previews and saved preferences.
 | Jobs | Choose **Open in Jobs** on Queen. Verify the selected run's ID, log and controls. Filter the list by status, search and reverse it. Check that Queen keeps its own filters and preview. |
 | Projects | Search, reverse the order and try each status filter. Compare the counts and storage with the selected project. Choose a job filter, then another project: the filter returns to All. Open a job, then use View queue and View files. |
 | Files | Select a single file, then a folder. Check copied paths and partial ticks. Open Remove and verify the modal shows the expected paths, total and warnings. Escape must cancel. With isolated test files, confirm and undo, then compare file contents. |
-| Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Compare the recording interval, current RAM and pressure with `comsolq recording --json`. |
+| Settings | Toggle RAM and Next up and check Queen. In an isolated home reopen the window after a custom zoom. Check the saved range and visibility settings. Pause one machine and change the interval on another. Compare their histories, live RAM and pressure with `comsolq recording --json`. |
 
 After Queen changes, allow two more minutes with the [Queen page](../design/queue/queue.html).
 No engine or COMSOL installation is needed.

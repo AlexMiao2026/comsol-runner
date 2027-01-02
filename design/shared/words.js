@@ -36,5 +36,41 @@
     return button;
   }
 
-  Object.assign(panel, { plural, gb, listed, clock, day, moment, isActive, isWaiting, machineOf, liveSample, closedText, helperControl });
+  const pressure = {
+    normal: ["Normal", "good", 0], hold: ["High", "warn", 1],
+    freeze: ["Very high", "warn", 2], stop: ["Critical", "bad", 3],
+  };
+
+  function reading(label, sample) {
+    if (!sample) return { label, usage: "—", percent: "—", about: label + " · No data", height: 0, tone: "" };
+    const { usedMb, totalMb, atMs } = sample;
+    const [level, tone] = pressure[sample.pressure];
+    const height = usedMb / totalMb;
+    const usage = (usedMb / 1024).toFixed(1) + " / " + gb(totalMb / 1024);
+    const percent = Math.round(height * 100) + "%";
+    const when = day(atMs / 1000) + " " + clock(atMs / 1000);
+    const about = [when, usage + " used (" + percent + ")", level + " pressure"].join(" · ");
+    return { label, level, tone, usage, percent, about, height };
+  }
+
+  const windows = m => /Windows/i.test(m.system);
+  function readings(m) {
+    const cpu = m.online && liveSample(m.cpuLoad);
+    const gpu = m.online && liveSample(m.gpuLoad);
+    const ram = reading("RAM", m.online && liveSample(m.ram));
+    const disk = m.online && m.diskTotal > 0;
+    const load = sample => sample ? Math.round(sample.percent) + "%" : "—";
+    return {
+      cpu: load(cpu), gpu: load(gpu), ram, disk: disk ? gb(m.disk) : "—",
+      diskFree: disk ? Math.round(100 * m.disk / m.diskTotal) + "%" : "—",
+      commit: m.online && m.commit ? gb(m.commit.freeMb / 1024) : "—"
+    };
+  }
+
+  function meter(kind, percent) {
+    return panel.el("span", { class: "track " + kind, "aria-hidden": "true" },
+      panel.el("i", { style: "width:" + (percent === "—" ? "0%" : percent) }));
+  }
+
+  Object.assign(panel, { windows, pressure, reading, readings, meter, plural, gb, listed, clock, day, moment, isActive, isWaiting, machineOf, liveSample, closedText, helperControl });
 })();

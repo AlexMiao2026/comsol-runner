@@ -13,7 +13,6 @@
 #add-machine .icon { width: 16px; height: 16px; padding: 0; color: currentColor; background: none; }
 .pref-icon { width: 16px; height: 12px; color: var(--dim); flex: none; border-radius: 2px; }
 .settings-nav .pref-icon .icon { width: 16px; height: 16px; padding: 0; background: none; color: currentColor; }
-.pref-icon.recording { border: 1.5px solid currentColor; background: repeating-linear-gradient(to right, currentColor 0 2px, transparent 2px 4px) 2px center / 10px 5px no-repeat; }
 .pref-icon.timeline { background: linear-gradient(currentColor,currentColor) left top / 10px 2px, linear-gradient(currentColor,currentColor) right center / 10px 2px, linear-gradient(currentColor,currentColor) left bottom / 12px 2px; background-repeat: no-repeat; }
 .settings-detail { background: var(--panel); border-radius: var(--radius); overflow: auto; min-width: 0; }
 #page-settings .card { display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: 14px; }
@@ -101,4 +100,50 @@
   .card header { flex-wrap: wrap; }
   .card header > div { flex: 1; }
   .card .local, #page-settings .field { grid-template-columns: minmax(0,1fr); gap: 3px; }
+}
+
+.settings-detail:has(#computer) { background: transparent; }
+#computer { container-type: inline-size; }
+#computer header, #computer .machine-summary, #computer .part { background: var(--panel); }
+#computer header { border-radius: var(--radius) var(--radius) 0 0; }
+#computer .machine-summary { border-radius: 0 0 var(--radius) var(--radius); }
+#computer .part { border-radius: var(--radius); border: 0; gap: 12px; }
+#computer .part h3 { color: var(--text); }
+#computer .setting + .setting { border-top: 1px solid var(--line); padding-top: 12px; }
+#computer .intervals button[aria-pressed=true]:enabled { background: var(--text); color: var(--panel); }
+.settings-nav select { min-width: 0; }
+.machine-tabs { display: flex; align-items: center; gap: 22px; padding: 5px 3px 0; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.machine-tabs button {
+  background: transparent; color: var(--dim); font-weight: 600; border: 0; border-radius: 0;
+  padding: 11px 2px; border-bottom: 2px solid transparent;
+}
+.machine-tabs button[aria-pressed=true] { color: var(--accent); border-color: currentColor; }
+.machine-tabs button:hover:enabled { color: var(--text); background: transparent; }
+#computer .part { margin-bottom: 12px; padding-block: 16px; }
+#computer .part h3 { font-size: 15px; }
+#computer .part h4 { font-size: 13px; }
+#computer .switch[aria-checked=true] { background: var(--ok); }
+.pressure-lines { display: grid; gap: 9px; }
+.pressure-line { display: grid; grid-template-columns: minmax(118px, .85fr) 1fr auto; align-items: center; gap: 6px; }
+.pressure-line > span:first-child { color: var(--dim); }
+.protection .gauge { border-top: 1px solid var(--line); padding-top: 12px; }
+.record-note { display: block; margin-top: 3px; }
+.recording .intervals button { min-width: 44px; }
+#computer .recording .intervals button:disabled { color: var(--dim); background: var(--raised); cursor: default; }
+
+@container (max-width: 620px) {
+  #computer .machine-summary { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #computer .machine-summary:not(:has(.metric:nth-child(4))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #computer .metric { min-height: 85px; padding: 10px; gap: 3px; }
+  #computer .metric small { margin-bottom: 4px; }
+}
+@container (max-width: 470px) {
+  #computer .machine-summary:not(:has(.metric:nth-child(4))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #computer .machine-summary:not(:has(.metric:nth-child(4))) .metric:last-child { grid-column: 1 / -1; min-height: 0; }
+  .pressure-line { grid-template-columns: 1fr auto; gap: 2px; }
+  .pressure-line b { grid-column: 1 / -1; grid-row: 2; }
+  .machine-tabs { gap: 15px; }
+  #computer header { flex-wrap: wrap; }
+  #computer .part { gap: 10px; }
+  #computer .recording .setting > div:first-child { flex: 1 1 165px; }
 }

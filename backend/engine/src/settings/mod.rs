@@ -118,6 +118,10 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         gpu_load: None,
         memory_limit: gb(record.memory_limit_mb),
         thresholds: record.thresholds,
+        recording: comsolq_shared::settings::Recording {
+            enabled: row.get("recording_enabled")?,
+            interval: row.get("recording_interval")?,
+        },
         gpu: info.gpu.map(|(name, mb)| GpuCard { name, memory: gb(mb) }),
         gpu_allowed: record.gpu_allowed,
         disk: 0.0,
@@ -252,7 +256,9 @@ fn sentences(Record { name, .. }: &Record, change: &Change) -> Vec<String> {
 
 pub fn undo(tx: &Transaction, before: &Value) -> Result<String> {
     if let Some(saved) = before.get("recording") {
-        return recording::restore(tx, serde_json::from_value(saved.clone())?);
+        let id =
+            before["machine"].as_str().ok_or("This queue-wide recording change predates per-computer settings.")?;
+        return recording::restore(tx, id, serde_json::from_value(saved.clone())?);
     }
     if before.get("saved").is_some() {
         return manage::undo(tx, before);

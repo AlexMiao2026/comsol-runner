@@ -151,8 +151,6 @@ pub struct State {
     pub project_counts: std::collections::BTreeMap<String, queue::RunCounts>,
     pub folders: Vec<files::Folder>,
     pub machines: Vec<settings::Machine>,
-    #[serde(default)]
-    pub recording: settings::Recording,
     /// Peaks in time order by machine ID. Missing periods contain no samples.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub memory_history: std::collections::BTreeMap<String, Vec<settings::Sample>>,

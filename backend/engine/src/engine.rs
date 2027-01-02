@@ -386,8 +386,8 @@ impl Engine {
                 return Ok(answer);
             }
             Request::Files(request) => return files::act(&self.db, request),
-            Request::Settings(Settings::Record { recording }) => {
-                (settings::recording::change(&mut self.db, by, recording)?, &mut self.changed.machines)
+            Request::Settings(Settings::Record { machine, recording }) => {
+                (settings::recording::change(&mut self.db, by, &machine, recording)?, &mut self.changed.machines)
             }
             Request::Settings(Settings::Change { machine, change }) => {
                 (settings::change(&mut self.db, by, &machine, &change)?, &mut self.changed.machines)
@@ -477,7 +477,6 @@ impl Engine {
             files::refresh(&self.db, &mut self.state.folders)?;
         }
         if self.changed.machines {
-            self.state.recording = settings::recording::read(&self.db)?;
             self.state.machines = settings::read(&self.db, &self.computer)?;
             self.state.machine_codes = settings::machine_codes(&self.db)?;
             // A rename needs no job read. Keep names from removed computers and other queues.

@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default)]
 pub struct Memory {
     pub(crate) focus: Option<String>,
-    pub(crate) recording_focus: bool,
     pub(crate) visit: u32,
     /// The limit under the mouse. It counts when the mouse lets go.
     dragged: Option<Dragged>,
@@ -42,6 +41,7 @@ pub enum SettingsIntent {
         code: String,
     },
     Record {
+        machine: String,
         enabled: bool,
         interval: u8,
     },
@@ -137,15 +137,9 @@ pub struct SettingsView {
     pub codes: Option<CodeSettings>,
     /// The card requested from Queen. A normal visit opens the full list at the top.
     pub focus: Option<String>,
-    #[serde(rename = "recordingFocus")]
-    pub recording_focus: bool,
     pub visit: u32,
     pub add: Option<NewComputer>,
-    pub recording: bool,
-    pub interval: u8,
     pub intervals: Vec<u8>,
-    pub summary: String,
-    pub levels: Vec<PressureLevel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -164,15 +158,6 @@ pub struct CodeSettings {
 pub struct ProjectCode {
     pub name: String,
     pub code: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct PressureLevel {
-    pub name: String,
-    pub detail: String,
-    pub tone: Tone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -204,11 +189,15 @@ pub struct Card {
     pub limits_help: String,
     pub normal: String,
     pub bands: Vec<ThresholdField>,
-    /// CPU allocation, RAM allocation and the system RAM stop threshold.
+    /// CPU allocation and RAM booking budget.
     pub gauges: Vec<Gauge>,
     pub resources: ResourceUsage,
     pub ram: RamReading,
-    pub commit: Remark,
+    pub recording: bool,
+    pub interval: u8,
+    pub recording_hint: String,
+    pub pressure_help: String,
+    pub stop_gauge: Gauge,
     pub ram_fill: f64,
     pub gpu: Gpu,
     pub disk: Disk,
@@ -279,8 +268,10 @@ impl Memory {
             SettingsIntent::MachineCode { machine, code } => {
                 return Next::Ask(owner_work(Action::MachineCode { id: machine, code: code.trim().into() }, false));
             }
-            SettingsIntent::Record { enabled, interval } => {
-                return Next::Ask(settings::Request::Record { recording: Recording { enabled, interval } }.into());
+            SettingsIntent::Record { machine, enabled, interval } => {
+                return Next::Ask(
+                    settings::Request::Record { machine, recording: Recording { enabled, interval } }.into(),
+                );
             }
             SettingsIntent::Drag { machine, limit, value } => {
                 self.dragged = Some(Dragged { machine, limit, value });
@@ -374,7 +365,6 @@ impl Memory {
     }
 
     pub fn view(&self, state: &State) -> SettingsView {
-        let Recording { enabled, interval } = state.recording;
         SettingsView {
             codes: (state.experiment_version > 0).then(|| CodeSettings {
                 project_help: "Each project has a unique code using letters A to Z.".into(),
@@ -385,26 +375,9 @@ impl Memory {
                     .map(|(code, name)| ProjectCode { name: name.clone(), code: code.clone() })
                     .collect(),
             }),
-            recording_focus: self.recording_focus,
             visit: self.visit,
             focus: self.focus.as_ref().filter(|id| state.machine(id).is_some()).cloned(),
-            recording: enabled,
-            interval,
             intervals: Recording::INTERVALS.to_vec(),
-            summary: if enabled {
-                format!("Usage and pressure · Every {interval} seconds")
-            } else {
-                "Recording is paused".into()
-            },
-            levels: [
-                ("Normal", "Start jobs within the budget", Tone::Good),
-                ("Hold", "Wait before starting new jobs", Tone::Warn),
-                ("Freeze", "Pause an over-budget job", Tone::Warn),
-                ("Stop", "End an over-budget attempt", Tone::Bad),
-            ]
-            .into_iter()
-            .map(|(name, detail, tone)| PressureLevel { name: name.into(), detail: detail.into(), tone })
-            .collect(),
             cards: state.machines.iter().map(|m| self.card(state, m)).collect(),
             add: self.adding.then(|| NewComputer {
                 connecting: self.pending_for(None).is_some(),
@@ -444,7 +417,16 @@ impl Memory {
             ]),
             status: status(machine, state.now),
             ram: ram(state, &machine.id),
-            commit: crate::shared::memory::commit(machine, state.now),
+            recording: machine.recording.enabled,
+            interval: machine.recording.interval,
+            recording_hint: if machine.recording.enabled {
+                format!("Save history for {} only.", machine.name)
+            } else {
+                "History paused. Live readings and protection stay on.".into()
+            },
+            stop_gauge: self.gauge(machine, Limit::MemoryStop, state.now),
+            pressure_help: "Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget."
+                .into(),
             ram_fill: machine.live_ram(state.now).map_or(0., settings::Ram::fraction),
             resources: resources(state, machine),
             helper: HelperControl::of(state, machine),
@@ -457,9 +439,11 @@ impl Memory {
                 _ => "",
             }
             .into(),
-            limits_help: "Type a budget above installed RAM to allow overlapping bookings. Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget.".into(),
-            gauges: [Limit::Cores, Limit::Memory, Limit::MemoryStop].into_iter()
-                .map(|limit| self.gauge(machine, limit, state.now)).collect(),
+            limits_help: "Type a budget above installed RAM to allow overlapping bookings.".into(),
+            gauges: [Limit::Cores, Limit::Memory]
+                .into_iter()
+                .map(|limit| self.gauge(machine, limit, state.now))
+                .collect(),
             gpu: Gpu {
                 text: gpu.map_or("None that COMSOL can use".into(), |gpu| {
                     words::listed([

@@ -544,3 +544,13 @@ ALTER TABLE machine ADD COLUMN memory_hold_percent INTEGER NOT NULL DEFAULT 90 C
 ALTER TABLE machine ADD COLUMN memory_freeze_percent INTEGER NOT NULL DEFAULT 95 CHECK (memory_freeze_percent BETWEEN 2 AND 99);
 ALTER TABLE machine ADD COLUMN memory_stop_percent INTEGER NOT NULL DEFAULT 97 CHECK (memory_stop_percent BETWEEN 3 AND 100);
 PRAGMA user_version = 12;
+
+-- Upgrade from version 12
+-- Copy the former queue preference once. New registrations use their own defaults.
+ALTER TABLE machine ADD COLUMN recording_enabled INTEGER NOT NULL DEFAULT 1 CHECK (recording_enabled IN (0,1));
+ALTER TABLE machine ADD COLUMN recording_interval INTEGER NOT NULL DEFAULT 5 CHECK (recording_interval IN (2,5,10));
+UPDATE machine SET (recording_enabled,recording_interval) =
+  (SELECT json_extract(value,'$.enabled'),json_extract(value,'$.interval') FROM setting WHERE name='recording')
+  WHERE EXISTS (SELECT 1 FROM setting WHERE name='recording');
+DELETE FROM setting WHERE name='recording';
+PRAGMA user_version = 13;

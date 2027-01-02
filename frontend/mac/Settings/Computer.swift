@@ -2,11 +2,16 @@ import Backend
 import Shared
 import SwiftUI
 
+enum ComputerTab: String, CaseIterable {
+    case resources = "Resources", memory = "Memory", connection = "Connection"
+}
+
 struct Computer: View {
     let card: Card
-    let summary: String
+    let intervals: [UInt8]
+    let codes: CodeSettings?
+    @Binding var tab: ComputerTab
     let act: (SettingsIntent) -> Void
-    let configure: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,25 +31,32 @@ struct Computer: View {
             }
             .padding(18)
             metrics
+            HStack(spacing: 20) {
+                ForEach(ComputerTab.allCases, id: \.self) { item in
+                    Button(item.rawValue) { tab = item }
+                        .buttonStyle(.plain).font(.strong)
+                        .foregroundStyle(item == tab ? Palette.accent : Palette.dim)
+                        .padding(.vertical, 11)
+                        .overlay(alignment: .bottom) { if item == tab { Palette.accent.frame(height: 2) } }
+                        .accessibilityAddTraits(item == tab ? .isSelected : [])
+                }
+            }.padding(.horizontal, 18)
+            switch tab {
+            case .resources: resources
+            case .memory: memory
+            case .connection: connection
+            }
+        }
+    }
+
+    private var resources: some View {
+        VStack(spacing: 0) {
             settingsGroup("Resource limits", "slider.horizontal.3") {
-                Text(card.commit.text).font(.small).foregroundStyle(card.commit.tone.color)
                 ForEach(card.gauges, id: \.limit) { gauge in
                     LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {
                         act(.limit(machine: card.id, limit: gauge.limit, value: $0))
                     }
                 }
-                HStack(spacing: 12) {
-                    Text(card.normal)
-                    ForEach(card.bands, id: \.limit) { band in
-                        HStack(spacing: 4) {
-                            Text("\(band.name) >")
-                            LimitInput(name: band.name, value: band.value, maximum: 100) {
-                                act(.limit(machine: card.id, limit: band.limit, value: $0))
-                            }
-                            Text("%")
-                        }
-                    }
-                }.font(.small)
                 Text(card.limitsHelp).font(.small).foregroundStyle(Palette.dim)
                 preferenceRow("GPU", card.gpu.text) {
                     if card.gpu.usable {
@@ -59,10 +71,68 @@ struct Computer: View {
                 preferenceRow("Accept new jobs", "Current jobs keep running when paused.") {
                     settingsToggle("Accept new jobs", card.takesJobs) { act(.takes(machine: card.id, jobs: $0)) }
                 }
-                preferenceRow("Memory recording", summary) {
-                    Button("Configure", action: configure).buttonStyle(PlainButton())
+            }
+        }
+    }
+
+    private var memory: some View {
+        VStack(spacing: 0) {
+            settingsGroup("Memory pressure", "memorychip") {
+                let usage = card.resources
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    pressure("Physical RAM", usage.ramFree, card.ram.pressure, card.ram.tone)
+                    if let commit = usage.commitFree {
+                        pressure("Windows Commit", "\(commit.text) free of \(usage.commitTotal)", usage.commitStatus, commit.tone)
+                    }
+                }
+                Divider()
+                LimitBar(gauge: card.stopGauge) {
+                    act(.drag(machine: card.id, limit: .memoryStop, value: $0))
+                } drop: {
+                    act(.limit(machine: card.id, limit: .memoryStop, value: $0))
+                }
+                HStack(spacing: 12) {
+                    Text(card.normal)
+                    ForEach(card.bands, id: \.limit) { band in
+                        HStack(spacing: 4) {
+                            Text("\(band.name) >")
+                            LimitInput(name: band.name, value: band.value, maximum: 100) {
+                                act(.limit(machine: card.id, limit: band.limit, value: $0))
+                            }
+                            Text("%")
+                        }
+                    }
+                }.font(.small)
+                Text(card.pressureHelp).font(.small).foregroundStyle(Palette.dim)
+            }
+            settingsGroup("Memory recording", "waveform.path.ecg") {
+                preferenceRow("Record memory use and pressure", card.recordingHint) {
+                    settingsToggle("Record memory use and pressure", card.recording) {
+                        act(.record(machine: card.id, enabled: $0, interval: card.interval))
+                    }
+                }
+                preferenceRow("Sample interval", "Time between saved readings.") {
+                    Picker("Sample interval", selection: Binding(get: { card.interval }, set: {
+                        act(.record(machine: card.id, enabled: card.recording, interval: $0))
+                    })) {
+                        ForEach(intervals, id: \.self) { seconds in Text("\(seconds) s").tag(seconds) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).frame(width: 164).disabled(!card.recording)
                 }
             }
+        }
+    }
+
+    private func pressure(_ label: String, _ text: String, _ status: String, _ tone: Tone) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(Palette.dim)
+            Text(text).font(.strong).frame(maxWidth: .infinity, alignment: .center)
+            Text(status.isEmpty ? "—" : "● \(status)").font(.small).foregroundStyle(tone.color)
+        }
+    }
+
+    private var connection: some View {
+        VStack(spacing: 0) {
             settingsGroup("Connection", "network") {
                 ForEach(card.connection, id: \.name) { fact in
                     HStack {
@@ -86,22 +156,25 @@ struct Computer: View {
                 }.buttonStyle(PlainButton())
             }
             .disabled(!card.busy.isEmpty)
+            if let codes {
+                MachineCodeField(card: card, hint: codes.machineHelp, act: act).id(card.code)
+            }
         }
     }
 
     private var metrics: some View {
         HStack(alignment: .top, spacing: 0) {
             let usage = card.resources
-            metric("CPU", "cpu", Palette.accent, usage.cpu, "System use", usage.cpuFill)
+            metric("CPU used", "cpu", Palette.accent, usage.cpu, "System use", usage.cpuFill)
             if let gpu = usage.gpu {
-                metric("GPU", "display", Palette.ok, gpu, "System use", usage.gpuFill)
+                metric("GPU used", "display", Palette.ok, gpu, "System use", usage.gpuFill)
             }
             let ram = card.ram
             metric("RAM used", "memorychip", Palette.priorityHigh, ram.usage,
                    ram.pressure.isEmpty ? ram.percent : "\(ram.percent) · \(ram.pressure) pressure",
                    card.ramFill, hintColor: ram.tone.color)
                 .help(ram.about)
-            metric("Disk", "internaldrive", Palette.ok, card.disk.text, "Space in use", card.disk.used)
+            metric("Disk free", "internaldrive", Palette.ok, usage.diskFree, "of \(usage.diskTotal)", usage.diskFill)
         }
     }
 

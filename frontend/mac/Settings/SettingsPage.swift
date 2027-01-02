@@ -3,7 +3,7 @@ import Shared
 import SwiftUI
 
 private enum Selection: Hashable {
-    case computer(String), recording, timeline, projectCodes, machineCodes
+    case computer(String), timeline, projectCodes
 }
 
 public struct SettingsPage: View {
@@ -11,6 +11,7 @@ public struct SettingsPage: View {
     let timelineOptions: TimelineOptions
     let timeline: (QueueIntent) -> Void
     let act: (SettingsIntent) -> Void
+    @State private var tab: ComputerTab = .memory
     @State private var selection: Selection?
 
     public init(view: SettingsView, timelineOptions: TimelineOptions, timeline: @escaping (QueueIntent) -> Void,
@@ -19,21 +20,21 @@ public struct SettingsPage: View {
         self.timelineOptions = timelineOptions
         self.timeline = timeline
         self.act = act
-        _selection = State(initialValue: view.recordingFocus ? .recording : view.focus.map(Selection.computer))
+        _selection = State(initialValue: view.focus.map(Selection.computer))
     }
 
     private var selected: Selection {
-        let first = view.cards.first.map { Selection.computer($0.id) } ?? .recording
+        let first = view.cards.first.map { Selection.computer($0.id) } ?? .timeline
         guard let selection else { return first }
         if case .computer(let id) = selection, !view.cards.contains(where: { $0.id == id }) { return first }
-        if view.codes == nil && (selection == .projectCodes || selection == .machineCodes) { return first }
+        if view.codes == nil && selection == .projectCodes { return first }
         return selection
     }
 
     public var body: some View {
         GeometryReader { box in
             HStack(spacing: Metrics.gapPage) {
-                sidebar.frame(width: min(350, max(270, box.size.width * 0.30)))
+                sidebar.frame(width: min(296, max(218, box.size.width * 0.25)))
                     .clipShape(.rect(cornerRadius: Metrics.radius))
                 ScrollView {
                     if let form = view.add {
@@ -54,19 +55,17 @@ public struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 heading("Computers")
                 ForEach(view.cards, id: \.id) { card in
-                    row(.computer(card.id), card.name, card.system.symbol, status: card.status)
+                    row(.computer(card.id), card.name, card.system.symbol, status: card.status, note: card.resources.recordingSummary)
                 }
                 Button { act(.adding(open: true)) } label: {
                     Label("Add a computer", systemImage: "plus")
                         .frame(maxWidth: .infinity, alignment: .leading).padding(14).contentShape(.rect)
                 }
                 .buttonStyle(.plain).foregroundStyle(Palette.accent)
-                heading("Preferences")
-                row(.recording, "Memory recording", "memorychip")
+                heading("Global")
                 row(.timeline, "Timeline", "chart.bar.xaxis")
                 if view.codes != nil {
                     row(.projectCodes, "Project codes", "folder")
-                    row(.machineCodes, "Machine codes", "desktopcomputer")
                 }
             }
         }
@@ -79,7 +78,7 @@ public struct SettingsPage: View {
             .padding(.horizontal, 14).frame(height: 36)
     }
 
-    private func row(_ key: Selection, _ name: String, _ icon: String, status: Remark? = nil) -> some View {
+    private func row(_ key: Selection, _ name: String, _ icon: String, status: Remark? = nil, note: String? = nil) -> some View {
         let picked = view.add == nil && selected == key
         return Button { selection = key } label: {
             HStack(spacing: 10) {
@@ -87,6 +86,7 @@ public struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.strong)
                     if let status { Text(status.text).font(.small).foregroundStyle(status.tone.color) }
+                    if let note { Text(note).font(.small).foregroundStyle(Palette.dim) }
                 }
                 Spacer()
                 if status == nil { Image(systemName: "chevron.right").foregroundStyle(Palette.dim) }
@@ -105,7 +105,7 @@ public struct SettingsPage: View {
         switch selected {
         case .computer(let id):
             if let card = view.cards.first(where: { $0.id == id }) {
-                Computer(card: card, summary: view.summary, act: act) { selection = .recording }
+                Computer(card: card, intervals: Array(view.intervals), codes: view.codes, tab: $tab, act: act)
             }
         case .projectCodes:
             if let codes = view.codes {
@@ -121,49 +121,6 @@ public struct SettingsPage: View {
                             }
                             .textSelection(.enabled).frame(minHeight: 42)
                         }
-                    }
-                }
-            }
-        case .machineCodes:
-            if let codes = view.codes {
-                VStack(alignment: .leading, spacing: 0) {
-                    title("Machine codes", codes.machineHelp)
-                    ForEach(view.cards, id: \.id) { card in
-                        MachineCodeField(card: card, act: act).id(card.code)
-                    }
-                }
-            }
-        case .recording:
-            VStack(alignment: .leading, spacing: 0) {
-                title("Memory recording", view.summary)
-                settingsGroup("History", "memorychip") {
-                    preferenceRow("Record memory use and pressure", "Collect samples while the engine is running.") {
-                        settingsToggle("Record memory use and pressure", view.recording) {
-                            act(.record(enabled: $0, interval: view.interval))
-                        }
-                    }
-                    preferenceRow("Sample interval", "Time between system measurements") {
-                        Picker("Sampling interval", selection: Binding(get: { view.interval }, set: {
-                            act(.record(enabled: view.recording, interval: $0))
-                        })) {
-                            ForEach(Array(view.intervals), id: \.self) { interval in
-                                Text("\(interval) s").tag(interval)
-                            }
-                        }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 164)
-                    }
-                    ramToggle
-                }
-                settingsGroup("Pressure levels", "waveform.path.ecg") {
-                    Text("Set RAM thresholds on each computer. Windows Commit is checked separately for new starts.")
-                        .font(.small).foregroundStyle(Palette.dim)
-                    ForEach(view.levels, id: \.name) { level in
-                        HStack {
-                            Circle().fill(level.tone.color).frame(width: 8, height: 8)
-                            Text(level.name)
-                            Spacer()
-                            Text(level.detail).foregroundStyle(Palette.dim)
-                        }.frame(minHeight: 32)
                     }
                 }
             }

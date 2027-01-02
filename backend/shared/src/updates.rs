@@ -32,7 +32,6 @@ impl Pulse {
             || old.machine_codes != new.machine_codes
             || old.projects != new.projects
             || old.batches != new.batches
-            || old.recording != new.recording
             || old.via_helper != new.via_helper
             || old.run_counts != new.run_counts
             || old.project_counts != new.project_counts

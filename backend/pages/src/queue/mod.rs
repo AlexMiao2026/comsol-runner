@@ -459,7 +459,7 @@ impl Memory {
             CancelDrag => {}
             Pause { paused } => return Next::Ask(queue::Request::Pause { paused }.into()),
             OpenSettings { machine } => {
-                if state.machine(&machine).is_some_and(|m| HelperControl::can_open_settings(state, m)) {
+                if state.machine(&machine).is_some() && HelperControl::can_open_settings(state) {
                     return Next::Show(PageName::Settings, machine);
                 }
             }

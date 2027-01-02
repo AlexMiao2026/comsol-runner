@@ -20,12 +20,14 @@ struct RegisterProject: View {
 
 struct MachineCodeField: View {
     let card: Card
+    let hint: String
     let act: (SettingsIntent) -> Void
     @State private var draft: String?
 
     var body: some View {
         let code = Binding(get: { draft ?? card.code ?? "" }, set: { draft = $0 })
-        settingsGroup("\(card.name) · \(card.id)", card.system.symbol) {
+        settingsGroup("Machine code", card.system.symbol) {
+            Text(hint).font(.small).foregroundStyle(Palette.dim)
             LabeledContent("Code") { TextField("Code", text: code).labelsHidden() }
             Button("Save") { act(.machineCode(machine: card.id, code: code.wrappedValue)) }
                 .buttonStyle(PlainButton())

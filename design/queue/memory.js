@@ -2,28 +2,12 @@
 (function () {
   "use strict";
 
-  const { $, el, setText, redraw, gb, day, timeline } = panel;
+  const { $, el, setText, redraw, timeline } = panel;
   const queue = panel.page("queue");
   const COLUMNS = 72;
-  const pressure = {
-    normal: ["Normal", "good", 0], hold: ["High", "warn", 1],
-    freeze: ["Very high", "warn", 2], stop: ["Critical", "bad", 3],
-  };
+  const { pressure, reading } = panel;
   let picked = null;
-
   queue.memoryReading = lane => reading("Memory", lane.online && panel.liveSample(lane.ram));
-
-  function reading(label, sample) {
-    if (!sample) return { label, usage: "—", percent: "—", about: label + " · No data", height: 0, tone: "" };
-    const { usedMb, totalMb, atMs } = sample;
-    const [level, tone] = pressure[sample.pressure];
-    const height = usedMb / totalMb;
-    const usage = (usedMb / 1024).toFixed(1) + " / " + gb(totalMb / 1024);
-    const percent = Math.round(height * 100) + "%";
-    const when = day(atMs / 1000) + " " + queue.time(atMs / 1000);
-    const about = [when, usage + " used (" + percent + ")", level + " pressure"].join(" · ");
-    return { label, level, tone, usage, percent, about, height };
-  }
 
   function columns(id, scale) {
     const peaks = Array(COLUMNS).fill(null);

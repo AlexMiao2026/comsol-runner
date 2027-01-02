@@ -366,7 +366,6 @@ impl Desk {
             }
             Intent::Preferences { machine } => {
                 self.show(PageName::Settings, machine.clone());
-                self.settings.recording_focus = machine.is_none();
                 self.settings.visit = self.settings.visit.wrapping_add(1);
             }
             Intent::Queue(intent) => {
@@ -452,7 +451,6 @@ impl Desk {
         self.page = page;
         if page == PageName::Settings {
             self.settings.focus = inspect;
-            self.settings.recording_focus = false;
             return;
         }
         if matches!(page, PageName::Jobs | PageName::Queue) {
@@ -808,14 +806,15 @@ mod tests {
     }
 
     #[test]
-    fn an_offline_lane_opens_only_its_settings_card_without_reconnecting() {
+    fn a_lane_opens_only_its_settings_card_without_reconnecting() {
         let (mut desk, inbox) = example();
         let state = desk.state.as_mut().unwrap();
         let helper = state.machines.iter_mut().find(|machine| machine.address.is_some()).unwrap();
         let machine = helper.id.clone();
         let open = Intent::Queue(QueueIntent::OpenSettings { machine: machine.clone() });
         desk.act(open.clone());
-        assert_eq!(desk.page, PageName::Queue);
+        assert_eq!(desk.page, PageName::Settings);
+        desk.act(Intent::Show { page: PageName::Queue });
         let helper = desk.state.as_mut().unwrap().machines.iter_mut().find(|m| m.id == machine).unwrap();
         helper.online = false;
         desk.act(open);

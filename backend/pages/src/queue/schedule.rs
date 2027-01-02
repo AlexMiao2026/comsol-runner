@@ -71,7 +71,7 @@ pub struct Lane {
     pub system: System,
     pub closed: String,
     pub closed_tone: Tone,
-    /// The offline helper's Settings card, when this window can manage it.
+    /// Target for opening a registered computer from the queue host.
     pub settings: Option<String>,
     pub resources: ResourceUsage,
     pub ram: RamReading,
@@ -168,7 +168,7 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
             continue;
         }
         // Capacity is global even when the user filters the displayed jobs.
-        if limit.is_some() && lane.settings.is_none() {
+        if limit.is_some() && lane.resources.online {
             let booked: u64 = runs.iter().filter(|r| r.look == Look::Running).map(|r| u64::from(r.cores)).sum();
             lane.core_usage = format!("{booked} / {} cores", lane.rows);
         }
@@ -303,7 +303,7 @@ fn tracks<'a>(
                 system: System::of(&machine.system),
                 closed: machine.closed(state.now),
                 closed_tone: closed_tone(machine),
-                settings: HelperControl::can_open_settings(state, machine).then(|| machine.id.clone()),
+                settings: HelperControl::can_open_settings(state).then(|| machine.id.clone()),
                 resources: resources(state, machine),
                 ram: ram(state, &machine.id),
                 ram_fill: machine.live_ram(state.now).map_or(0., |sample| sample.fraction()),

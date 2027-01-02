@@ -1216,13 +1216,13 @@ See [helper setup](commands.md#machine) for registration and installation requir
 
 ```text
 comsolq recording --json
-comsolq recording --on --interval 2 --dry-run --json
-comsolq recording --off --dry-run --json
+comsolq recording --machine win --on --interval 2 --dry-run --json
+comsolq recording --machine win --off --dry-run --json
 ```
 
 ```json
 {
-  "recording": {"enabled": true, "interval": 5}, "now": 1790000000,
+  "recording": {"win": {"enabled": true, "interval": 5}}, "now": 1790000000,
   "current": {
     "win": {"atMs": 1790000000000, "usedMb": 12288, "totalMb": 32768, "pressure": "normal"}
   },
@@ -1232,7 +1232,7 @@ comsolq recording --off --dry-run --json
 
 | Field | Meaning |
 |---|---|
-| `recording` | Queue-wide `enabled` flag and `interval` in seconds. Valid intervals are 2, 5 and 10. |
+| `recording` | Map by machine ID to the `enabled` flag and `interval` in seconds. Valid intervals are 2, 5 and 10. |
 | `now` | Queue time in seconds. |
 | `current` | Map by machine ID. Each value is `null` or a reading with `atMs` in Unix milliseconds, used RAM `usedMb`, total RAM `totalMb` and `pressure`. |
 | `pressure` | Increasing severity from `normal` to `hold`, `freeze`, `stop`. Current RAM and Windows Commit have independent pressure levels. The separate `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure`, or null without data. |
@@ -1240,7 +1240,8 @@ comsolq recording --off --dry-run --json
 
 `--on` and `--off` are mutually exclusive. `--interval` can be changed separately. Unspecified
 settings stay unchanged. Turning off recording preserves live readings and memory protection.
-A preview returns `{recording, dryRun}`. Applying a change returns `{message, undo}`.
+Use `--machine NAME` to filter reads or target a change. Writes require a machine.
+A preview returns `{machine, recording, dryRun}`. Applying a change returns `{message, undo}`.
 
 ## Engine
 

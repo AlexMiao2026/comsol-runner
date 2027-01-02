@@ -751,15 +751,15 @@ See the [Python job guide](python.md) for setup, example code and recovery.
 ### recording
 
 ```text
-comsolq recording [--interval 2|5|10] [--on|--off] [--json]
+comsolq recording [--machine NAME] [--interval 2|5|10] [--on|--off] [--json]
 ```
 
 With no change options, read the recording settings and current system memory use and pressure
-for each computer. Add `--json` for the following fields.
+for each computer. Select one with `--machine NAME`. A change requires a computer. Add `--json` for the following fields.
 
 | Field | Meaning |
 |---|---|
-| `recording` | `enabled` and `interval` in seconds for the whole queue. The default is on every 5 seconds. |
+| `recording` | Map by machine ID to `enabled` and `interval` in seconds. The default is on every 5 seconds. |
 | `now` | Queue time in seconds since the Unix epoch. |
 | `current` | Latest reading by computer ID, or `null` when unavailable. Each reading has `atMs`, `usedMb`, `totalMb` and `pressure`. |
 | `memoryHistory` | Up to 25 hours per computer. Each sample is `[time in milliseconds, used RAM in MB, total RAM in MB, pressure]`. Older intervals keep the reading with the highest pressure, then the highest fraction of RAM used. |
@@ -768,7 +768,7 @@ Pressure levels are `normal`, `hold`, `freeze` and `stop`. RAM and Windows Commi
 The `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure` or null on hosts without data.
 Windows Commit only affects new starts. Memory freezes and stops require both high system RAM and a job over its RAM budget. Earlier saved pressure samples retain their original meaning.
 
-Only change settings at the owner's request. Use `comsolq recording --on --interval 2 --dry-run`
+Only change settings at the owner's request. Use `comsolq recording --machine win --on --interval 2 --dry-run`
 to preview. Omitted settings stay unchanged. `--off` pauses new history samples. Current readings
 and memory protection continue, and older readings expire on schedule.
 
@@ -926,7 +926,7 @@ This maps the [app preview](../../design/app.html) to commands.
 | The cards | `comsolq machine` |
 | Project and computer codes | `comsolq project list`, `comsolq project register --code FN --name fan-noise`, `comsolq machine win --code W` |
 | Timeline range, RAM and Next up | `comsolq timeline --slots --json --span 15` returns both series. The window saves visibility locally. |
-| Recording and sample interval | `comsolq recording --on --interval 5`, `comsolq recording --off` |
+| Recording and sample interval | `comsolq recording --machine win --on --interval 5`, `comsolq recording --machine win --off` |
 | Drag the white line or type a budget | `comsolq machine win --cores 20`, `comsolq machine win --memory 52` |
 | GPU, "keep ... GB free" | `comsolq machine win --gpu off`, `comsolq machine win --keep-free 50` |
 | "Takes new jobs" | `comsolq machine mac --pause`, `comsolq machine mac --resume` |

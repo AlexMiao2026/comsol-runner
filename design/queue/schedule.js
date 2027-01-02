@@ -117,32 +117,58 @@
       title: `All computers idle for ${duration} · ${stamp(start)} – ${stamp(end)}` }, el("span", null, "// " + label), el("span", null, "//"));
   }
 
-  function meter(name, sample) {
-    const value = sample ? Math.round(sample.percent) + "%" : "—";
-    return el("div", { class: "usage " + name.toLowerCase() }, name,
-      el("span", null, el("i", { style: "width:" + (sample ? value : "0%") })), el("b", null, value));
-  }
+  const { gb, windows, readings, meter } = panel;
+  const span = (text, className = "") => el("span", { class: className }, text);
+  const bold = text => el("b", null, text);
 
-  function machineLabel(lane, closed) {
-    const offline = lane.online === false;
-    const memory = queue.memoryReading(lane);
-    const title = el("h3", null, machineIcon(lane), el("span", { title: lane.name }, lane.name));
-    if (offline && lane.address) {
-      const dot = panel.button("", "offline", () => panel.show("settings", { machine: lane.id }));
-      dot.title = lane.name + " · " + closed + ". Open Settings";
-      dot.setAttribute("aria-label", dot.title);
-      title.append(dot);
+  function miniature(m, data) {
+    const { cpu, gpu, ram, disk, commit } = data;
+    const closed = closedText(m);
+    const pair = (label, value) => span([span(label), bold(value)], "pair");
+    const gauge = (label, value, kind) => span([pair(label, value), meter(kind, value)], "mini-gauge");
+    const head = span([machineIcon(m), bold(m.name), span(closed ? "Paused" : "Ready", closed ? "signal warn" : "signal good")], "mini-head");
+    if (closed) {
+      setText(head.lastChild, !m.online ? "Offline" : m.paused ? "Paused" : m.stopping ? "Stopping" : "Low disk");
     }
-    const usage = meter("Memory", memory.height ? { percent: memory.height * 100 } : null);
-    usage.title = memory.about;
-    usage.querySelector("b").textContent = memory.percent;
-    return [title, lane.online && el("small", { class: "capacity" }, lane.booked + " / " + lane.coreLimit + " cores"),
-      lane.online && meter("CPU", lane.cpuLoad), lane.online && lane.gpu && meter("GPU", lane.gpuLoad),
-      lane.online && usage, closed && !(offline && lane.address) && el("p", { class: lane.stopping ? "closed" : "closed warn" }, closed)];
+    if (!m.online) return [head, span(closed, "notice")];
+    return [head,
+      pair("Job cores", m.booked + " / " + m.coreLimit),
+      span([gauge("CPU", cpu, "cpu"), m.gpu && gauge("GPU", gpu, "gpu")], "processors"),
+      span([pair(["RAM ", bold(ram.percent)], ram.usage), meter("ram", ram.percent)], "mini-gauge"),
+      pair("RAM pressure", span(ram.level || "—", ram.tone)),
+      pair("Disk free", disk),
+      windows(m) && pair("Commit free", span(commit, m.commit && m.commit.pressure !== "normal" ? "warn" : ""))
+    ];
   }
 
-  function makeLane() {
-    const label = el("div", { class: "lane-name" });
+  function detail(m) {
+    const record = m.recording;
+    const specs = panel.listed([m.chip, m.cores + " cores", m.gpu?.name, m.system]);
+    const title = span([bold(m.name), span("COMSOL " + m.version)], "pair");
+    if (!m.online) return [title, span(specs), span(closedText(m), "warn")];
+    const fixed = number => Number(number.toFixed(1));
+    return [title, span(specs),
+      span([span("In use"), span("Jobs"), span("Others"), span("Job limit"),
+        span("Cores"), bold(fixed(m.use.cores)), bold(fixed(m.others.cores)), bold(m.coreLimit),
+        span("RAM"), bold(gb(m.use.memory)), bold(gb(m.others.memory)), bold(gb(m.memoryLimit))], "breakdown"),
+      span([span("Disk free"), bold(gb(m.disk) + " of " + gb(m.diskTotal))], "pair"),
+      m.commit && span([span("Commit free"), bold(gb(m.commit.freeMb / 1024) + " of " + gb(m.commit.limitMb / 1024))], "pair"),
+      span([span("Memory recording"), bold(record.enabled ? "Every " + record.interval + " s" : "Paused")], "pair")
+    ];
+  }
+
+  function makeLane({ id }) {
+    const label = panel.button("", "lane-name mini", () => panel.show("settings", { machine: id }));
+    const tip = el("span", { class: "machine-tip", role: "tooltip", id: "tip-" + id });
+    label.setAttribute("aria-describedby", tip.id);
+    let current;
+    const describe = () => redraw(tip, [label.drawn, current.memoryLimit, current.use, current.others, current.recording],
+      () => detail(current));
+    label.onkeydown = e => { if (e.key === "Escape") tip.hidden = true; };
+    label.onpointerenter = label.onfocus = () => {
+      tip.hidden = false;
+      if (current.online !== undefined) describe();
+    };
     const grid = el("div", { class: "history-grid" });
     const progress = el("div", { class: "progress-grid" });
     const next = el("div", { class: "next-grid" });
@@ -152,17 +178,24 @@
       "aria-orientation": "horizontal", title: "Drag to resize. Double-click to reset." });
     const plot = el("div", { class: "plot", role: "group" }, grid, progress, next, bars);
     return {
-      node: el("div", { class: "lane" }, label, plot, memory.label, memory.strip, divider),
+      node: el("div", { class: "lane" }, label, tip, plot, memory.label, memory.strip, divider),
       divider,
       highlightMemory: memory.highlight,
       update(lane) {
         memory.update(lane, scale);
         next.hidden = !view.showNext;
-        const closed = lane.online === undefined ? "" : closedText(lane);
-        lane.cpuLoad = panel.liveSample(lane.cpuLoad);
-        lane.gpuLoad = panel.liveSample(lane.gpuLoad);
-        redraw(label, [lane.name, closed, lane.online, lane.cpuLoad?.percent, lane.gpuLoad?.percent, lane.booked, lane.coreLimit, queue.memoryReading(lane).about],
-          () => machineLabel(lane, closed));
+        current = lane;
+        label.disabled = lane.online === undefined;
+        label.setAttribute("aria-label", label.disabled ? lane.name : "Open " + lane.name + " settings");
+        if (label.disabled) {
+          tip.hidden = true;
+          redraw(label, [lane.name], () => span([machineIcon(lane), bold(lane.name)], "mini-head"));
+        } else {
+          const data = readings(lane);
+          redraw(label, [lane.name, lane.online, closedText(lane), lane.booked, lane.coreLimit, data, lane.commit?.pressure],
+            () => miniature(lane, data));
+          if (label.matches(":hover, :focus-visible")) describe();
+        }
         plot.style.setProperty("--count", lane.rows);
         plot.setAttribute("aria-label", "Runs on " + lane.name);
         redraw(grid, [scale.ticks, scale.bands, scale.later], () => [

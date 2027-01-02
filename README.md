@@ -58,7 +58,7 @@ before moving on to lower priorities.
 | [Jobs](design/jobs/jobs.html) | Choose **Open in Jobs** on Queen to inspect a run. Search, filter by status, inspect parameters and logs, or change a queued job's settings. |
 | [Projects](design/projects/projects.html) | Search or filter the project list. Open a job, view storage by category or go to Queen or Files with the project selected. |
 | [Files](design/files/files.html) | Sort by type, creation time or last change. Select files and switch between **List** and **Tree**. Copy paths, choose **Remove**, review the exact paths and try undo. |
-| [Settings](design/settings/settings.html) | Show or hide RAM and Next up, change the recording interval, or drag the white line to limit cores or memory. On the Mac card, try **Stop helper**, cancel the stop while jobs run or reconnect later. |
+| [Settings](design/settings/settings.html) | Choose a computer to set its resource limits, memory pressure thresholds, recording interval and connection. Global controls the timeline and project codes. On the Mac card, try **Stop helper**, cancel the stop while jobs run or reconnect later. |
 
 In [`#scene=offline`](design/app.html#scene=offline), click the yellow dot beside Mac to open
 its card in Settings. Choose **Reconnect** there. Until it reconnects, **Last seen** shows the

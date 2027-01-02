@@ -17,10 +17,17 @@ pub struct RamReading {
     pub about: String,
 }
 
-pub(crate) fn commit(machine: &comsolq_shared::settings::Machine, now: f64) -> super::Remark {
-    let Some(c) =
-        machine.commit.filter(|c| machine.online && comsolq_shared::settings::recent(now, c.at_ms as f64 / 1000.))
-    else {
+pub(super) fn pressure(level: Pressure) -> (&'static str, Tone) {
+    match level {
+        Pressure::Normal => ("Normal", Tone::Good),
+        Pressure::Hold => ("High", Tone::Warn),
+        Pressure::Freeze => ("Very high", Tone::Warn),
+        Pressure::Stop => ("Critical", Tone::Bad),
+    }
+}
+
+fn commit(machine: &comsolq_shared::settings::Machine, now: f64) -> super::Remark {
+    let Some(c) = machine.live_commit(now) else {
         return super::Remark { text: "Commit unavailable".into(), tone: Tone::Plain };
     };
     let (action, tone) = match c.pressure {
@@ -40,7 +47,7 @@ pub(crate) fn commit(machine: &comsolq_shared::settings::Machine, now: f64) -> s
 pub fn ram(state: &State, id: &str) -> RamReading {
     let sample = state.machine(id).and_then(|m| m.live_ram(state.now));
     let mut reading = RamReading::new("RAM".into(), sample);
-    if let Some(machine) = state.machine(id) {
+    if let Some(machine) = state.machine(id).filter(|m| super::System::of(&m.system) == super::System::Windows) {
         reading.about.push_str(&format!(" · {}", commit(machine, state.now).text));
     }
     reading
@@ -72,12 +79,7 @@ impl RamReading {
                 tone: Tone::Plain,
             };
         };
-        let (pressure, tone) = match sample.pressure {
-            Pressure::Normal => ("Normal", Tone::Good),
-            Pressure::Hold => ("High", Tone::Warn),
-            Pressure::Freeze => ("Very high", Tone::Warn),
-            Pressure::Stop => ("Critical", Tone::Bad),
-        };
+        let (pressure, tone) = pressure(sample.pressure);
         let when = when.unwrap_or_else(|| words::stamp(sample.at_ms as f64 / 1000.));
         let total = words::gb(f64::from(sample.total_mb) / 1024.);
         let usage = format!("{:.1} / {total}", f64::from(sample.used_mb) / 1024.);

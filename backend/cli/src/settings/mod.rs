@@ -191,7 +191,10 @@ fn text(card: &Card) -> String {
         rows.push(line("Code", code.clone()));
     }
     rows.extend(
-        card.gauges.iter().map(|g| line(&g.name, format!("{}, in use: {}, {}", g.text, g.ours_text, g.others_text))),
+        card.gauges
+            .iter()
+            .chain([&card.stop_gauge])
+            .map(|g| line(&g.name, format!("{}, in use: {}, {}", g.text, g.ours_text, g.others_text))),
     );
     let gpu = if card.gpu.usable && !card.gpu.allowed { ", COMSOL leaves it alone" } else { "" };
     rows.push(line("GPU", format!("{}{gpu}", card.gpu.text)));

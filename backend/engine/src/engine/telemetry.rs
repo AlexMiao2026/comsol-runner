@@ -44,11 +44,8 @@ impl Recorder {
     }
 
     pub fn observe(&mut self, state: &mut State) {
-        if !state.recording.enabled {
-            return;
-        }
-        let interval = i64::from(state.recording.interval) * 1000;
-        for machine in &state.machines {
+        for machine in state.machines.iter().filter(|m| m.recording.enabled) {
+            let interval = i64::from(machine.recording.interval) * 1000;
             let Some(ram) = machine.ram.filter(|_| machine.online) else { continue };
             let series = state.memory_history.entry(machine.id.clone()).or_default();
             if series.last().is_some_and(|last| ram.at_ms - last.0 < interval) {
@@ -61,12 +58,11 @@ impl Recorder {
 
     // With a two-second idle pulse a five-second recording would otherwise slip to six.
     pub fn delay(&self, state: &State, pulse: Duration) -> Duration {
-        if !state.recording.enabled {
+        let Some(local) = state.machines.iter().find(|m| m.address.is_none() && m.recording.enabled) else {
             return pulse;
-        }
-        let Some(local) = state.machines.iter().find(|m| m.address.is_none()) else { return pulse };
+        };
         let Some(last) = state.memory_history.get(&local.id).and_then(|v| v.last()) else { return pulse };
-        let due = last.0 + i64::from(state.recording.interval) * 1000;
+        let due = last.0 + i64::from(local.recording.interval) * 1000;
         let left = due - (state.now * 1000.).round() as i64;
         pulse.min(Duration::from_millis(left.max(1000) as u64))
     }

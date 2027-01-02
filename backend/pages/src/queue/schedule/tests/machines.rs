@@ -3,7 +3,7 @@ fn helpers_distinguish_a_manual_stop_from_an_unexpected_disconnect() {
     use crate::shared::HelperState;
     let mut state = Example::load().state;
     let mut page = Memory::default();
-    assert!(view(&mut page, &state).lanes.iter().all(|lane| lane.settings.is_none()));
+    assert!(view(&mut page, &state).lanes.iter().all(|lane| lane.settings.as_ref() == Some(&lane.id)));
     let remote = state.machines.iter().position(|m| m.address.is_some()).unwrap();
     state.machines[remote].online = false;
     let lost = view(&mut page, &state).lanes.remove(remote);

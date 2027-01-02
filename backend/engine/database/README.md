@@ -21,7 +21,7 @@ the job folders. The other computers have no database.
  machine                                         this computer and the ones reached by SSH
  project_registry --< experiment --< job         a project code, numbered inputs and their runs
  memory_sample                                   physical RAM use, capacity and pressure by computer
- setting                                         who paused the queue, recording preferences
+ setting                                         who paused the queue and other global preferences
  submission_source                               project path for ownership checks
  submission_receipt                              saved answer to a keyed submission
  job_input                                       checked script and expected files for one job
@@ -139,6 +139,8 @@ when using `--again`. A changed request needs a new key. Previews never reserve 
 
 Version 12 preserves each machine's booking budget and allows it to exceed installed RAM.
 It adds per-machine Hold, Freeze and Stop thresholds for system RAM use, defaulting to 90%, 95% and 97%.
+Version 13 copies the old recording flag and interval into each machine and removes the global setting.
+New machines record every 5 seconds. The history and live protection remain independent of this choice.
 
 ## Tried out on 2026-12-22
 

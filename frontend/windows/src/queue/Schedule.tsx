@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useEffectEvent, useRef } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { Lane, Mark, TimelineOptions, Schedule as View } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { useWidth } from "../shared/useWidth";
@@ -116,24 +116,10 @@ function Lanes({ schedule, options, width, hasBulk }: Props & { width: number; h
 function Track({ lane, schedule, height, width, options, children }: {
   lane: Lane; schedule: View; height: number; width: number; options: TimelineOptions; children: ReactNode;
 }) {
-  const { settings, resources } = lane;
   const core = height / lane.rows;
   return (
     <div className="lane" style={{ "--core": `${core}px`, "--count": lane.rows } as CSSProperties}>
-      <div className="lane-name">
-        <h3 title={lane.closed}>
-          <Icon shape={lane.system} /><span>{lane.name}</span>
-          {settings && <button type="button" className="offline" title={`Open ${lane.name} settings`}
-            aria-label={`Connect ${lane.name} in Settings`}
-            onClick={() => act({ openSettings: { machine: settings } })} />}
-        </h3>
-        {!settings && <>
-          <small className="capacity">{lane.coreUsage}</small>
-          <Resource name="CPU" value={resources.cpu} fill={resources.cpuFill} />
-          {resources.gpu !== null && <Resource name="GPU" value={resources.gpu} fill={resources.gpuFill} />}
-          <Resource name="Memory" value={lane.ram.percent} fill={lane.ramFill} hint={lane.ram.about} />
-        </>}
-      </div>
+      <ComputerSummary lane={lane} />
       <div className="plot" role="group" aria-label={`Runs on ${lane.name}`}>
         <div className="history-grid">
           {schedule.marks.map((mark, index) => !historyEnd(mark) && <i key={index} className="tick" style={{ left: percent(mark.at) }} />)}
@@ -155,8 +141,49 @@ function Track({ lane, schedule, height, width, options, children }: {
   );
 }
 
-function Resource({ name, value, fill, hint }: { name: string; value: string; fill: number; hint?: string }) {
-  return <div className="resource" data-meter={name} title={hint ?? (name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization")}>
-    {name}<span><i style={{ width: percent(fill) }} /></span><b>{value}</b>
-  </div>;
+function ComputerSummary({ lane }: { lane: Lane }) {
+  const { settings, ram, resources: r } = lane;
+  const tip = useId();
+  const [dismissed, dismiss] = useState(false);
+  const pair = (label: ReactNode, value: ReactNode) => <span className="pair"><span>{label}</span><b>{value}</b></span>;
+  const meter = (kind: string, label: ReactNode, value: string, fill: number) =>
+    <span className="mini-gauge">{pair(label, value)}
+      <span className={`track ${kind}`} aria-hidden="true"><i style={{ width: percent(fill) }} /></span>
+    </span>;
+  return <>
+    <button type="button" className="lane-name mini" disabled={!settings} aria-describedby={tip}
+      title="" onClick={() => settings && act({ openSettings: { machine: settings } })}
+      onPointerEnter={() => dismiss(false)} onFocus={() => dismiss(false)}
+      onKeyDown={event => { if (event.key === "Escape") dismiss(true); }}>
+      <span className="mini-head"><Icon shape={lane.system} /><b>{lane.name}</b>
+        {r.status && <span className={`signal ${r.status.tone}`}>{r.status.text}</span>}
+      </span>
+      {r.online ? <>
+        {pair("Booked", lane.coreUsage)}
+        <span className="processors">
+          {meter("cpu", "CPU", r.cpu, r.cpuFill)}
+          {r.gpu !== null && meter("gpu", "GPU", r.gpu, r.gpuFill)}
+        </span>
+        {meter("ram", <>RAM <b>{ram.percent}</b></>, ram.usage, lane.ramFill)}
+        {pair("RAM pressure", <span className={ram.tone}>{ram.pressure || "—"}</span>)}
+        {pair("Disk free", r.diskFree)}
+        {r.commitFree && pair("Commit free", <span className={r.commitFree.tone}>{r.commitFree.text}</span>)}
+      </> : <span className={lane.closedTone}>{lane.closed}</span>}
+    </button>
+    <div className="machine-tip" role="tooltip" id={tip} hidden={dismissed || !r.status}>
+      {pair(lane.name, r.version)}<span>{r.hardware}</span>
+      {lane.closed && <span className={lane.closedTone}>{lane.closed}</span>}
+      {r.online && <>
+        <div className="breakdown">
+          <span>In use</span><span>Jobs</span><span>Others</span><span>Job limit</span>
+          {r.breakdown.map(row => <div key={row.name} style={{ display: "contents" }}>
+            <span>{row.name}</span><b>{row.jobs}</b><b>{row.others}</b><b>{row.limit}</b>
+          </div>)}
+        </div>
+        {pair("Disk free", `${r.diskFree} of ${r.diskTotal}`)}
+        {r.commitFree && pair("Commit free", `${r.commitFree.text} of ${r.commitTotal}`)}
+        <span>{r.recordingSummary}</span>
+      </>}
+    </div>
+  </>;
 }

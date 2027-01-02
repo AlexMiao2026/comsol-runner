@@ -57,19 +57,25 @@ fn typed_budget_exceeds_the_slider_and_thresholds_have_separate_commands() {
 fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty() {
     let mut page = Memory::default();
     let mut state = Example::load().state;
-    state.recording = settings::Recording { enabled: false, interval: 10 };
+    state.machines[0].recording = settings::Recording { enabled: false, interval: 10 };
     state.machines[0].online = false;
     let view = page.view(&state);
     assert_eq!(view.intervals, [2, 5, 10]);
-    assert_eq!(view.interval, 10);
-    assert!(!view.recording);
+    assert_eq!(view.cards[0].interval, 10);
+    assert!(!view.cards[0].recording);
     assert_eq!(view.cards[0].ram.usage, "No data");
     assert_eq!(view.cards[0].ram_fill, 0.);
     assert_eq!(view.cards[0].resources.cpu, "—");
     assert!(view.cards[0].gauges.iter().all(|g| g.ours_text == "Jobs —" && g.others == 0.));
     assert_eq!(
-        page.act(Record { enabled: true, interval: 2 }),
-        Next::Ask(settings::Request::Record { recording: settings::Recording { enabled: true, interval: 2 } }.into())
+        page.act(Record { machine: "win".into(), enabled: true, interval: 2 }),
+        Next::Ask(
+            settings::Request::Record {
+                machine: "win".into(),
+                recording: settings::Recording { enabled: true, interval: 2 }
+            }
+            .into()
+        )
     );
 }
 

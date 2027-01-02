@@ -25,8 +25,10 @@ index.html   viewport, theme, layout checks and A/B
 Each folder contains one current HTML layout. Open a page directly to start the app on that page.
 Edit it in place. Use Git for earlier versions and [test/](test/README.md) for active experiments.
 The app loads only the five pages listed in [shared/start.js](shared/start.js).
-The [computer summary and settings experiment](test/2027-01-02-test-machine-settings/README.md)
-is a separate A/B candidate. Its entry, styles and scripts stay inside the experiment folder.
+In Queen, hover or focus a computer for its hardware and job limits. Select it to open
+Resources, Memory or Connection. Change the recording interval or pause one machine in Memory.
+The example starts Windows at 5 seconds and Mac at 10 seconds. Global holds the timeline
+display and project codes. The shared reading formatters live in `shared/words.js`.
 
 | Layout | Files in the same folder |
 |---|---|

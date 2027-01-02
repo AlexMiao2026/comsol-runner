@@ -54,7 +54,7 @@ comsolq machine NAME --code CODE
 comsolq machine NAME [--cores N] [--memory GB] [--memory-hold PERCENT] [--memory-freeze PERCENT] [--memory-stop PERCENT] [--gpu on|off] [--keep-free GB] [--pause|--resume]
 comsolq machine NAME --reconnect|--stop-helper    owner on the queue computer only
 comsolq machine add NAME --ssh ADDRESS  or   machine check|remove NAME
-comsolq recording [--on|--off] [--interval 2|5|10]    system memory use and pressure
+comsolq recording [--machine NAME] [--on|--off] [--interval 2|5|10]    system memory use and pressure
 comsolq undo NUMBER
 comsolq engine [status|log [--lines N]|start|stop|restart|install [--window PATH] [--helper]|uninstall]
 comsolq help COMMAND                    details and examples, or help agent for the guide

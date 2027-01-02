@@ -400,8 +400,8 @@ RAM bars use physical RAM pressure. Settings also shows remaining Windows Commit
 its own pressure. Only RAM can cause a memory freeze or stop. Saved readings from older versions retain
 their original combined pressure code.
 
-The queue saves readings every 5 seconds by default. The owner can choose 2, 5 or 10 seconds
-or pause recording. Memory protection and current readings continue while recording is off.
+Each computer records every 5 seconds by default. Under Computers → Memory, choose 2, 5 or 10 seconds
+or pause history for that computer. Global → Timeline controls whether Queen shows RAM bars. Memory protection and current readings continue while recording is off.
 The engine retains 25 hours. For older intervals the view keeps the original sample with the
 highest pressure, breaking ties by RAM fraction and then time. The [recording command](../docs/agents/commands.md#recording)
 reads the same settings and history.
@@ -677,6 +677,7 @@ Projects. Every page has a plain dark header without artwork.
   hides runs entirely above it. Raising the limit reveals those runs again.
   The plot uses one row per concurrent job. A job keeps one bar even if it uses separate groups of
   slots. Hover to see the original slot numbers. A later job can reuse the row when the earlier one ends.
+  Select a registered computer to open its settings. Hover for hardware, usage and limits.
   The computer label compares booked cores with the configured limit, including jobs hidden by filters.
   Read every run that overlaps the visible time range, including runs that started earlier.
   The history list pages independently. Panning, zooming and idle compression use actual timestamps.
@@ -753,7 +754,7 @@ behave.
 | `again` | `jobs` | `comsolq again` | |
 | `keepModel` | `jobs`, `keep` | `comsolq set J142 --keep-model` | |
 | `clean` | `files`, `unfetched`, confirmation token in `preview` | `comsolq clean --file PATH --dry-run`, then `--preview TOKEN` | yes |
-| `record` | `recording` with `enabled` and `interval` | `comsolq recording --on --interval 5` | yes |
+| `record` | computer ID and `recording` with `enabled` and `interval` | `comsolq recording --machine win --on --interval 5` | yes |
 | `connect` | `name`, `address` | `comsolq machine add` | |
 | `helper` | `machine`, `connect` | `comsolq machine mac --reconnect`, `comsolq machine mac --stop-helper` | yes |
 | `check` | `machine` | `comsolq machine check` | |

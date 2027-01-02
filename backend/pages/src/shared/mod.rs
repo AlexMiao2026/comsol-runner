@@ -7,7 +7,7 @@ pub use sidebar::{SideComputer, Sidebar};
 pub(crate) mod memory;
 mod resources;
 pub use memory::{RamReading, ram};
-pub use resources::{ResourceUsage, resources};
+pub use resources::{ResourceUsage, UsageRow, resources};
 
 use crate::PageName;
 use comsolq_shared::settings::{self, Machine};
@@ -85,8 +85,8 @@ impl HelperControl {
         !state.via_helper && machine.address.is_some()
     }
 
-    pub(crate) fn can_open_settings(state: &State, machine: &Machine) -> bool {
-        !machine.online && Self::managed_here(state, machine)
+    pub(crate) fn can_open_settings(state: &State) -> bool {
+        !state.via_helper
     }
 
     pub(crate) fn of(state: &State, machine: &Machine) -> Option<Self> {

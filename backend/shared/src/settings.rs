@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub enum Request {
     Record {
+        machine: String,
         recording: Recording,
     },
     Change {
@@ -21,7 +22,7 @@ pub enum Request {
     },
 }
 
-/// Applies to every computer. Resource protection runs even when history is off.
+/// One computer's memory history. Resource protection runs even when history is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recording {
     pub enabled: bool,
@@ -247,6 +248,7 @@ pub struct Machine {
     pub memory_limit: u32,
     #[serde(flatten)]
     pub thresholds: Thresholds,
+    pub recording: Recording,
     /// `None`: none that COMSOL can use.
     pub gpu: Option<GpuCard>,
     pub gpu_allowed: bool,
@@ -293,6 +295,10 @@ impl Machine {
         let sample = sample?;
         (self.online && recent(now, sample.at_ms as f64 / 1000.) && (0.0..=100.).contains(&sample.percent))
             .then_some(sample.percent)
+    }
+
+    pub fn live_commit(&self, now: f64) -> Option<Commit> {
+        self.commit.filter(|sample| self.online && recent(now, sample.at_ms as f64 / 1000.))
     }
 
     pub fn live_ram(&self, now: f64) -> Option<Ram> {

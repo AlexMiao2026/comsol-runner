@@ -14,9 +14,9 @@ about: string, status: Remark, helper: HelperControl | null,
  */
 connection: Array<MachineSetting>, canRemove: boolean, busy: string, limitsHelp: string, normal: string, bands: Array<ThresholdField>,
 /**
- * CPU allocation, RAM allocation and the system RAM stop threshold.
+ * CPU allocation and RAM booking budget.
  */
-gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, commit: Remark, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, recording: boolean, interval: number, recordingHint: string, pressureHelp: string, stopGauge: Gauge, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */
@@ -177,7 +177,7 @@ export type JobsView = { find: string, filter: JobFilter, reversed: boolean, row
 export type KindFiles = { marked: boolean, files: Array<File>, };
 export type Lane = { id: string, name: string, system: System, closed: string, closedTone: Tone,
 /**
- * The offline helper's Settings card, when this window can manage it.
+ * Target for opening a registered computer from the queue host.
  */
 settings: string | null, resources: ResourceUsage, ram: RamReading, ramFill: number, coreUsage: string, bars: Array<RamBar>,
 /**
@@ -245,7 +245,6 @@ export type Param = { name: string, value: string,
  */
 varies: boolean, };
 export type Part = { look: Look, runs: number, percent: number, };
-export type PressureLevel = { name: string, detail: string, tone: Tone, };
 export type Progress = {
 /**
  * One part for a job, one for each run of a batch.
@@ -310,7 +309,7 @@ export type RamReading = { label: string, usage: string, percent: string, pressu
  * A sentence, and how serious it is.
  */
 export type Remark = { text: string, tone: Tone, };
-export type ResourceUsage = { cpu: string, cpuFill: number,
+export type ResourceUsage = { online: boolean, status: Remark | null, diskFree: string, diskTotal: string, diskFill: number, ramFree: string, commitFree: Remark | null, commitTotal: string, commitStatus: string, recordingSummary: string, hardware: string, version: string, breakdown: Array<UsageRow>, cpu: string, cpuFill: number,
 /**
  * Absent on computers without a GPU that COMSOL can use.
  */
@@ -394,7 +393,7 @@ zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: 
 /**
  * What the owner does on this page.
  */
-export type SettingsIntent = { "registerProject": { name: string, code: string, } } | { "machineCode": { machine: string, code: string, } } | { "record": { enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
+export type SettingsIntent = { "registerProject": { name: string, code: string, } } | { "machineCode": { machine: string, code: string, } } | { "record": { machine: string, enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
 export type SettingsView = { cards: Array<Card>,
 /**
  * An older queue does not accept code settings.
@@ -403,7 +402,7 @@ codes: CodeSettings | null,
 /**
  * The card requested from Queen. A normal visit opens the full list at the top.
  */
-focus: string | null, recordingFocus: boolean, visit: number, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
+focus: string | null, visit: number, add: NewComputer | null, intervals: Array<number>, };
 export type SideComputer = { id: string, name: string, system: System, connection: string, online: boolean, };
 export type Sidebar = { computers: Array<SideComputer>, };
 export type Size = { marked: boolean,
@@ -446,6 +445,7 @@ export type Tile = { run: string,
 name: string, text: string, look: Look, percent: number, warned: boolean, picked: boolean, };
 export type TimelineOptions = { showRam: boolean, showNext: boolean, compressIdle: boolean, spans: Array<Span>, customSpan: string, };
 export type Tone = "good" | "plain" | "warn" | "bad";
+export type UsageRow = { name: string, jobs: string, others: string, limit: string, };
 /**
  * Everything there is to draw.
  */

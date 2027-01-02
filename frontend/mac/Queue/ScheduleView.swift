@@ -78,7 +78,7 @@ struct ScheduleView: View {
     private func computer(_ lane: Lane, step: CGFloat) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 0) {
-                title(lane).frame(width: labelWidth, alignment: .leading)
+                title(lane).frame(width: labelWidth, alignment: .leading).zIndex(1)
                 HStack(alignment: .top, spacing: 0) {
                     Spacer().frame(width: labelGap)
                     track(lane, step: step)
@@ -162,49 +162,16 @@ struct ScheduleView: View {
         .accessibilityLabel(sample.about)
     }
 
-    private func title(_ lane: Lane) -> some View {
-        let usage = lane.resources
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: lane.system.symbol).foregroundStyle(Palette.dim)
-                Text(lane.name).font(.strong).lineLimit(1).help(lane.name)
-                if let id = lane.settings {
-                    Button { act(.openSettings(machine: id)) } label: {
-                        Circle().fill(Palette.warn).frame(width: 8, height: 8)
-                            .frame(width: 20, height: 20).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(lane.closed) · Open \(lane.name) in Settings")
-                    .accessibilityLabel("\(lane.name) · \(lane.closed) · Open Settings")
-                } else if !lane.closed.isEmpty {
-                    Circle().fill(lane.closedTone.color).frame(width: 8, height: 8)
-                        .help(lane.closed).accessibilityLabel(lane.closed)
-                }
+    @ViewBuilder private func title(_ lane: Lane) -> some View {
+        if let id = lane.settings {
+            Button { act(.openSettings(machine: id)) } label: {
+                ComputerSummary(lane: lane).contentShape(.rect)
             }
-            if lane.settings == nil {
-                Text(lane.coreUsage).font(.system(size: 12)).foregroundStyle(Palette.dim)
-                meter("CPU", usage.cpu, usage.cpuFill, Palette.text)
-                if let gpu = usage.gpu {
-                    meter("GPU", gpu, usage.gpuFill, Palette.priorityHigh)
-                }
-                meter("Memory", lane.ram.percent, lane.ramFill, Palette.accent).help(lane.ram.about)
-            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Open \(lane.name) settings")
+        } else {
+            ComputerSummary(lane: lane)
         }
-    }
-
-    private func meter(_ name: String, _ value: String, _ fill: Double, _ color: Color) -> some View {
-        HStack(spacing: 5) {
-            Text(name).foregroundStyle(Palette.dim).frame(width: 50, alignment: .leading)
-            GeometryReader { box in
-                Palette.hover
-                color.frame(width: box.size.width * fill)
-            }
-            .frame(height: 4).clipShape(.capsule)
-            Text(value).bold().frame(width: 40, alignment: .trailing)
-        }
-        .font(.system(size: 12).monospacedDigit())
-        .accessibilityElement(children: .combine)
-        .help("System \(name) use")
     }
 
     private func track(_ lane: Lane, step: CGFloat) -> some View {

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 12;
+const VERSION: i64 = 13;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -21,6 +21,7 @@ const FROM_EIGHT: &str = "-- Upgrade from version 8";
 const FROM_NINE: &str = "-- Upgrade from version 9";
 const FROM_TEN: &str = "-- Upgrade from version 10";
 const FROM_ELEVEN: &str = "-- Upgrade from version 11";
+const FROM_TWELVE: &str = "-- Upgrade from version 12";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -79,7 +80,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=11 => {
+        old @ 1..=12 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -93,7 +94,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 8 => FROM_EIGHT,
                 9 => FROM_NINE,
                 10 => FROM_TEN,
-                _ => FROM_ELEVEN,
+                11 => FROM_ELEVEN,
+                _ => FROM_TWELVE,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -206,6 +208,28 @@ pub fn for_test() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_twelve_copies_the_old_preference_once() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_TWELVE).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        db.execute("INSERT INTO setting VALUES ('recording',?)", [r#"{"enabled":false,"interval":10}"#])?;
+        drop(db);
+        let db = open(home.path())?;
+        let read = |db: &Connection| {
+            db.query_row("SELECT recording_enabled,recording_interval FROM machine WHERE id='win'", [], |r| {
+                Ok((r.get::<_, bool>(0)?, r.get::<_, u8>(1)?))
+            })
+        };
+        assert_eq!(read(&db)?, (false, 10));
+        assert!(!db.prepare("SELECT 1 FROM setting WHERE name='recording'")?.exists([])?);
+        db.execute("UPDATE machine SET recording_enabled=1,recording_interval=2", [])?;
+        drop(db);
+        assert_eq!(read(&open(home.path())?)?, (true, 2));
+        Ok(())
+    }
 
     #[test]
     fn version_eleven_keeps_ram_budgets_and_adds_a_separate_stop_threshold() -> Result<()> {

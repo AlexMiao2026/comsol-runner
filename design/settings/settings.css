@@ -13,7 +13,6 @@
 #add-machine { color: var(--accent); }
 #add-machine .icon { width: 16px; height: 16px; padding: 0; color: currentColor; background: none; }
 .pref-icon { width: 16px; height: 12px; color: var(--dim); flex: none; border-radius: 2px; }
-.pref-icon.recording { border: 1.5px solid currentColor; background: repeating-linear-gradient(to right, currentColor 0 2px, transparent 2px 4px) 2px center / 10px 5px no-repeat; }
 .pref-icon.timeline { background: linear-gradient(currentColor,currentColor) left top / 10px 2px, linear-gradient(currentColor,currentColor) right center / 10px 2px, linear-gradient(currentColor,currentColor) left bottom / 12px 2px; background-repeat: no-repeat; }
 .settings-detail { overflow: auto; min-width: 0; }
 #page-settings .card { display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: 14px; }
