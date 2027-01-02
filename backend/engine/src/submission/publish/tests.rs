@@ -72,21 +72,21 @@ fn pairs_share_one_transaction_and_match_actual_auto_placements() -> Result<()> 
         run.experiment.as_mut().unwrap().0.round = 1;
     }
     let (jobs, _) = choose(&db, &batch, &change, false)?;
-    // J1 is a finished Auto job on Windows, submitted from a different root.
-    db.execute("UPDATE job SET experiment_id=? WHERE id='J1'", [jobs[0].experiment_id])?;
+    // J2.2 is an Auto job running on Windows, submitted from a different root.
+    db.execute("UPDATE job SET experiment_id=? WHERE id='J2.2'", [jobs[0].experiment_id])?;
+    assert_eq!(choose(&db, &batch, &change, true)?.1, ["J2.2"]);
+    db.execute("UPDATE attempt SET ended_at=99000 WHERE job_id='J2.2'", [])?;
+    db.execute("UPDATE job SET state='done',ended_at=99000 WHERE id='J2.2'", [])?;
     let (jobs, duplicates) = choose(&db, &batch, &change, false)?;
-    assert_eq!(duplicates, ["J1"]);
+    assert_eq!(duplicates, ["J2.2"]);
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].fixed.machine.as_deref(), Some("mac"));
     let (again, _) = choose(&db, &batch, &change, true)?;
-    assert_eq!(again[0].supersedes.as_deref(), Some("J1"));
-    db.execute("UPDATE job SET state='running',ended_at=NULL WHERE id='J1'", [])?;
-    db.execute("UPDATE attempt SET ended_at=NULL WHERE job_id='J1'", [])?;
-    assert_eq!(choose(&db, &batch, &change, true)?.1, ["J1"]);
+    assert_eq!(again[0].supersedes.as_deref(), Some("J2.2"));
     let mut data = json!({});
     describe(&db, &[], &duplicates, &mut String::new(), &mut data)?;
     assert_eq!(data["experiments"][0]["displayId"], "FN1.1.1-W");
-    db.execute("UPDATE job SET experiment_link=1 WHERE id='J1'", [])?;
+    db.execute("UPDATE job SET experiment_link=1 WHERE id='J2.2'", [])?;
     assert!(choose(&db, &batch, &change, false)?.1.is_empty());
     batch.runs[0].experiment.as_mut().unwrap().1 = "different".into();
     assert!(choose(&db, &batch, &change, false).is_err());
