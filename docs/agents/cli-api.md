@@ -472,7 +472,7 @@ other computers. An offline computer has no capacity readings.
 | Hold field | Meaning |
 |---|---|
 | `machine`, `gpu` | Computer ID and whether this option uses the GPU. A computer-wide reason appears once. |
-| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `python`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed`, `experimentBusy` or `noRoom`. A helper reason includes its `state`. A Python reason includes `detail` about the environment. `experimentBusy` means the same experiment is already booked on that computer. |
+| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `commitUnavailable`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `python`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed`, `experimentBusy` or `noRoom`. A helper reason includes its `state`. A Python reason includes `detail` about the environment. `experimentBusy` means the same experiment is already booked on that computer. |
 | `required`, `available` | When known, counts for cores and GPU slots, otherwise GB. `pressure` compares the free RAM reserve to free RAM. `commit` measures memory Windows can reserve. Watch readings are from the last status event. |
 | `limit` | For `coreLimit` and `memoryLimit`, the maximum cores or GB allowed even when idle. `available` still gives current room. |
 | `blockingJob` | Optional ID of the run holding the GPU. |
@@ -527,6 +527,9 @@ Here is one `data.jobs[]` item from `list --ended`.
 | `params` | Object of original parameter names and values. |
 | `runtime`, `python` | `runtime` is `comsol` or `python`. Python jobs include a `python` object with `environment` (name), `requires`, `inputs` and `outputs` (arrays of strings). Read a caller's seed ID from `params.seed_id` if supplied. |
 | `machine`, `start`, `endedAt`, `cores`, `memory`, `peakMemory` | Machine ID, times, cores, booked and peak RAM in GB. Unavailable values are `null`. |
+| `requestedMemory`, `initialMemory` | User RAM choice (null for Auto) and booking at launch (unknown for old attempts). |
+| `inUse.memory`, `inUse.commit` | Live working set and private Commit in GiB when available. |
+| `peakCommit`, `commitCap` | Windows peak and last measured job cap in GiB, null when unavailable. |
 | `cpuSeconds` | Python only. Total user and kernel CPU seconds for the displayed attempt. This can exceed elapsed time when multiple cores run. It is `null` until the worker reports exit counters and can remain `null` after recovery. |
 | `error`, `detail`, `note` | Failure title, failure detail or phase, and caller's stop note. Each can be `null`. |
 | All `show` calls | Add `stage` (phase string), `percent` and `step` with nullable `done` and `total`. This step object has no `word`. |
@@ -1230,7 +1233,7 @@ comsolq recording --off --dry-run --json
 | `recording` | Queue-wide `enabled` flag and `interval` in seconds. Valid intervals are 2, 5 and 10. |
 | `now` | Queue time in seconds. |
 | `current` | Map by machine ID. Each value is `null` or a reading with `atMs` in Unix milliseconds, used RAM `usedMb`, total RAM `totalMb` and `pressure`. |
-| `pressure` | Increasing severity from `normal` to `hold`, `freeze`, `stop`. Windows accounts for available commit capacity as well as physical memory. |
+| `pressure` | Increasing severity from `normal` to `hold`, `freeze`, `stop`. Current RAM and Windows Commit have independent pressure levels. The separate `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure`, or null without data. |
 | `memoryHistory` | Map by machine ID to arrays of `[atMs, usedMb, totalMb, pressure]`. Up to 25 hours. Older groups keep a high-pressure reading, so spacing can vary. |
 
 `--on` and `--off` are mutually exclusive. `--interval` can be changed separately. Unspecified

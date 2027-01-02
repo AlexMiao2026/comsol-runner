@@ -18,7 +18,7 @@
   const BUILD = 25; // seconds until COMSOL has built the model and its mesh
   const COLLECT = 8; // seconds to collect and check the files
   const MARGIN = 1.3; // booked memory as a multiple of the highest earlier use
-  const LEAST_MEMORY = 3;
+  const LEAST_MEMORY = 1;
   const LEVELS = ["low", "medium", "high", "cutoff"];
   const CATEGORIES = ["original", "results", "model", "logs", "other"];
   const ENDED_SHOWN = 60; // ended runs in the state

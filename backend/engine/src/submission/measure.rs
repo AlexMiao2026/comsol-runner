@@ -142,8 +142,8 @@ impl Probe {
         let mut peaks = vec![];
         let mut query = db.prepare_cached(
             "SELECT j.unknowns, a.peak_memory_mb, a.peak_reserved_mb, a.gpu
-             FROM job j JOIN attempt a ON a.job_id=j.id
-             WHERE j.fingerprint=? AND j.state='done' AND a.purpose='solve' AND a.requeued_why IS NULL",
+             FROM job j JOIN completed_peaks a ON a.job_id=j.id
+             JOIN machine m ON m.id=a.machine_id AND m.address IS NULL WHERE j.fingerprint=?",
         )?;
         let mut rows = query.query([&self.fingerprint])?;
         while let Some(row) = rows.next()? {

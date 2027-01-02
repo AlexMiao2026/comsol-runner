@@ -32,6 +32,17 @@ pub(super) fn mapped(root: &Path, name: &str, json: &str) -> Result<PathBuf> {
     Ok(folder.clone())
 }
 
+fn local_bridge(program: PathBuf) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    cmd.stderr(Stdio::null());
+    cmd
+}
+
 fn route(name: &str) -> Result<(Command, bool)> {
     probe::address(name)?;
     #[cfg(feature = "test-lab")]
@@ -44,7 +55,9 @@ fn route(name: &str) -> Result<(Command, bool)> {
         if !python.is_absolute() {
             return Err("Use an absolute path to the test driver.".into());
         }
-        let mut cmd = Command::new(python);
+        let mut cmd = local_bridge(python);
+        // The private engine already writes stderr to the lab log, outside the protocol pipes.
+        cmd.stderr(Stdio::inherit());
         cmd.arg("-I").arg(env::current_exe()?.with_file_name("link.py"));
         return Ok((cmd, command::replay_home()?.is_some()));
     }
@@ -54,19 +67,16 @@ fn route(name: &str) -> Result<(Command, bool)> {
             mapping.and_then(|text| text.into_string().ok()).ok_or("Set COMSOLQ_REPLAY_HELPERS for this test.")?;
         let home = mapped(&root, name, &map)?;
         let cli = env::current_exe()?.with_file_name(format!("comsolq{}", env::consts::EXE_SUFFIX));
-        let mut cmd = Command::new(cli);
+        let mut cmd = local_bridge(cli);
         cmd.arg("bridge").env("COMSOLQ_HOME", home).env_remove("COMSOLQ_REPLAY_HELPERS");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        }
         return Ok((cmd, true));
     }
     if env::var_os("COMSOLQ_HOME").is_some() || mapping.is_some() {
         return Err("SSH is disabled for test homes and replay mappings.".into());
     }
-    Ok((probe::command(name)?, false))
+    let mut ssh = probe::command(name)?;
+    ssh.stderr(Stdio::null());
+    Ok((ssh, false))
 }
 
 pub(super) fn connect(
@@ -74,7 +84,7 @@ pub(super) fn connect(
     callback: impl Fn(&Peer, &str, Value) -> std::result::Result<Value, String> + Send + Sync + 'static,
 ) -> Result<Peer> {
     let (mut command, replay) = route(address)?;
-    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let reader = child.stdout.take().expect("piped stdout");
     let writer = child.stdin.take().expect("piped stdin");
     Ok(Peer::connect(reader, writer, replay, callback, move || {
@@ -91,8 +101,7 @@ pub(super) fn control(address: &str, pin: &Pin, stop: Option<String>) -> Result<
         return Err("Wrong helper mode.".into());
     }
     let input = serde_json::to_vec(&Control { pin: pin.clone(), stop })?;
-    let mut child =
-        command.arg("--helper-control").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut child = command.arg("--helper-control").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap().take(8);
     let (send, reply) = std::sync::mpsc::sync_channel(1);

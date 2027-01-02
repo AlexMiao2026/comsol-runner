@@ -29,9 +29,10 @@ pub fn recording(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     }
     if runner.json {
         let current: std::collections::BTreeMap<_, _> = state.machines.iter().map(|m| (&m.id, m.ram)).collect();
+        let commit: std::collections::BTreeMap<_, _> = state.machines.iter().map(|m| (&m.id, m.commit)).collect();
         return Ok(Output::success(
             serde_json::json!({
-                "recording": state.recording, "now": state.now, "current": current,
+                "commit": commit, "recording": state.recording, "now": state.now, "current": current,
                 "memoryHistory": state.memory_history
             })
             .to_string(),

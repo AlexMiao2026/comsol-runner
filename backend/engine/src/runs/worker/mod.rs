@@ -71,6 +71,8 @@ pub enum Control {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Sample {
     pub cores: f64,
+    #[serde(default)]
+    pub unavailable: bool,
     pub memory_mb: u64,
     pub reserved_mb: Option<u64>,
     pub gpu_mb: Option<u64>,
@@ -80,37 +82,36 @@ pub struct Sample {
     pub warning: Option<String>,
 }
 
-/// Commit still available system-wide, before reserving space for other programs.
-pub fn commit_free_mb() -> Option<u64> {
+impl Sample {
+    pub fn in_use(&self) -> comsolq_shared::queue::InUse {
+        comsolq_shared::queue::InUse {
+            cores: self.cores,
+            memory: self.memory_mb as f64 / 1024.,
+            commit: self.reserved_mb.map(|mb| mb as f64 / 1024.),
+        }
+    }
+
+    pub fn near_commit_cap(&self) -> bool {
+        self.reserved_mb.zip(self.cap_mb).is_some_and(|(used, cap)| used >= cap - cap / 10)
+    }
+}
+
+/// Take free and limit from the same system snapshot, before reserving space for other programs.
+pub fn commit_mb() -> Option<(u64, u64)> {
     #[cfg(all(windows, feature = "test-lab"))]
     if crate::lab::synthetic() {
         let path = comsolq_shared::connection::home().join("commit-pressure");
-        return Some(match fs::read_to_string(path).as_deref() {
+        let free = match fs::read_to_string(path).as_deref() {
             Ok("hold") => 2048,
             Ok("freeze") => 1280,
             Ok("stop") => 512,
             _ => 28 * 1024,
-        });
+        };
+        return Some((free, 32 * 1024));
     }
     #[cfg(windows)]
     {
-        super::windows::commit_mb().map(|(free, _)| free)
-    }
-    #[cfg(unix)]
-    {
-        None
-    }
-}
-
-/// The current system commit limit, without assuming the page file will grow.
-pub fn commit_total_mb() -> Option<u64> {
-    #[cfg(all(windows, feature = "test-lab"))]
-    if crate::lab::synthetic() {
-        return Some(32 * 1024);
-    }
-    #[cfg(windows)]
-    {
-        super::windows::commit_mb().map(|(_, total)| total)
+        super::windows::commit_mb()
     }
     #[cfg(unix)]
     {

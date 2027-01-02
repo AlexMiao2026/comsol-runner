@@ -68,7 +68,11 @@ path or trigger a package installation by declaring requirements.
   waits for a matching report before launch. See `why` and `holds` for a pending job.
 - `engine/planning.rs` builds a demand per job. Python bypasses COMSOL mesh sizing.
   It uses one core by default and estimates 1 GB for the first run. Later estimates
-  separate Python observations from COMSOL. Explicit bookings use the same resource
+  use completed Python runs on the same machine with matching script, environment and task.
+  Exclude startup-only samples below two CPU seconds. Across submissions, match every original
+  path and hash before using other parameter trials. For one such trial allow twice its RAM peak,
+  then use the highest peak plus 30%. Exact repeats use 30% even with one sample.
+  Explicit bookings use the same resource
   checks as other jobs.
 - `schedule/machine.rs` considers connection state, pauses, disk reserve, work outside the
   runner, active bookings, RAM pressure and Windows commit capacity. Python uses CPU
@@ -84,7 +88,8 @@ path or trigger a package installation by declaring requirements.
 - `script.log` records the interpreter, platform, declared package versions and assigned
   cores. The final Python row in `logs/usage.csv` adds `cpu_seconds`, `peak_memory_mb`
   and `peak_reserved_mb` when available. `show` and `history` report the displayed
-  attempt's CPU seconds and peak RAM. The exit counters cover short scripts that finish
+  attempt's CPU seconds, peak RAM and peak Windows Commit. The CSV columns `reserved_mb` and
+  `peak_reserved_mb` mean private Commit in MiB. Missing readings are unavailable. The exit counters cover short scripts that finish
   between samples. Windows reads the job's total CPU time and peak commit, plus the
   interpreter's peak working set. Unix reads the child's CPU time and maximum resident
   memory at exit. The worker also keeps higher memory peaks seen in live group samples.

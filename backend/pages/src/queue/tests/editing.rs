@@ -5,9 +5,9 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
     let index = state.jobs.iter().position(|j| j.id == "J141").unwrap();
     let open = QueueIntent::Open { id: "J141".into() };
     let show = request(page.act(open.clone(), &state));
-    let measured = |peak| report(json!({"jobs":[{"id":"J141", "log":[], "peakMemory":peak}]}));
+    let measured = |peak| report(json!({"jobs":[{"id":"J141", "log":[], "peakMemory":peak, "peakCommit":6.5, "initialMemory":4.0}]}));
     let view = page.view(&state);
-    assert_eq!(value(preview(&view), "Peak RAM"), Some("—"));
+    assert_eq!(value(preview(&view), "Peak RAM"), Some("Unavailable"));
     assert_eq!(value(preview(&view), "File"), Some("FanCover.java"));
     assert_eq!(value(preview(&view), "Progress"), Some("Frequency 61 of 98"));
     assert!(page.answered(&show, &measured(5.6)));
@@ -16,6 +16,11 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
     let view = page.view(&state);
     assert_eq!(value(preview(&view), "Peak RAM"), Some("5.6 GB"));
     assert_eq!(value(preview(&view), "Live RAM"), Some("5 GB"));
+    assert_eq!(value(preview(&view), "Peak Commit"), Some("6.5 GB"));
+    assert_eq!(value(preview(&view), "Live Commit"), Some("Unavailable"));
+    assert_eq!(value(preview(&view), "RAM at start"), Some("4 GB"));
+    state.jobs[index].in_use.as_mut().unwrap().commit = Some(6.3);
+    assert_eq!(value(preview(&page.view(&state)), "Live Commit"), Some("6.3 GB"));
     state.jobs[index].in_use.as_mut().unwrap().memory = 7.2;
     assert_eq!(request(page.refresh(&state)), show);
     assert!(page.answered(&show, &measured(7.5)));
@@ -24,7 +29,7 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
     state.jobs[index].stage = "Building the mesh".into();
     assert_eq!(request(page.refresh(&state)), show);
     let view = page.view(&state);
-    assert_eq!(value(preview(&view), "Peak RAM"), Some("—"));
+    assert_eq!(value(preview(&view), "Peak RAM"), Some("Unavailable"));
     assert_eq!(value(preview(&view), "Progress"), Some("Building the mesh"));
     assert_eq!(page.act(open, &state), Next::Draw);
     assert!(page.answered(&show, &measured(9.9)));
@@ -123,7 +128,7 @@ fn finished_clips_reveal_their_own_run_even_after_collapsing_finished() {
     page.act(QueueIntent::Open { id: "J139".into() }, &state);
     let failed = page.view(&state);
     assert!(value(preview(&failed), "Note").unwrap().contains("did not converge"));
-    assert_eq!(value(preview(&failed), "Peak RAM"), Some("—"));
+    assert_eq!(value(preview(&failed), "Peak RAM"), Some("Unavailable"));
 }
 
 #[test]
@@ -231,7 +236,7 @@ fn waiting_columns_use_the_capacity_pass_and_visible_priority_boundaries() {
     page.act(QueueIntent::Open { id: first.id.clone() }, &state);
     let detail = page.view(&state).rows.remove(0).detail.unwrap();
     let facts = detail.facts.unwrap();
-    assert!(facts.run.iter().any(|f| f.name == "Memory request" && f.value == "Auto"));
+    assert!(facts.run.iter().any(|f| f.name == "RAM requested" && f.value == "Auto"));
     assert!(facts.remark.unwrap().text.contains("Interrupted jobs restart from scratch."));
     page.act(QueueIntent::Find { text: "J142".into() }, &state);
     assert!(!page.view(&state).rows[0].boundary);

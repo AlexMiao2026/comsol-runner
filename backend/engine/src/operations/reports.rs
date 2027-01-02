@@ -29,6 +29,10 @@ fn details(r: &Row) -> Result<Value> {
         "agent":text("agent")?, "state":text("state")?, "priority":priority, "params":params, "endedAt":time("ended_at")?,
         "error":text("error_title")?, "detail":text("error_detail")?.and_then(super::error_stage), "note":text("note")?,
         "machine":text("machine_id")?, "start":time("started_at")?, "cores":number("cores")?,
+        "requestedMemory":number("asked_memory_mb")?.map(|mb|mb as f64/1024.0),
+        "initialMemory":number("initial_memory_mb")?.map(|mb|mb as f64/1024.0),
+        "peakCommit":number("peak_reserved_mb")?.map(|mb|mb as f64/1024.0),
+        "commitCap":number("commit_cap_mb")?.map(|mb|mb as f64/1024.0),
         "memory":number("memory_mb")?.map(|mb|mb as f64/1024.0), "peakMemory":number("peak_memory_mb")?.map(|mb|mb as f64/1024.0),
     });
     if let Some(python) = text("python")? {
@@ -66,9 +70,21 @@ fn description(job: &Value) -> String {
         if let Some(seconds) = job["cpuSeconds"].as_f64() {
             text.push_str(&format!("  {seconds:.3} CPU seconds"));
         }
-        if let Some(peak) = job["peakMemory"].as_f64() {
-            text.push_str(&format!("  {:.0} MB peak RAM", peak * 1024.));
-        }
+    }
+    let amount = |v: &Value| v.as_f64().map_or_else(|| "unavailable".into(), |n| format!("{:.0} MiB", n * 1024.));
+    let requested = if job["requestedMemory"].is_null() { "Auto".into() } else { amount(&job["requestedMemory"]) };
+    text.push_str(&format!("  RAM requested {requested}"));
+    if job["start"].is_number() {
+        text.push_str(&format!(
+            ", at start {}, booked {}, live {}, peak {}. Commit live {}, peak {}, cap {}.",
+            amount(&job["initialMemory"]),
+            amount(&job["memory"]),
+            amount(&job["inUse"]["memory"]),
+            amount(&job["peakMemory"]),
+            amount(&job["inUse"]["commit"]),
+            amount(&job["peakCommit"]),
+            amount(&job["commitCap"])
+        ));
     }
     for key in ["error", "detail", "note"] {
         if let Some(line) = job[key].as_str() {
@@ -112,7 +128,7 @@ pub fn history(
                                               s.project||' '||j.params||' '||s.agent),lower(?5)))>0)
            ORDER BY last_end DESC,j.submission_id DESC LIMIT ?8
          )
-         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,a.cpu_seconds,shown.last_end,
+         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.initial_memory_mb,a.peak_memory_mb,a.peak_reserved_mb,a.commit_cap_mb,a.cpu_seconds,shown.last_end,
                 p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number
          FROM shown JOIN job j ON j.submission_id=shown.submission_id JOIN submission s ON s.id=j.submission_id
          LEFT JOIN experiment e ON e.id=j.experiment_id
@@ -185,10 +201,18 @@ fn log(r: &Row, count: u32) -> Result<Vec<String>> {
 fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<String>> {
     let events: Vec<String> = db
         .prepare_cached(
-            "SELECT e.who||'  '||e.text FROM event_job j JOIN event e ON e.id=j.event_id WHERE j.job_id=?
+            "SELECT e.time,e.who,e.text FROM event_job j JOIN event e ON e.id=j.event_id WHERE j.job_id=?
          ORDER BY e.id DESC LIMIT 20",
         )?
-        .query_map([id], |r| r.get(0))?
+        .query_map([id], |r| {
+            let text: String = r.get(2)?;
+            let text = if text.contains("Uses ") && text.contains(" GB booked.") {
+                text.replacen("Uses ", "Legacy memory reading (RAM or Commit unknown) · ", 1)
+            } else {
+                text
+            };
+            Ok(format!("{}  {}  {text}", words::stamp(seconds(r.get(0)?)), r.get::<_, String>(1)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let warnings: Vec<String> = db
         .prepare_cached(
@@ -214,7 +238,7 @@ fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<Strin
         job["priority"].as_str().unwrap_or_default()
     )];
     if let Some(machine) = job["machine"].as_str() {
-        lines.push(format!("{machine}, {} cores, {} GB booked.", job["cores"], job["memory"]));
+        lines.push(format!("{machine}, {} cores.", job["cores"]));
     }
     if let Some(end) = job["end"].as_f64() {
         lines.push(format!("Expected to finish at {}.", words::clock(end)));
@@ -243,7 +267,7 @@ pub fn show(
     let single = ids.len() == 1;
     // A finished attempt may still have a control row while the helper waits for its receipt.
     let mut query=db.prepare_cached(
-        "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,a.cpu_seconds,
+        "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.initial_memory_mb,a.peak_memory_mb,a.peak_reserved_mb,a.commit_cap_mb,a.cpu_seconds,
           p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number,
           a.percent,a.stage,a.steps_done,a.steps_total,a.why,a.memory_from,c.folder AS scratch
          FROM json_each(?) ids JOIN job j ON j.id=ids.value JOIN submission s ON s.id=j.submission_id

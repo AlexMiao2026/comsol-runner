@@ -18,12 +18,12 @@ pub(super) enum Outcome {
 
 pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -> Result<Outcome> {
     let mut statement = tx.prepare_cached(
-        "SELECT j.state,j.latest,j.asked_gpu,a.gpu,a.memory_mb,a.memory_most_mb,
+        "SELECT j.state,j.latest,j.asked_gpu,a.gpu,a.memory_mb,a.commit_cap_mb,
                 (SELECT max(memory_limit_mb) FROM machine m WHERE m.removed_at IS NULL
                    AND (m.id=a.machine_id OR (
                         j.asked_machine IS NULL AND (j.asked_gpu IS NOT 1 OR (m.gpu_allowed AND m.gpu_name IS NOT NULL))
                         AND (m.address IS NULL OR EXISTS (SELECT 1 FROM setting WHERE name='helper:'||m.id))))),
-                c.pressure_stop,a.first_solve_mb,
+                c.pressure_stop,a.peak_reserved_mb,
                 (SELECT count(*) FROM attempt b WHERE b.job_id=a.job_id AND b.machine_id=a.machine_id
                   AND b.purpose='solve' AND b.cutoff_id IS NULL),
                 EXISTS (SELECT 1 FROM attempt b WHERE b.job_id=a.job_id AND b.requeued_why='out of memory'),
@@ -76,20 +76,15 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
         Some(false) => {
             let booked = r.get::<_, u32>(4)?.div_ceil(1024);
             let limit = r.get::<_, u32>(6)?.div_ceil(1024);
-            if let Some(cap) = r.get::<_, Option<u32>>(5)?
-                && r.get::<_, Option<u32>>(8)?.is_none()
+            if let (Some(cap), Some(peak)) = (r.get::<_, Option<u32>>(5)?, r.get::<_, Option<u32>>(8)?)
+                && peak >= cap
             {
-                // An explicit refusal at the Windows limit is a lower bound, not a solver request.
-                let peak = tx.query_row("SELECT peak_reserved_mb FROM attempt WHERE id=?", [attempt], |r| {
-                    r.get::<_, Option<u32>>(0)
-                })?;
-                if peak.is_some_and(|mb| mb >= cap) {
-                    tx.execute("UPDATE attempt SET refused_mb=? WHERE id=?", params![cap, attempt])?;
-                    if starts < 3 && cap < limit * 1024 {
-                        return Ok(Outcome::Retry("no room"));
-                    }
-                    return Ok(Outcome::Memory(MemoryError::Refused { cap_mb: cap }));
+                // A refused Commit allocation says nothing about the physical limit.
+                tx.execute("UPDATE attempt SET refused_mb=?,commit_retry_mb=? WHERE id=?", params![cap, cap, attempt])?;
+                if starts < 3 {
+                    return Ok(Outcome::Retry("no room"));
                 }
+                return Ok(Outcome::Memory(MemoryError::Refused { cap_mb: cap }));
             }
             if starts < 3 && memory::after_out_of_memory(booked, r.get(10)?).is_some_and(|n| n <= limit) {
                 return Ok(Outcome::Retry("out of memory"));

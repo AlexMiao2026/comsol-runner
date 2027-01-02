@@ -68,8 +68,12 @@ def remote_memory(lab):
     lab.until("Remote process group exit", lambda: not lab.h.living(tree), 10)
     require("9 GB" in lab.show(40)["error"], "Missing remote failure notice")
     repeated, = lab.h.ask(*cmd)["data"]["jobs"]
-    lab.h.ask("wait", repeated, "--for", "20s", code=1)
-    require(not lab.rows("SELECT id FROM attempt WHERE job_id=?", repeated), "Repeated oversized solve started")
+    # A failed attempt is not a calibration sample. Verify the new run against its own working set.
+    lab.ids[40] = repeated
+    retry = lab.ready(40)
+    lab.h.request(retry["pid"])
+    lab.finish(40)
+    require(lab.attempts(40)[0]["peak_memory_mb"] >= 9216, "Missing repeated physical peak")
     settled(lab)
     lab.trace("Verified remote memory stop and saved measurement")
 

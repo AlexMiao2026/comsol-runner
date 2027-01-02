@@ -32,7 +32,7 @@ fn a_waiting_row_moves_to_the_chart_then_keeps_its_slot_and_actions_at_completio
     state.jobs[0].state = JobState::Running;
     state.jobs[0].start = Some(state.now - 0.125);
     let running = page.view(&state);
-    assert_eq!(value(preview(&running), "Peak RAM"), Some("—"));
+    assert_eq!(value(preview(&running), "Peak RAM"), Some("Unavailable"));
     assert!(running.rows.is_empty() && running.bulk.is_none());
     let clip = &running.schedule.lanes[0].clips[0];
     assert_eq!(clip.hue, waiting.rows[0].hue);

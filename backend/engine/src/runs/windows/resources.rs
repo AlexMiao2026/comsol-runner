@@ -47,6 +47,7 @@ pub(super) fn measurement_limits(job: &OwnedHandle, mb: u64) -> io::Result<()> {
     set_limit(job, mb, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
 }
 
+/// JOB_OBJECT_LIMIT_JOB_MEMORY bounds committed bytes, independently of the working set.
 fn set_limit(job: &OwnedHandle, mb: u64, flags: u32) -> io::Result<()> {
     let bytes = usize::try_from(mb)
         .ok()

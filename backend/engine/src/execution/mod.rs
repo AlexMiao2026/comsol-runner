@@ -110,10 +110,7 @@ impl Notice {
         match &self.update {
             Update::Event(Event::Progress { .. }) => true,
             Update::Event(Event::Usage(s)) => {
-                !s.frozen
-                    && s.warning.is_none()
-                    && s.request_mb.is_none()
-                    && s.cap_mb.is_none_or(|cap| s.memory_mb.max(s.reserved_mb.unwrap_or(0)) < cap - cap / 10)
+                !s.frozen && s.warning.is_none() && s.request_mb.is_none() && !s.near_commit_cap()
             }
             _ => false,
         }
@@ -194,7 +191,7 @@ impl Workers {
         if !machine.closed(state.now).is_empty() || state.paused || job.paused || !job.is_waiting() {
             return Ok(false);
         }
-        let usual = if start.gpu { demand.gpu.seconds } else { demand.cpu.seconds };
+        let usual = demand.estimate(&machine.id, start.gpu).seconds;
         let (link, gpu) = if machine.address.is_some() {
             let Some(link) = self.links.get(&machine.id) else { return Ok(false) };
             if !link.peer().is_some_and(|p| p.replay() == inputs.replay) {
@@ -208,7 +205,7 @@ impl Workers {
         let Some(mut run) = launch::reserve(db, start, &job.why, usual, gpu_before, machine.address.as_deref())? else {
             return Ok(false);
         };
-        run.monitor.cap = self.budgets.get(&machine.id).and_then(|b| b.start_cap(start.memory));
+        run.monitor.cap = self.budgets.get(&machine.id).and_then(|b| b.start_cap(&start.id));
         self.attach(run, link, send);
         Ok(true)
     }

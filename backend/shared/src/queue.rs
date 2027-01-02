@@ -257,4 +257,6 @@ pub struct Step {
 pub struct InUse {
     pub cores: f64,
     pub memory: f64,
+    /// Private Windows Commit in GiB. Other platforms have no equivalent reading.
+    pub commit: Option<f64>,
 }

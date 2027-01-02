@@ -22,9 +22,9 @@ pub struct Room {
 }
 
 impl Room {
-    /// Use the solver request, or the peak when the first solve ends. On a Mac only RAM is visible.
+    /// Use the working-set peak when the first solve ends.
     pub fn measured(self, gb: f64, ram_only: bool) -> Decision {
-        let target = if ram_only { (gb * 1.7).ceil().max(3.) as u32 } else { booking(gb) };
+        let target = if ram_only { (gb * 1.7).ceil().max(1.) as u32 } else { booking(gb) };
         if gb > f64::from(self.largest) {
             Decision::TooLarge
         } else if gb > f64::from(self.here) || self.floor > self.here {
@@ -35,10 +35,10 @@ impl Room {
     }
 
     /// After the first solve keep up with actual use, even if no request was seen.
-    pub fn watching(self, booked: u32, used: f64, cap: f64, others_running: bool) -> Decision {
+    pub fn watching(self, booked: u32, used: f64, ram_room: f64, others_running: bool) -> Decision {
         if used > f64::from(self.largest) {
             Decision::TooLarge
-        } else if others_running && used >= cap * 0.9 {
+        } else if others_running && used >= ram_room * 0.9 && used > f64::from(booked) {
             Decision::Freeze(booking(used).max(booked))
         } else if used > f64::from(self.here) {
             Decision::Retry { gb: booking(used), alone: self.starts_here >= 2 }

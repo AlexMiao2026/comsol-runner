@@ -187,7 +187,7 @@ fn opening_the_queue_loads_the_second_page_once_and_reports_the_full_counts() {
     let selected = page.view(&state);
     assert!(!selected.collapsed);
     assert_eq!(value(preview(&selected), "Source"), Some("Second"));
-    assert_eq!(value(preview(&selected), "Peak RAM"), Some("—"));
+    assert_eq!(value(preview(&selected), "Peak RAM"), Some("Unavailable"));
     assert!(selected.schedule.detail.contains("Second"));
     assert!(selected.selected.is_none());
     let [row] = selected.finished.as_slice() else { panic!() };

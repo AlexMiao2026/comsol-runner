@@ -56,9 +56,9 @@
 #list .row.lit:not(.opened) > .cells { background: var(--hover); }
 #list .row.opened > .cells { background: none; }
 #list .row.opened { box-shadow: inset 3px 0 0 var(--hue); }
-.job-preview { display: flex; gap: 16px; padding: 0 var(--side) 7px calc(var(--side) + 56px);
+.job-preview { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 var(--side) 7px calc(var(--side) + 56px);
   font-size: 12px; line-height: 18px; white-space: nowrap; }
-.job-preview span { overflow: hidden; text-overflow: ellipsis; }
+.job-preview span { white-space: normal; overflow-wrap: anywhere; }
 .job-preview small { margin-right: 5px; }
 .job-preview span:nth-child(2) { flex-shrink: 0; }
 #job-menu { min-width: 200px; max-height: calc(100vh - 16px); }

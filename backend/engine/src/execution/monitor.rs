@@ -84,7 +84,7 @@ impl Monitor {
     }
 
     pub fn fresh(&self) -> bool {
-        !self.remote || self.sample_ms.is_some_and(|time| now().abs_diff(time) < 10_000)
+        self.sample_ms.map_or(!self.remote, |time| now().abs_diff(time) < 10_000)
     }
 
     pub fn elapsed(&self, time: i64) -> f64 {
@@ -119,12 +119,12 @@ impl Monitor {
         }
         if p.first_solve_over && !self.first_over {
             self.first_over = true;
-            let ram = self.peak_ram.max(self.peak_commit.saturating_sub(self.gpu_used.unwrap_or(0)));
+            let ram = self.peak_ram;
             if ram > 0 {
                 self.measured = Some((ram, "the first solve"));
                 db.execute(
                     "UPDATE attempt SET first_solve_mb=? WHERE id=? AND ended_at IS NULL",
-                    params![i64::try_from(self.peak_commit.max(self.peak_ram))?, attempt],
+                    params![i64::try_from(ram)?, attempt],
                 )?;
             }
         }
@@ -177,8 +177,19 @@ impl Monitor {
         })? {
             return Ok(Change::None);
         }
+        if sample.unavailable {
+            self.sample = None;
+            self.sample_ms = None;
+            if let Some(warning) = &sample.warning
+                && self.warning.as_ref() != Some(warning)
+            {
+                record(tx, &self.id, "warning", &format!("{} {warning}", self.id))?;
+            }
+            self.warning.clone_from(&sample.warning);
+            return Ok(Change::Usage);
+        }
         let measured = sample.request_mb.filter(|n| *n > self.request);
-        let ram = measured.map(|n| n.saturating_sub(gpu.unwrap_or(0)).max(sample.memory_mb).max(1));
+        let ram = measured.map(|_| sample.memory_mb).filter(|n| *n > 0);
         let frozen = self.frozen_at.is_some();
         let change = sample.frozen != frozen;
         let fresh = self.last_sample.is_some_and(|prev| at.duration_since(prev) < Duration::from_secs(10));
@@ -186,6 +197,7 @@ impl Monitor {
         let since = idle.then(|| self.idle_since.filter(|_| fresh).unwrap_or(at));
         let quiet = since.is_some_and(|t| at.duration_since(t) >= Duration::from_secs(300));
         let mut alert = check.idle(tx, quiet)?;
+        alert |= check.recovered(tx, sample.memory_mb, time)?;
         if !self.collecting
             && !sample.frozen
             && let Some(usual) = self.usual
@@ -198,14 +210,21 @@ impl Monitor {
             record(tx, &self.id, "warning", &format!("{} {warning}", self.id))?;
         }
         if change {
-            let text = if sample.frozen { "paused to protect memory." } else { "resumed." };
-            record(tx, &self.id, "memory", &format!("{} {text}", self.id))?;
+            let text = if sample.frozen {
+                "Paused to protect memory."
+            } else if sample.near_commit_cap() {
+                "Run resumed alone. Commit is still near its cap."
+            } else {
+                "Memory pressure recovered. Run resumed."
+            };
+            let when = comsolq_shared::words::stamp(seconds(time));
+            record(tx, &self.id, "memory", &format!("{} {when} · {text}", self.id))?;
         }
         tx.execute(
-            "UPDATE attempt SET peak_memory_mb=max(coalesce(peak_memory_mb,0),?1),
+            "UPDATE attempt SET peak_memory_mb=nullif(max(coalesce(peak_memory_mb,0),?1),0),
              peak_reserved_mb=nullif(max(coalesce(peak_reserved_mb,0),coalesce(?2,0)),0),
              peak_gpu_memory_mb=nullif(max(coalesce(peak_gpu_memory_mb,0),coalesce(?3,0)),0),
-             memory_most_mb=CASE WHEN ?4>=memory_mb THEN ?4 END,
+             commit_cap_mb=?4,
              request_mb=coalesce(?5,request_mb), request_ram_mb=coalesce(?6,request_ram_mb),
              frozen_at=CASE WHEN ?7 THEN coalesce(frozen_at,?8) END,
              frozen_s=frozen_s+CASE WHEN ?7 THEN 0 ELSE max(0,?8-coalesce(frozen_at,?8))/1000. END
@@ -226,9 +245,8 @@ impl Monitor {
         self.peak_ram = self.peak_ram.max(sample.memory_mb);
         self.peak_commit = self.peak_commit.max(sample.reserved_mb.unwrap_or(0));
         self.gpu_used = gpu;
-        if let (Some(n), Some(mb)) = (measured, ram) {
+        if let Some(n) = measured {
             self.request = n;
-            self.measured = Some((mb, "the solver's request"));
         }
         if change {
             if sample.frozen {
@@ -238,7 +256,7 @@ impl Monitor {
             }
         }
         if let Some(message) = &sample.warning {
-            self.protection_error = ["Cannot freeze the run.", "Cannot resume the run.", "Cannot set the memory cap"]
+            self.protection_error = ["Cannot freeze the run.", "Cannot resume the run.", "Cannot set the Commit cap"]
                 .iter()
                 .any(|prefix| message.starts_with(prefix));
         }

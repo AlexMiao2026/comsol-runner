@@ -4,7 +4,7 @@ mod storage;
 pub use storage::{Storage, StoragePart};
 mod sidebar;
 pub use sidebar::{SideComputer, Sidebar};
-mod memory;
+pub(crate) mod memory;
 mod resources;
 pub use memory::{RamReading, ram};
 pub use resources::{ResourceUsage, resources};

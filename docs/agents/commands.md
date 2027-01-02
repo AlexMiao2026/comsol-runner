@@ -75,7 +75,7 @@ have is refused for COMSOL. Submit [Python](python.md) and COMSOL files separate
 | `--project "test Sonic"` | Project name shown for this batch. Defaults to the project folder name. Use one line without a path. |
 | `--name "Tip sweep"` | A name to recognise it by. Default: script and parameters, or the first of several files and how many more. |
 | `--priority high` | From first to last, [`cutoff`, `high`, `medium` (default), `low`](#priorities). |
-| `--cores 8`, `--memory 24`, `--machine win`, `--gpu off` | Fixes a choice. Default: the runner decides, also written `auto`. Memory is in GB; the runner [finds out](memory.md) what a model needs, and books more than you fixed only if the solver asks for it. `--gpu on` means only with the GPU. |
+| `--cores 8`, `--memory 24`, `--machine win`, `--gpu off` | Fixes a choice. Default: the runner decides, also written `auto`. Memory is in GB; the runner [finds out](memory.md) what a model needs, and books more than you fixed for measured RAM overruns or a script minimum. `--gpu on` means only with the GPU. |
 | `--tell first` | When you are told: `end`, once when all have ended; `first`, also after the first run; `each`, after every run. Default: `end`. |
 | `--study std2` | Which study of a model file to solve. Needed only when it has several. |
 | `--keep-model` | Keeps the solved model, up to 1 GB, as `TipSweep-result_store.mph`. Without it the model is deleted when the job is done. Use it only when the owner wants the file. |
@@ -764,9 +764,9 @@ for each computer. Add `--json` for the following fields.
 | `current` | Latest reading by computer ID, or `null` when unavailable. Each reading has `atMs`, `usedMb`, `totalMb` and `pressure`. |
 | `memoryHistory` | Up to 25 hours per computer. Each sample is `[time in milliseconds, used RAM in MB, total RAM in MB, pressure]`. Older intervals keep the reading with the highest pressure, then the highest fraction of RAM used. |
 
-Pressure levels are `normal`, `hold`, `freeze` and `stop`. On Windows pressure uses the lower
-of available physical RAM and remaining commit capacity. A computer can therefore be under
-pressure even when the RAM percentage looks low.
+Pressure levels are `normal`, `hold`, `freeze` and `stop`. RAM and Windows Commit have independent pressure levels.
+The `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure` or null on hosts without data.
+Either metric can pause a run. Earlier saved pressure samples retain their original meaning.
 
 Only change settings at the owner's request. Use `comsolq recording --on --interval 2 --dry-run`
 to preview. Omitted settings stay unchanged. `--off` pauses new history samples. Current readings

@@ -74,7 +74,7 @@ impl Monitor {
         if let Some(mb) = cap
             && let Err(e) = child.cap(mb)
         {
-            self.warning(format!("Cannot set the memory cap to {mb} MB. {e}"));
+            self.warning(format!("Cannot set the Commit cap to {mb} MB. {e}"));
         }
         if let Some(value) = freeze {
             match child.freeze(value) {
@@ -95,6 +95,7 @@ impl Monitor {
             None => self.cpu = Some((now, counters.cpu)),
             _ => {}
         }
+        sample.unavailable = false;
         sample.memory_mb = counters.memory.div_ceil(MB);
         sample.reserved_mb = counters.committed.map(|n| n.div_ceil(MB));
         sample.cap_mb = counters.cap_mb;
@@ -204,7 +205,10 @@ impl Monitor {
                     self.record(now, cpu, None);
                 }
             }
-            Err(e) => self.warning(format!("Cannot read the run's memory and processor use. {e}")),
+            Err(e) => {
+                self.sample.unavailable = true;
+                self.warning(format!("Cannot read the run's memory and processor use. {e}"));
+            }
         }
         if self
             .sent
@@ -222,12 +226,12 @@ impl Monitor {
 }
 
 fn changed(a: &Sample, b: &Sample) -> bool {
-    let near_limit =
-        |s: &Sample| s.cap_mb.is_some_and(|limit| s.memory_mb.max(s.reserved_mb.unwrap_or(0)) >= limit - limit / 10);
+    let near_limit = Sample::near_commit_cap;
     // Echoing every small cap adjustment makes one reading trigger another round of
     // adjustments on all workers. Away from pressure the heartbeat reports the new cap.
     let urgent_cap = b.frozen || near_limit(a) || near_limit(b) || a.cap_mb.is_none() || b.cap_mb.is_none();
-    a.frozen != b.frozen
+    a.unavailable != b.unavailable
+        || a.frozen != b.frozen
         || (a.cap_mb != b.cap_mb && urgent_cap)
         || a.warning != b.warning
         || a.request_mb != b.request_mb

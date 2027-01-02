@@ -9,7 +9,7 @@ pub(super) use comsolq_engine::schedule::plan_checked as plan;
 use comsolq_engine::schedule::{Demand, Inputs};
 use comsolq_shared::State;
 use comsolq_shared::python::{PythonJob, is_script};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -42,10 +42,6 @@ pub(crate) fn preview(
             job.in_use.clone_from(&current.in_use);
             job.paused = current.paused;
         }
-        if let (Some(demand), Some(current)) = (snapshot.jobs.get_mut(&job.id), live.jobs.get(&job.id)) {
-            demand.cpu.extra_reserved_gb = current.cpu.extra_reserved_gb;
-            demand.gpu.extra_reserved_gb = current.gpu.extra_reserved_gb;
-        }
     }
     plan(&mut copy, &snapshot);
     let waiting: Vec<_> = copy.jobs.iter().filter(|j| j.is_waiting()).collect();
@@ -63,20 +59,6 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     let mut inputs = Inputs { replay: replay_home()?.is_some(), ..Inputs::default() };
     inputs.cutoff_holds = crate::execution::cutoff_holds(db)?;
     inputs.probes = db.query_row("SELECT count(*) FROM live_mesh", [], |r| r.get(0))?;
-    let mut requests = db.prepare_cached(
-        "WITH live AS (SELECT DISTINCT submission_id,script FROM job WHERE ended_at IS NULL)
-         SELECT j.submission_id,j.script,a.gpu,max(coalesce(a.request_ram_mb,a.request_mb)),
-                CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END AS target
-         FROM live l JOIN job j ON j.submission_id=l.submission_id AND j.script=l.script
-         JOIN attempt a ON a.job_id=j.id WHERE a.purpose='solve' AND a.request_mb IS NOT NULL
-         GROUP BY j.submission_id,j.script,a.gpu,target",
-    )?;
-    let mut batch = HashMap::new();
-    let mut ask = requests.query([])?;
-    while let Some(r) = ask.next()? {
-        let group = (r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(4)?);
-        batch.insert(group, r.get::<_, f64>(3)?);
-    }
     // A shared estimate is never written back as another model's observed mesh.
     let mut sizes = HashMap::new();
     let mut measured = db.prepare_cached(
@@ -92,7 +74,8 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
         sizes.insert((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, i64>(2)?);
     }
     let mut history = HashMap::<(String, bool), Vec<Observation>>::new();
-    let mut candidates = Vec::new();
+    let mut originals = None;
+    let mut candidates = HashMap::<String, Vec<Peak>>::new();
     let mut jobs = db.prepare_cached(
         "SELECT j.id, j.kind, coalesce(j.unknowns,m.unknowns), i.min_memory_mb,
                 j.state='waiting' AND EXISTS (
@@ -101,15 +84,16 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
                 ),j.submission_id,j.script,j.fingerprint IN (SELECT fingerprint FROM live_mesh),
                 s.submitted_at,j.run,EXISTS (
                     SELECT 1 FROM attempt a WHERE a.job_id=j.id AND a.ended_at IS NULL AND a.stage IN ('collect','check')
-                ),j.setup,CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END,j.python
+                ),j.fingerprint,j.study,j.python,j.asked_cores,e.project_id,e.round,e.task,e.task_key
          FROM job j JOIN submission s ON j.submission_id=s.id JOIN job_input i ON i.job_id = j.id LEFT JOIN mesh m ON j.fingerprint=m.fingerprint
+         LEFT JOIN experiment e ON e.id=j.experiment_id
          WHERE j.ended_at IS NULL AND (j.latest = 1 OR j.state IN ('running', 'stopping'))",
     )?;
     let mut rows = jobs.query([])?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let kind: String = row.get(1)?;
-        let setup = row.get_ref(11)?.as_str()?;
+        let fingerprint = row.get_ref(11)?.as_str()?;
         let submission = row.get(5)?;
         let script = row.get_ref(6)?.as_str()?;
         let python = row.get::<_, Option<String>>(13)?.as_deref().map(serde_json::from_str::<PythonJob>).transpose()?;
@@ -129,19 +113,52 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
             }
         };
         candidates.clear();
-        candidates.extend(observations.iter().filter_map(|o| o.matching(setup, submission, script, unknowns)));
+        let study: Option<String> = row.get(12)?;
+        let settings: Option<String> = row.get(13)?;
+        let cores: Option<u32> = row.get(14)?;
+        let workload = Workload::read(row)?;
+        if python.is_some() && workload.is_some() && originals.is_none() {
+            originals = Some(python_originals(db)?);
+        }
+        let same_inputs = |other: i64| {
+            originals
+                .as_ref()
+                .is_some_and(|files| files.get(&submission).is_some_and(|key| files.get(&other) == Some(key)))
+        };
+        for old in observations.iter() {
+            if old.workload != workload
+                || old.script != script
+                || old.study != study
+                || old.settings != settings
+                || cores.is_some_and(|n| n != old.cores)
+            {
+                continue;
+            }
+            // The fingerprint covers all staged inputs, parameters and runtime settings.
+            // A batch shares its immutable files. Use its maximum as a conservative fallback
+            // for new parameter values, never as an exact repeat.
+            let related = if old.fingerprint == fingerprint {
+                Match::Setup
+            } else if python.is_some()
+                && (old.submission == submission || (workload.is_some() && same_inputs(old.submission)))
+            {
+                Match::PythonTrial
+            } else if old.submission == submission {
+                Match::Batch
+            } else {
+                continue;
+            };
+            candidates.entry(old.machine.clone()).or_default().push(Peak { related, ..old.peak.clone() });
+        }
         let unknowns = unknowns.map(|n| n as u64);
+        let cold = if python.is_some() {
+            memory::Estimate { gb: 1, source: "for the first Python run".into(), ..Default::default() }
+        } else {
+            memory::estimate(&kind, unknowns, false, &[])
+        };
         let mut demand = Demand {
-            cpu: if python.is_some() && candidates.is_empty() {
-                memory::Estimate { gb: 1, source: "for the first Python run".into(), ..Default::default() }
-            } else {
-                memory::estimate(&kind, unknowns, false, &candidates)
-            },
-            gpu: if python.is_some() {
-                Default::default()
-            } else {
-                memory::estimate(&kind, unknowns, true, &candidates)
-            },
+            gpu: if python.is_some() { Default::default() } else { cold.clone() },
+            cpu: cold,
             minimum: row.get::<_, Option<u32>>(3)?.unwrap_or_default().div_ceil(1024),
             replacing_active: row.get(4)?,
             measuring: python.is_none() && row.get(7)?,
@@ -150,10 +167,10 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
             collecting: row.get(10)?,
             ..Demand::default()
         };
-        for (gpu, estimate) in [(false, &mut demand.cpu), (true, &mut demand.gpu)] {
-            if let Some(mb) = batch.get(&(row.get(5)?, row.get(6)?, gpu, row.get(12)?)) {
-                solver(estimate, *mb);
-            }
+        for (machine, peaks) in &candidates {
+            let cpu = memory::estimate(&kind, unknowns, false, peaks);
+            let gpu = memory::estimate(&kind, unknowns, true, peaks);
+            demand.by_machine.insert(machine.clone(), [cpu, gpu]);
         }
         retries(db, &id, &mut demand)?;
         inputs.jobs.insert(id, demand);
@@ -161,45 +178,64 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     Ok(inputs)
 }
 
-struct Observation {
-    setup: String,
-    submission: i64,
-    script: String,
-    peak: Peak,
+/// Compare the entire staged file set once per queue refresh. Missing hashes cannot match.
+fn python_originals(db: &Connection) -> Result<HashMap<i64, String>> {
+    let mut query = db.prepare_cached(
+        "SELECT submission_id,json_group_array(json_array(path,sha256) ORDER BY path)
+         FROM file WHERE category='original' AND submission_id IN
+             (SELECT submission_id FROM job WHERE python IS NOT NULL AND experiment_id IS NOT NULL)
+         GROUP BY submission_id HAVING min(length(coalesce(sha256,'')))=64",
+    )?;
+    let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-impl Observation {
-    fn matching(&self, setup: &str, submission: i64, script: &str, size: Option<i64>) -> Option<Peak> {
-        let same_script = script == self.script;
-        let related = if setup == self.setup {
-            Match::Setup
-        } else if submission == self.submission && same_script {
-            Match::Batch
-        } else if same_script && size.is_some() && self.peak.unknowns.is_some() {
-            Match::Script
-        } else {
-            let wanted = size? as f64;
-            if submission != self.submission && !(wanted / 1.5..=wanted * 1.5).contains(&(self.peak.unknowns? as f64)) {
-                return None;
-            }
-            Match::Study
-        };
-        Some(Peak { related, ..self.peak.clone() })
+/// A single input script can dispatch unrelated experimental tasks. Keys survive renumbering.
+#[derive(PartialEq)]
+enum Workload {
+    Key(i64, String),
+    Number(i64, i64, i64),
+}
+
+impl Workload {
+    fn read(row: &rusqlite::Row) -> rusqlite::Result<Option<Self>> {
+        let Some(project) = row.get::<_, Option<i64>>("project_id")? else { return Ok(None) };
+        Ok(Some(match row.get("task_key")? {
+            Some(key) => Self::Key(project, key),
+            None => Self::Number(project, row.get("round")?, row.get("task")?),
+        }))
     }
+}
+
+struct Observation {
+    workload: Option<Workload>,
+    fingerprint: String,
+    submission: i64,
+    script: String,
+    machine: String,
+    study: Option<String>,
+    settings: Option<String>,
+    cores: u32,
+    peak: Peak,
 }
 
 fn observations(db: &Connection, kind: &str, python: bool) -> Result<Vec<Observation>> {
     let mut query = db.prepare_cached(
-        "SELECT j.setup, j.submission_id, j.script, j.unknowns,
+        "SELECT j.fingerprint, j.submission_id, j.script, j.unknowns,
                 a.gpu, a.peak_memory_mb, coalesce(a.peak_reserved_mb, 0), coalesce(a.peak_gpu_memory_mb, 0),
-                (a.ended_at - a.started_at) / 1000.0 - a.frozen_s
-         FROM job j JOIN attempt a ON a.job_id = j.id
-         WHERE j.state='done' AND j.kind=? AND (j.python IS NOT NULL)=? AND a.purpose='solve' AND a.ended_at IS NOT NULL
-            AND a.requeued_why IS NULL AND a.peak_memory_mb > 0 ORDER BY j.id, a.id",
+                (a.ended_at - a.started_at) / 1000.0 - a.frozen_s, a.machine_id, j.study, j.python, a.cores,
+                e.project_id,e.round,e.task,e.task_key
+         FROM job j JOIN completed_peaks a ON a.job_id = j.id LEFT JOIN experiment e ON e.id=j.experiment_id
+         WHERE j.kind=? AND (j.python IS NOT NULL)=? ORDER BY j.id, a.id",
     )?;
     let rows = query.query_map(params![kind, python], |row| {
         Ok(Observation {
-            setup: row.get(0)?,
+            workload: Workload::read(row)?,
+            fingerprint: row.get(0)?,
+            machine: row.get(9)?,
+            study: row.get(10)?,
+            settings: row.get(11)?,
+            cores: row.get(12)?,
             submission: row.get(1)?,
             script: row.get(2)?,
             peak: Peak {
@@ -216,60 +252,49 @@ fn observations(db: &Connection, kind: &str, python: bool) -> Result<Vec<Observa
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn solver(estimate: &mut memory::Estimate, mb: f64) {
-    let earlier = estimate.seconds.map(|_| estimate.gb);
-    estimate.solver(mb / 1024.);
-    if let Some(floor) = earlier {
-        estimate.gb = estimate.gb.max(floor);
-    }
-}
-
 fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
     let mut query = db.prepare_cached(
-        "SELECT a.gpu, max(coalesce(a.request_ram_mb,a.request_mb)),
-                count(*) FILTER (WHERE a.job_id=?1 AND a.requeued_why = 'no room'),
-                max(a.memory_mb) FILTER (WHERE a.job_id=?1 AND a.requeued_why = 'out of memory'),
-                count(*) FILTER (WHERE a.requeued_why = 'GPU memory'),
-                max(a.refused_mb) FILTER (WHERE a.job_id=?1),
-                max(a.peak_memory_mb) FILTER (WHERE a.job_id=?1 AND a.requeued_why='no room'),
-                max(a.request_mb - a.request_ram_mb)
-         FROM job j JOIN attempt a ON a.job_id=j.id
-         WHERE (j.fingerprint,j.dedup_scope)=(SELECT fingerprint,dedup_scope FROM job WHERE id=?1)
-           AND a.purpose = 'solve' GROUP BY a.gpu",
+        "SELECT gpu, machine_id, requeued_why, memory_mb, peak_memory_mb, commit_retry_mb, refused_mb
+         FROM attempt WHERE job_id=? AND purpose='solve' AND requeued_why IS NOT NULL",
     )?;
     let mut rows = query.query([id])?;
     while let Some(row) = rows.next()? {
-        let estimate = if row.get(0)? { &mut demand.gpu } else { &mut demand.cpu };
-        if let Some(mb) = row.get::<_, Option<f64>>(1)? {
-            solver(estimate, mb);
+        let gpu = row.get::<_, bool>(0)?;
+        let index = usize::from(gpu);
+        let machine: String = row.get(1)?;
+        let reason: String = row.get(2)?;
+        if reason == "GPU memory" {
+            demand.gpu_failed = true;
+            continue;
         }
-        if let Some(extra) = row.get::<_, Option<f64>>(7)? {
-            estimate.extra_reserved_gb = estimate.extra_reserved_gb.max(extra / 1024.);
+        if let Some(mb) = row.get::<_, Option<f64>>(5)?.or(row.get::<_, Option<f64>>(6)?) {
+            let pair = demand.by_machine.entry(machine).or_insert_with(|| [demand.cpu.clone(), demand.gpu.clone()]);
+            let estimate = &mut pair[index];
+            estimate.commit_gb = estimate.commit_gb.max((mb + 1.) / 1024.);
+            continue;
         }
-        if let Some(peak) = row.get::<_, Option<f64>>(6)?
-            && peak / 1024. > f64::from(estimate.needed_gb)
-        {
-            solver(estimate, peak);
-            estimate.source = format!("from the measured peak of {:.1} GB plus 30%", peak / 1024.);
+        let fallback = if gpu { &mut demand.gpu } else { &mut demand.cpu };
+        for estimate in std::iter::once(fallback).chain(demand.by_machine.values_mut().map(|pair| &mut pair[index])) {
+            if reason == "no room" {
+                if let Some(peak) = row.get::<_, Option<f64>>(4)? {
+                    let floor = estimate.seconds.map(|_| estimate.gb).unwrap_or_default();
+                    estimate.observed_ram(peak / 1024.);
+                    estimate.gb = estimate.gb.max(floor);
+                }
+            } else if reason == "out of memory" {
+                let booked = row.get::<_, u32>(3)?.div_ceil(1024);
+                if let Some(next) = memory::after_out_of_memory(booked, false) {
+                    estimate.needed_gb = estimate.needed_gb.max(next);
+                    estimate.gb = estimate.gb.max(next);
+                    estimate.source = "after running out of RAM".into();
+                }
+            }
         }
-        if let Some(bound) = row.get::<_, Option<f64>>(5)? {
-            solver(estimate, bound + 1.);
-            estimate.source = format!("after Windows refused an allocation at {:.1} GB", bound / 1024.);
-        }
-        demand.alone |= row.get::<_, u32>(2)? >= 2;
-        if let Some(mb) = row.get::<_, Option<u32>>(3)?
-            && let Some(next) = memory::after_out_of_memory(mb.div_ceil(1024), false)
-        {
-            estimate.needed_gb = estimate.needed_gb.max(next);
-            estimate.gb = estimate.gb.max(next);
-            estimate.source = "after running out of memory".into();
-        }
-        demand.gpu_failed |= row.get::<_, u32>(4)? > 0;
     }
     Ok(())
 }
 
-/// Only measured requests can end waiting jobs. An estimate above a limit still starts alone.
+/// Only measured RAM peaks can end waiting jobs. An estimate above a limit still starts alone.
 pub(super) fn oversized(db: &mut Connection, state: &State, inputs: &Inputs) -> Result<bool> {
     use comsolq_shared::queue::Gpu;
     let Some(limit) = state.machines.iter().map(|m| m.memory_limit).max() else { return Ok(false) };
@@ -287,27 +312,18 @@ pub(super) fn oversized(db: &mut Connection, state: &State, inputs: &Inputs) -> 
         if need <= limit {
             continue;
         }
-        // A booking for a retry may have grown or an owner may have lowered a limit.
-        // Neither case is proof that this model is too large.
-        let sample = db
-            .query_row(
-                "SELECT a.request_mb,coalesce(a.request_ram_mb,a.request_mb) AS observed
-             FROM job j JOIN attempt a ON a.job_id=j.id JOIN job target ON target.id=?1
-             WHERE ((j.fingerprint=target.fingerprint AND j.dedup_scope=target.dedup_scope)
-                 OR (j.submission_id=target.submission_id AND j.script=target.script
-                     AND (j.experiment_id IS NULL OR j.asked_machine IS target.asked_machine)))
-             AND a.purpose='solve' AND a.request_mb IS NOT NULL
-             AND coalesce(a.request_ram_mb,a.request_mb)>?2 AND (target.asked_gpu IS NULL OR target.asked_gpu=a.gpu)
-             ORDER BY observed DESC,a.id DESC LIMIT 1",
-                params![job.id, i64::from(limit) * 1024],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-            )
-            .optional()?;
-        let Some((requested, observed)) = sample else { continue };
+        // Only this job's physical peak is evidence of an impossible RAM requirement.
+        let observed = db.query_row(
+            "SELECT max(peak_memory_mb) FROM attempt WHERE job_id=? AND purpose='solve'
+             AND requeued_why='no room' AND commit_retry_mb IS NULL AND refused_mb IS NULL",
+            [&job.id],
+            |r| r.get::<_, Option<i64>>(0),
+        )?;
+        let Some(observed) = observed.filter(|n| *n > i64::from(limit) * 1024) else { continue };
         let tx = db.transaction()?;
         let failure = MemoryError::TooLarge {
             earlier: true,
-            request_mb: Some(u64::try_from(requested.min(observed))?),
+            request_mb: None,
             observed_mb: u64::try_from(observed)?,
             limit_gb: limit,
         };

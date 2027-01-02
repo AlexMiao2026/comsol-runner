@@ -60,7 +60,7 @@ impl<'a> Computer<'a> {
 
     /// Even the smallest job needs a core and a whole GB of memory.
     pub fn has_room(&self) -> bool {
-        let minimum = Resources { cores: 1, memory: 1, commit: 1., gpu: 0 };
+        let minimum = Resources { cores: 1, memory: 1, commit: 1. / 1024., gpu: 0 };
         self.closed.is_none() && self.capacity.shortage(self.active, minimum).is_none()
     }
 
@@ -89,6 +89,18 @@ impl<'a> Computer<'a> {
             experiments: HashSet::new(),
             pinned: HashSet::new(),
         };
+        if computer.closed.is_none() {
+            if let Some(c) = machine.commit {
+                if c.pressure != Pressure::Normal {
+                    computer.closed = Some(HoldReason::Commit {
+                        required: c.limit_mb as f64 / 10240.,
+                        available: c.free_mb as f64 / 1024.,
+                    });
+                }
+            } else if limits.is_some_and(|l| l.commit_unavailable) {
+                computer.closed = Some(HoldReason::CommitUnavailable);
+            }
+        }
         computer.check_pressure(0.);
         computer
     }
@@ -101,7 +113,10 @@ impl<'a> Computer<'a> {
         let need = Resources {
             cores: job.cores.unwrap_or(self.machine.cores).max(used.map_or(0, |u| u.cores.ceil() as u32)),
             memory,
-            commit: f64::from(memory) + estimate.extra_reserved_gb,
+            commit: estimate
+                .commit_mb(job.memory.unwrap_or(memory), used.and_then(|u| u.commit).map(|gb| (gb * 1024.) as u64))
+                as f64
+                / 1024.,
             gpu: u32::from(job.gpu),
         };
         self.active.add(need);
@@ -142,7 +157,11 @@ impl<'a> Computer<'a> {
     }
 
     fn check_pressure(&mut self, managed: f64) {
-        let total = f64::from(self.machine.memory);
+        let total = if self.machine.memory_mb == 0 {
+            f64::from(self.machine.memory)
+        } else {
+            f64::from(self.machine.memory_mb) / 1024.
+        };
         let free = total - self.machine.others.memory - managed;
         if matches!(self.closed, None | Some(HoldReason::Pressure { .. })) && pressure(free, total) != Pressure::Normal
         {
@@ -159,7 +178,7 @@ impl<'a> Computer<'a> {
         let memory = excess(m.ours.memory, self.active.memory);
         self.capacity.cores = self.capacity.cores.saturating_sub(excess(m.ours.cores, self.active.cores));
         self.capacity.memory = self.capacity.memory.saturating_sub(memory);
-        self.capacity.commit -= f64::from(memory);
+
         if m.gpu_in_use && self.active.gpu == 0 {
             self.capacity.gpu = 0;
         }
@@ -263,8 +282,11 @@ impl<'a> Computer<'a> {
             if demand.gpu_failed {
                 return Err(HoldReason::GpuFailed);
             }
-            if demand.gpu.gpu_gb > self.gpu_gb {
-                return Err(HoldReason::GpuMemory { required: demand.gpu.gpu_gb, available: self.gpu_gb });
+            if demand.estimate(&self.machine.id, true).gpu_gb > self.gpu_gb {
+                return Err(HoldReason::GpuMemory {
+                    required: demand.estimate(&self.machine.id, true).gpu_gb,
+                    available: self.gpu_gb,
+                });
             }
             if self.capacity.gpu == 0 {
                 // A helper can report no free GPU memory without a known GPU user.
@@ -275,7 +297,7 @@ impl<'a> Computer<'a> {
                 });
             }
         }
-        let estimate = demand.estimate(gpu);
+        let estimate = demand.estimate(&self.machine.id, gpu);
         let limit = self.machine.memory_limit.min(self.machine.memory);
         let (memory, source, limited) = booking(job, demand, estimate, limit);
         let (preferred, serial) = if demand.python.is_some() { (1, 1.) } else { cores(job, self.machine, gpu) };
@@ -284,7 +306,7 @@ impl<'a> Computer<'a> {
         let mut need = Resources {
             cores: least,
             memory,
-            commit: f64::from(memory) + estimate.extra_reserved_gb,
+            commit: estimate.commit_mb(memory, None) as f64 / 1024.,
             gpu: u32::from(gpu),
         };
         // Other programs and active bookings can change. Only the configured or physical
@@ -371,7 +393,6 @@ impl<'a> Computer<'a> {
 }
 
 pub(super) enum Booking {
-    Alone,
     Fixed,
     Minimum,
     Limited,
@@ -381,7 +402,6 @@ pub(super) enum Booking {
 impl Booking {
     pub fn description(&self, estimate: &Estimate) -> String {
         match self {
-            Self::Alone => "for a start on its own".into(),
             Self::Fixed => "as requested".into(),
             Self::Minimum => "as required by the script".into(),
             Self::Limited => format!("for a start on its own ({} GB {})", estimate.gb, estimate.source),
@@ -392,9 +412,6 @@ impl Booking {
 
 fn booking(job: &Job, demand: &Demand, estimate: &Estimate, limit: u32) -> (u32, Booking, bool) {
     let required = estimate.needed_gb.max(demand.minimum);
-    if demand.alone {
-        return (limit.max(required), Booking::Alone, true);
-    }
     if let Some(fixed) = job.set.memory
         && fixed >= required
     {

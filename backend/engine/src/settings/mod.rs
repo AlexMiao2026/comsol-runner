@@ -104,6 +104,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         memory: gb(info.memory_mb),
         memory_mb: info.memory_mb,
         ram: None,
+        commit: None,
         cpu_load: None,
         gpu_load: None,
         memory_limit: gb(record.memory_limit_mb),

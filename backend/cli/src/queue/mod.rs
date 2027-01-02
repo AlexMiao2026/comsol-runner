@@ -125,7 +125,7 @@ fn line(row: &Row) -> Vec<String> {
         row.name.clone(),
         [row.file.clone()].into_iter().chain(params).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "),
         row.priority.clone(),
-        format!("{}, CPU {}, memory {}, GPU {}", row.machine, row.cores, row.memory, row.gpu_text),
+        format!("{}, CPU {}, RAM {}, GPU {}", row.machine, row.cores, row.memory, row.gpu_text),
         if row.ticked.is_some() { format!("Next up {}", row.next_up) } else { format!("Started {}", row.started) },
         comsolq_shared::words::listed([
             &*progress.percent,
@@ -278,7 +278,7 @@ mod tests {
         state.next_up = vec![plan("J145"), plan("J147.2")];
         let filters = vec![QueueIntent::Find { text: "J145".into() }];
         let output = text(&view(&state, filters.clone()), false);
-        for word in ["High", "CPU 12", "memory Auto ~16 GB", "GPU Auto", "Next up Mac"] {
+        for word in ["High", "CPU 12", "RAM Auto ~16 GB", "GPU Auto", "Next up Mac"] {
             assert!(output.contains(word), "{output}");
         }
         let result: Value = serde_json::from_str(&as_json(state.clone(), filters)).unwrap();

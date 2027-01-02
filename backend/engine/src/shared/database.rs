@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 10;
+const VERSION: i64 = 11;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -19,6 +19,7 @@ const FROM_SIX: &str = "-- Upgrade from version 6";
 const FROM_SEVEN: &str = "-- Upgrade from version 7";
 const FROM_EIGHT: &str = "-- Upgrade from version 8";
 const FROM_NINE: &str = "-- Upgrade from version 9";
+const FROM_TEN: &str = "-- Upgrade from version 10";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -54,6 +55,15 @@ fn prepare(db: &mut Connection, home: &Path) -> Result<()> {
     // Use the original endpoints even after one of the runs has started or finished.
     db.execute_batch(
         "CREATE TEMP TABLE live_mesh(fingerprint TEXT PRIMARY KEY) STRICT;
+         CREATE TEMP VIEW completed_peaks AS
+         SELECT a.* FROM attempt a JOIN job j ON j.id=a.job_id
+         WHERE j.state='done' AND a.purpose='solve' AND a.requeued_why IS NULL AND a.cutoff_id IS NULL
+           AND a.ended_at IS NOT NULL AND a.ended_at-a.started_at-a.frozen_s*1000 >= 1000
+           AND a.stage='check' AND a.percent=100 AND a.peak_memory_mb>0
+           AND (a.exit_code IS NULL OR a.exit_code=0)
+           AND (a.steps_total IS NULL OR a.steps_done>=a.steps_total)
+           AND (j.python IS NULL OR (a.exit_code=0 AND a.cpu_seconds>=2))
+           AND NOT EXISTS (SELECT 1 FROM attempt newer WHERE newer.job_id=j.id AND newer.number>a.number);
          CREATE TEMP VIEW mesh_endpoints AS
          WITH live AS (SELECT DISTINCT submission_id FROM job WHERE ended_at IS NULL),
           ends AS (SELECT j.submission_id,j.script,min(j.run) lo,max(j.run) hi
@@ -68,7 +78,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=9 => {
+        old @ 1..=10 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -80,7 +90,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 6 => FROM_SIX,
                 7 => FROM_SEVEN,
                 8 => FROM_EIGHT,
-                _ => FROM_NINE,
+                9 => FROM_NINE,
+                _ => FROM_TEN,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -193,6 +204,26 @@ pub fn for_test() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_ten_preserves_old_bookings_and_never_infers_missing_metrics() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_TEN).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        db.execute("UPDATE attempt SET memory_mb=9216,request_ram_mb=6675,peak_memory_mb=1739,peak_reserved_mb=6675 WHERE id=2",[])?;
+        drop(db);
+        let db = open(home.path())?;
+        assert!(db.query_row(
+            "SELECT memory_mb=9216 AND request_ram_mb=6675 AND peak_memory_mb=1739
+             AND peak_reserved_mb=6675 AND initial_memory_mb IS NULL AND commit_cap_mb IS NULL
+             FROM attempt WHERE id=2",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?);
+        assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE ended_at IS NULL", [], |r| r.get::<_, u32>(0))?, 1);
+        Ok(())
+    }
 
     fn version_one(home: &Path) -> Connection {
         let db = Connection::open(home.join("runner.db")).unwrap();

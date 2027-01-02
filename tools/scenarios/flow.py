@@ -179,7 +179,7 @@ def memory(lab):
     require(lab.q.living(tree) == tree, "Missing live parent or dependent")
     lab.submit(41)
     require(lab.job(41)["state"] == "waiting" and not lab.attempts(41), "The follower must wait")
-    lab.trace("Injecting a 9 GB request into a live worker with an 8 GB machine limit", pids=tree,
+    lab.trace("Injecting 9 GB of RAM into a live worker with an 8 GB machine limit", pids=tree,
               created=bad["pid_started_at"], control=identity(good), steps=good["steps_done"])
     screen = DEBUG / "examples" / f"lab_screen{EXE}"
     with subprocess.Popen([screen, lab.ids[40]], env=lab.q.env, cwd=lab.q.home, stdin=subprocess.DEVNULL,
@@ -201,7 +201,7 @@ def memory(lab):
     (lab.q.home / "advance-39").touch()
     lab.until("Control job still makes progress", lambda: lab.attempts(39)[0]["steps_done"] >= 2)
     ended = lab.attempts(40)[0]
-    require(ended["request_mb"] == 9216 and not ended["requeued_why"], ended)
+    require(ended["peak_memory_mb"] >= 9216 and not ended["requeued_why"], ended)
     require(not lab.rows("SELECT path FROM file WHERE job_id=? AND state='ready' AND category IN ('model','results')",
                          lab.ids[40]), "The killed job published an incomplete result")
     log = lab.rows("SELECT e.text FROM event e JOIN event_job j ON e.id=j.event_id "

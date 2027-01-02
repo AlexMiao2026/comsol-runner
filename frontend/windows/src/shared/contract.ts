@@ -16,7 +16,7 @@ connection: Array<MachineSetting>, canRemove: boolean, busy: string,
 /**
  * Of cores and of memory.
  */
-gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, commit: Remark, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */

@@ -2,7 +2,7 @@
 fn live_load_counts_once_and_low_free_memory_blocks_starts() {
     let mut state = queue(2);
     running(&mut state.jobs[0]);
-    state.jobs[0].in_use = Some(InUse { cores: 5., memory: 27.2 });
+    state.jobs[0].in_use = Some(InUse { commit: None, cores: 5., memory: 27.2 });
     state.machines[0].ours = Usage { cores: 5., memory: 27.2 };
     state.machines[0].others = Usage { cores: 9., memory: 10. };
     state.jobs[1].set.memory = Some(24);
@@ -36,8 +36,8 @@ fn gpu_and_windows_commit_room_are_separate_from_ram() {
     }
     let mut inputs = Inputs::default();
     inputs.jobs.entry("J1".into()).or_default().gpu.gpu_gb = 13.;
-    inputs.jobs.entry("J1".into()).or_default().gpu.extra_reserved_gb = 12.;
-    inputs.machines.insert("win".into(), Limits { gpu_gb: Some(12.), commit_gb: Some(28.) });
+    inputs.jobs.entry("J1".into()).or_default().gpu.commit_gb = 28.;
+    inputs.machines.insert("win".into(), Limits { gpu_gb: Some(12.), commit_gb: Some(28.), ..Default::default() });
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
     assert!(state.jobs[0].start.is_none());
     assert_eq!(
@@ -50,7 +50,7 @@ fn gpu_and_windows_commit_room_are_separate_from_ram() {
     inputs.machines.get_mut("win").unwrap().commit_gb = Some(27.);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].id, "J2");
     assert_eq!(next_ids(&state), ["J2"]);
-    assert!(state.jobs[0].why.contains("reserve"));
+    assert!(state.jobs[0].why.contains("Commit"));
     assert_eq!(
         state.jobs[0].holds[0].reason,
         comsolq_shared::queue::HoldReason::Commit { required: 28., available: 27. }
@@ -76,10 +76,10 @@ fn a_fixed_booking_respects_the_script_minimum_and_observed_need() {
     state.machines[0].memory_limit = 52;
     state.jobs[0].set.memory = Some(26);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].memory, 26);
-    inputs.jobs.get_mut("J1").unwrap().cpu.solver(30.);
+    inputs.jobs.get_mut("J1").unwrap().cpu.observed_ram(30.);
     let start = plan_with(&mut state, &inputs).starts.remove(0);
     assert_eq!(start.memory, 39);
-    assert!(start.memory_from.contains("solver"));
+    assert!(start.memory_from.contains("RAM"));
 }
 
 #[test]
@@ -96,9 +96,9 @@ fn only_an_estimate_can_be_cut_to_fit() {
     state.jobs[0].set.memory = Some(60);
     assert!(plan_with(&mut state, &inputs).starts.is_empty());
     state.jobs[0].set.memory = Some(5);
-    inputs.jobs.get_mut("J1").unwrap().cpu.solver(50.);
+    inputs.jobs.get_mut("J1").unwrap().cpu.observed_ram(50.);
     assert_eq!(plan_with(&mut state, &inputs).starts[0].memory, 52);
-    inputs.jobs.get_mut("J1").unwrap().cpu.solver(62.);
+    inputs.jobs.get_mut("J1").unwrap().cpu.observed_ram(62.);
     assert!(plan_with(&mut state, &inputs).starts.is_empty());
 }
 
@@ -270,4 +270,47 @@ fn zero_gpu_capacity_is_not_evidence_of_a_busy_gpu() {
     assert!(plan_with(&mut state, &inputs).is_empty());
     assert_eq!(state.jobs[0].holds[0].reason, HoldReason::GpuBusy { required: 1, available: 0 });
     assert!(state.jobs[0].holds[0].blocking_job.is_none());
+}
+
+#[test]
+fn replay_capacity_counts_each_commit_once_and_preserves_physical_limits() {
+    let mut state = queue(28);
+    state.machines[0].memory_limit = 36;
+    let mut inputs = Inputs::default();
+    inputs.machines.entry("win".into()).or_default().commit_gb = Some(64.);
+    for j in &mut state.jobs {
+        j.set.memory = Some(4);
+        j.set.cores = Some(1);
+        let estimate = &mut inputs.jobs.entry(j.id.clone()).or_default().cpu;
+        estimate.commit_gb = 6675. / 1024. * 1.3;
+        estimate.seconds = Some(177.629);
+    }
+    let starts = plan_checked(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 7);
+    assert!(starts.iter().all(|s| s.memory == 4));
+    let ends = forecast(&state, &inputs);
+    assert_eq!(ends.len(), 28);
+    assert!((ends["J28"].at - state.now - 4. * 177.629).abs() < 1e-6);
+    // The old 9 GiB bookings could fit only four on the same 36 GiB machine.
+    for j in &mut state.jobs {
+        j.set.memory = Some(9);
+    }
+    assert_eq!(plan_checked(&mut state, &inputs).starts.len(), 4);
+    assert!((forecast(&state, &inputs)["J28"].at - state.now - 7. * 177.629).abs() < 1e-6);
+    for j in &mut state.jobs {
+        j.set.memory = Some(4);
+    }
+    for j in &mut state.jobs[..6] {
+        running(j);
+        j.cores = Some(1);
+        j.memory = Some(4);
+        j.in_use = Some(InUse { cores: 1., memory: 1.7, commit: Some(6.5) });
+    }
+    assert_eq!(plan_checked(&mut state, &inputs).starts.len(), 1);
+    inputs.machines.get_mut("win").unwrap().commit_gb = Some(59.);
+    assert!(plan_checked(&mut state, &inputs).starts.is_empty());
+    assert!(matches!(state.jobs[6].holds[0].reason, comsolq_shared::queue::HoldReason::Commit { .. }));
+    state.machines[0].system = "macOS".into();
+    inputs.machines.get_mut("win").unwrap().commit_gb = None;
+    assert_eq!(plan_checked(&mut state, &inputs).starts.len(), 3);
 }

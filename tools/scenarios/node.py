@@ -19,6 +19,7 @@ from scratch import scratch
 TARGET = ROOT / os.getenv("CARGO_TARGET_DIR", "target") / "test-lab"
 DEBUG = TARGET / "debug"
 EXE = ".exe" if os.name == "nt" else ""
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 def require(ok, detail):
@@ -110,7 +111,8 @@ class Node:
 
     def command(self, args, timeout=90):
         return subprocess.run([self.cli, *map(str, args), "--json"], env=self.env, cwd=self.project,
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, encoding="utf-8")
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, encoding="utf-8",
+                              creationflags=NO_WINDOW)
 
     def ask(self, *args, code=0, timeout=90):
         done = self.command(args, timeout)
@@ -122,7 +124,7 @@ class Node:
         args = [self.engine] + (["--helper"] if helper else [])
         with (self.home / "stderr.log").open("ab") as stream:
             self.proc = subprocess.Popen(args, cwd=self.home, env=self.env, stdin=subprocess.DEVNULL,
-                                         stdout=stream, stderr=stream)
+                                         stdout=stream, stderr=stream, creationflags=NO_WINDOW)
         deadline = time.monotonic() + 30
         while self.proc.poll() is None and time.monotonic() < deadline:
             if helper:

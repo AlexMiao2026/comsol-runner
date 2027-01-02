@@ -46,7 +46,7 @@ impl Recording {
     }
 }
 
-/// In increasing order of severity. Windows includes available commit in this decision.
+/// In increasing order of severity. Apply independently to physical RAM and Windows Commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pressure {
@@ -62,6 +62,15 @@ pub struct Ram {
     pub at_ms: i64,
     pub used_mb: u32,
     pub total_mb: u32,
+    pub pressure: Pressure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub at_ms: i64,
+    pub free_mb: u64,
+    pub limit_mb: u64,
     pub pressure: Pressure,
 }
 
@@ -180,6 +189,8 @@ pub struct Machine {
     pub memory_mb: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<Ram>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<Commit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_load: Option<Utilization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

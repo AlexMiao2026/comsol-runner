@@ -203,6 +203,7 @@ pub(crate) fn local(folder: &Path) -> Machine {
         memory: 64,
         memory_mb: 64 * 1024,
         ram: None,
+        commit: None,
         cpu_load: None,
         gpu_load: None,
         memory_limit: 52,
@@ -431,7 +432,7 @@ fn replay_model() -> Result<()> {
     db.execute_batch("UPDATE job SET state='running' WHERE id='J4';
         UPDATE job SET state='done', ended_at=2000, unknowns=100000 WHERE id='J4';
         INSERT INTO attempt (job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,started_at,ended_at,peak_memory_mb)
-        VALUES ('J4',1,'win','test',4,4096,'test',0,1000,2000,4096);")?;
+        VALUES ('J4',1,'win','test',4,4096,'test',0,1000,2000,4096); UPDATE attempt SET stage='check',percent=100 WHERE job_id='J4';")?;
     let mut paused = machine.clone();
     paused.paused = true;
     let cached = perform(&mut db, &paused, &request)?;

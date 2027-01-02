@@ -31,7 +31,11 @@ pub(super) fn runs(db: &Connection, ids: &[String]) -> Result<Vec<Run>> {
         "SELECT j.id, j.script, state, ended_at, error_title, error_detail, note, paused_by, paused_why, params,
          (SELECT count(*) FROM file f WHERE f.submission_id=j.submission_id AND f.job_id=j.id
           AND f.category='results' AND f.state='ready') AS files,
-         (SELECT json_group_array(w.title) FROM attempt a JOIN warning w ON w.attempt_id=a.id
+         (SELECT json_group_array(CASE
+             WHEN w.code='memory' AND w.cleared_at IS NOT NULL AND (a.ended_at IS NULL OR w.cleared_at<a.ended_at)
+               THEN w.title||' Recovered.'
+             WHEN w.code='memory' AND a.ended_at IS NOT NULL THEN w.title||' Attempt ended.'
+             ELSE w.title END) FROM attempt a JOIN warning w ON w.attempt_id=a.id
           WHERE a.job_id=j.id AND w.told_at IS NULL) AS warnings,
          (SELECT min(started_at) FROM attempt WHERE job_id=j.id) AS start
          FROM json_each(?) ids JOIN job j ON j.id=ids.value ORDER BY ids.key",

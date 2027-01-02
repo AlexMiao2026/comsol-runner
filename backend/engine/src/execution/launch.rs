@@ -66,8 +66,8 @@ pub(super) fn reserve(
     let number: u32 =
         tx.query_row("SELECT coalesce(max(number),0)+1 FROM attempt WHERE job_id=?", [id], |r| r.get(0))?;
     tx.execute(
-        "INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,expected_s,started_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,expected_s,started_at,initial_memory_mb)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?6)",
         params![
             id,
             number,

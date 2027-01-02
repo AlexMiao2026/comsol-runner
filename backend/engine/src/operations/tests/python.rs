@@ -22,7 +22,7 @@ fn python_keeps_parameters_and_environment_across_reports_and_timeline() -> Resu
     let shown = reports::show(&db, &["J2.1".into()], None, false, &state, &Default::default())?;
     assert!(shown.message.contains("Python environment science"));
     assert!(shown.message.contains("0.125 CPU seconds"));
-    assert!(shown.message.contains("28 MB peak RAM"));
+    assert!(shown.message.contains("peak 28 MiB"));
     assert!(shown.data["jobs"][0]["editState"]["keepModel"].is_null());
     let history = reports::history(&db, &context(), None, None, None, Some("force.py"), None)?;
     for report in [shown, history] {

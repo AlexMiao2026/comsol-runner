@@ -163,8 +163,15 @@
         : ["Target computer", machineOf(job.set.machine)?.name || "Any computer"],
       ["Priority", PRIORITY[job.priority]],
       ...(ran ? [["Started", moment(job.start)], ["Progress", job.stage || step.word + " " + step.done + " of " + step.total]] : []),
-      isWaiting(job) ? ["Memory request", job.set.memory ? gb(job.set.memory) : "Auto"]
-        : ["Memory", inUse ? `${gb(inUse.memory)} in use, ${job.memory} GB booked` : job.memory ? `${job.memory} GB booked` : "—"],
+      ["RAM requested", job.set.memory ? gb(job.set.memory) : "Auto"],
+      ...(ran ? [
+        ["RAM at start", job.initialMemory ? gb(job.initialMemory) : "Unavailable"],
+        ["RAM booked", job.memory ? gb(job.memory) : "Unavailable"],
+        ["Live RAM", inUse ? gb(inUse.memory) : "Unavailable"],
+        ["Live Commit", Number.isFinite(inUse?.commit) ? gb(inUse.commit) : "Unavailable"],
+        ["Peak RAM", Number.isFinite(job.peakRam) ? gb(job.peakRam) : "Unavailable"],
+        ["Peak Commit", Number.isFinite(job.peakCommit) ? gb(job.peakCommit) : "Unavailable"],
+      ] : []),
       ...(job.state === "done" && job.keepModel !== null ? [["Solved model", job.keepModel ? "kept" : "not kept"]] : []),
       job.toldAt ? ["Agent", `${job.agent} told ${moment(job.toldAt)}`] : ["Agent", `${job.agent} is told ${inBatch ? "when all runs have ended" : "at the end"}`],
     ];

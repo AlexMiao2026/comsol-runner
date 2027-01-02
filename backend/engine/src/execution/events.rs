@@ -117,7 +117,7 @@ fn progress_at(
     let alert = !python && Checks { attempt, job: id }.log(tx, p, gpu)?;
     let peak = i64::try_from(p.peak_memory_mb)?;
     let reserved = i64::try_from(p.peak_reserved_mb)?;
-    let first = reserved.max(peak);
+    let first = peak;
     let first = (!python && p.first_solve_over && first > 0).then_some(first);
     tx.execute(
         "UPDATE attempt SET steps_done=max(steps_done,?1),steps_total=coalesce(?2,steps_total),

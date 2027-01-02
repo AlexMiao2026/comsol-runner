@@ -209,7 +209,7 @@ What is computed does not matter to the runner. It needs five facts, and takes t
 | number of steps | `[steps]`, printed by the script | the values in the study, counted by COMSOL |
 | output files | `//RUN out` | all its tables and exports |
 | use of the GPU | `//RUN gpu ok` | its solver is cuDSS |
-| memory of a first run | [an estimate, then what its solver asks for](#memory); `//RUN memory` sets a minimum | the same, without a minimum |
+| memory of a first run | [an estimate, then measured RAM](#memory); `//RUN memory` sets a minimum | the same, without a minimum |
 
 Model files are run by a script of our own, [`RunModel.java`](../backend/engine/src/runs/RunModel.java). It sets the
 parameters, solves the chosen study and writes every table and export into the job's folder.
@@ -256,7 +256,7 @@ scratch under the same job numbers. A stop by the user cancels the retry.
 | the queue | a job is submitted, moved, edited, stopped, or ends |
 | the owner's settings | limits, GPU on or off, pause |
 | **other programs** | they take or free a core or a GB, as an average of the last minute |
-| a solver has asked for its memory | 16 GB were booked, it asks for 4: another job fits beside it |
+| a first solve has ended | 16 GB were booked, it needs 4: another job fits beside it |
 | a running job | it needs longer or less than expected, or more memory than booked |
 | the connection | the Mac disappears or comes back |
 
@@ -290,7 +290,7 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 
 | Estimate | This setup ran before | Other runs of the batch are done | New |
 |---|---|---|---|
-| [memory](#memory) | 1.3 times its highest peak | the same, from those runs | an estimate, then 1.3 times what its solver asks for |
+| [memory](#memory) | 1.3 times its highest peak | the same, from those runs | an estimate, then observed RAM with a margin |
 | time | median of the earlier runs | median of those runs | 10 minutes, shown as a guess |
 
 - A setup is project, script and parameters. Runs with and without the GPU are kept apart, because
@@ -308,7 +308,7 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 - On this PC thin parts fit up to about 900,000 unknowns, compact ones up to about 370,000.
 - It saves RAM, but Windows has to [reserve](#the-whole-computer) more. A thin part with 676,611
   unknowns used 3.8 GB of RAM instead of 9.4, but 16.1 GB were reserved instead of 10.6. So of what
-  its solver asks for, the part on the card is not booked as RAM.
+  it commits, only the working set counts as RAM.
 - Windows does not tell how much GPU memory each program uses. Because only one job uses the GPU,
   the rise of the total since its start is taken as its use.
 
@@ -323,128 +323,57 @@ is filled. The peak can still be higher. Tests are in the
 [note](../research/notes/memory.md).
 
 ```text
- submitted        mesh is built       solver asks              first solve over    ended
-     |                 |                   |                         |               |
-     v                 v                   v                         v               v
- ran before:      new: a rough        it reserves all it        checked again;   its peak counts
- 1.3 x its peak   estimate, only      needs at once.            on the Mac the   for the next run
- new: 16 GB       for the order       Booked: 1.3 x that.       first real       and for similar
-                  of the queue        No room: ended, waits     number           models
-                                      with the right number
+working set -> RAM peak    -> RAM booking -> placement and RAM pressure
+private use -> Commit peak -> Commit need -> Windows headroom and job cap
 ```
 
 ### The estimate
 
-It counts until the solver asks. The first source that exists is taken. The booking is 1.3 times the
-estimate, in whole GB, at least 3.
+Use the highest completed working-set peak with a 30% margin, rounded up to whole GiB.
+Several peaks around 1.4 GiB give a 2 GiB booking. Keep the largest peak even in a
+high-variance group. Use the median for duration only. Match the input fingerprint, runtime,
+study, experiment task, CPU or GPU and actual machine. Respect a fixed core count. A new parameter combination
+can use the maximum of the same script and settings in that submission on that machine.
+For Python experiments, also match earlier submissions of that task when all original
+paths and hashes match. With just one parameter trial use twice its RAM peak until a
+second observation is available. Otherwise use mesh-based standard cases, 16 GiB for an unknown model or 1 GiB for new Python work.
 
-| Source | Enough on the recorded runs |
-|---|---|
-| the highest peak of the same setup | 147 of 148 |
-| the same script with another size, scaled | 52 of 56 |
-| the highest peak of the same kind of study at a similar size, scaled | 19 of 19 |
-| the [standard cases](#standard-cases), for the shape that needs the most | 4 of 5 |
+Only checked, successful final attempts with a positive peak and at least one second of active
+time count. Skip partial steps, interrupted attempts and Python runs missing successful exit
+accounting or using less than two CPU seconds. Failed attempts can supply retry bounds for that job only.
 
-For 80 recorded models, each treated as new, this was enough in 75 and booked 852 GB together. 16 GB
-for each was enough in 70 and booked 1,280. What is not booked is room for other jobs.
-
-**An estimate never refuses and never ends a job.** Two of these models ran well although the estimate
-was more than COMSOL may use on any computer; from the standard cases alone it would have been seven.
-A job with such an estimate books all that COMSOL may use. So it starts alone, on the computer with the
-most memory. The same holds for every booking: if 1.3 times a number is more than COMSOL may use, but the
-number itself is not, the job gets all of it.
-
-`//RUN memory 24` sets a minimum. `--memory 24` fixes the booking, unless the solver asks for more.
-Every job says where its booking comes from, for example "from 7 earlier runs plus 30%".
+`//RUN memory 24` sets a minimum. `--memory 24` requests a fixed RAM booking. A measured RAM
+overrun can raise it. The command and both windows distinguish the requested value, actual
+launch booking, current booking, live readings and lifetime peaks. The UI uses GB for GiB.
 
 ### What the solver asks for
 
-If no request is visible or the platform or solver does not support this check, keep the estimate
-until a measured peak is available. Always track actual use, raise the booking as use grows and apply
-the [whole computer limits](#the-whole-computer), even during the first solve. If memory runs short,
-stop and requeue as below. Report a refused allocation as a lower bound and name its source.
-An absent signal alone says nothing about whether the job fits.
-
-A direct solver first plans its work. Then it knows how much memory it needs, and has Windows reserve all
-of it at once, before it fills it. Once the number of unknowns is known, the engine looks at the run four
-times a second. **The solver has asked when the run reserves more within one second than all the RAM it has
-in use,** and at least 3 GB. One second later the number is read.
-
-| The number | What happens |
-|---|---|
-| fits into its booking and what nobody has booked | The run goes on. Its booking becomes 1.3 times the number, or all that is free. A setup that ran before keeps its booking if that is higher. |
-| does not fit | The run is ended there and waits with 1.3 times the number. One or two minutes are lost. |
-| stays unknown, because Windows refused it or the run filled the free room before | The same. It counts as more than what was free. |
-| does not fit a second time | The next start gets the whole computer. |
-| is more than COMSOL may use there | The job moves to a computer where COMSOL may use more. If not, it has `failed`: "Too large for every computer: its solver asked for 62 GB. COMSOL may use 52 GB on Windows and 36 GB on the Mac." |
-
-- A job starts at most three times on one computer. If only other programs are in the way, it waits for
-  them.
-- If the solver asks for more later in its first solve, the table applies again.
-- The number is kept. The waiting runs of the same file use it too. If it is too large, they fail with it,
-  and so does the same model handed in again, without a start. Other files of the batch go on.
-- **On the disk.** If the solver needs more than all the RAM of the computer, COMSOL lets it work on the
-  disk, and the log says `PARDISO is switching to out-of-core mode.` What it asks for then counts like any
-  other number. The run takes several times as long, so the job gets a
-  [warning](#checks-while-a-job-runs).
-
-**Until its first solve is over,** a run may reserve all that Windows can still give, except what the other
-runs have booked and not taken yet, and 4 GB for other programs. With less, Windows would refuse the
-request, and nobody would see the number.
-
-Tried out on Windows with 20 models that need 3 GB or more, a part from real work among them. The request
-was seen in 16 of them, 2 to 28 s after the number of unknowns. In the end these needed 0.90 to 1.44 times as
-much, so the booking was enough for 15. Of the other four, three needed less than 4 GB and one 7.3. With room
-for only 6 GB, a model that asked for 9.8 was ended after 31 s, and its second start was enough.
+The worker samples a large Windows Commit jump after mesh sizing. It records the concurrent
+working set separately. Private allocations may never be resident. Only the working set counts
+toward the RAM booking.
 
 ### When the first solve is over
 
-COMSOL's log then names another step after its first `Matrix factorization`, or the first step of the job
-has ended. The booking is checked again: 1.3 times the most the run has reserved. On the Mac it is 1.7 times
-the most RAM it had in use. The Mac does not show what a solver asks for, so there this is the first real
-number. The same holds for a solver whose request was not seen, as in small and 2D models.
-
-On 77 recorded models this was enough in 73 and booked 611 GB, the estimate in 72 with 828 GB. None of
-them would have been refused.
-
-When a script solves a larger model later, COMSOL's log shows a larger number of unknowns. Then both
-happen once more.
+Recheck RAM from the observed working-set peak. Preserve fixed reservations and script minima.
+Windows uses a 30% margin and a RAM-only first solve uses 70%. New mesh sizes restart observation.
 
 ### A model that never ran
 
-| Situation | What happens |
-|---|---|
-| It can start at once | It starts with 16 GB booked. If the estimate is higher, the booking grows into what is free. Only the solver's number lowers it. |
-| It has to wait | It is measured meanwhile: COMSOL builds the mesh with 2 cores and 4 GB, says the number of unknowns and is ended. At most two at a time, each for at most 10 minutes. |
-| It is a batch | Of one file with many values the first and the last run are measured, and the larger one counts for all. Of several files each one is measured. As soon as the solver of one run has asked, its number counts for the waiting runs of the same file. |
-| It solves nothing, such as an export of pictures | There is no number to wait for. The first run keeps 16 GB, later ones get what it really used. |
-
-A mistake in the script or its parameters shows up while it is measured, before the job has waited for
-hours.
+The first and last mesh probes in a batch can provide the size for the queue. Each needs two
+cores and 4 GiB for up to ten minutes. Image exports have no mesh to measure.
 
 ### A run that needs more than expected
 
-After its first solve Windows holds each run to its **cap**: the booking plus an equal share of what
-nobody has booked. All caps together never exceed what COMSOL may use. They are renewed when a job
-starts or ends and when other programs change.
+RAM grows in whole GiB. A large overrun records the sample time, measured RAM and old booking.
+A new sample within the booking clears the warning. If a run needs more physical RAM than a
+machine can provide, it may retry elsewhere. Only observed RAM can prove a job too large.
 
-```text
- uses more than booked  ---> its booking grows with it, nothing new starts in that room
-          |
- 90 % of its cap, and   ---> frozen: it keeps what it has solved and uses no processor.
- other runs are going        Its booking becomes 1.3 times its use. It goes on when all
-          |                  bookings fit, or when no other run is left
-          |
- reaches its cap        ---> COMSOL ends it with "Out of memory", nobody else is touched.
-          |                  Queued again once with 1.5 times the memory
-          |
- no computer has it     ---> failed, like a job that is too large from the start. The agent
-                             gets the ways out: symmetry, a coarser mesh, an iterative solver
-```
-
-Tried out on Windows: a run that needed 5.8 GB and got a cap of 3 ended cleanly, and its neighbours
-did not notice. A cap can be raised while the run goes on. A sweep frozen for 10 minutes gave the
-same result to 13 digits. The time it was frozen does not count as running time.
+On Windows, each job needs the greater of its live Commit and its estimated Commit peak with
+a 30% margin. Without history, use its booking as the initial Commit estimate. Add managed
+Commit back to system free once, keep 4 GiB for other programs, then deduct each job and probe
+once. Share remaining Commit equally across job caps, including simultaneous starts. Recompute
+when use changes. At 90% of a cap a run can pause while others continue. A Commit refusal
+raises the retry requirement on that computer alone. Repeated requeues never claim all RAM.
 
 ### The whole computer
 
@@ -470,8 +399,9 @@ The owner may open a large program at any time, so the whole computer is watched
 ### Memory recording
 
 Queen and Settings show system RAM used, total RAM and memory pressure for each computer.
-On Windows the pressure thresholds above use the lower of available RAM and remaining
-commit capacity. The percentage shown is the fraction of physical RAM in use.
+RAM bars use physical RAM pressure. Settings also shows remaining Windows Commit and
+its own pressure. Either can trigger protection. Saved readings from older versions retain
+their original combined pressure code.
 
 The queue saves readings every 5 seconds by default. The owner can choose 2, 5 or 10 seconds
 or pause recording. Memory protection and current readings continue while recording is off.

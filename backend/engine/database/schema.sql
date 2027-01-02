@@ -127,8 +127,8 @@ CREATE TABLE attempt (
   percent        INTEGER CHECK (percent BETWEEN 0 AND 100),
   frozen_at      INTEGER,                               -- paused since then, because memory ran short
   frozen_s       REAL NOT NULL DEFAULT 0,               -- earlier pauses, not counted as run time
-  request_mb     INTEGER CHECK (request_mb > 0),        -- what its solver asked for; NULL: not seen, as on the Mac
-  first_solve_mb INTEGER CHECK (first_solve_mb > 0),    -- most reserved when its first solve was over, on the Mac most RAM; NULL: not over
+  request_mb     INTEGER CHECK (request_mb > 0),        -- observed Windows Commit jump, never a RAM requirement
+  first_solve_mb INTEGER CHECK (first_solve_mb > 0),    -- first solve working-set peak since v11, earlier values can include Commit
   peak_memory_mb INTEGER,                               -- most RAM in use
   peak_reserved_mb INTEGER,                             -- most memory that Windows had to reserve for it
   peak_gpu_memory_mb INTEGER,
@@ -526,3 +526,10 @@ CREATE TABLE submission_receipt (
 ) STRICT, WITHOUT ROWID;
 
 PRAGMA user_version = 10;
+
+-- Upgrade from version 10
+-- Earlier attempts do not have a reliable initial booking. Never infer it from a later adjustment.
+ALTER TABLE attempt ADD COLUMN initial_memory_mb INTEGER CHECK (initial_memory_mb > 0);
+ALTER TABLE attempt ADD COLUMN commit_cap_mb INTEGER CHECK (commit_cap_mb > 0);
+ALTER TABLE attempt ADD COLUMN commit_retry_mb INTEGER CHECK (commit_retry_mb > 0);
+PRAGMA user_version = 11;

@@ -42,17 +42,22 @@ pub struct Demand {
     pub python: Option<PythonJob>,
     pub cpu: Estimate,
     pub gpu: Estimate,
+    /// Only hosts with comparable completed runs override the cold estimate.
+    pub by_machine: HashMap<String, [Estimate; 2]>,
     /// A script's minimum in GB.
     pub minimum: u32,
-    pub alone: bool,
     pub gpu_failed: bool,
     pub replacing_active: bool,
     pub measuring: bool,
 }
 
 impl Demand {
-    fn estimate(&self, gpu: bool) -> &Estimate {
-        if gpu { &self.gpu } else { &self.cpu }
+    pub fn estimate(&self, machine: &str, gpu: bool) -> &Estimate {
+        match self.by_machine.get(machine) {
+            Some(pair) => &pair[usize::from(gpu)],
+            None if gpu => &self.gpu,
+            None => &self.cpu,
+        }
     }
 }
 
@@ -62,6 +67,7 @@ pub struct Limits {
     pub gpu_gb: Option<f64>,
     /// Windows commit room for all managed runs, after leaving a reserve for other programs.
     pub commit_gb: Option<f64>,
+    pub commit_unavailable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,7 +149,7 @@ pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     let mut computer = Computer::new(machine, inputs, None);
     for job in state.jobs.iter().filter(|j| j.is_active() && j.machine.as_ref() == Some(&machine.id)) {
         let default = Demand::default();
-        let estimate = inputs.jobs.get(&job.id).unwrap_or(&default).estimate(job.gpu);
+        let estimate = inputs.jobs.get(&job.id).unwrap_or(&default).estimate(&machine.id, job.gpu);
         computer.active(&mut job.clone(), state.now, estimate, inputs);
     }
     computer.reserve_probes(count, &inputs.mesh_usage);
@@ -214,7 +220,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         let Some(demand) = inputs.jobs.get(&job.id).or(default) else { continue };
         if job.is_active() {
             if let Some(c) = live.iter_mut().find(|c| Some(&c.machine.id) == job.machine.as_ref()) {
-                c.active(job, now, demand.estimate(job.gpu), inputs);
+                c.active(job, now, demand.estimate(&c.machine.id, job.gpu), inputs);
             }
         } else if job.is_waiting() {
             clear(job);
@@ -271,7 +277,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
             continue;
         }
         let need = choice.need;
-        let source = choice.source.description(demand.estimate(need.gpu > 0));
+        let source = choice.source.description(demand.estimate(&computer.machine.id, need.gpu > 0));
         job.why = format!("Ready. Books {} GB {source}.", need.memory);
         decisions.starts.push(Start {
             id: job.id.clone(),

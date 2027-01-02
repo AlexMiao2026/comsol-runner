@@ -17,9 +17,33 @@ pub struct RamReading {
     pub about: String,
 }
 
+pub(crate) fn commit(machine: &comsolq_shared::settings::Machine, now: f64) -> super::Remark {
+    let Some(c) =
+        machine.commit.filter(|c| machine.online && comsolq_shared::settings::recent(now, c.at_ms as f64 / 1000.))
+    else {
+        return super::Remark { text: "Commit unavailable".into(), tone: Tone::Plain };
+    };
+    let (action, tone) = match c.pressure {
+        Pressure::Normal => ("Normal", Tone::Good),
+        Pressure::Hold => ("Below 10% · Hold starts", Tone::Warn),
+        Pressure::Freeze => ("Below 5% · Pause", Tone::Warn),
+        Pressure::Stop => ("Below 3% · Stop", Tone::Bad),
+    };
+    let text = format!(
+        "Commit · {} free of {} · {action}",
+        words::gb(c.free_mb as f64 / 1024.),
+        words::gb(c.limit_mb as f64 / 1024.)
+    );
+    super::Remark { text, tone }
+}
+
 pub fn ram(state: &State, id: &str) -> RamReading {
     let sample = state.machine(id).and_then(|m| m.live_ram(state.now));
-    RamReading::new("RAM".into(), sample)
+    let mut reading = RamReading::new("RAM".into(), sample);
+    if let Some(machine) = state.machine(id) {
+        reading.about.push_str(&format!(" · {}", commit(machine, state.now).text));
+    }
+    reading
 }
 
 impl RamReading {

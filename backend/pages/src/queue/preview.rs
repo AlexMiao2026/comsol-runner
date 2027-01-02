@@ -1,4 +1,4 @@
-//! A single line for the selected Queen row. A batch clip describes only its own run.
+//! The selected Queen row wraps its facts at narrow widths. A batch clip describes only its own run.
 
 use super::{Memory, Param, Row, detail, timeline};
 use crate::shared::Fact;
@@ -23,8 +23,12 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         let Some(run) = page.timeline.records(state).iter().find(|r| timeline::job_key(r) == id) else {
             return vec![];
         };
-        let mut facts =
-            vec![fact("Peak RAM", "—"), fact("Project", &run.project), fact("Runtime", super::recorded_runtime(run))];
+        let mut facts = vec![
+            fact("Peak RAM", "Unavailable"),
+            fact("Peak Commit", "Unavailable"),
+            fact("Project", &run.project),
+            fact("Runtime", super::recorded_runtime(run)),
+        ];
         if !run.source.is_empty() {
             facts.push(fact("Source", &run.source));
         }
@@ -52,13 +56,10 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         let ram = job.set.memory.map_or_else(|| "Auto".into(), |n| format!("{n} GB"));
         facts.push(fact("Request", format!("CPU {cpu} · RAM {ram}")));
     } else {
-        let peak = details.and_then(|f| f.peak.as_deref()).unwrap_or("—");
-        facts.push(fact("Peak RAM", peak));
+        facts.extend(detail::memory_facts(page, state, job));
         if job.is_active() {
             if let Some(seen) = super::last_seen(state, job) {
                 facts.push(fact("Last seen", words::stamp(seen)));
-            } else if let Some(usage) = &job.in_use {
-                facts.push(fact("Live RAM", words::gb(usage.memory)));
             }
             facts.push(fact("Progress", detail::progress(job)));
         }
@@ -66,8 +67,7 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
     if let Some(note) = [&job.error, &job.warning, &job.why].into_iter().find(|s| !s.is_empty()) {
         facts.push(fact("Note", note));
     }
-    if facts.len() < 5
-        && let Some(details) = details
+    if let Some(details) = details
         && !details.params.is_empty()
     {
         facts.push(fact("Parameters", parameters(&details.params)));

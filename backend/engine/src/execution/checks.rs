@@ -14,7 +14,9 @@ impl Checks<'_> {
     fn warn(&self, tx: &Transaction, code: &str, title: &str, advice: &str) -> Result<bool> {
         let new = tx.execute(
             "INSERT INTO warning(attempt_id,code,title,advice,raised_at) VALUES(?,?,?,?,?)
-             ON CONFLICT(attempt_id,code) DO NOTHING",
+             ON CONFLICT(attempt_id,code) DO UPDATE SET title=excluded.title,advice=excluded.advice,
+             raised_at=excluded.raised_at,cleared_at=NULL,told_at=NULL
+             WHERE warning.code='memory' AND warning.cleared_at IS NOT NULL",
             params![self.attempt, code, title, advice, now()],
         )? > 0;
         if new {
@@ -68,13 +70,33 @@ impl Checks<'_> {
         }
     }
 
-    pub fn memory(&self, tx: &Transaction, used: f64, booked: u32) -> Result<bool> {
+    pub fn memory(&self, tx: &Transaction, used_mb: u64, booked: u32, at: i64) -> Result<bool> {
+        let when = comsolq_shared::words::stamp(crate::shared::seconds(at));
+        let limit = u64::from(booked) * 1024;
         self.warn(
             tx,
             "memory",
-            &format!("Uses {used:.1} GB, more than the {booked} GB booked."),
-            "The runner adjusts the booking. Check the memory peaks after this run.",
+            &format!("{when} · RAM {used_mb} MiB exceeded the {limit} MiB booking by more than 1 GiB."),
+            "Check the updated RAM booking and peak.",
         )
+    }
+
+    pub fn recovered(&self, tx: &Transaction, used_mb: u64, at: i64) -> Result<bool> {
+        let cleared = tx.execute(
+            "UPDATE warning SET cleared_at=max(raised_at,?1) WHERE attempt_id=?2 AND code='memory'
+             AND cleared_at IS NULL AND ?3 <= (SELECT memory_mb FROM attempt WHERE id=?2)",
+            params![at, self.attempt, i64::try_from(used_mb)?],
+        )? > 0;
+        if cleared {
+            let when = comsolq_shared::words::stamp(crate::shared::seconds(at));
+            record(
+                tx,
+                self.job,
+                "memory",
+                &format!("{} {when} · RAM recovered. {used_mb} MiB within booking.", self.job),
+            )?;
+        }
+        Ok(cleared)
     }
 
     pub fn speed(&self, tx: &Transaction, elapsed: f64, usual: f64) -> Result<bool> {

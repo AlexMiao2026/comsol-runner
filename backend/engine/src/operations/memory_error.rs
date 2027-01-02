@@ -27,17 +27,17 @@ impl MemoryError {
                 }
                 if observed_mb > request_mb.unwrap_or_default() {
                     let subject = if request_mb.is_some() { "It" } else { subject };
-                    text.push_str(&format!(" {subject} needed at least {}.", gb(observed_mb)));
+                    text.push_str(&format!(" {subject} needed at least {} of RAM.", gb(observed_mb)));
                 }
                 let program = if python { "Python" } else { "COMSOL" };
                 format!("{text} {program} could use at most {limit_gb} GB.")
             }
             Self::Refused { cap_mb } if python => format!(
-                "Python ran out of memory. Windows refused an allocation at the {} limit. Try a larger memory booking.",
+                "Python ran out of memory. Windows Commit reached the {} limit. Check system Commit headroom.",
                 gb(u64::from(cap_mb))
             ),
             Self::Refused { cap_mb } => format!(
-                "Out of memory. Windows refused an allocation at the {} limit. The run needed more. Try a coarser mesh, symmetry or an iterative solver.",
+                "Out of memory. Windows Commit reached the {} limit. The run needed more. Try a coarser mesh, symmetry or an iterative solver.",
                 gb(u64::from(cap_mb))
             ),
         }

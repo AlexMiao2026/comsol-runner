@@ -1,9 +1,9 @@
 # How much memory does a model need?
 
 You rarely have to know. For a new model the runner books 16 GB, or its own estimate as soon as the mesh is
-built. A minute or two after the start it sees how much the solver asks for, and books that. For a model
-that ran before it books what that run used, plus 30 %. Read on to plan a large model, or when a job has
-failed because it is too large.
+built. Later bookings use the highest comparable working-set peak plus 30%, rounded up to
+whole GiB. For example, a stable 1.4 GiB peak needs 2 GiB. Windows Commit is a separate
+limit. The runner checks system Commit headroom and never adds private Commit to RAM.
 
 ## What decides it
 
@@ -75,7 +75,7 @@ A false value cannot rule it out. Use the first command when you only need an es
 | Line | Use it when |
 |---|---|
 | `//RUN memory 24` in the script | You know that it needs more than its first solve shows, because a large study follows a small one. It is a minimum. |
-| `--memory 24` | You repeat a measurement and need the same booking. The runner books exactly this, unless the solver asks for more. |
+| `--memory 24` | You repeat a measurement and need the same booking. The runner books exactly this, unless measured RAM or a script minimum requires more. |
 
 Do not book more "to be safe". What you book and do not use keeps other jobs waiting.
 
@@ -85,15 +85,14 @@ Check the attempts with `comsolq show ID` if a run takes longer than expected.
 
 | When | What happens |
 |---|---|
-| its solver asks for more than is free, a minute or two after the start | The run is ended and waits with the right number. If that happens again, its third start gets the whole computer. |
+| physical RAM exceeds available space | The runner can pause or retry with the measured requirement. Repeated retries do not claim all RAM. |
 | the run needs more later | It gets more if there is room. It may be paused until another job has ended, and then goes on where it was. |
-| it ends with `Out of memory` | It is queued again once with 1.5 times as much. If the retry fails, inspect the log. |
+| it ends with `Out of memory` | A Windows cap failure increases the Commit requirement. A general allocation failure can retry once with 1.5 times the RAM. If the retry fails, inspect the log. |
 
 ## Too large for every computer
 
-The job has failed a minute or two after its start: `Too large for every computer: its solver asked for
-62 GB. COMSOL may use 52 GB locally.` The same model handed in again fails
-too, without a start. Ways out, in this order:
+The failure gives the observed physical RAM and the largest configured limit. Check
+the actual metric before changing the model. Ways to lower RAM use include the following.
 
 1. **Symmetry.** Half of the part has half the unknowns and needs less than half the memory.
 2. **A coarser mesh** where little happens. Compare one result with a finer mesh before you trust it.

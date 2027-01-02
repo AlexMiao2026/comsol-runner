@@ -37,7 +37,10 @@ fn preview(view: &QueueView) -> &Row {
     let mut rows = view.active.iter().chain(&view.rows).chain(&view.finished).filter(|r| !r.preview.is_empty());
     let row = rows.next().expect("one Queen row is open");
     assert!(rows.next().is_none());
-    assert!((3..=5).contains(&row.preview.len()));
+    // Up to five context fields and seven independent memory readings.
+    assert!((3..=12).contains(&row.preview.len()));
+    let names: HashSet<_> = row.preview.iter().map(|f| &f.name).collect();
+    assert_eq!(names.len(), row.preview.len());
     row
 }
 

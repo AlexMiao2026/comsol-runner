@@ -144,7 +144,7 @@ function Preferences({ view, timelineOptions, recording }: Props & { recording: 
       </div>
       <div className="part">
         <h3>Pressure levels</h3>
-        <small>Pressure follows available physical RAM. On Windows the lower of available RAM and remaining commit capacity counts, both measured as percentages.</small>
+        <small>RAM pressure follows free physical memory. Windows also checks free Commit separately. Either can pause jobs.</small>
         {view.levels.map(level => (
           <div className="setting" key={level.name}>
             <b className={`state ${level.tone}`}>{level.name}</b><small>{level.detail}</small>
@@ -207,6 +207,7 @@ function Computer({ card, summary, configure }: { card: Card; summary: string; c
       </div>
       <div className="part">
         <h3>Resource limits</h3>
+        <p className={card.commit.tone}>{card.commit.text}</p>
         <small>Drag the white line to set the most jobs may use.</small>
         {card.gauges.map(gauge => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
         <Preference name="GPU" hint={gpu.text}>

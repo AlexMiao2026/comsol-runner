@@ -14,6 +14,7 @@ fn machine(id: &str) -> Machine {
         memory: 64,
         memory_mb: 64 * 1024,
         ram: None,
+        commit: None,
         cpu_load: None,
         gpu_load: None,
         memory_limit: 52,

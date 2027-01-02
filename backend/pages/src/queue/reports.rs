@@ -32,6 +32,7 @@ struct LogKey {
     id: String,
     start: Option<f64>,
     measured: Option<f64>,
+    committed: Option<f64>,
     state: JobState,
     set: Fixed,
     priority: Priority,
@@ -54,6 +55,12 @@ pub(super) struct Details {
     pub events: Vec<String>,
     #[serde(rename = "peakMemory")]
     pub peak: Option<f64>,
+    #[serde(rename = "peakCommit")]
+    pub peak_commit: Option<f64>,
+    #[serde(rename = "initialMemory")]
+    pub initial_memory: Option<f64>,
+    #[serde(rename = "commitCap")]
+    pub commit_cap: Option<f64>,
     pub note: Option<String>,
 }
 
@@ -72,6 +79,7 @@ impl Memory {
             offsets: job.log_offsets,
             id: job.id.clone(),
             start: job.start,
+            committed: job.in_use.as_ref().and_then(|usage| usage.commit),
             measured: job.in_use.as_ref().map(|usage| usage.memory),
             state: job.state,
             set: job.set.clone(),
@@ -88,6 +96,10 @@ impl Memory {
             (None, None) => return Next::Draw,
             (Some(old), Some(new)) if old.id == new.id && old.start == new.start => {
                 // A lower live reading cannot raise the peak. Keep the log cached in that case.
+                let commit = reports.details.as_ref().and_then(|details| details.peak_commit);
+                if new.committed <= old.committed || new.committed <= commit {
+                    new.committed = old.committed;
+                }
                 let peak = reports.details.as_ref().and_then(|details| details.peak);
                 if new.measured <= old.measured || new.measured <= peak {
                     new.measured = old.measured;
@@ -277,6 +289,7 @@ struct Archived {
     machine: Option<String>,
     cores: Option<u32>,
     memory: Option<f64>,
+    requested_memory: Option<f64>,
     error: Option<String>,
     detail: Option<String>,
     note: Option<String>,
@@ -315,7 +328,7 @@ impl Archived {
             priority: self.priority,
             order: 0,
             keep_model: None,
-            set: Default::default(),
+            set: Fixed { memory: self.requested_memory.map(|n| n.ceil() as u32), ..Default::default() },
             machine: self.machine,
             cores: self.cores,
             memory: self.memory.map(|gb| gb.ceil() as u32),

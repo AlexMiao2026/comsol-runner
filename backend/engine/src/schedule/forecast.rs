@@ -132,7 +132,7 @@ fn group_requests(
         }
     }
     let check_commit = inputs.machines.values().any(|limits| limits.commit_gb.is_some());
-    let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.extra_reserved_gb.to_bits()));
+    let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.commit_gb.to_bits()));
     for (i, &(job, demand)) in waiting.iter().enumerate().rev() {
         let gpu = job.can_use_gpu && job.set.gpu != Some(Gpu::Off) && !demand.gpu_failed;
         let key = (
@@ -142,7 +142,13 @@ fn group_requests(
             job.set.memory,
             demand.python.as_ref().map(|p| (&p.environment, &p.requires)),
             demand.minimum,
-            demand.alone,
+            rooms
+                .iter()
+                .filter_map(|room| {
+                    let id = &room.machine.id;
+                    demand.by_machine.get(id).map(|[cpu, card]| (id, memory(cpu), memory(card), card.gpu_gb.to_bits()))
+                })
+                .collect::<Vec<_>>(),
             (job.set.gpu != Some(Gpu::On)).then(|| memory(&demand.cpu)),
             gpu.then(|| (memory(&demand.gpu), demand.gpu.gpu_gb.to_bits())),
         );
@@ -177,7 +183,7 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
         };
         let room = &mut rooms[index];
         let default = Demand::default();
-        let estimate = demand.unwrap_or(&default).estimate(job.gpu);
+        let estimate = demand.unwrap_or(&default).estimate(&room.machine.id, job.gpu);
         if inputs.cutoff_holds.contains_key(&job.id) {
             // Keep the handover booking. Only a confirmed stop can free this capacity.
             room.active(&mut job.clone(), state.now, estimate, inputs);
@@ -253,7 +259,7 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
             let index = choice.computer;
             let room = &mut rooms[index];
             let gpu = choice.need.gpu > 0;
-            let mut fallback = demand.estimate(gpu).seconds.is_none();
+            let mut fallback = demand.estimate(&room.machine.id, gpu).seconds.is_none();
             if fallback && let Some(batch) = &job.batch {
                 let key = (batch, &job.file, &room.machine.id, choice.need.cores, gpu);
                 if let Some(&(seconds, count)) = durations.get(&key) {

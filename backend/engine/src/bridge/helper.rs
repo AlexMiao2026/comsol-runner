@@ -204,13 +204,14 @@ impl Service {
     fn sample(&self, computer: &mut Computer, folder: &Path) -> Sample {
         computer.look();
         let (disk, total) = computer.disk(folder);
+        let commit = worker::commit_mb();
         Sample {
             busy: !self.idle(),
             usage: computer.in_use(),
             disk,
             total,
-            commit_free_mb: worker::commit_free_mb(),
-            commit_total_mb: worker::commit_total_mb(),
+            commit_free_mb: commit.map(|c| c.0),
+            commit_total_mb: commit.map(|c| c.1),
             gpu_used_mb: computer.gpu_used_mb,
             gpu_free_mb: computer.gpu_free_mb,
             gpu_load: computer.gpu_load.and_then(|load| {

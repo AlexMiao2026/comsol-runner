@@ -16,7 +16,7 @@ fn opening_and_switching_runs_refreshes_log_and_events_without_stale_text() {
     let facts = selected.detail.unwrap().facts.unwrap();
     assert_eq!(facts.log, "Solving");
     assert_eq!(facts.events, ["Paused"]);
-    assert!(facts.run.iter().any(|f| f.name == "Peak memory" && f.value == "2.4 GB"));
+    assert!(facts.run.iter().any(|f| f.name == "Peak RAM" && f.value == "2.4 GB"));
     state.now += 2.0;
     assert_eq!(page.refresh(&state), Next::Draw);
     state.jobs.iter_mut().find(|j| j.id == "J142.13").unwrap().percent += 1;

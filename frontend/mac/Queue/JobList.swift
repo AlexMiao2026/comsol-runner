@@ -188,7 +188,7 @@ struct JobRow: View {
     }
 
     private var preview: some View {
-        HStack(spacing: columns.compact ? 10 : 16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 4) {
             ForEach(row.preview, id: \.name) { fact in
                 HStack(spacing: 5) {
                     Text(fact.name).foregroundStyle(Palette.dim).fixedSize()

@@ -27,6 +27,7 @@ struct Computer: View {
             .padding(18)
             metrics
             settingsGroup("Resource limits", "slider.horizontal.3") {
+                Text(card.commit.text).font(.small).foregroundStyle(card.commit.tone.color)
                 Text("Drag the white line to set the most jobs may use.").font(.small).foregroundStyle(Palette.dim)
                 ForEach(card.gauges, id: \.limit) { gauge in
                     LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {

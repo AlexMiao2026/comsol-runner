@@ -153,7 +153,7 @@
       const levels = [["Normal", "10% or more available", "good"], ["Hold new jobs", "5% to under 10% available", "warn"],
         ["Pause a job", "3% to under 5% available", "warn"], ["Stop a job", "Under 3% available", "bad"]];
       body.append(el("div", { class: "part" }, el("h3", null, "Pressure levels"),
-        el("small", null, "Pressure follows available physical RAM. On Windows the lower of available RAM and remaining commit capacity counts, both measured as percentages."),
+        el("small", null, "RAM pressure follows free physical memory. Windows also checks free Commit separately. Either can pause jobs."),
         levels.map(([name, text, tone]) => el("div", { class: "setting" },
           el("b", { class: `state ${tone}` }, name), el("small", null, text)))));
     }
@@ -217,10 +217,11 @@
     const takes = toggle("Accept new jobs", (on) => set({ paused: !on }));
     const remove = button("Remove", "small plain", () => send({ action: "remove", machine: id }));
     const recordSummary = el("span");
+    const commit = el("p");
 
     return {
       node: el("section", { class: "card", "data-machine": id }, head, stats,
-        el("div", { class: "part" }, el("h3", null, "Resource limits"),
+        el("div", { class: "part" }, el("h3", null, "Resource limits"), commit,
           el("small", null, "Drag the white line to set the most jobs may use."), cores.node, memory.node, gpuLine, diskLine),
         el("div", { class: "part" }, el("h3", null, "Scheduling"),
           preference("Accept new jobs", "Current jobs keep running when paused.", takes.node),
@@ -234,6 +235,7 @@
           el("div", null, el("div", { class: "identity" }, el("h2", null, m.name), el("span", { class: `state ${tone}` }, text)),
             el("p", null, about)), panel.helperControl(m)]);
         redraw(stats, [m.use.cores, m.others.cores, m.ram?.usedMb, m.ram?.pressure, m.disk, m.diskTotal], () => metrics(m));
+        setText(commit, m.commit ? `Commit · ${gb(m.commit.freeMb / 1024)} free of ${gb(m.commit.limitMb / 1024)}` : "Commit unavailable");
         setText(recordSummary, summary());
         local.hidden = Boolean(m.address);
         address.node.hidden = !m.address;

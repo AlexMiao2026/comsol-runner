@@ -251,7 +251,7 @@ fn one_group_fits_twelve_cores_while_dispatch_fills_the_live_gap() {
     state.run_counts = Some(history);
     let inputs = Inputs::default();
     for (used, started) in [(12, None), (11, Some("J6")), (10, Some("J5")), (8, Some("J4"))] {
-        state.jobs[0].in_use = Some(InUse { cores: f64::from(used), memory: 12. });
+        state.jobs[0].in_use = Some(InUse { commit: None, cores: f64::from(used), memory: 12. });
         let decisions = plan_with(&mut state, &inputs);
         assert_eq!(decisions.starts.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), started.as_slice());
         assert!(decisions.preemptions.is_empty());
@@ -452,7 +452,7 @@ fn distinct_memory_readings_leave_the_last_two_cores_idle() {
         job.set.cores = Some(4);
         let demand = inputs.jobs.entry(job.id.clone()).or_default();
         demand.cpu.seconds = Some(10.);
-        demand.cpu.extra_reserved_gb = i as f64 / 512.;
+        demand.cpu.commit_gb = 16. + i as f64 / 512.;
         demand.gpu.gpu_gb = i as f64;
     }
     let ends = forecast(&state, &inputs);
@@ -477,7 +477,7 @@ fn many_distinct_blocked_requests_leave_an_unknown_tail_instead_of_an_invented_e
         if i < 256 {
             job.set.cores = Some(1);
             job.set.memory = Some(14);
-            demand.cpu.extra_reserved_gb = i as f64 / 256.;
+            demand.cpu.commit_gb = 14. + i as f64 / 256.;
         } else {
             job.set.cores = Some(2);
             job.set.memory = Some(1);
@@ -516,7 +516,7 @@ fn measure_large_queue_forecast() {
             let demand = inputs.jobs.entry(job.id.clone()).or_default();
             demand.cpu.seconds = Some(60. + (i * 37 % 601) as f64);
             if shape == "distinct memory" {
-                demand.cpu.extra_reserved_gb = i as f64 / 10_000.;
+                demand.cpu.commit_gb = 4. + i as f64 / 10_000.;
                 demand.gpu.gpu_gb = i as f64;
             }
         }

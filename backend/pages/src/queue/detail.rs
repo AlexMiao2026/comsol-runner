@@ -82,6 +82,31 @@ pub(super) fn progress(job: &Job) -> String {
     }
 }
 
+pub(super) fn memory_facts(page: &Memory, state: &comsolq_shared::State, job: &Job) -> Vec<Fact> {
+    let fact = |name: &str, value: Option<f64>| Fact {
+        name: name.into(),
+        value: value.map_or_else(|| "Unavailable".into(), words::gb),
+    };
+    let mut requested = fact("RAM requested", job.set.memory.map(f64::from));
+    if job.set.memory.is_none() {
+        requested.value = "Auto".into();
+    }
+    let mut facts = vec![requested];
+    if !job.is_waiting() {
+        let details = page.reports.details(job);
+        facts.push(fact("RAM at start", details.and_then(|d| d.initial_memory)));
+        facts.push(fact("RAM booked", job.memory.map(f64::from)));
+        if job.is_active() {
+            let usage = job.in_use.as_ref().filter(|_| super::last_seen(state, job).is_none());
+            facts.push(fact("Live RAM", usage.map(|u| u.memory)));
+            facts.push(fact("Live Commit", usage.and_then(|u| u.commit)));
+        }
+        facts.push(fact("Peak RAM", details.and_then(|d| d.peak)));
+        facts.push(fact("Peak Commit", details.and_then(|d| d.peak_commit)));
+    }
+    facts
+}
+
 fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
     let state = data.state;
     let details = page.reports.details(job);
@@ -89,10 +114,6 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
     let fact = |name: &str, value: String| Fact { name: name.into(), value };
     let ran = !job.is_waiting() && job.start.is_some();
     let last_seen = super::last_seen(state, job);
-    let memory = |gb: u32| match &job.in_use {
-        Some(now) if last_seen.is_none() => format!("{} in use, {gb} GB booked", words::gb(now.memory)),
-        _ => format!("{gb} GB booked"),
-    };
     let mut run = vec![
         fact("File", job.file.clone()),
         fact("Project", job.project.clone()),
@@ -113,12 +134,12 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
             _ => fact("Status", Look::of(job).label().into()),
         },
         fact("Priority", super::list::priority(job.priority).into()),
-        if job.is_waiting() {
-            fact("Memory request", job.set.memory.map_or_else(|| "Auto".into(), |gb| format!("{gb} GB")))
-        } else {
-            fact("Memory", job.memory.map_or("—".into(), memory))
-        },
     ];
+    run.extend(memory_facts(page, state, job));
+    if ran {
+        let cap = details.and_then(|d| d.commit_cap);
+        run.push(fact("Commit cap", cap.map_or_else(|| "Unavailable".into(), words::gb)));
+    }
     if let Some(python) = details.and_then(|d| d.python.as_ref()) {
         run.push(fact("Environment", python.environment.clone()));
         for (name, values) in [("Requires", &python.requires), ("Inputs", &python.inputs), ("Outputs", &python.outputs)]
@@ -145,9 +166,6 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
         run.push(fact("Solved model", if kept { "kept" } else { "not kept" }.into()));
     }
     let peak = details.and_then(|d| d.peak).map(words::gb);
-    if let Some(peak) = &peak {
-        run.push(fact("Peak memory", peak.clone()));
-    }
     if let Some(note) = details.and_then(|d| d.note.as_ref()).filter(|note| **note != job.why) {
         run.push(fact("Note", note.clone()));
     }

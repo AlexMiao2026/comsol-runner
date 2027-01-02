@@ -21,7 +21,7 @@ def relay(root):
         env.update(options["env"])
         command = [options["cli"], "bridge"]
     bridge = subprocess.Popen(command, env=env, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     closed = threading.Event()
     pending = set()
 

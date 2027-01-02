@@ -29,7 +29,7 @@ fn highest_peak_median_time_and_separate_gpu_history() {
     assert_eq!(card.gb, 3);
     assert_eq!(card.seconds, Some(10.));
     assert!((card.gpu_gb - 15.6).abs() < 0.001);
-    assert_eq!(card.extra_reserved_gb, 1.3);
+    assert!((card.commit_gb - 3.9).abs() < 0.001);
 }
 
 #[test]
@@ -81,4 +81,33 @@ fn caps_and_pressure_act_before_the_computer_runs_out() {
     assert_eq!(room.watching(4, 9., 10., false), Decision::Book(9));
     assert_eq!(after_out_of_memory(5, false), Some(8));
     assert_eq!(after_out_of_memory(8, true), None);
+}
+
+#[test]
+fn stable_and_variable_peaks_use_independent_upper_bounds() {
+    let mut history = vec![peak(1.38, 30.), peak(1.4, 32.), peak(1.42, 29.)];
+    history[0].reserved_gb = 6.5;
+    let small = estimate("load", None, false, &history);
+    assert_eq!(small.gb, 2);
+    assert_eq!(small.commit_mb(4, Some(6656)), 8653);
+    history.push(peak(8.4, 40.));
+    let varied = estimate("load", None, false, &history);
+    assert_eq!(varied.gb, 11);
+    assert!(history.iter().all(|r| r.gb * 1.3 <= f64::from(varied.gb)));
+}
+
+#[test]
+fn observed_high_variance_sweeps_cover_the_next_run() {
+    // Prior completed parameter trials, then the next observed peak on the same device (MiB).
+    for (prior, next) in [
+        (&[2457][..], 4622),
+        (&[1490, 689, 3141, 627], 3091),
+        (&[4622, 4906, 2427, 2263, 2214, 2647, 2379, 2552], 3919),
+        (&[2000, 2909, 1039, 2085, 1046, 2264], 2963),
+    ] {
+        let history: Vec<_> =
+            prior.iter().map(|&mb| Peak { related: Match::PythonTrial, ..peak(f64::from(mb) / 1024., 20.) }).collect();
+        let booking = estimate("sweep", None, false, &history);
+        assert!(booking.gb * 1024 >= next, "{next} MiB exceeded {} GiB", booking.gb);
+    }
 }

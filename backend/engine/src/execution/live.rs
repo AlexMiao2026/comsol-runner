@@ -53,7 +53,7 @@ impl Reading {
                 s.percent = s.percent.max(percent.unwrap_or(0));
             }
             Update::Event(Event::Usage(sample)) => {
-                s.usage = Some((at, InUse { cores: sample.cores, memory: sample.memory_mb as f64 / 1024. }));
+                s.usage = (!sample.unavailable).then(|| (at, sample.in_use()));
             }
             Update::Event(Event::Collecting) => s.collecting = true,
             Update::Unconfirmed { .. } => s.usage = None,

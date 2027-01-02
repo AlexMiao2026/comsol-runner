@@ -69,7 +69,7 @@ impl Sizing {
                          AND same.state IN ('running','stopping','done'))
            AND NOT EXISTS(SELECT 1 FROM job other JOIN attempt a ON a.job_id=other.id
                WHERE other.submission_id=j.submission_id AND other.script=j.script
-               AND a.purpose='solve' AND (a.request_mb IS NOT NULL OR other.state='done' OR other.id=j.id))
+               AND a.purpose='solve' AND (a.first_solve_mb IS NOT NULL OR other.state='done' OR other.id=j.id))
          ORDER BY j.priority,j.place",
         )?;
         self.candidates = query.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -83,7 +83,9 @@ impl Sizing {
             let sample = active.control.usage();
             total.cores += sample.cores;
             total.memory_mb += sample.memory_mb;
-            *total.reserved_mb.get_or_insert(0) += sample.reserved_mb.unwrap_or(0);
+            if let Some(mb) = sample.reserved_mb {
+                *total.reserved_mb.get_or_insert(0) += mb;
+            }
         }
         total
     }
@@ -309,8 +311,16 @@ fn python_loads_its_booking_and_history_without_a_mesh_probe() -> Result<()> {
     assert_eq!(demand.python.as_ref().unwrap().environment, "science");
     assert_eq!((demand.cpu.gb, demand.cpu.seconds), (1, None));
     db.execute("UPDATE job SET script='sample.py',python='{}' WHERE id='J2.1'", [])?;
+    assert_eq!(planning::inputs(&db)?.jobs["J2.3"].estimate("win", false).gb, 1);
+    db.execute_batch(
+        "UPDATE job SET python=(SELECT python FROM job WHERE id='J2.3') WHERE id='J2.1';
+                      UPDATE attempt SET exit_code=0,cpu_seconds=42 WHERE id=2",
+    )?;
     let inputs = planning::inputs(&db)?;
-    let estimate = &inputs.jobs["J2.3"].cpu;
-    assert_eq!((estimate.gb, estimate.seconds), (11, Some(50.)));
+    let estimate = inputs.jobs["J2.3"].estimate("win", false);
+    assert_eq!((estimate.gb, estimate.seconds), (16, Some(50.)));
+    db.execute_batch("UPDATE job SET latest=0,fingerprint='f4' WHERE id='J2.1'")?;
+    let inputs = planning::inputs(&db)?;
+    assert_eq!(inputs.jobs["J2.3"].estimate("win", false).gb, 11);
     Ok(())
 }

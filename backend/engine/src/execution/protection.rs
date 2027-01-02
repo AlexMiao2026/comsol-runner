@@ -1,5 +1,4 @@
-//! The two limits are independent. Windows commit includes GPU allocations.
-//! The RAM booking only includes the part that uses system memory.
+//! RAM bookings follow working sets. Windows job caps divide one system Commit budget.
 
 use super::{Active, Workers, checks::Checks, record};
 use crate::{
@@ -14,8 +13,8 @@ use comsolq_engine::{
 };
 use comsolq_shared::{
     State,
-    queue::{InUse, Job},
-    settings::{Machine, Ram, Usage, Utilization, recent},
+    queue::Job,
+    settings::{Commit, Machine, Ram, Usage, Utilization, recent},
 };
 use rusqlite::{Connection, params};
 
@@ -27,15 +26,15 @@ fn gb(mb: u64) -> f64 {
 #[derive(Default)]
 pub(super) struct Budget {
     commit: Option<u64>,
-    early_free: u64,
+    starts: std::collections::HashMap<String, u64>,
     available: u64,
     probes: u64,
     pressure: Option<Pressure>,
 }
 
 impl Budget {
-    pub fn start_cap(&self, booked: u32) -> Option<u64> {
-        self.commit.map(|_| self.early_free + u64::from(booked) * GB)
+    pub fn start_cap(&self, id: &str) -> Option<u64> {
+        self.starts.get(id).copied()
     }
 }
 
@@ -51,6 +50,7 @@ impl Workers {
         inputs.replay_helpers.clear();
         for machine in &mut state.machines {
             machine.ram = None;
+            machine.commit = None;
             machine.cpu_load = None;
             machine.gpu_load = None;
             let local = machine.address.is_none();
@@ -73,7 +73,7 @@ impl Workers {
             if local {
                 machine.ours = Usage { cores: inputs.mesh_usage.cores, memory: gb(inputs.mesh_usage.memory_mb) };
                 committed = inputs.mesh_usage.reserved_mb.unwrap_or(0);
-                probes = u64::from(inputs.probes) * worker::size::MEMORY_MB;
+                probes = (u64::from(inputs.probes) * worker::size::MEMORY_MB).max(committed);
             }
             machine.gpu_in_use = false;
             let mut gpu = 0;
@@ -94,32 +94,28 @@ impl Workers {
                 } else if job.stage == "Paused to protect memory" {
                     job.stage.clear();
                 }
-                if !monitor.fresh() || (monitor.remote && !machine.online) {
+                if !monitor.fresh() || monitor.sample.is_none() || (monitor.remote && !machine.online) {
                     job.in_use = None;
                     continue;
                 }
                 if let Some(sample) = &monitor.sample {
                     let memory = gb(sample.memory_mb);
-                    job.in_use = Some(InUse { cores: sample.cores, memory });
+                    job.in_use = Some(sample.in_use());
                     machine.ours.cores += sample.cores;
                     machine.ours.memory += memory;
                     committed += sample.reserved_mb.unwrap_or(0);
                     gpu += monitor.gpu_used.unwrap_or(0);
-                    if let Some(demand) = inputs.jobs.get_mut(&job.id) {
-                        let estimate = if job.gpu { &mut demand.gpu } else { &mut demand.cpu };
-                        let beyond = gb(sample.reserved_mb.unwrap_or(0)) - f64::from(job.memory.unwrap_or(0));
-                        estimate.extra_reserved_gb = estimate.extra_reserved_gb.max(beyond);
-                    }
                 }
             }
             let at_ms = if local { computer.measured_at } else { (machine.last_seen * 1000.).round() as i64 };
             let (ram_mb, usage, free, total_commit, gpu_free) = if local {
                 machine.gpu_load = computer.gpu_load;
+                let commit = worker::commit_mb();
                 (
                     f64::from(computer.memory_mb),
                     computer.in_use(),
-                    worker::commit_free_mb(),
-                    worker::commit_total_mb(),
+                    commit.map(|c| c.0),
+                    commit.map(|c| c.1),
                     computer.gpu_free_mb,
                 )
             } else {
@@ -128,13 +124,7 @@ impl Workers {
                 machine.others.memory = (total.memory - machine.ours.memory).max(0.);
                 let Some(sample) = sample.filter(|_| machine.online) else { continue };
                 machine.gpu_load = sample.gpu_load_at(at_ms);
-                (
-                    f64::from(machine.memory) * GB as f64,
-                    total,
-                    sample.commit_free_mb,
-                    sample.commit_total_mb,
-                    sample.gpu_free_mb,
-                )
+                (f64::from(machine.memory_mb), total, sample.commit_free_mb, sample.commit_total_mb, sample.gpu_free_mb)
             };
             // Use the whole-system sample before splitting off the runner's own worker estimates.
             let cores = if local { computer.cores } else { machine.cores };
@@ -142,13 +132,14 @@ impl Workers {
             if (0.0..=100.).contains(&percent) {
                 machine.cpu_load = Some(Utilization { at_ms, percent });
             }
-            let room = free.map(|n| (n + committed).saturating_sub(4 * GB));
+            // System free already excludes every live allocation. Add managed usage back
+            // once, then charge max(estimated, live) once per job, including probes.
+            machine.commit = free.zip(total_commit).filter(|(n, t)| *t > 0 && n <= t).map(|(free_mb, limit_mb)| {
+                Commit { at_ms, free_mb, limit_mb, pressure: memory::pressure(gb(free_mb), gb(limit_mb)) }
+            });
+            let room = machine.commit.map(|c| c.free_mb.saturating_add(committed).saturating_sub(4 * GB));
             let ram_free = ram_mb - usage.memory * GB as f64;
-            let mut fraction = ram_free / ram_mb;
-            if let Some((left, total)) = free.zip(total_commit).filter(|(_, t)| *t > 0) {
-                fraction = fraction.min(left as f64 / total as f64);
-            }
-            let pressure = memory::pressure(fraction, 1.);
+            let pressure = memory::pressure(ram_free, ram_mb);
             let total_mb = if local { computer.memory_mb } else { machine.memory_mb };
             let used_mb = (usage.memory * GB as f64).round() as u32;
             if total_mb > 0 && used_mb <= total_mb {
@@ -157,7 +148,9 @@ impl Workers {
             inputs.machines.insert(
                 machine.id.clone(),
                 Limits {
-                    commit_gb: if pressure == Pressure::Normal { room.map(gb) } else { Some(0.) },
+                    commit_gb: room.map(gb),
+                    commit_unavailable: room.is_none()
+                        && if local { cfg!(windows) } else { machine.system.starts_with("Windows") },
                     gpu_gb: gpu_free.map(|n| gb(n + gpu)),
                 },
             );
@@ -169,8 +162,8 @@ impl Workers {
                     available: ram.min(u64::from(machine.memory_limit) * GB),
                     probes,
                     commit: room,
-                    pressure: Some(pressure),
-                    early_free: 0,
+                    pressure: Some(pressure.max(machine.commit.map_or(Pressure::Normal, |c| c.pressure))),
+                    starts: Default::default(),
                 },
             );
         }
@@ -178,31 +171,44 @@ impl Workers {
     }
 
     /// All starts in this dispatch are included, even before the workers send their first sample.
-    pub fn caps(&mut self, state: &State, starts: &[Start]) {
+    pub fn caps(&mut self, state: &State, inputs: &Inputs, starts: &[Start]) {
         for (id, budget) in &mut self.budgets {
             let Some(commit) = budget.commit else { continue };
-            let commit = commit.saturating_sub(budget.probes);
+            let available = commit.saturating_sub(budget.probes);
             let mut bookings = Vec::new();
-            let mut extra = 0;
+            let mut owners = Vec::new();
+            let mut live = Vec::new();
+            let need = |job: &str, gpu: bool, memory: u32, used: Option<u64>| {
+                inputs.jobs.get(job).map_or_else(
+                    || (u64::from(memory) * GB).max(used.unwrap_or(0)),
+                    |d| d.estimate(id, gpu).commit_mb(memory, used),
+                )
+            };
             for (attempt, worker) in &self.active {
-                let monitor = &worker.monitor;
-                if &monitor.machine != id {
+                let m = &worker.monitor;
+                if &m.machine != id {
                     continue;
                 }
-                let Some(job) = state.jobs.iter().find(|j| j.id == monitor.id) else { continue };
-                let card = monitor.gpu_used.unwrap_or(0);
-                extra += card;
-                let mb = u64::from(job.memory.unwrap_or(0)) * GB + card;
-                bookings.push((Some(*attempt), mb));
+                let Some(job) = state.jobs.iter().find(|j| j.id == m.id) else { continue };
+                let used = job.in_use.as_ref().and_then(|u| u.commit).map(|n| (n * GB as f64) as u64);
+                bookings.push(need(&job.id, job.gpu, job.memory.unwrap_or(0), used));
+                live.push(used.unwrap_or(0));
+                owners.push((Some(*attempt), &job.id));
             }
-            bookings.extend(starts.iter().filter(|s| &s.machine == id).map(|s| (None, u64::from(s.memory) * GB)));
-            let total = bookings.iter().map(|(_, n)| n).sum::<u64>();
-            budget.early_free = commit.saturating_sub(total);
-            let available = commit.min(budget.available.saturating_sub(budget.probes) + extra);
-            let booked: Vec<_> = bookings.iter().map(|(_, n)| *n).collect();
-            let share = memory::caps(available, &booked).unwrap_or(booked);
-            for ((attempt, mb), late) in bookings.into_iter().zip(share) {
-                let Some(active) = attempt.and_then(|a| self.active.get_mut(&a)) else { continue };
+            for start in starts.iter().filter(|s| &s.machine == id) {
+                bookings.push(need(&start.id, start.gpu, start.memory, None));
+                live.push(0);
+                owners.push((None, &start.id));
+            }
+            // If outside demand grew, share only what is still free above current use.
+            let caps = memory::caps(available, &bookings).or_else(|| memory::caps(available, &live)).unwrap_or(live);
+            for ((attempt, job), cap) in owners.into_iter().zip(caps) {
+                let cap = cap.max(1);
+                let Some(attempt) = attempt else {
+                    budget.starts.insert(job.clone(), cap);
+                    continue;
+                };
+                let Some(active) = self.active.get_mut(&attempt) else { continue };
                 let m = &mut active.monitor;
                 if active.stop.is_some()
                     || m.collecting
@@ -212,8 +218,7 @@ impl Workers {
                 {
                     continue;
                 }
-                let cap = if m.share_memory() { late } else { mb + budget.early_free };
-                if m.cap.is_none_or(|n| n > cap || cap - n >= 16 || n < mb) {
+                if m.cap.is_none_or(|n| n > cap || cap - n >= 16) {
                     let _ = active.controls.send(Control::Cap(cap));
                     m.cap = Some(cap);
                 }
@@ -283,10 +288,15 @@ impl Workers {
             if let Some(job) = memory::newest_low_priority(&jobs, &machine.id)
                 && let Some((&attempt, active)) = self.active.iter_mut().find(|(_, a)| a.monitor.id == job.id)
             {
+                let why = pressure_reason(machine);
                 if pressure == Pressure::Stop {
-                    active.end_for_memory(db, attempt, "Less than 3% of memory is free.")?;
-                } else {
-                    active.freeze(true);
+                    let commit = machine
+                        .commit
+                        .filter(|c| c.pressure == Pressure::Stop)
+                        .map(|_| active.monitor.peak_commit.max(1));
+                    active.request_stop(db, attempt, &why, &why, commit)?;
+                } else if !job.paused && active.monitor.freeze != Some(true) {
+                    active.pause(db, &why)?;
                 }
             }
             return Ok(false);
@@ -303,7 +313,7 @@ impl Workers {
                 .set
                 .memory
                 .unwrap_or_else(|| {
-                    let estimate = if job.gpu { &demand.gpu } else { &demand.cpu };
+                    let estimate = demand.estimate(&machine.id, job.gpu);
                     if estimate.seconds.is_some() { estimate.gb.min(booked) } else { 0 }
                 })
                 .max(demand.minimum);
@@ -327,7 +337,37 @@ impl Workers {
     }
 }
 
+fn pressure_reason(machine: &Machine) -> String {
+    let mut reasons = Vec::new();
+    let mut check = |name: &str, free: u64, total: u64, pressure| {
+        let percent = match pressure {
+            Pressure::Stop => 3,
+            Pressure::Freeze => 5,
+            Pressure::Hold => 10,
+            Pressure::Normal => return,
+        };
+        reasons.push(format!("{name} free {free} MiB below {percent}% of {total} MiB."));
+    };
+    if let Some(c) = machine.commit {
+        check("Commit", c.free_mb, c.limit_mb, c.pressure);
+    }
+    if let Some(r) = machine.ram {
+        check("RAM", u64::from(r.total_mb - r.used_mb), u64::from(r.total_mb), r.pressure);
+    }
+    reasons.join(" ")
+}
+
 impl Active {
+    fn pause(&mut self, db: &mut Connection, reason: &str) -> Result<()> {
+        let tx = db.transaction()?;
+        let id = &self.monitor.id;
+        let when = comsolq_shared::words::stamp(crate::shared::seconds(crate::shared::now()));
+        record(&tx, id, "warning", &format!("{id} {when} · {reason} Pausing."))?;
+        tx.commit()?;
+        self.freeze(true);
+        Ok(())
+    }
+
     fn freeze(&mut self, on: bool) {
         let m = &mut self.monitor;
         let Some(sample) = &m.sample else { return };
@@ -338,17 +378,28 @@ impl Active {
     }
 
     fn end_for_memory(&mut self, db: &mut Connection, attempt: i64, why: &str) -> Result<()> {
-        self.request_stop(db, attempt, why, why)
+        self.request_stop(db, attempt, why, why, None)
     }
 
-    fn request_stop(&mut self, db: &mut Connection, attempt: i64, reason: &str, message: &str) -> Result<()> {
+    fn request_stop(
+        &mut self,
+        db: &mut Connection,
+        attempt: i64,
+        reason: &str,
+        message: &str,
+        commit: Option<u64>,
+    ) -> Result<()> {
         let tx = db.transaction()?;
         if tx.execute(
             "UPDATE run_control SET pressure_stop=? WHERE attempt_id=? AND pressure_stop IS NULL",
             params![reason, attempt],
         )? > 0
         {
-            record(&tx, &self.monitor.id, "memory", &format!("{} {message}", self.monitor.id))?;
+            if let Some(mb) = commit {
+                tx.execute("UPDATE attempt SET commit_retry_mb=? WHERE id=?", params![i64::try_from(mb)?, attempt])?;
+            }
+            let when = comsolq_shared::words::stamp(crate::shared::seconds(crate::shared::now()));
+            record(&tx, &self.monitor.id, "memory", &format!("{} {when} · {message}", self.monitor.id))?;
             tx.commit()?;
             self.monitor.pressure_stop = true;
             let _ = self.controls.send(Control::Kill);
@@ -368,12 +419,13 @@ impl Active {
         let m = &self.monitor;
         let booked = job.memory.unwrap();
         let Some(sample) = &m.sample else { return Ok(false) };
-        let gpu = m.gpu_used.unwrap_or(0);
-        let used_mb = sample.memory_mb.max(sample.reserved_mb.unwrap_or(0).saturating_sub(gpu));
+        let used_mb = sample.memory_mb;
         let used = gb(used_mb);
-        let cap = sample.cap_mb.map(|n| gb(n.saturating_sub(gpu))).unwrap_or(f64::from(room.here));
+        let ram_room = f64::from(room.here);
+        let near_commit = sample.near_commit_cap();
         if job.paused || m.freeze == Some(true) {
-            if job.paused && (fit || !others) && (!others || used < cap * 0.9) {
+            if job.paused && (!others || (fit && !near_commit && (used < ram_room * 0.9 || used <= f64::from(booked))))
+            {
                 self.freeze(false);
             }
             return Ok(false);
@@ -387,32 +439,31 @@ impl Active {
             };
             (decision, source, observed)
         } else {
-            (room.watching(booked, used, cap, m.share_memory() && others), "current use", used)
+            (room.watching(booked, used, ram_room, m.share_memory() && others), "live RAM", used)
         };
         let freeze = matches!(decision, Decision::Freeze(_));
         let new = match decision {
             Decision::TooLarge => {
                 let failure = MemoryError::TooLarge {
                     earlier: false,
-                    request_mb: db
-                        .query_row(
-                            "SELECT min(request_mb,coalesce(request_ram_mb,request_mb)) FROM attempt WHERE id=?",
-                            [attempt],
-                            |r| r.get::<_, Option<i64>>(0),
-                        )?
-                        .map(u64::try_from)
-                        .transpose()?,
+                    request_mb: None,
                     observed_mb: used_mb.max(m.measured.map_or(0, |(mb, _)| mb)),
                     limit_gb: room.largest,
                 };
-                self.request_stop(db, attempt, &serde_json::to_string(&failure)?, &failure.message_for(m.python))?;
+                self.request_stop(
+                    db,
+                    attempt,
+                    &serde_json::to_string(&failure)?,
+                    &failure.message_for(m.python),
+                    None,
+                )?;
                 return Ok(true);
             }
             Decision::Retry { .. } => {
                 self.end_for_memory(
                     db,
                     attempt,
-                    &format!("Needs {observed:.1} GB from {source}, but only {} GB are free.", room.here),
+                    &format!("RAM {observed:.2} GB from {source} exceeds {} GB available.", room.here),
                 )?;
                 return Ok(true);
             }
@@ -422,7 +473,7 @@ impl Active {
         let mut changed = false;
         if new != booked {
             let tx = db.transaction()?;
-            let why = format!("from {source} ({observed:.1} GB)");
+            let why = format!("from {source} ({observed:.2} GB RAM)");
             tx.execute(
                 "UPDATE attempt SET memory_mb=?1,memory_from=?2,
               memory_most_mb=CASE WHEN memory_most_mb>=?1 THEN memory_most_mb END WHERE id=?3 AND ended_at IS NULL",
@@ -430,15 +481,31 @@ impl Active {
             )?;
             // Bookings grow in whole GB. A single extra unit needs no warning.
             if m.share_memory() && used > f64::from(booked) + 1.0 {
-                Checks { attempt, job: &job.id }.memory(&tx, used, booked)?;
+                Checks { attempt, job: &job.id }.memory(
+                    &tx,
+                    used_mb,
+                    booked,
+                    m.sample_ms.unwrap_or_else(crate::shared::now),
+                )?;
             }
             record(&tx, &job.id, "memory", &format!("{} now books {new} GB {why}.", job.id))?;
             tx.commit()?;
             changed = true;
         }
+        let pause = if freeze {
+            Some(format!("RAM {used_mb} MiB reached 90% of {} MiB available.", u64::from(room.here) * GB))
+        } else if near_commit && others && m.share_memory() {
+            Some(format!(
+                "Commit {} MiB reached 90% of the {} MiB job cap.",
+                sample.reserved_mb.unwrap(),
+                sample.cap_mb.unwrap()
+            ))
+        } else {
+            None
+        };
         self.monitor.measured = None;
-        if freeze {
-            self.freeze(true)
+        if let Some(reason) = pause {
+            self.pause(db, &reason)?;
         }
         Ok(changed)
     }

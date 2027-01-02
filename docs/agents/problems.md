@@ -40,7 +40,7 @@ nothing else of it goes on. Runs that are done can already be fetched.
 | start | `Entity has no selection` | A selection is empty, often after a change of the geometry. Print the number of selected faces before you solve: `model.component("comp1").selection("root").entities(2).length`. |
 | start | `Unknown property`, `Failed to generate mesh` | COMSOL's text names the feature. |
 | run | `The solver did not converge at load step 18 of 24.`, or inside a load ramp `... at load = 0.36.` | Use smaller steps or a better start. More cores do not help. The steps solved so far are in `partial.mph`. |
-| run | `Too large for every computer: its solver asked for 62 GB. COMSOL may use 52 GB locally.` | It was ended before the memory ran out. [Make it smaller](memory.md#too-large-for-every-computer) and submit it. Unchanged it fails at once. |
+| run | `Too large for every computer. The solver needed at least 62 GB. COMSOL could use at most 52 GB.` | It was ended before the memory ran out. [Make it smaller](memory.md#too-large-for-every-computer) and submit it. |
 | run | `Out of memory` | The runner has already tried it again: with 1.5 times the memory, or without the GPU if the memory of the GPU was full. The model is [too large](memory.md#too-large-for-every-computer). |
 | any | `access denied` | The script uses a file, a setting or the environment through Java ([what is allowed](script.md#files)). |
 | check | `strain.png was not written.` | COMSOL ended normally but the file is missing. Is the name in the script exactly the one under `//RUN out`, with `./` in front? If it is, see in the log whether the export ran: a picture shows as `Generating image`. |

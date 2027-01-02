@@ -405,11 +405,17 @@ fn plan_uses_the_matching_peaks_and_never_starts_unchecked_jobs() {
     let mut engine = Engine::load(db, Computer::read().unwrap()).unwrap();
     let demand = &engine.inputs.jobs["J2.3"];
     assert_eq!(demand.minimum, 6);
-    assert_eq!(demand.cpu.gb, 11);
-    assert_eq!(demand.cpu.seconds, Some(50.));
+    assert_eq!(demand.estimate("win", false).gb, 11);
+    assert_eq!(demand.estimate("win", false).seconds, Some(50.));
     assert_eq!(demand.gpu.seconds, None);
     assert_eq!(engine.inputs.jobs.len(), 1);
     let machine = &mut engine.state.machines[0];
+    // The fixture owns both budgets, independent of current load on the test host.
+    machine.commit = None;
+    engine
+        .inputs
+        .machines
+        .insert(machine.id.clone(), comsolq_engine::schedule::Limits { commit_gb: Some(48.), ..Default::default() });
     machine.others = Default::default();
     machine.disk = 100.;
     let starts = planning::plan(&mut engine.state, &engine.inputs).starts;
@@ -442,7 +448,6 @@ fn retries_raise_the_booking_or_leave_the_gpu_free() {
     let demand = &inputs.jobs["J2.3"];
     assert!(demand.gpu_failed);
     assert_eq!(demand.cpu.gb, 39);
-    assert!(!demand.alone);
 }
 
 const MAX_PENDING_CHECKS: u64 = 128;
@@ -577,9 +582,9 @@ fn machine_edits_reach_watchers_only_after_the_worker_finishes() {
 }
 
 #[test]
-fn earlier_requests_only_reject_the_same_script_on_the_same_solver() -> Result<()> {
+fn earlier_commit_requests_never_reject_a_waiting_run() -> Result<()> {
     for (script, gpu, rejected) in
-        [("Clip.java", false, true), ("Clip.java", true, false), ("Other.java", false, false)]
+        [("Clip.java", false, false), ("Clip.java", true, false), ("Other.java", false, false)]
     {
         let mut db = example::database();
         db.execute_batch(
@@ -600,6 +605,107 @@ fn earlier_requests_only_reject_the_same_script_on_the_same_solver() -> Result<(
             rejected
         );
         assert_eq!(db.query_row("SELECT count(*) FROM attempt WHERE job_id='J2.3'", [], |r| r.get::<_, u32>(0))?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_commit_requeues_leave_room_for_other_work_and_do_not_grow_ram() -> Result<()> {
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','Clip.class',0,'[]');
+         UPDATE job SET asked_memory_mb=4096, asked_gpu=0 WHERE id='J2.3';
+         INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,
+                 started_at,ended_at,requeued_why,request_mb,request_ram_mb,peak_memory_mb,commit_retry_mb)
+         VALUES ('J2.3',1,'win','test',1,4096,'test',0,1,2,'no room',8500,8500,1500,8500),
+                ('J2.3',2,'win','test',1,4096,'test',0,3,4,'no room',9000,9000,1600,9000);",
+    )?;
+    let mut inputs = planning::inputs(&db)?;
+    let need = inputs.jobs["J2.3"].estimate("win", false);
+    assert_eq!(need.needed_gb, 0);
+    assert_eq!(need.commit_mb(4, None), 9001);
+    let mut state = State {
+        jobs: queue::read(&db)?.jobs,
+        machines: settings::read(&db, &Computer::read()?)?,
+        ..Default::default()
+    };
+    state.machines[0].disk = 100.;
+    state.machines[0].memory_limit = 12;
+    state.machines[0].comsol = "bin".into();
+    state.machines[0].others = Default::default();
+    inputs.machines.entry("win".into()).or_default().commit_gb = Some(8.);
+    for _ in 0..100 {
+        state.now += 60.;
+        assert!(planning::plan(&mut state, &inputs).starts.is_empty());
+    }
+    inputs.machines.get_mut("win").unwrap().commit_gb = Some(9.);
+    assert_eq!(planning::plan(&mut state, &inputs).starts[0].memory, 4);
+    Ok(())
+}
+
+#[test]
+fn only_complete_matching_runs_calibrate_each_machine() -> Result<()> {
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','Clip.class',0,'[]');
+         UPDATE attempt SET peak_memory_mb=1434,peak_reserved_mb=6675 WHERE id=2;",
+    )?;
+    let estimate = || -> Result<_> { Ok(planning::inputs(&db)?.jobs["J2.3"].estimate("win", false).clone()) };
+    assert_eq!(estimate()?.gb, 2);
+    assert_eq!(planning::inputs(&db)?.jobs["J2.3"].estimate("mac", false).gb, 16);
+    db.execute_batch(
+        "INSERT INTO project_registry(id,code,name) VALUES(1,'SC','snap-clip');
+         INSERT INTO experiment(id,project_id,round,task,parameter_set,task_key,input_signature)
+         VALUES(1,1,1,1,1,'fast','one'),(2,1,1,2,1,'slow','two'),(3,1,1,1,2,'fast','three');
+         UPDATE job SET experiment_id=1 WHERE id='J2.1';
+         UPDATE job SET experiment_id=2 WHERE id='J2.3';",
+    )?;
+    assert_eq!(estimate()?.gb, 16);
+    db.execute("UPDATE job SET experiment_id=3 WHERE id='J2.3'", [])?;
+    assert_eq!(estimate()?.gb, 2);
+    for field in
+        ["stage='run'", "percent=99", "steps_done=9", "ended_at=started_at+400", "requeued_why='restart'", "gpu=1"]
+    {
+        db.execute_batch("SAVEPOINT truncated")?;
+        db.execute(&format!("UPDATE attempt SET {field} WHERE id=2"), [])?;
+        assert_eq!(estimate()?.gb, 16, "{field}");
+        db.execute_batch("ROLLBACK TO truncated; RELEASE truncated")?;
+    }
+    db.execute_batch(
+        "UPDATE job SET state='failed',error_title='failed',ended_at=90000 WHERE id='J2.2';
+         UPDATE attempt SET peak_memory_mb=48000,stage='check',percent=100,steps_done=10,ended_at=90000 WHERE id=3;",
+    )?;
+    assert_eq!(estimate()?.gb, 2);
+    Ok(())
+}
+
+#[test]
+fn python_trials_require_matching_originals_and_completed_work() -> Result<()> {
+    let db = example::database();
+    db.execute_batch(
+        r#"INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','fit.py',0,'[]');
+         INSERT INTO project_registry(id,code,name) VALUES(1,'SC','snap-clip');
+         INSERT INTO experiment(id,project_id,round,task,parameter_set,task_key,input_signature)
+         VALUES(1,1,1,1,1,'fit','one'),(2,1,1,1,2,'fit','two'),(3,1,1,1,3,'fit','three');
+         UPDATE job SET python='{"environment":"science"}',script='fit.py',kind='sweep',gpu_able=0,
+          experiment_id=CASE id WHEN 'J1' THEN 1 WHEN 'J2.1' THEN 2 ELSE 3 END WHERE id<>'J2.2';
+         UPDATE file SET path='fit.py',sha256=lower(hex(zeroblob(32))) WHERE category='original';
+         UPDATE attempt SET peak_memory_mb=3141,cpu_seconds=24,exit_code=0 WHERE id=1;
+         UPDATE attempt SET peak_memory_mb=689,cpu_seconds=4,exit_code=0 WHERE id=2;"#,
+    )?;
+    let estimate = || -> Result<_> { Ok(planning::inputs(&db)?.jobs["J2.3"].estimate("win", false).gb) };
+    assert_eq!(estimate()?, 4);
+    for change in [
+        "UPDATE file SET sha256=printf('%064d',1) WHERE submission_id=1 AND category='original'",
+        "UPDATE job SET python='{}' WHERE id='J1'",
+        "UPDATE attempt SET cpu_seconds=1.1 WHERE id=1",
+        "UPDATE attempt SET exit_code=1 WHERE id=1",
+        "UPDATE job SET asked_cores=4 WHERE id='J2.3'",
+    ] {
+        db.execute_batch("SAVEPOINT mismatch")?;
+        db.execute(change, [])?;
+        assert_eq!(estimate()?, if change.contains("asked_cores") { 1 } else { 2 }, "{change}");
+        db.execute_batch("ROLLBACK TO mismatch; RELEASE mismatch")?;
     }
     Ok(())
 }

@@ -17,7 +17,7 @@ Real Mac and cross-computer solves still need verification.
 | `//RUN out tip.csv field.png` | Needed. Every file the job must deliver. The job fails if one is missing, empty, a table without numbers or a blank picture. Patterns are allowed: `mode-*.png` needs at least one match. |
 | `//RUN in ../shared/plate.mphbin` | Files the script reads, as seen from the script. They appear in the job's folder under their plain name: `./plate.mphbin`. A helper class is an input too: `//RUN in Names.java`. |
 | `//RUN gpu ok` | The script can use [the GPU](#the-gpu). Worth it for large sweeps only. |
-| `//RUN memory 24` | The least GB to book. Usually not needed: a new model gets what its solver asks for, later runs get what it really used. Use it when a large study follows a small one ([more](memory.md#when-to-set-it-yourself)). |
+| `//RUN memory 24` | The least GB to book. Usually not needed: a new model adjusts to its measured RAM, later runs get what it really used. Use it when a large study follows a small one ([more](memory.md#when-to-set-it-yourself)). |
 | `//RUN java-io` | The script writes or reads [files with Java](#files). |
 
 ## Printed lines
