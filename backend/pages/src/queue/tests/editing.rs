@@ -53,7 +53,8 @@ fn python_runs_show_script_settings_and_stop_without_a_solved_model() {
     let [row] = view.active.as_slice() else { panic!() };
     assert_eq!(row.subtitle, "Python · fit.py");
     assert_eq!(row.gpu_text, "—");
-    assert_eq!(value(row, "Runtime"), Some("Python"));
+    assert!(row.about.contains("Python"));
+    assert_eq!(value(row, "Parameters"), Some("seed_id=2"));
     assert_eq!(value(row, "Progress"), Some("Fitting"));
     let detail = row.detail.as_ref().unwrap();
     assert!(detail.controls.keep.is_none());
