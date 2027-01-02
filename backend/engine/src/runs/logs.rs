@@ -347,6 +347,9 @@ impl Progress {
                 0.0
             } else if self.ramp {
                 f64::from(self.load_percent) / 100.0
+            } else if self.kind == "load" && self.in_solver && self.load_percent > 0 {
+                // A stationary solver can print 100% before its closing "Ended at" line.
+                f64::from(self.load_percent.min(99)) / 100.0
             } else if done == self.done && done > 0 && at > 0.0 {
                 ((elapsed - at) * f64::from(done) / at).clamp(0.0, 0.9)
             } else {

@@ -58,6 +58,28 @@ fn gpu_memory_failures_are_read_from_either_stream() {
 }
 
 #[test]
+fn stationary_progress_belongs_only_to_the_current_solve() {
+    let mut p = Logs::new("load").progress;
+    p.script("[steps] 2");
+    p.batch("---------- Current Progress: 100 % - Updating selections");
+    p.batch("<---- Stationary Solver 1 in Study 1");
+    assert_eq!(p.percent(1.0, None), Some(0));
+    p.batch("---        Current Progress:  36 % - Matrix factorization");
+    assert_eq!(p.percent(2.0, None), Some(18));
+    p.batch("-------    Current Progress:  77 % - Matrix factorization");
+    assert_eq!(p.percent(3.0, None), Some(38));
+    p.batch("---------- Current Progress: 100 % - Solving linear system");
+    assert_eq!(p.percent(4.0, None), Some(49));
+    assert_eq!(p.done, 0);
+    p.batch("Ended at 12:00:00.");
+    p.batch("---------  Current Progress:  92 % - Evaluating");
+    assert_eq!(p.percent(5.0, None), Some(50));
+    p.batch("<---- Stationary Solver 1 in Study 1");
+    p.batch("-          Current Progress:  18 % - Assembling residual");
+    assert_eq!(p.percent(6.0, None), Some(59));
+}
+
+#[test]
 fn load_steps_are_solves_and_never_go_back() {
     let mut p = Logs::new("load").progress;
     p.script("[steps] 2");

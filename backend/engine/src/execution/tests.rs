@@ -152,6 +152,22 @@ fn completed_siblings() -> Result<Connection> {
 }
 
 #[test]
+fn local_step_uses_worker_time_even_when_the_queue_is_busy() -> Result<()> {
+    let mut db = completed_siblings()?;
+    let run = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    let attempt = run.attempt;
+    let (controls, _rx) = mpsc::channel();
+    let mut workers = Workers::default();
+    let mut notice = Notice::local(attempt, progress(1, 10));
+    notice.observed_at = run.monitor.started + 12345;
+    workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: run.monitor });
+    workers.update(&mut db, &notice)?;
+    let end: i64 = db.query_row("SELECT ended_at FROM step WHERE attempt_id=?", [attempt], |r| r.get(0))?;
+    assert_eq!(end, notice.observed_at);
+    Ok(())
+}
+
+#[test]
 fn only_checked_output_finishes_progress_and_old_events_have_no_effect() -> Result<()> {
     let mut db = completed_siblings()?;
     let attempt = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap().attempt;

@@ -95,12 +95,13 @@ impl Active {
 pub struct Notice {
     pub attempt: i64,
     pub update: Update,
+    observed_at: i64,
     cursor: Option<remote::Cursor>,
 }
 
 impl Notice {
     fn local(attempt: i64, update: Update) -> Self {
-        Self { attempt, update, cursor: None }
+        Self { attempt, update, observed_at: now(), cursor: None }
     }
 
     pub fn needs_retry(&self) -> bool {
@@ -273,14 +274,13 @@ impl Workers {
         };
         let attempt = notice.attempt;
         let tx = db.transaction()?;
-        let time = if let Some(cursor) = &notice.cursor {
-            if !active.monitor.remote || !cursor.advance(&tx, attempt)? {
-                return Ok(Change::None);
-            }
-            cursor.time.max(active.monitor.started)
-        } else {
-            now()
-        };
+        if let Some(cursor) = &notice.cursor
+            && (!active.monitor.remote || !cursor.advance(&tx, attempt)?)
+        {
+            return Ok(Change::None);
+        }
+        // Time spent waiting for the queue writer is not solver time.
+        let time = notice.observed_at.max(active.monitor.started);
         // Keep the in-memory readings at the same boundary as the durable cursor on a failed write.
         let mut monitor = active.monitor.clone();
         let mut change = if let Update::Unconfirmed { reason, detached } = &notice.update {

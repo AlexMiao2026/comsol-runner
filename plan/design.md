@@ -515,9 +515,10 @@ COMSOL windows opened by hand count as other programs.
 1. The engine counts finished steps in the log and divides by the number the script printed as
    `[steps]`. A step is a frequency or parameter value (`Parameter freq = ...`), a solve or a
    picture, depending on the kind.
-2. A step in progress adds its expected share, up to 90 % of that step. In a load ramp
-   (`Continuation parameter load = ...`) and in a time-dependent solve this share is COMSOL's own
-   percentage. There it never fell back, also when the solver added values of its own.
+2. In a load job, COMSOL's percentage inside the solver counts toward the current solve only.
+   For a stationary solve without a ramp, the last 1 % of the step waits for the solver to end.
+   Setup and plotting percentages do not count. Without solver progress, earlier steps give an
+   estimate of up to 90 % of the current step. Step times use the worker's observation time.
 3. Without steps, it compares the elapsed time with earlier runs. Without those either, it shows
    the running time and says that no percentage exists.
 4. The percentage never goes down. It stays at 99 until the files are checked.

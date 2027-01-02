@@ -176,7 +176,8 @@ fn replay_cursor_and_measurement_commit_together_and_only_once() -> Result<()> {
     let (saved, _) = mpsc::channel();
     let event = |group: &str, sequence| Notice {
         attempt,
-        cursor: Some(remote::Cursor { group: group.into(), sequence, time: now(), saved: saved.clone() }),
+        observed_at: now(),
+        cursor: Some(remote::Cursor { group: group.into(), sequence, saved: saved.clone() }),
         update: Update::Event(Event::Usage(Sample {
             memory_mb: 3100,
             request_mb: Some(8000),

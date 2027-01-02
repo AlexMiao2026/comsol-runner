@@ -12,14 +12,14 @@ use std::time::{Duration, Instant};
 pub(super) struct Cursor {
     pub group: String,
     pub sequence: u64,
-    pub time: i64,
     pub saved: Sender<bool>,
 }
 
 pub(super) fn ingest(attempt: i64, group: &str, record: Record, post: impl Fn(Notice) -> bool) -> bool {
     let (saved, reply) = mpsc::channel();
-    let cursor = Cursor { group: group.into(), sequence: record.sequence, time: record.at_ms, saved };
-    post(Notice { attempt, cursor: Some(cursor), update: record.update }) && reply.recv() == Ok(true)
+    let cursor = Cursor { group: group.into(), sequence: record.sequence, saved };
+    post(Notice { attempt, cursor: Some(cursor), observed_at: record.at_ms, update: record.update })
+        && reply.recv() == Ok(true)
 }
 
 impl Cursor {
