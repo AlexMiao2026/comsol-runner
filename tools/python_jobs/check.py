@@ -26,6 +26,8 @@ from fem import solve
 
 DATA = bytes(range(256)) * 4097
 PROBE = dict(inputs=["input.bin"], outputs=["reply.bin", "report.json"], cores=1, memory=1)
+SCIENCE = {"numpy": "2.2.6", "scipy": "1.15.3", "shapely": "2.1.1",
+           "scikit-image": "0.25.2", "threadpoolctl": "3.6.0"}
 TIMEOUT = 90
 
 
@@ -71,7 +73,8 @@ class Lab:
         hosts = {m["id"]: m for m in self.runner.machines()}
         check(self.local != self.remote and set(hosts) == {self.local, self.remote}, list(hosts))
         check(hosts[self.local]["address"] is None and hosts[self.remote]["address"], "Wrong local or helper ID")
-        check(Path(hosts[self.local]["folder"]).resolve().is_relative_to(home), "Use private Queen storage")
+        self.storage = Path(hosts[self.local]["folder"]).resolve()
+        check(self.storage.is_relative_to(home.resolve()), "Use private Queen storage")
         check(self.command("progress")["remaining"] == 0, "The test needs an idle queue")
         environments = self.runner.environments()
         self.platforms = {}
@@ -256,8 +259,69 @@ class Lab:
             print(f"{job} {machine} FEM peak {result['value']:.12g} residual {result['residual']:.3g}", flush=True)
         check(math.isclose(*peaks, rel_tol=1e-10), peaks)
 
+    def science(self):
+        import numpy as np
+        import shapely
+
+        for machine, environments in self.runner.environments().items():
+            env, = [entry for entry in environments if entry["name"] == "default"]
+            installed = {name: env["packages"].get(name) for name in SCIENCE}
+            check(installed == SCIENCE, (machine, installed))
+        for name in ("science.py", "field_ops.py"):
+            shutil.copyfile(Path(__file__).with_name(name), self.project / name)
+        field = np.arange(120, dtype=float).reshape(10, 12)
+        np.save(self.project / "field.npy", field, allow_pickle=False)
+        np.savez_compressed(self.project / "calibration.npz", matrix=[[3., 1.], [1., 2.]])
+        (self.project / "targets.csv").write_text("7,4\n", encoding="utf-8")
+        (self.project / "settings.json").write_text('{"scale": 0.25}', encoding="utf-8")
+        (self.project / "boundary.wkb").write_bytes(shapely.box(2.5, 1.5, 8.5, 6.5).wkb)
+        inputs = ["field_ops.py", "field.npy", "calibration.npz", "targets.csv", "settings.json", "boundary.wkb"]
+        codes = self.command("machine")["machineCodes"]
+        submission = self.command(
+            "submit", "science.py", "seed_id=0007", "--project", "fan-noise", "--project-code", "FN",
+            "--new-round", "--task-key", "calibration", "--set-key", "rectangle",
+            "--machines", f"{self.local},{self.remote}", "--python", "default", "--requires", ",".join(SCIENCE),
+            *(word for name in inputs for word in ("--input", name)),
+            "--output", "calibrated.npy", "--output", "science.json", "--cores", "1", "--memory", "2",
+        )["data"]
+        batch = self.track(submission)
+        check(len(submission["jobs"]) == 2, submission)
+        for item in self.runner.completed(batch, timeout=TIMEOUT):
+            if item["state"] != "done":
+                raise AssertionError(self.runner.query(item["id"], log=True))
+        rows = self.runner.query(batch)
+        check({row["machine"] for row in rows} == {self.local, self.remote}, rows)
+        experiment, = {row["experiment"]["id"] for row in rows}
+        # The calibration has the exact solution (2, 1). Integer sample centers exclude the half-cell border.
+        expected = np.zeros_like(field)
+        expected[2:7, 3:9] = 0.25 * (2 * field[2:7, 3:9] + 1)
+        images = []
+        for row in rows:
+            job, machine, label = row["id"], row["machine"], row["experiment"]
+            check((label["taskKey"], label["parameterKey"]) == ("calibration", "rectangle"), row)
+            check(row["displayId"] == f"{experiment}-{codes[machine]}", row)
+            check(row["cpuSeconds"] > 0 and row["peakMemory"] > 0, row)
+            folder = self.fetch(job)
+            sidecar = json.loads((folder / "experiment.json").read_bytes())
+            check(sidecar["id"] == job and sidecar["experiment"] == label, sidecar)
+            report = json.loads((folder / "science.json").read_bytes())
+            check(report["versions"] == SCIENCE and report["platform"] == self.platforms[machine], report)
+            check(report["seed_id"] == "0007" and report["pixels"] == 30, report)
+            check(math.isclose(report["mean"], expected[2:7, 3:9].mean(), rel_tol=1e-12), report)
+            check(all(threads == 1 for _, threads in report["pools"]), report)
+            image = np.load(folder / "calibrated.npy", allow_pickle=False)
+            np.testing.assert_allclose(image, expected, rtol=1e-12, atol=0)
+            images.append(image)
+            print(f"{job} {machine} {row['displayId']} CPU {row['cpuSeconds']:.4f} s, "
+                  f"peak {row['peakMemory']:.4f} GB, libraries {report['versions']}, pools {report['pools']}",
+                  flush=True)
+        np.testing.assert_allclose(*images, rtol=1e-12, atol=0)
+
     def mixed(self):
-        # The local ID was checked against the Queen's address before any submission.
+        local = self.command("machine", self.local)
+        check(local["address"] is None and Path(local["folder"]).resolve() == self.storage,
+              "The local Queen or its private job directory changed")
+        check(local["comsol"] and "COMSOLQ_REPLAY" not in os.environ, "Expected local COMSOL")
         shutil.copyfile(ROOT / "docs/agents/TipSweep.java", self.project / "TipSweep.java")
         java = self.track(self.command("submit", "TipSweep.java", "--machine", self.local,
                                        "--cores", "2", "--gpu", "off", "--again", timeout=180)["data"])
@@ -269,6 +333,7 @@ class Lab:
         check({r["id"] for r in rows if r["state"] == "done"} == {java, python}, rows)
         model, = self.runner.query(java)
         check(model["machine"] == self.local and model["runtime"] == "comsol", model)
+        check(Path(model["folder"]).resolve() == self.storage / java, model["folder"])
         folder = self.fetch(java)
         check((folder / "tip.csv").stat().st_size and (folder / "field.png").read_bytes().startswith(b"\x89PNG"),
               f"Missing COMSOL results for {java}")
@@ -294,6 +359,8 @@ def main():
     parser.add_argument("--root", type=Path, required=True, help="Scratch parent outside COMSOLQ_HOME")
     parser.add_argument("--local", required=True, help="Queen computer ID")
     parser.add_argument("--remote", required=True, help="Connected helper computer ID")
+    parser.add_argument("--science", action="store_true",
+                        help="Check paired scientific jobs using the prepared client and worker environments")
     parser.add_argument("--with-local-comsol", action="store_true",
                         help="Also submit a real CPU solve with TipSweep.java to the Queen computer only")
     args = parser.parse_args()
@@ -317,6 +384,8 @@ def main():
             lab.failures()
             lab.lost_reply()
             lab.fem()
+            if args.science:
+                lab.science()
             if args.with_local_comsol:
                 lab.mixed()
             check(lab.command("progress")["remaining"] == 0, "Unexpected work remains")
