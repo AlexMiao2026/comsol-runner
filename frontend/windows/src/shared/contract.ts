@@ -430,7 +430,7 @@ tick: string,
  */
 time: number, count: number, timeLabel: string, countLabel: string, };
 export type Span = { minutes: number, choice: Choice, };
-export type StopPrompt = { title: string, text: string, label: string, };
+export type StopPrompt = { title: string, text: string, label: string, can_keep: boolean, };
 export type Storage = { about: string, total: string, parts: Array<StoragePart>, };
 export type StoragePart = { label: string, size: string, fraction: number, hue: number, };
 /**
