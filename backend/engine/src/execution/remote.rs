@@ -1,4 +1,4 @@
-//! Each reader waits for commit, bounding uncommitted records to one per reader during catch-up.
+//! Each reader waits for the last committed sequence in a bounded group.
 
 use super::{Link, Notice};
 use crate::shared::Result;
@@ -12,18 +12,30 @@ use std::time::{Duration, Instant};
 pub(super) struct Cursor {
     pub group: String,
     pub sequence: u64,
-    pub saved: Sender<bool>,
+    pub saved: Option<Sender<()>>,
 }
 
-pub(super) fn ingest(attempt: i64, group: &str, record: Record, post: impl Fn(Notice) -> bool) -> bool {
-    let (saved, reply) = mpsc::channel();
+pub(super) fn ingest(attempt: i64, group: &str, record: Record, flush: bool, post: impl Fn(Notice) -> bool) -> bool {
+    let (saved, reply) = flush.then(mpsc::channel).unzip();
     let cursor = Cursor { group: group.into(), sequence: record.sequence, saved };
     post(Notice { attempt, cursor: Some(cursor), observed_at: record.at_ms, update: record.update })
-        && reply.recv() == Ok(true)
+        && reply.is_none_or(|rx| rx.recv().is_ok())
+}
+
+pub(super) enum Advance {
+    Stale,
+    Repeated,
+    Next,
 }
 
 impl Cursor {
-    pub fn advance(&self, tx: &Transaction, attempt: i64) -> Result<bool> {
+    pub fn confirm(&self) {
+        if let Some(saved) = &self.saved {
+            let _ = saved.send(());
+        }
+    }
+
+    pub fn advance(&self, tx: &Transaction, attempt: i64) -> Result<Advance> {
         let heard: Option<i64> = tx
             .query_row(
                 "SELECT a.heard FROM attempt a JOIN run_control c ON c.attempt_id=a.id
@@ -32,17 +44,16 @@ impl Cursor {
                 |r| r.get(0),
             )
             .optional()?;
-        let Some(heard) = heard else { return Ok(false) };
+        let Some(heard) = heard else { return Ok(Advance::Stale) };
         let heard = u64::try_from(heard)?;
         if self.sequence <= heard {
-            let _ = self.saved.send(true);
-            return Ok(false);
+            return Ok(Advance::Repeated);
         }
         if heard + 1 != self.sequence {
             return Err(format!("Missing event {} of attempt {attempt}.", heard + 1).into());
         }
         tx.execute("UPDATE attempt SET heard=? WHERE id=?", params![i64::try_from(self.sequence)?, attempt])?;
-        Ok(true)
+        Ok(Advance::Next)
     }
 }
 

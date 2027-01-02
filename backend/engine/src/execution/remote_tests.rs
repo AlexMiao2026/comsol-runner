@@ -173,11 +173,11 @@ fn replay_cursor_and_measurement_commit_together_and_only_once() -> Result<()> {
     let mut workers = Workers::default();
     let (controls, _rx) = mpsc::channel();
     workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: run.monitor });
-    let (saved, _) = mpsc::channel();
+    let (saved, confirmations) = mpsc::channel();
     let event = |group: &str, sequence| Notice {
         attempt,
         observed_at: now(),
-        cursor: Some(remote::Cursor { group: group.into(), sequence, saved: saved.clone() }),
+        cursor: Some(remote::Cursor { group: group.into(), sequence, saved: Some(saved.clone()) }),
         update: Update::Event(Event::Usage(Sample {
             memory_mb: 3100,
             request_mb: Some(8000),
@@ -205,6 +205,14 @@ fn replay_cursor_and_measurement_commit_together_and_only_once() -> Result<()> {
     assert!(matches!(workers.update(&mut db, &first)?, Change::None));
     assert_eq!(before(&db)?, (1, Some(8000)));
     assert_eq!(launch::recover(&db)?.pop().unwrap().heard, 1);
+    assert_eq!(confirmations.try_iter().count(), 2);
+    let batch = [event(group, 2), event(group, 4)];
+    assert!(workers.persist(&mut db, &batch).is_err());
+    assert_eq!(before(&db)?.0, 1);
+    assert_eq!(confirmations.try_iter().count(), 0);
+    workers.persist(&mut db, &[event(group, 2), event(group, 3)])?;
+    assert_eq!(before(&db)?.0, 3);
+    assert_eq!(confirmations.try_iter().count(), 2);
     assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='memory'", [], |r| r.get::<_, i64>(0))?, 1);
     Ok(())
 }
@@ -348,6 +356,9 @@ fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Resul
     let second = rx.recv_timeout(WAIT)?;
     drop(workers);
     drop(second);
+    drop(rx);
+    let (tx, rx) = mpsc::channel();
+    let send = move |notice| tx.send(notice).is_ok();
     peer.close();
     let run = launch::recover(&db)?.pop().unwrap();
     assert_eq!(run.heard, 1);

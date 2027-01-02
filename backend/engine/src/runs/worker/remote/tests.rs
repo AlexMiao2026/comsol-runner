@@ -187,7 +187,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
             fs::rename(&conflict, tmp.path().join("saved")).unwrap();
             true
         },
-        |record| {
+        |record, _| {
             assert_eq!(record.sequence, records.len() as u64 + 1);
             assert!(record.at_ms > 0);
             records.push(record);
@@ -224,7 +224,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         rx,
         last.sequence - 1,
         |e| panic!("{e:?}"),
-        |record| {
+        |record, _| {
             let Update::End(end) = record.update else { panic!("Repeated a committed event") };
             assert!(end.files.iter().any(|f| f.path == spec.relative("runner-1.log")));
             repeated += 1;
@@ -288,7 +288,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
         rx,
         1,
         |e| panic!("{e:?}"),
-        |record| {
+        |record, _| {
             match record.update {
                 Update::Event(Event::Started { .. }) => panic!("Repeated the start after recovery."),
                 Update::Event(Event::Usage(_)) => found = true,
@@ -334,7 +334,7 @@ fn replay_only_a_fresh_prepare_refusal_can_end_an_attempt() -> Result {
                 issues.push(issue);
                 false
             },
-            |_| panic!("A refusal cannot confirm a worker event."),
+            |_, _| panic!("A refusal cannot confirm a worker event."),
         );
         let (method, body) = requests.recv_timeout(Duration::from_secs(2))?;
         assert_eq!(method, "worker.prepare");
@@ -380,7 +380,7 @@ fn replay_force_stop_reaches_a_worker_after_an_ordinary_stop_failed() -> Result 
             tx.send(Control::Kill).unwrap();
             true
         },
-        |record| {
+        |record, _| {
             match record.update {
                 Update::Event(Event::Started { .. }) => {
                     assert!(!started);

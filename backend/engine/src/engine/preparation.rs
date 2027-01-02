@@ -5,7 +5,7 @@ use crate::shared::doors::Order;
 use crate::shared::preparation::PreparationQueue;
 use crate::{execution, files, operations, settings, submission};
 use comsolq_shared::{Answer, work};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque, hash_map::Entry};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -61,24 +61,45 @@ impl Pool {
             let id = notice.attempt;
             let Some(runs) = runs.upgrade() else { return false };
             let mut runs = runs.lock().unwrap();
-            let queue = runs.entry(id).or_default();
-            queue.push_back(notice);
-            queue.len() > 1 || orders.send(Order::Finished(Box::new(Finished::Run(id)))).is_ok()
+            match runs.entry(id) {
+                Entry::Occupied(mut queue) => {
+                    queue.get_mut().push_back(notice);
+                    true
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(VecDeque::from([notice]));
+                    orders.send(Order::Finished(Box::new(Finished::Run(id)))).is_ok()
+                }
+            }
         }
     }
 
-    // One turn per attempt. A busy local worker cannot put its entire backlog ahead
-    // of a helper that must wait for each database commit before sending another event.
-    pub(super) fn take_run(&self, id: i64) -> execution::Notice {
+    // Leave an entry while SQLite is busy. The worker can still append without
+    // scheduling a second turn ahead of an uncommitted batch.
+    pub(super) fn take_run(&self, id: i64) -> Vec<execution::Notice> {
         let mut runs = self.runs.lock().unwrap();
         let queue = runs.get_mut(&id).expect("a ready attempt has a queue");
-        let notice = queue.pop_front().expect("a ready attempt has an event");
-        if queue.is_empty() {
+        let count = queue
+            .iter()
+            .take(comsolq_engine::runs::worker::remote::EVENT_BATCH)
+            .take_while(|event| event.can_batch())
+            .count()
+            .max(1);
+        queue.drain(..count).collect()
+    }
+
+    pub(super) fn finish_run(&self, id: i64, failed: Option<Vec<execution::Notice>>) {
+        let mut runs = self.runs.lock().unwrap();
+        let queue = runs.get_mut(&id).expect("a writing attempt has a queue");
+        if let Some(batch) = failed {
+            for notice in batch.into_iter().rev() {
+                queue.push_front(notice);
+            }
+        } else if queue.is_empty() {
             runs.remove(&id);
         } else {
             self.orders.send(Order::Finished(Box::new(Finished::Run(id)))).expect("engine owns the inbox");
         }
-        notice
     }
 
     pub(super) fn sized(&self) -> impl FnOnce(super::sizing::Outcome) + Send + 'static {

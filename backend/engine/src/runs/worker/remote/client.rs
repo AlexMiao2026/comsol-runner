@@ -130,7 +130,7 @@ impl Follow<'_> {
         files::install(self.spec, &stage, &list, end).map_err(blocked)
     }
 
-    fn session(&mut self, peer: &Peer, send: &mut impl FnMut(Record) -> bool) -> Result<(), Failure> {
+    fn session(&mut self, peer: &Peer, send: &mut impl FnMut(Record, bool) -> bool) -> Result<(), Failure> {
         if peer.replay() != self.order.replay {
             return Err(Failure::Refused(Error::Replay.to_string()));
         }
@@ -159,7 +159,8 @@ impl Follow<'_> {
             let reply: Batch = call(peer, "worker.read", json!(request))?;
             self.pending.clear();
             let empty = reply.records.is_empty();
-            for mut record in reply.records {
+            let mut records = reply.records.into_iter().peekable();
+            while let Some(mut record) = records.next() {
                 if record.sequence != self.after + 1 {
                     return Err(Failure::Refused("The helper returned events out of sequence.".into()));
                 }
@@ -178,7 +179,12 @@ impl Follow<'_> {
                     self.identity = Some(identity);
                 }
                 self.after = record.sequence;
-                if !send(record) || self.finished {
+                // Confirm the process identity before reading ahead. Drain the last
+                // group before downloading files, even when delivery has to retry.
+                let flush = matches!(record.update, Update::Event(Event::Started { .. }))
+                    || record.sequence.is_multiple_of(super::EVENT_BATCH as u64)
+                    || records.peek().is_none_or(|next| matches!(next.update, Update::End(_)));
+                if !send(record, flush) || self.finished {
                     return Ok(());
                 }
             }
@@ -198,7 +204,7 @@ pub fn run(
     controls: Receiver<Control>,
     after: u64,
     mut report: impl FnMut(Update) -> bool,
-    mut send: impl FnMut(Record) -> bool,
+    mut send: impl FnMut(Record, bool) -> bool,
 ) -> Result<(), RunError> {
     let possible_launch = spec.resume.is_some() || after > 0;
     let order = Order::from_spec(&spec).map_err(|e| {

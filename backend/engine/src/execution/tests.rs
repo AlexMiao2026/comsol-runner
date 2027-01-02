@@ -290,7 +290,7 @@ fn a_detached_controller_keeps_its_booking_and_retries_only_recovery() -> Result
     workers.active.insert(attempt, Active { controls, keep: false, stop: None, monitor: run.monitor });
     let update = Update::outcome(Err(RunError::Unconfirmed("The worker lost its identity.".into())));
     let detached = Notice::local(attempt, update);
-    assert!(detached.needs_retry());
+    assert!(!detached.can_batch());
     workers.update(&mut db, &detached)?;
     assert!(workers.busy());
     assert!(workers.active[&attempt].monitor.retry_at.is_some());
@@ -336,5 +336,53 @@ fn a_rejoined_worker_does_not_confirm_a_pending_stop_with_usage() -> Result<()> 
         |r| r.get::<_, u32>(0),
     )?;
     assert_eq!(warnings, 1);
+    Ok(())
+}
+
+#[test]
+fn windows_receive_independent_progress_while_the_writer_is_blocked() -> Result<()> {
+    use crate::shared::seconds;
+    use comsolq_shared::{Answer, queue::JobState};
+    let mut db = completed_siblings()?;
+    let mut state = State { jobs: crate::queue::read(&db)?.jobs, ..Default::default() };
+    let readings = live::Readings::default();
+    let start = now();
+    for job in &mut state.jobs[..2] {
+        job.state = JobState::Running;
+        job.start = Some(seconds(start));
+        job.percent = 0;
+        job.step.done = 0;
+        job.paused = false;
+        job.stage = crate::queue::BUILDING.into();
+    }
+    let first = readings.register(&state.jobs[0].id, start);
+    let second = readings.register(&state.jobs[1].id, start);
+    let (output, replies) = mpsc::sync_channel(1);
+    let tx = readings.subscribe(output)?;
+    tx.send(Answer::State(Box::new(state.clone())))?;
+    let receive = || replies.recv_timeout(Duration::from_secs(3));
+    assert!(matches!(receive()?, Answer::State(_)));
+    let write = db.transaction()?;
+    first.observe(&progress(2, 20), start);
+    second.observe(&progress(5, 50), start);
+    let Answer::Pulse(delta) = receive()? else { panic!() };
+    delta.apply(&mut state);
+    assert_eq!((state.jobs[0].percent, state.jobs[1].percent), (20, 50));
+    assert!(state.jobs[0].stage.is_empty());
+    second.observe(&progress(10, 100), start);
+    let Answer::Pulse(delta) = receive()? else { panic!() };
+    assert_eq!(delta.jobs.len(), 1);
+    delta.apply(&mut state);
+    assert_eq!(state.jobs[1].percent, 99);
+    write.rollback()?;
+    state.jobs[0].start = Some(seconds(start + 1));
+    state.jobs[0].percent = 0;
+    state.jobs[1].state = JobState::Done;
+    state.jobs[1].percent = 100;
+    tx.send(Answer::State(Box::new(state)))?;
+    let Answer::State(after) = receive()? else { panic!() };
+    assert_eq!((after.jobs[0].percent, after.jobs[1].percent), (0, 100));
+    drop(tx);
+    assert!(matches!(receive(), Err(mpsc::RecvTimeoutError::Disconnected)));
     Ok(())
 }

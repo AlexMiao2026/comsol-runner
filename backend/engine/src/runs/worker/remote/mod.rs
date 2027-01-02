@@ -11,6 +11,9 @@ mod tests;
 pub use client::{Link, ack, run};
 pub use server::Server;
 
+/// Maximum number of events awaiting a durable sequence confirmation per reader.
+pub const EVENT_BATCH: usize = 16;
+
 use super::{Control, End, Event, RunError, Spec, command, paths};
 use crate::runs::transfer::Manifest;
 use comsolq_shared::queue::Param;

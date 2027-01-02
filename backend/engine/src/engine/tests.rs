@@ -31,20 +31,61 @@ fn worker_bursts_keep_repeated_samples_and_commands_in_order() {
     let mut buffered = rx.try_recv().ok();
     while let Some(id) = next_run(&mut buffered, &seen) {
         seen.push(id);
-        assert_eq!(pool.take_run(id).attempt, id);
+        let batch = pool.take_run(id);
+        assert_eq!(batch[0].attempt, id);
+        assert_eq!(batch.len(), if id == 1 { 16 } else { 1 });
+        pool.finish_run(id, None);
         buffered = rx.try_recv().ok();
     }
     assert_eq!(seen, (1..=12).collect::<Vec<_>>());
     assert!(matches!(buffered, Some(Order::Watch { .. })));
     buffered = rx.try_recv().ok();
     assert!(next_run(&mut buffered, &seen).is_none());
-    for n in 2..=114 {
+    let mut n = 17;
+    while n <= 114 {
         assert_eq!(next_run(&mut buffered, &[]), Some(1));
-        let execution::Update::Event(Event::Usage(sample)) = pool.take_run(1).update else { panic!() };
-        assert_eq!(sample.memory_mb, n);
+        for notice in pool.take_run(1) {
+            let execution::Update::Event(Event::Usage(sample)) = notice.update else { panic!() };
+            assert_eq!(sample.memory_mb, n);
+            n += 1;
+        }
+        pool.finish_run(1, None);
         buffered = rx.try_recv().ok();
     }
     assert!(buffered.is_none());
+}
+
+#[test]
+fn a_failed_batch_stays_ahead_of_new_readings_without_blocking_other_attempts() {
+    use comsolq_engine::runs::worker::{Event, Sample};
+    let (tx, rx) = channel();
+    let pool = Pool::new(tx);
+    let post = pool.receiver();
+    let send = |id, memory_mb| {
+        let sample = Sample { memory_mb, ..Sample::default() };
+        let update = execution::Update::Event(Event::Usage(sample));
+        assert!(post(execution::Notice::local(id, update)));
+    };
+    send(1, 100);
+    assert_eq!(next_run(&mut rx.try_recv().ok(), &[]), Some(1));
+    let batch = pool.take_run(1);
+    send(1, 200);
+    send(2, 300);
+    pool.finish_run(1, Some(batch));
+    assert_eq!(next_run(&mut rx.try_recv().ok(), &[]), Some(2));
+    assert_eq!(pool.take_run(2).len(), 1);
+    pool.finish_run(2, None);
+    assert!(rx.try_recv().is_err());
+    let retry = pool.take_run(1);
+    let memory: Vec<_> = retry
+        .into_iter()
+        .map(|notice| match notice.update {
+            execution::Update::Event(Event::Usage(sample)) => sample.memory_mb,
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(memory, [100, 200]);
+    pool.finish_run(1, None);
 }
 
 fn ask(engine: &mut Engine, request: impl Into<Request>) -> Answer {

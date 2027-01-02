@@ -1,7 +1,7 @@
 //! Starts are consumed here only, never in a preview or while loading a page.
 
 use super::{Engine, Pool};
-use crate::execution::{Change, Notice, manifest};
+use crate::execution::{Change, manifest};
 use crate::shared::Result;
 
 impl Engine {
@@ -63,17 +63,24 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn observe(&mut self, notice: Notice) -> Result<()> {
-        let change = match self.workers.update(&mut self.db, &notice) {
-            Ok(change) => change,
-            Err(e) => {
-                // The remote reader waits here until the record and its sequence commit together.
-                if notice.needs_retry() {
-                    self.pending.push(notice);
-                }
-                return Err(e);
+    pub(super) fn observe(&mut self, pool: &Pool, id: i64) -> Result<()> {
+        let batch = pool.take_run(id);
+        let changes = match self.workers.persist(&mut self.db, &batch) {
+            Ok(changes) => changes,
+            Err(error) => {
+                pool.finish_run(id, Some(batch));
+                self.pending.push(id);
+                return Err(error);
             }
         };
+        pool.finish_run(id, None);
+        for change in changes {
+            self.record_change(change);
+        }
+        Ok(())
+    }
+
+    fn record_change(&mut self, change: Change) {
         match change {
             Change::None => {}
             Change::Usage => self.changed.usage = true,
@@ -85,15 +92,9 @@ impl Engine {
             Change::Progress { id, done, total, percent } => {
                 self.changed.usage = true;
                 if let Some(job) = self.state.jobs.iter_mut().find(|job| job.id == id) {
-                    let next =
-                        (job.step.done.max(done), total.or(job.step.total), job.percent.max(percent.unwrap_or(0)));
-                    if next != (job.step.done, job.step.total, job.percent) {
-                        (job.step.done, job.step.total, job.percent) = next;
-                        job.end = None;
-                    }
+                    crate::execution::live::merge_progress(job, done, total, percent.unwrap_or(0));
                 }
             }
         }
-        Ok(())
     }
 }

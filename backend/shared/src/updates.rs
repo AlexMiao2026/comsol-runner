@@ -18,6 +18,11 @@ pub struct Pulse {
 }
 
 impl Pulse {
+    /// A worker reading changes job rows without changing queue history or bookings.
+    pub fn readings(now: f64, machines: Vec<Machine>, jobs: Vec<(usize, Job)>) -> Self {
+        Self { now, machines, jobs, next: None, history: BTreeMap::new() }
+    }
+
     pub fn between(old: &State, new: &State) -> Option<Self> {
         if old.paused != new.paused
             || old.experiment_version != new.experiment_version

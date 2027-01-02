@@ -158,6 +158,26 @@ results using the existing run identity. A label groups comparable runs, so it c
 a J number in a path, control request, recovery record or file transfer. Reports can use the
 [structured fields](docs/agents/cli-api.md#experiment-numbers) even when the caller is on a helper.
 
+## Live progress and saved events
+
+```text
+one worker per attempt --> latest reading --> window connection
+                       --> ordered inbox --> queue writer --> SQLite --> scheduler and history
+```
+
+- Each worker follows its own files or helper journal. It publishes progress and resource readings
+  before handing the event to the queue. A window connection merges the latest readings into active
+  rows for the same job and start time. During a gap in queue traffic it checks every 100 ms while
+  there are active jobs. With no active jobs it waits for the next queue message.
+- The queue owns the only database writer. It takes turns across attempts and commits up to 16
+  ordinary events for one attempt at a time. No inbox lock is held during a write. On failure the
+  group returns to the front of that attempt's inbox for retry. Other attempts keep their turns.
+- A helper reader can send up to 16 events before waiting for a commit. It waits at process start
+  and before collecting results. The sequence and changes commit together. Reconnection starts
+  from the last committed sequence. Only the queue publishes the final result and 100 percent.
+- Live readings are for display. The scheduler, commands that change jobs and resumable watch
+  history use committed state.
+
 ## Queue recovery and edits
 
 - After a possible launch, a lost connection or refused stop leaves the attempt unconfirmed.

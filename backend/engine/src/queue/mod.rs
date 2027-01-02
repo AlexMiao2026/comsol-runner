@@ -11,6 +11,9 @@ use comsolq_shared::Answer;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
+pub(crate) const BUILDING: &str = "Building the model";
+pub(crate) const COLLECTING: &str = "Collecting the files";
+
 pub const KIND: &str = "queue";
 /// Who paused the whole queue. While it goes on there is no such setting.
 const PAUSED_BY: &str = "queue_paused_by";

@@ -59,7 +59,7 @@ pub struct Engine {
     delivery: operations::Delivery,
     sizing: sizing::Sizing,
     decisions: Decisions,
-    pending: Vec<execution::Notice>,
+    pending: Vec<i64>,
     saving: bool,
     changed: Changes,
     watchers: Vec<(SyncSender<Answer>, bool)>,
@@ -155,8 +155,8 @@ impl Engine {
                     }
                     expiry = Instant::now() + Duration::from_secs(60);
                 }
-                for notice in std::mem::take(&mut self.pending) {
-                    if let Err(error) = self.observe(notice) {
+                for id in std::mem::take(&mut self.pending) {
+                    if let Err(error) = self.observe(&pool, id) {
                         log.write(&error.to_string());
                     }
                 }
@@ -234,13 +234,12 @@ impl Engine {
                     reply(answer, self.publish(submission, result), log);
                 }
                 Finished::Run(mut id) => {
-                    // Keep every commit and remote acknowledgement. Share the scheduling pass
-                    // only across distinct attempts, so protection sees each worker's sample.
+                    // Each ready attempt gets one batch before any attempt gets a second turn.
                     let start = Instant::now();
                     let mut seen = [0; 32];
                     for i in 0..seen.len() {
                         seen[i] = id;
-                        self.observe(pool.take_run(id))?;
+                        self.observe(pool, id)?;
                         if self.changed.jobs || i + 1 == seen.len() || start.elapsed() >= Duration::from_millis(10) {
                             break;
                         }
@@ -264,7 +263,10 @@ impl Engine {
                 }
             },
             Order::Ask { call, answer, .. } => reply(answer, self.answer(call), log),
-            Order::Watch { states } => return self.watch(states),
+            Order::Watch { states } => {
+                let reader = self.workers.live.subscribe(states)?;
+                return self.watch(reader);
+            }
             Order::Notify { states } => {
                 if states.try_send(Answer::Notice).is_ok() {
                     self.listeners.push(states);
@@ -343,7 +345,9 @@ impl Engine {
         let (answer, changed) = match request {
             Request::State | Request::Watch | Request::Notify => {
                 self.refresh()?;
-                return Ok(Answer::State(Box::new(self.state.clone())));
+                let mut snapshot = Box::new(self.state.clone());
+                self.workers.live.apply(&mut snapshot);
+                return Ok(Answer::State(snapshot));
             }
             Request::Queue(Queue::Pause { paused }) => {
                 (queue::pause(&mut self.db, by, paused)?, &mut self.changed.pause)

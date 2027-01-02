@@ -128,8 +128,8 @@ fn job(row: &Row) -> Result<Job> {
             total: row.get("steps_total")?,
         },
         stage: match (state, &*text("stage")?) {
-            (JobState::Running, "start") => "Building the model".into(),
-            (JobState::Running, "collect") => "Collecting the files".into(),
+            (JobState::Running, "start") => super::BUILDING.into(),
+            (JobState::Running, "collect") => super::COLLECTING.into(),
             (JobState::Running, "check") => "Checking the files".into(),
             _ => String::new(),
         },

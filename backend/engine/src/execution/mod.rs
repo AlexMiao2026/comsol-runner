@@ -4,6 +4,7 @@ mod checks;
 mod cutoff;
 mod events;
 mod launch;
+pub(crate) mod live;
 pub mod manifest;
 mod monitor;
 mod protection;
@@ -58,6 +59,7 @@ pub(crate) fn record(tx: &Transaction, id: &str, kind: &str, message: &str) -> R
 
 #[derive(Default)]
 pub struct Workers {
+    pub live: live::Readings,
     active: HashMap<i64, Active>,
     pub gpu_now: Option<u64>,
     budgets: HashMap<String, protection::Budget>,
@@ -104,8 +106,17 @@ impl Notice {
         Self { attempt, update, observed_at: now(), cursor: None }
     }
 
-    pub fn needs_retry(&self) -> bool {
-        self.cursor.is_some() || matches!(self.update, Update::End(_) | Update::Unconfirmed { .. })
+    pub fn can_batch(&self) -> bool {
+        match &self.update {
+            Update::Event(Event::Progress { .. }) => true,
+            Update::Event(Event::Usage(s)) => {
+                !s.frozen
+                    && s.warning.is_none()
+                    && s.request_mb.is_none()
+                    && s.cap_mb.is_none_or(|cap| s.memory_mb.max(s.reserved_mb.unwrap_or(0)) < cap - cap / 10)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -215,7 +226,12 @@ impl Workers {
         active.signal(spec.keep_model, stop.or_else(|| active.monitor.pressure_stop.then_some(true)));
         self.active.insert(attempt, active);
         let resume = spec.resume.is_some();
-        let post = send.clone();
+        let reading = self.live.register(&spec.id, self.active[&attempt].monitor.started);
+        let sink = send.clone();
+        let post = move |notice: Notice| {
+            reading.observe(&notice.update, notice.observed_at);
+            sink(notice)
+        };
         let result = thread::Builder::new().name(spec.id.clone()).spawn(move || {
             let run = || match link {
                 Some(link) => {
@@ -226,7 +242,7 @@ impl Workers {
                         receive,
                         heard,
                         |issue| post(Notice::local(attempt, issue)),
-                        |record| remote::ingest(attempt, &group, record, &post),
+                        |record, flush| remote::ingest(attempt, &group, record, flush, &post),
                     )
                     .map(|()| None)
                 }
@@ -268,22 +284,57 @@ impl Workers {
         Ok(())
     }
 
-    pub fn update(&mut self, db: &mut Connection, notice: &Notice) -> Result<Change> {
-        let Some(active) = self.active.get_mut(&notice.attempt) else {
-            return Ok(Change::None);
-        };
-        let attempt = notice.attempt;
-        let tx = db.transaction()?;
-        if let Some(cursor) = &notice.cursor
-            && (!active.monitor.remote || !cursor.advance(&tx, attempt)?)
-        {
-            return Ok(Change::None);
-        }
-        // Time spent waiting for the queue writer is not solver time.
-        let time = notice.observed_at.max(active.monitor.started);
-        // Keep the in-memory readings at the same boundary as the durable cursor on a failed write.
+    #[cfg(test)]
+    fn update(&mut self, db: &mut Connection, notice: &Notice) -> Result<Change> {
+        Ok(self.persist(db, std::slice::from_ref(notice))?.pop().unwrap_or(Change::None))
+    }
+
+    pub fn persist(&mut self, db: &mut Connection, batch: &[Notice]) -> Result<Vec<Change>> {
+        let attempt = batch[0].attempt;
+        let Some(active) = self.active.get_mut(&attempt) else { return Ok(vec![]) };
         let mut monitor = active.monitor.clone();
-        let mut change = if let Update::Unconfirmed { reason, detached } = &notice.update {
+        let current =
+            if monitor.remote { self.samples.get(&monitor.machine).and_then(|s| s.gpu_used_mb) } else { self.gpu_now };
+        let mut changes = Vec::with_capacity(batch.len());
+        let tx = db.transaction()?;
+        for notice in batch {
+            if notice.attempt != attempt {
+                return Err("Cannot mix attempts in a worker batch.".into());
+            }
+            if let Some(cursor) = &notice.cursor {
+                if !monitor.remote {
+                    return Ok(vec![]);
+                }
+                match cursor.advance(&tx, attempt)? {
+                    remote::Advance::Stale => return Ok(vec![]),
+                    remote::Advance::Repeated => continue,
+                    remote::Advance::Next => {}
+                }
+            }
+            let change = notice.apply(&tx, &mut monitor, active.stop.is_some(), current)?;
+            changes.push(change);
+        }
+        tx.commit()?;
+        active.monitor = monitor;
+        for notice in batch {
+            if let Some(cursor) = &notice.cursor {
+                cursor.confirm();
+            }
+        }
+        if matches!(changes.last(), Some(Change::Ended)) {
+            self.live.remove(&active.monitor.id);
+            self.active.remove(&attempt);
+            self.receipts.reload |= batch[0].cursor.is_some();
+        }
+        Ok(changes)
+    }
+}
+
+impl Notice {
+    fn apply(&self, tx: &Transaction, monitor: &mut Monitor, stopping: bool, current: Option<u64>) -> Result<Change> {
+        let attempt = self.attempt;
+        let time = self.observed_at.max(monitor.started);
+        let mut change = if let Update::Unconfirmed { reason, detached } = &self.update {
             if *detached {
                 monitor.retry_delay = (monitor.retry_delay * 2).clamp(Duration::from_secs(1), Duration::from_secs(60));
                 monitor.retry_at = Some(Instant::now() + monitor.retry_delay);
@@ -294,22 +345,17 @@ impl Workers {
                 Change::None
             } else {
                 monitor.unconfirmed = Some(reason.clone());
-                events::apply(&tx, attempt, &notice.update, time, false)?
+                events::apply(tx, attempt, &self.update, time, false)?
             }
-        } else if let Update::Event(Event::Usage(sample)) = &notice.update {
-            let current = if monitor.remote {
-                self.samples.get(&monitor.machine).and_then(|s| s.gpu_used_mb)
-            } else {
-                self.gpu_now
-            };
+        } else if let Update::Event(Event::Usage(sample)) = &self.update {
             let gpu = sample.gpu_mb.or_else(|| monitor.gpu(current));
-            monitor.read_usage(&tx, attempt, sample, gpu, Instant::now(), time)?
+            monitor.read_usage(tx, attempt, sample, gpu, Instant::now(), time)?
         } else {
-            let mut change = events::apply(&tx, attempt, &notice.update, time, notice.cursor.is_some())?;
+            let mut change = events::apply(tx, attempt, &self.update, time, self.cursor.is_some())?;
             if !matches!(change, Change::None) {
-                match &notice.update {
+                match &self.update {
                     Update::Event(Event::Progress { progress, .. }) => {
-                        if monitor.progress(&tx, attempt, progress)? {
+                        if monitor.progress(tx, attempt, progress)? {
                             change = Change::Stage;
                         }
                     }
@@ -320,20 +366,11 @@ impl Workers {
             change
         };
         // A rejoined worker reports its identity and usage before attempting a pending stop.
-        if matches!(notice.update, Update::Event(_)) && active.stop.is_none() && !monitor.pressure_stop {
+        if matches!(self.update, Update::Event(_)) && !stopping && !monitor.pressure_stop {
             monitor.retry_delay = Duration::ZERO;
             if monitor.unconfirmed.take().is_some() {
                 change = Change::Stage;
             }
-        }
-        tx.commit()?;
-        active.monitor = monitor;
-        if let Some(cursor) = &notice.cursor {
-            let _ = cursor.saved.send(true);
-        }
-        if matches!(notice.update, Update::End(_)) {
-            self.active.remove(&attempt);
-            self.receipts.reload |= notice.cursor.is_some();
         }
         Ok(change)
     }
