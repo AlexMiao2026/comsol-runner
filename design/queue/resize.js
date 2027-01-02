@@ -39,8 +39,13 @@
     return result;
   }
 
-  function moved(start, i, delta) {
+  function moved(start, i, delta, linked) {
     const total = sum(start);
+    if (!linked) {
+      const next = [...start];
+      next[i] = Math.max(minimum[i], start[i] + Math.min(delta, budget - total));
+      return next;
+    }
     if (i === start.length - 1) return scale(start, Math.max(sum(minimum), Math.min(budget, total + delta)));
     const next = [...start];
     const room = start[i + 1] - minimum[i + 1];
@@ -55,13 +60,12 @@
     plots.forEach((plot, i) => {
       const { resize, divider } = lanes.entries.get(plot.id);
       if (refresh || heights[i] !== next[i]) resize(plot, next[i]);
-      const last = i === plots.length - 1;
-      const value = last ? total : next[i];
-      divider.setAttribute("aria-label", last ? "Timeline height" : plot.name + " height");
+      const value = next[i];
+      divider.setAttribute("aria-label", plot.name + " height");
       divider.setAttribute("aria-valuenow", value);
       divider.setAttribute("aria-valuetext", value + " pixels");
-      divider.setAttribute("aria-valuemin", last ? sum(minimum) : minimum[i]);
-      divider.setAttribute("aria-valuemax", last ? budget : value + next[i + 1] - minimum[i + 1] + budget - total);
+      divider.setAttribute("aria-valuemin", minimum[i]);
+      divider.setAttribute("aria-valuemax", value + budget - total);
     });
     heights = next;
   }
@@ -72,7 +76,10 @@
     }
     plots = data;
     minimum = plots.map(({ rows }) => Math.max(100, rows * 26));
-    const defaults = plots.map(({ rows }) => Math.max(104, rows * 34));
+    const defaults = plots.map(({ id, rows }) => {
+      const fields = lanes.entries.get(id).node.querySelectorAll(".mini-gauge").length;
+      return Math.max(fields ? 18 + fields * 41 : 104, rows * 34);
+    });
     // On small screens the page grows with its contents. Use the viewport in both layouts.
     const top = lanes.getBoundingClientRect().top + scrollY + $("page-queue").scrollTop;
     const controls = $("tools").offsetHeight + $("bulk").offsetHeight;
@@ -120,11 +127,11 @@
     if (!divider || drag || event.button !== 0 || !event.isPrimary) return;
     divider.setPointerCapture(event.pointerId);
     divider.classList.add("resizing");
-    drag = { divider, pointer: event.pointerId, y: event.clientY, index: indexOf(divider), start: heights };
+    drag = { divider, pointer: event.pointerId, y: event.clientY, index: indexOf(divider), start: heights, linked: event.shiftKey };
   });
   lanes.addEventListener("pointermove", (event) => {
     if (event.pointerId !== drag?.pointer) return;
-    paint(moved(drag.start, drag.index, Math.round(event.clientY - drag.y)));
+    paint(moved(drag.start, drag.index, Math.round(event.clientY - drag.y), drag.linked));
   });
   lanes.addEventListener("pointerup", (event) => {
     if (event.pointerId !== drag?.pointer) return;
@@ -146,10 +153,13 @@
   });
   lanes.addEventListener("keydown", (event) => {
     const divider = event.target.closest(".lane-divider");
-    const step = event.key === "ArrowDown" ? 8 : event.key === "ArrowUp" ? -8 : 0;
-    if (!divider || !step || drag) return;
+    if (!divider || drag) return;
+    const i = indexOf(divider);
+    const step = event.key === "Home" ? minimum[i] - heights[i] : event.key === "End" ? budget - sum(heights)
+      : event.key === "ArrowDown" ? 8 : event.key === "ArrowUp" ? -8 : 0;
+    if (!step) return;
     event.preventDefault();
-    const next = moved(heights, indexOf(divider), step);
+    const next = moved(heights, i, step, event.shiftKey);
     if (next.every((height, i) => height === heights[i])) return;
     paint(next);
     save();

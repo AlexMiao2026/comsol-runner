@@ -25,8 +25,13 @@ struct LaneSizes: Equatable {
         return preview.heights
     }
 
-    func moved(_ index: Int, by delta: Int) -> [Int] {
+    func moved(_ index: Int, by delta: Int, linked: Bool = false) -> [Int] {
         let total = heights.reduce(0, +)
+        if !linked {
+            var next = heights
+            next[index] = max(minimum[index], heights[index] + min(delta, budget - total))
+            return next
+        }
         if index == heights.count - 1 {
             return Self.scale(heights, minimum, max(minimum.reduce(0, +), min(budget, total + delta)))
         }
@@ -78,10 +83,10 @@ struct LaneDivider: View {
     @FocusState private var focused: Bool
     @GestureState private var dragging = false
     @State private var cancelled = false
+    @State private var linked = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        let last = index == sizes.heights.count - 1
         let values = sizes.displayed(preview)
         ZStack {
             Palette.line.frame(height: 1)
@@ -100,11 +105,12 @@ struct LaneDivider: View {
                 .onChanged { event in
                     guard !cancelled else { return }
                     focused = true
-                    let next = sizes.moved(index, by: Int(event.translation.height.rounded()))
+                    if preview == nil { linked = NSEvent.modifierFlags.contains(.shift) }
+                    let next = sizes.moved(index, by: Int(event.translation.height.rounded()), linked: linked)
                     preview = LanePreview(start: sizes, heights: next)
                 }
                 .onEnded { event in
-                    if !cancelled { adjust(Int(event.translation.height.rounded())) }
+                    if !cancelled { adjust(Int(event.translation.height.rounded()), linked: linked) }
                 }
         )
         .onChange(of: dragging) {
@@ -114,15 +120,16 @@ struct LaneDivider: View {
         .onChange(of: phase) { if phase != .active { cancel() } }
         .onDisappear { cancel(); setHover(false) }
         .onExitCommand { cancel() }
-        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
-            if !dragging { adjust(key.key == .downArrow ? 8 : -8) }
+        .onKeyPress(keys: [.upArrow, .downArrow, .home, .end]) { key in
+            let step = key.key == .home ? -8192 : key.key == .end ? 8192 : key.key == .downArrow ? 8 : -8
+            if !dragging { adjust(step, linked: key.modifiers.contains(.shift)) }
             return .handled
         }
         .accessibilityElement()
-        .accessibilityLabel(last ? "Timeline height" : "\(name) height")
-        .accessibilityValue("\(last ? values.reduce(0, +) : values[index]) pixels")
+        .accessibilityLabel("\(name) height")
+        .accessibilityValue("\(values[index]) pixels")
         .accessibilityAdjustableAction { adjust($0 == .increment ? 8 : -8) }
-        .help("Drag or use the arrow keys to resize. Double-click to reset.")
+        .help("Drag or use the arrow keys to resize this computer. Hold Shift to resize together. Double-click to reset.")
     }
 
     private func setHover(_ inside: Bool) {
@@ -137,8 +144,8 @@ struct LaneDivider: View {
         preview = nil
     }
 
-    private func adjust(_ delta: Int) {
-        let next = sizes.moved(index, by: delta)
+    private func adjust(_ delta: Int, linked: Bool = false) {
+        let next = sizes.moved(index, by: delta, linked: linked)
         guard next != sizes.heights else { return }
         let heights = zip(sizes.machines, next).map { LaneHeight(machine: $0, pixels: UInt32($1)) }
         act(.resizeLanes(heights: heights))

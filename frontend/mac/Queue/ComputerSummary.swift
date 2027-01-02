@@ -4,11 +4,12 @@ import SwiftUI
 
 struct ComputerSummary: View {
     let lane: Lane
+    let height: Int
     @State private var hovering = false
     private var usage: ResourceUsage { lane.resources }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: lane.system.symbol).foregroundStyle(Palette.accent)
                 Text(lane.name).font(.strong).lineLimit(1)
@@ -17,17 +18,11 @@ struct ComputerSummary: View {
                     Text("● \(state.text)").foregroundStyle(state.tone.color).fixedSize()
                 }
             }
-            if usage.online {
-                pair("Booked", lane.coreUsage)
-                HStack(spacing: 10) {
-                    meter("CPU", usage.cpu, usage.cpuFill, Palette.accent)
-                    if let gpu = usage.gpu { meter("GPU", gpu, usage.gpuFill, Palette.ok) }
-                }
-                meter("RAM \(lane.ram.percent)", lane.ram.usage, lane.ramFill, Palette.priorityHigh)
-                pair("RAM pressure", lane.ram.pressure.isEmpty ? "—" : lane.ram.pressure, lane.ram.tone.color)
-                pair("Disk free", usage.diskFree)
-                if let free = usage.commitFree { pair("Commit free", free.text, free.tone.color) }
-            } else if !lane.closed.isEmpty {
+            .frame(height: 18)
+            ForEach(lane.meters.prefix { Int($0.minHeight) <= height }, id: \.kind) { reading in
+                meter(reading)
+            }
+            if !usage.online && !lane.closed.isEmpty {
                 Text(lane.closed).foregroundStyle(lane.closedTone.color)
             }
         }
@@ -35,7 +30,7 @@ struct ComputerSummary: View {
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .overlay(alignment: .leading) {
+        .overlay(alignment: .topLeading) {
             if hovering, usage.status != nil {
                 detail.fixedSize().offset(x: 155).allowsHitTesting(false)
             }
@@ -50,18 +45,30 @@ struct ComputerSummary: View {
         }
     }
 
-    private func meter(_ name: String, _ value: String, _ fill: Double, _ color: Color) -> some View {
-        VStack(spacing: 3) {
+    private func meter(_ reading: LaneMeter) -> some View {
+        let color: Color = switch reading.kind {
+        case .cpu: Palette.accent
+        case .ram: Palette.priorityHigh
+        case .disk: Palette.priorityMid
+        case .gpu: Palette.ok
+        case .commit: Palette.priorityLow
+        }
+        return VStack(spacing: 2) {
             HStack(spacing: 3) {
-                Text(name).foregroundStyle(color)
+                Text(reading.label).fontWeight(.semibold).foregroundStyle(color)
                 Spacer(minLength: 0)
-                Text(value).fontWeight(.semibold)
-            }
+                Text(reading.value).fontWeight(.semibold)
+            }.frame(height: 15)
             GeometryReader { box in
                 Palette.hover
-                color.frame(width: box.size.width * fill)
-            }.frame(height: 4).clipShape(.capsule)
-        }.frame(maxWidth: .infinity)
+                color.frame(width: box.size.width * reading.fill)
+            }.frame(height: 3).clipShape(.capsule)
+            HStack(spacing: 3) {
+                Text(reading.caption).foregroundStyle(Palette.dim)
+                Spacer(minLength: 0)
+                Text(reading.pressure.text).foregroundStyle(reading.pressure.tone.color)
+            }.font(.system(size: 11).monospacedDigit()).frame(height: 14)
+        }.lineLimit(1).frame(maxWidth: .infinity)
     }
 
     private var detail: some View {
@@ -89,9 +96,13 @@ struct ComputerSummary: View {
                     }
                 }
                 Divider()
+                pair("Booked by jobs", lane.coreUsage)
                 pair("Disk free", "\(usage.diskFree) of \(usage.diskTotal)")
                 if let free = usage.commitFree {
                     pair("Commit free", "\(free.text) of \(usage.commitTotal)")
+                }
+                ForEach(lane.meters.filter { Int($0.minHeight) > height }, id: \.kind) { m in
+                    pair(m.caption, m.pressure.text, m.pressure.tone.color)
                 }
                 Text(usage.recordingSummary).foregroundStyle(Palette.dim)
             }

@@ -82,8 +82,8 @@ fn only_the_display_is_cropped_when_a_limit_changes() {
     let limited = page.view(&state);
     let lane = &limited.schedule.lanes[0];
     assert_eq!(lane.rows, 2);
-    assert_eq!((lane.plot_height, lane.min_height), (104, 100));
-    assert_eq!((full.schedule.lanes[0].plot_height, full.schedule.lanes[0].min_height), (104, 100));
+    assert_eq!((lane.plot_height, lane.min_height), (223, 100));
+    assert_eq!((full.schedule.lanes[0].plot_height, full.schedule.lanes[0].min_height), (223, 100));
     assert_eq!(bands(&limited.schedule, "0:J2"), [(1, 1)]);
     assert!(bands(&limited.schedule, "0:J3").is_empty());
     assert_eq!(lane.clips[1].names.last().unwrap(), "J2");
@@ -252,7 +252,7 @@ fn progress_shares_one_row_with_a_split_run_and_next_up_stacks_separately() {
     let lane = &all.lanes[0];
     assert_eq!(bands(&all, "J3"), [(0, 1)]);
     assert_eq!(lane.rows, 2);
-    assert_eq!((lane.plot_height, lane.min_height), (104, 100));
+    assert_eq!((lane.plot_height, lane.min_height), (223, 100));
     let [chip] = lane.progress.as_slice() else { panic!() };
     assert_eq!((chip.top, chip.rows, chip.percent), (0, 1, 37));
     assert!(chip.picked && chip.about.contains("37%"));
@@ -289,6 +289,7 @@ fn progress_shares_one_row_with_a_split_run_and_next_up_stacks_separately() {
     let filtered = view(&mut page, &state);
     let shown = &filtered.lanes[0];
     assert_eq!(shown.resources, lane.resources);
+    assert_eq!(shown.meters, lane.meters);
     assert_eq!(shown.plot_height, lane.plot_height);
     assert!(shown.progress.is_empty() && shown.clips.is_empty());
     assert_eq!(shown.next_up, [Clip { top: 0, picked: true, ..second.clone() }]);
@@ -317,6 +318,7 @@ fn three_concurrent_jobs_use_three_readable_rows_on_either_computer() {
         let schedule = view(&mut Memory::default(), &state);
         let lane = schedule.lanes.iter().find(|lane| lane.id == machine.id).unwrap();
         assert_eq!(lane.core_usage, format!("8 / {} cores", machine.core_limit));
+        assert_eq!(lane.meters[0].caption, "8 booked");
         assert_eq!((lane.rows, lane.clips.len(), lane.progress.len()), (3, 3, 3));
         assert!(lane.min_height / lane.rows >= 26);
         assert_eq!(lane.clips.iter().map(|c| c.top).collect::<Vec<_>>(), [0, 1, 2]);

@@ -119,7 +119,7 @@ function Track({ lane, schedule, height, width, options, children }: {
   const core = height / lane.rows;
   return (
     <div className="lane" style={{ "--core": `${core}px`, "--count": lane.rows } as CSSProperties}>
-      <ComputerSummary lane={lane} />
+      <ComputerSummary lane={lane} height={height} />
       <div className="plot" role="group" aria-label={`Runs on ${lane.name}`}>
         <div className="history-grid">
           {schedule.marks.map((mark, index) => !historyEnd(mark) && <i key={index} className="tick" style={{ left: percent(mark.at) }} />)}
@@ -141,15 +141,11 @@ function Track({ lane, schedule, height, width, options, children }: {
   );
 }
 
-function ComputerSummary({ lane }: { lane: Lane }) {
-  const { settings, ram, resources: r } = lane;
+function ComputerSummary({ lane, height }: { lane: Lane; height: number }) {
+  const { settings, resources: r } = lane;
   const tip = useId();
   const [dismissed, dismiss] = useState(false);
   const pair = (label: ReactNode, value: ReactNode) => <span className="pair"><span>{label}</span><b>{value}</b></span>;
-  const meter = (kind: string, label: ReactNode, value: string, fill: number) =>
-    <span className="mini-gauge">{pair(label, value)}
-      <span className={`track ${kind}`} aria-hidden="true"><i style={{ width: percent(fill) }} /></span>
-    </span>;
   return <>
     <button type="button" className="lane-name mini" disabled={!settings} aria-describedby={tip}
       title="" onClick={() => settings && act({ openSettings: { machine: settings } })}
@@ -158,17 +154,14 @@ function ComputerSummary({ lane }: { lane: Lane }) {
       <span className="mini-head"><Icon shape={lane.system} /><b>{lane.name}</b>
         {r.status && <span className={`signal ${r.status.tone}`}>{r.status.text}</span>}
       </span>
-      {r.online ? <>
-        {pair("Booked", lane.coreUsage)}
-        <span className="processors">
-          {meter("cpu", "CPU", r.cpu, r.cpuFill)}
-          {r.gpu !== null && meter("gpu", "GPU", r.gpu, r.gpuFill)}
+      {lane.meters.map(m => height >= m.minHeight && (
+        <span key={m.kind} className={`mini-gauge ${m.kind}`}>
+          {pair(m.label, m.value)}
+          <span className="track" aria-hidden="true"><i style={{ width: percent(m.fill) }} /></span>
+          <span className="pair reading-note">{m.caption}<span className={m.pressure.tone}>{m.pressure.text}</span></span>
         </span>
-        {meter("ram", <>RAM <b>{ram.percent}</b></>, ram.usage, lane.ramFill)}
-        {pair("RAM pressure", <span className={ram.tone}>{ram.pressure || "—"}</span>)}
-        {pair("Disk free", r.diskFree)}
-        {r.commitFree && pair("Commit free", <span className={r.commitFree.tone}>{r.commitFree.text}</span>)}
-      </> : <span className={lane.closedTone}>{lane.closed}</span>}
+      ))}
+      {!r.online && lane.closed && <span className={lane.closedTone}>{lane.closed}</span>}
     </button>
     <div className="machine-tip" role="tooltip" id={tip} hidden={dismissed || !r.status}>
       {pair(lane.name, r.version)}<span>{r.hardware}</span>
@@ -180,6 +173,9 @@ function ComputerSummary({ lane }: { lane: Lane }) {
             <span>{row.name}</span><b>{row.jobs}</b><b>{row.others}</b><b>{row.limit}</b>
           </div>)}
         </div>
+        {pair("Booked by jobs", lane.coreUsage)}
+        {lane.meters.filter(m => height < m.minHeight).map(m =>
+          <span key={m.kind} className="pair">{m.caption}<span className={m.pressure.tone}>{m.pressure.text}</span></span>)}
         {pair("Disk free", `${r.diskFree} of ${r.diskTotal}`)}
         {r.commitFree && pair("Commit free", `${r.commitFree.text} of ${r.commitTotal}`)}
         <span>{r.recordingSummary}</span>

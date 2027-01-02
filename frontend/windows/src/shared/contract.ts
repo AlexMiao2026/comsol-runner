@@ -175,7 +175,7 @@ export type Lane = { id: string, name: string, system: System, closed: string, c
 /**
  * Target for opening a registered computer from the queue host.
  */
-settings: string | null, resources: ResourceUsage, ram: RamReading, ramFill: number, coreUsage: string, bars: Array<RamBar>,
+settings: string | null, resources: ResourceUsage, ram: RamReading, ramFill: number, coreUsage: string, meters: Array<LaneMeter>, bars: Array<RamBar>,
 /**
  * Concurrent job rows, independent of the number of cores per job.
  */
@@ -196,6 +196,7 @@ export type LaneHeight = {
  * The lane ID, including for computers found only in history.
  */
 machine: string, pixels: number, };
+export type LaneMeter = { kind: MeterKind, label: string, value: string, fill: number, caption: string, pressure: Remark, minHeight: number, };
 export type Limit = "cores" | "memory" | "memoryHold" | "memoryFreeze" | "memoryStop";
 /**
  * How a job looks. A job that is stopping looks like a running one.
@@ -220,6 +221,7 @@ export type Mark = { at: number,
  * Empty where it would stand too close to the clock or to an end.
  */
 text: string, gone: boolean, };
+export type MeterKind = "cpu" | "ram" | "disk" | "gpu" | "commit";
 export type NewComputer = { connecting: boolean, help: string, };
 /**
  * What came of the last change.

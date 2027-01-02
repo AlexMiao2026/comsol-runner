@@ -29,8 +29,13 @@ function scale(start: number[], minimum: number[], total: number) {
   return result;
 }
 
-function move(start: number[], minimum: number[], budget: number, index: number, delta: number) {
+function move(start: number[], minimum: number[], budget: number, index: number, delta: number, linked: boolean) {
   const total = sum(start);
+  if (!linked) {
+    const next = [...start];
+    next[index] = Math.max(minimum[index]!, start[index]! + Math.min(delta, budget - total));
+    return next;
+  }
   if (index === start.length - 1) {
     return scale(start, minimum, Math.max(sum(minimum), Math.min(budget, total + delta)));
   }
@@ -69,7 +74,7 @@ function usePlotSpace(showRam: boolean, hasBulk: boolean) {
   return { ref, space };
 }
 
-type Drag = { target: HTMLDivElement; pointer: number; y: number; index: number; start: number[]; delta: number };
+type Drag = { target: HTMLDivElement; pointer: number; y: number; index: number; start: number[]; delta: number; linked: boolean };
 
 export function useLaneSizes(lanes: Lane[], showRam: boolean, hasBulk: boolean) {
   const { ref, space } = usePlotSpace(showRam, hasBulk);
@@ -90,7 +95,7 @@ export function useLaneSizes(lanes: Lane[], showRam: boolean, hasBulk: boolean) 
   useEffect(() => {
     if (pending && lanes.every((lane, i) => lane.plotHeight === pending[i])) setPending(undefined);
   }, [lanes, pending]);
-  const wanted = previous !== layout ? lanes.map(lane => lane.plotHeight) : drag ? move(drag.start, minimum, budget, drag.index, drag.delta)
+  const wanted = previous !== layout ? lanes.map(lane => lane.plotHeight) : drag ? move(drag.start, minimum, budget, drag.index, drag.delta, drag.linked)
     : pending ?? lanes.map(lane => lane.plotHeight);
   const heights = sum(wanted) > budget ? scale(wanted, minimum, budget) : wanted;
   const total = sum(heights);
@@ -117,25 +122,24 @@ export function useLaneSizes(lanes: Lane[], showRam: boolean, hasBulk: boolean) 
   }
 
   function divider(index: number) {
-    const last = index === lanes.length - 1;
-    const value = last ? total : heights[index]!;
-    const max = last ? budget : value + heights[index + 1]! - minimum[index + 1]! + budget - total;
+    const value = heights[index]!;
+    const max = value + budget - total;
     return <div className={drag?.index === index ? "lane-divider resizing" : "lane-divider"}
-      role="separator" tabIndex={0} aria-orientation="horizontal" title="Drag to resize. Double-click to reset."
-      aria-label={last ? "Timeline height" : lanes[index]!.name + " height"}
+      role="separator" tabIndex={0} aria-orientation="horizontal" title="Drag to resize this computer. Hold Shift to resize together. Double-click to reset."
+      aria-label={lanes[index]!.name + " height"}
       aria-valuenow={value} aria-valuetext={value + " pixels"} aria-valuemax={max}
-      aria-valuemin={last ? sum(minimum) : minimum[index]}
+      aria-valuemin={minimum[index]}
       onPointerDown={event => {
         if (drag || event.button !== 0 || !event.isPrimary) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        setDrag({ target: event.currentTarget, pointer: event.pointerId, y: event.clientY, index, start: heights, delta: 0 });
+        setDrag({ target: event.currentTarget, pointer: event.pointerId, y: event.clientY, index, start: heights, delta: 0, linked: event.shiftKey });
       }}
       onPointerMove={event => {
         if (drag && event.pointerId === pointer) setDrag({ ...drag, delta: Math.round(event.clientY - drag.y) });
       }}
       onPointerUp={event => {
         if (!drag || event.pointerId !== pointer) return;
-        const next = move(drag.start, minimum, budget, index, Math.round(event.clientY - drag.y));
+        const next = move(drag.start, minimum, budget, index, Math.round(event.clientY - drag.y), drag.linked);
         setDrag(undefined);
         if (next.some((height, i) => height !== drag.start[i])) save(next);
       }}
@@ -143,10 +147,11 @@ export function useLaneSizes(lanes: Lane[], showRam: boolean, hasBulk: boolean) 
       onLostPointerCapture={event => { if (event.pointerId === pointer) setDrag(undefined); }}
       onDoubleClick={() => save(defaults, true)}
       onKeyDown={event => {
-        const step = event.key === "ArrowDown" ? 8 : event.key === "ArrowUp" ? -8 : 0;
+        const step = event.key === "Home" ? minimum[index]! - value : event.key === "End" ? max - value
+          : event.key === "ArrowDown" ? 8 : event.key === "ArrowUp" ? -8 : 0;
         if (!step || drag) return;
         event.preventDefault();
-        save(move(heights, minimum, budget, index, step));
+        save(move(heights, minimum, budget, index, step, event.shiftKey));
       }}
     />;
   }

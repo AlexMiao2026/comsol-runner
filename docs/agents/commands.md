@@ -356,6 +356,8 @@ Each computer in `schedule.lanes` includes these fields.
 - `clips` shows actual runs on the shared time axis. Each concurrent job gets one row. A bar
   starts when a run starts and ends at its finish or at **Now** while running or stopping.
 - `coreUsage` compares booked cores with the limit. History bars have a `cores` label and original slots in `about`.
+- `meters` lists CPU, RAM, disk, GPU and Windows commit when supported. CPU gives equivalent cores
+  in use out of the physical total. Its caption counts job bookings. A meter fits at its `minHeight`.
 - `progress` shows current percentages in a fixed column.
 - `ram` shows current system memory use and pressure. The `bars` cover the same time axis as
   the runs. See [recording](#recording) for the original readings and their units.

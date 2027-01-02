@@ -16,7 +16,7 @@ mod timeline;
 pub use crate::shared::job::*;
 pub use drag::QueuePreview;
 pub use preferences::{LaneHeight, TimelineOptions};
-pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule};
+pub use schedule::{Clip, Gap, Lane, LaneMeter, Mark, MeterKind, RamBar, Schedule};
 pub use timeline::{RunCard, RunTimeline, RunTrack};
 
 use crate::PageName;

@@ -49,7 +49,8 @@ impl LaneHeights {
 
     pub(super) fn apply(&self, lane: &mut Lane) {
         lane.min_height = lane.rows.saturating_mul(26).max(MIN_HEIGHT);
-        lane.default_height = lane.rows.saturating_mul(34).max(104);
+        let summary = lane.meters.last().map_or(104, |meter| meter.min_height);
+        lane.default_height = lane.rows.saturating_mul(34).max(summary);
         lane.plot_height = self.0.get(&lane.id).copied().unwrap_or(lane.default_height).max(lane.min_height);
     }
 }

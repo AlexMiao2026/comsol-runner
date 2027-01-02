@@ -680,7 +680,11 @@ Projects. Every page has a plain dark header without artwork.
   The plot uses one row per concurrent job. A job keeps one bar even if it uses separate groups of
   slots. Hover to see the original slot numbers. A later job can reuse the row when the earlier one ends.
   Select a registered computer to open its settings. Hover for hardware, usage and limits.
-  The computer label compares booked cores with the configured limit, including jobs hidden by filters.
+  The top of each lane shows CPU use and equivalent cores in use out of the physical total.
+  The CPU meter includes booked cores, counting jobs hidden by filters. Hover to compare with the job limit.
+  RAM shows used and total GB. Shortening a lane hides Windows commit, GPU and disk in that order,
+  skipping unsupported meters and keeping CPU and RAM. CPU and GPU show High at 90% utilization.
+  Disk shows High below the computer's free-space reserve. These labels do not change scheduling.
   Read every run that overlaps the visible time range, including runs that started earlier.
   The history list pages independently. Panning, zooming and idle compression use actual timestamps.
   Show the ID inside the bar, rotated if needed. If it cannot fit at 11 px, keep it in the tooltip.
@@ -690,9 +694,9 @@ Projects. Every page has a plain dark header without artwork.
   Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
   The initial range is 15 minutes. The window saves the current range, including custom wheel zoom,
   idle compression and visibility of RAM and Next up in `timeline-view.json`. It reopens at the live edge.
-- **Timeline height** adjusts when you drag the line above Job queue. Drag between two computers to
-  give one more space and the other less. Once the lower plot reaches its minimum, the upper plot
-  can still grow. Use the up and down arrow keys on a line for small adjustments. The window saves
+- **Timeline height** changes independently for each computer. Drag the line below it or use the
+  up and down arrows. Home and End go to the smallest and largest available heights. Hold Shift to
+  share space with the next computer or scale all lanes from the bottom divider. The window saves
   each computer's plot height in `timeline-view.json`. Double-click either line to reset all heights.
 - **CPU, GPU and Memory** show current use across the whole computer. A GPU meter appears on computers
   with a supported NVIDIA GPU. A missing or expired reading has a dash.

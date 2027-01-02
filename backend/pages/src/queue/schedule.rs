@@ -2,6 +2,7 @@
 
 mod axis;
 mod memory;
+mod meters;
 mod scale;
 mod slots;
 #[cfg(test)]
@@ -13,6 +14,7 @@ pub(super) use axis::Axis;
 use comsolq_shared::queue::{Candidate, Job, Priority, RunRecord};
 use comsolq_shared::{State, words};
 pub use memory::RamBar;
+pub use meters::{LaneMeter, MeterKind};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -77,6 +79,7 @@ pub struct Lane {
     pub ram: RamReading,
     pub ram_fill: f64,
     pub core_usage: String,
+    pub meters: Vec<LaneMeter>,
     pub bars: Vec<RamBar>,
     /// Concurrent job rows, independent of the number of cores per job.
     pub rows: u32,
@@ -168,9 +171,13 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
             continue;
         }
         // Capacity is global even when the user filters the displayed jobs.
-        if limit.is_some() && lane.resources.online {
+        if limit.is_some()
+            && lane.resources.online
+            && let Some(machine) = state.machine(&lane.id)
+        {
             let booked: u64 = runs.iter().filter(|r| r.look == Look::Running).map(|r| u64::from(r.cores)).sum();
             lane.core_usage = format!("{booked} / {} cores", lane.rows);
+            lane.meters = meters::readings(&lane, machine, state.now, booked);
         }
         // Hidden candidates still count towards the core limit.
         let mut top = 0;
@@ -308,6 +315,7 @@ fn tracks<'a>(
                 ram: ram(state, &machine.id),
                 ram_fill: machine.live_ram(state.now).map_or(0., |sample| sample.fraction()),
                 core_usage: String::new(),
+                meters: vec![],
                 bars: vec![],
                 rows: machine.cores,
                 plot_height: 0,
@@ -348,6 +356,7 @@ fn tracks<'a>(
                     ram: RamReading::new("RAM".into(), None),
                     ram_fill: 0.,
                     core_usage: String::new(),
+                    meters: vec![],
                     bars: vec![],
                     rows: 0,
                     plot_height: 0,

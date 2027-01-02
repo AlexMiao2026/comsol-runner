@@ -164,7 +164,7 @@
   #list .row { scroll-margin-top:35px; }
   #page-queue #list { flex:1 0 285px; }
 
-  #tracks { --inset:140px; --progress:41px; --gap:9px; }
+  #tracks { --inset:150px; --progress:41px; --gap:9px; }
   #history { width:auto; }
   .ram-label,.ram-strip { font-size:11px; }
   .ram-label b { margin-left:0; }
@@ -268,8 +268,8 @@
 .track i { background: var(--ink); }
 .mini .good { color: var(--ok); }
 #tracks .mini {
-  align-self: center; display: grid; grid-template-columns: minmax(0, 1fr);
-  margin-right: 14px; padding: 0; border: 0; background: transparent; gap: 3px;
+  align-self: start; display: grid; grid-template-columns: minmax(0, 1fr);
+  margin-right: 14px; padding: 0; border: 0; background: transparent; gap: 5px;
   text-align: left; font-size: 11.5px; line-height: 15px; border-radius: 6px;
   color: var(--dim); font-variant-numeric: tabular-nums;
 }
@@ -277,18 +277,19 @@
 .mini > *, .pair, .mini-gauge { min-width: 0; }
 .mini-head, .pair { display: flex; justify-content: space-between; gap: 4px; align-items: baseline; }
 .mini b { font-weight: 600; color: var(--text); }
-.mini-head { gap: 6px; align-items: center; margin-bottom: 1px; line-height: 18px; }
+.mini-head { gap: 6px; align-items: center; line-height: 18px; }
 .mini-head > b { font-size: 14px; letter-spacing: -.25px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-head .icon { color: var(--accent); }
 .signal { margin-left: auto; display: flex; gap: 4px; align-items: center; font-size: 11px; }
 
 .signal::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.processors { display: flex; gap: 12px; margin: 2px 0; }
-.mini-gauge { display: grid; gap: 3px; flex: 1; }
-.mini > .mini-gauge { margin-bottom: 2px; }
-.processors > :first-child .pair > span { color: var(--accent); }
-.processors > :nth-child(2) .pair > span { color: var(--ok); }
-.mini > .mini-gauge .pair > span { color: var(--priority-high); }
+.mini-gauge { display: grid; grid-template-rows: 15px 3px 14px; gap: 2px; }
+.mini-gauge.disk { --ink: var(--priority-mid); }
+.mini-gauge.commit { --ink: var(--priority-low); }
+.mini-gauge .track, .mini-gauge .track i { height: 3px; }
+.mini-gauge .pair { gap: 2px; white-space: nowrap; }
+.mini-gauge .pair:first-child > span { color: var(--ink); font-weight: 600; }
+.mini-gauge .reading-note { font-size: 11px; line-height: 14px; }
 .mini .notice { color: var(--warn); }
 .machine-tip {
   position: absolute; z-index: 6; top: 0; left: var(--inset); width: 275px; display: grid;
@@ -306,16 +307,14 @@
 @media (min-width: 561px) {
   .mini:is(:hover, :focus-visible) + .machine-tip { visibility: visible; transition: visibility 0s .35s; }
 }
-.lane .plot { align-self: center; }
+.lane .plot { align-self: start; }
 @container (max-width: 905px) {
-  #tracks .mini { margin-right: 10px; font-size: 11px; }
+  #tracks .mini { margin-right: 8px; font-size: 11px; }
   .mini-head { gap: 4px; }
   .mini-head > b { font-size: 13px; }
 }
 @media (max-width: 560px) {
-  #tracks .mini { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 8px; gap: 5px 18px; }
+  #tracks .mini { margin: 0 0 8px; gap: 5px 18px; }
   .mini-head, .mini .notice { grid-column: 1 / -1; }
-  .mini .processors { margin: 0; }
-  .mini > .mini-gauge { margin: 0; }
-  .mini .processors, .mini > .mini-gauge { grid-row: 2; }
+  #tracks .mini { grid-template-columns: repeat(auto-fit, minmax(min(142px, 100%), 1fr)); }
 }

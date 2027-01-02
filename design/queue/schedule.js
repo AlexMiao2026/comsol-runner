@@ -122,26 +122,36 @@
   const bold = text => el("b", null, text);
 
   function miniature(m, data) {
-    const { cpu, gpu, ram, disk, commit } = data;
+    const { cpu, gpu, ram, disk } = data;
     const closed = closedText(m);
     const pair = (label, value) => span([span(label), bold(value)], "pair");
-    const gauge = (label, value, kind) => span([pair(label, value), meter(kind, value)], "mini-gauge");
+    const gauge = (label, value, kind, fill, caption, level) => {
+      const [text, tone] = panel.pressure[level] || ["—", ""];
+      return span([pair(label, value), meter(kind, fill),
+        span([caption, span(text, tone)], "pair reading-note")], "mini-gauge " + kind);
+    };
     const head = span([machineIcon(m), bold(m.name), span(closed ? "Paused" : "Ready", closed ? "signal warn" : "signal good")], "mini-head");
     if (closed) {
       setText(head.lastChild, !m.online ? "Offline" : m.paused ? "Paused" : m.stopping ? "Stopping" : "Low disk");
     }
     if (!m.online) return [head, span(closed, "notice")];
+    const load = sample => !sample ? null : sample.percent >= 90 ? "hold" : "normal";
+    const system = panel.liveSample(m.cpuLoad);
+    const used = system ? (system.percent * m.cores / 100).toFixed(1) : "—";
+    const commit = panel.liveSample(m.commit);
+    const usedPercent = (free, total) => total ? 100 * (1 - free / total) + "%" : "—";
     return [head,
-      pair("Job cores", m.booked + " / " + m.coreLimit),
-      span([gauge("CPU", cpu, "cpu"), m.gpu && gauge("GPU", gpu, "gpu")], "processors"),
-      span([pair(["RAM ", bold(ram.percent)], ram.usage), meter("ram", ram.percent)], "mini-gauge"),
-      pair("RAM pressure", span(ram.level || "—", ram.tone)),
-      pair("Disk free", disk),
-      windows(m) && pair("Commit free", span(commit, m.commit && m.commit.pressure !== "normal" ? "warn" : ""))
+      gauge("CPU " + cpu, used + " / " + m.cores + " cores", "cpu", cpu, m.booked + " booked", load(system)),
+      gauge("RAM", ram.usage, "ram", ram.percent, "RAM pressure", panel.liveSample(m.ram)?.pressure),
+      gauge("Disk free", disk, "disk", usedPercent(m.disk, m.diskTotal), "Disk pressure",
+        !m.diskTotal ? null : m.disk < m.diskKeep ? "hold" : "normal"),
+      m.gpu && gauge("GPU", gpu, "gpu", gpu, "GPU pressure", load(panel.liveSample(m.gpuLoad))),
+      windows(m) && gauge("Commit free", commit ? gb(commit.freeMb / 1024) : "—", "commit",
+        usedPercent(commit?.freeMb, commit?.limitMb), "Commit pressure", commit?.pressure)
     ];
   }
 
-  function detail(m) {
+  function detail(m, label) {
     const record = m.recording;
     const specs = panel.listed([m.chip, m.cores + " cores", m.gpu?.name, m.system]);
     const title = span([bold(m.name), span("COMSOL " + m.version)], "pair");
@@ -151,6 +161,8 @@
       span([span("In use"), span("Jobs"), span("Others"), span("Job limit"),
         span("Cores"), bold(fixed(m.use.cores)), bold(fixed(m.others.cores)), bold(m.coreLimit),
         span("RAM"), bold(gb(m.use.memory)), bold(gb(m.others.memory)), bold(gb(m.memoryLimit))], "breakdown"),
+      span([span("Booked by jobs"), bold(m.booked + " / " + m.coreLimit + " cores")], "pair"),
+      ...Array.from(label.querySelectorAll(".mini-gauge[hidden] .reading-note"), note => note.cloneNode(true)),
       span([span("Disk free"), bold(gb(m.disk) + " of " + gb(m.diskTotal))], "pair"),
       m.commit && span([span("Commit free"), bold(gb(m.commit.freeMb / 1024) + " of " + gb(m.commit.limitMb / 1024))], "pair"),
       span([span("Memory recording"), bold(record.enabled ? "Every " + record.interval + " s" : "Paused")], "pair")
@@ -162,8 +174,8 @@
     const tip = el("span", { class: "machine-tip", role: "tooltip", id: "tip-" + id });
     label.setAttribute("aria-describedby", tip.id);
     let current;
-    const describe = () => redraw(tip, [label.drawn, current.memoryLimit, current.use, current.others, current.recording],
-      () => detail(current));
+    const describe = () => redraw(tip, [label.drawn, label.dataset.visible, current.memoryLimit, current.use, current.others, current.recording],
+      () => detail(current, label));
     label.onkeydown = e => { if (e.key === "Escape") tip.hidden = true; };
     label.onpointerenter = label.onfocus = () => {
       tip.hidden = false;
@@ -175,7 +187,7 @@
     const bars = el("div");
     const memory = queue.memoryStrip();
     const divider = el("div", { class: "lane-divider", role: "separator", tabIndex: 0,
-      "aria-orientation": "horizontal", title: "Drag to resize. Double-click to reset." });
+      "aria-orientation": "horizontal", title: "Drag to resize this computer. Hold Shift to resize together. Double-click to reset." });
     const plot = el("div", { class: "plot", role: "group" }, grid, progress, next, bars);
     return {
       node: el("div", { class: "lane" }, label, tip, plot, memory.label, memory.strip, divider),
@@ -192,9 +204,10 @@
           redraw(label, [lane.name], () => span([machineIcon(lane), bold(lane.name)], "mini-head"));
         } else {
           const data = readings(lane);
-          redraw(label, [lane.name, lane.online, closedText(lane), lane.booked, lane.coreLimit, data, lane.commit?.pressure],
+          redraw(label, [lane.name, lane.online, closedText(lane), lane.booked, lane.coreLimit, lane.cores,
+            data, panel.liveSample(lane.cpuLoad)?.percent, panel.liveSample(lane.gpuLoad)?.percent,
+            lane.disk, lane.diskTotal, lane.diskKeep, panel.liveSample(lane.commit)?.pressure],
             () => miniature(lane, data));
-          if (label.matches(":hover, :focus-visible")) describe();
         }
         plot.style.setProperty("--count", lane.rows);
         plot.setAttribute("aria-label", "Runs on " + lane.name);
@@ -205,6 +218,10 @@
         ]);
       },
       resize(data, height) {
+        const visible = Math.floor((height - 18) / 41);
+        label.dataset.visible = visible;
+        label.querySelectorAll(".mini-gauge").forEach((field, index) => { field.hidden = index >= visible; });
+        if (!label.disabled && label.matches(":hover, :focus-visible")) describe();
         const lane = { ...data, core: height / Math.max(1, data.rows), clips: [...data.clips] };
         plot.style.setProperty("--core", lane.core + "px");
         for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;

@@ -10,10 +10,10 @@ pub use memory::{RamReading, ram};
 pub use resources::{ResourceUsage, UsageRow, resources};
 
 use crate::PageName;
-use comsolq_shared::settings::{self, Machine};
-pub(crate) use comsolq_shared::settings::{HelperState, Ram, Sample};
+use comsolq_shared::settings;
+pub(crate) use comsolq_shared::settings::{HelperState, Machine, Ram, Sample};
 #[cfg(test)]
-pub(crate) use comsolq_shared::settings::{Pressure, Utilization};
+pub(crate) use comsolq_shared::settings::{Commit, Pressure, Utilization};
 use comsolq_shared::{Request, State, work};
 use serde::Serialize;
 

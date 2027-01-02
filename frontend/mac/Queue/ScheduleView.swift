@@ -77,8 +77,9 @@ struct ScheduleView: View {
 
     private func computer(_ lane: Lane, step: CGFloat) -> some View {
         VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                title(lane).frame(width: labelWidth, alignment: .leading).zIndex(1)
+            HStack(alignment: .top, spacing: 0) {
+                title(lane, height: Int((step * CGFloat(lane.rows)).rounded()))
+                    .frame(width: labelWidth, alignment: .topLeading).zIndex(1)
                 HStack(alignment: .top, spacing: 0) {
                     Spacer().frame(width: labelGap)
                     track(lane, step: step)
@@ -162,15 +163,15 @@ struct ScheduleView: View {
         .accessibilityLabel(sample.about)
     }
 
-    @ViewBuilder private func title(_ lane: Lane) -> some View {
+    @ViewBuilder private func title(_ lane: Lane, height: Int) -> some View {
         if let id = lane.settings {
             Button { act(.openSettings(machine: id)) } label: {
-                ComputerSummary(lane: lane).contentShape(.rect)
+                ComputerSummary(lane: lane, height: height).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Open \(lane.name) settings")
         } else {
-            ComputerSummary(lane: lane)
+            ComputerSummary(lane: lane, height: height)
         }
     }
 
