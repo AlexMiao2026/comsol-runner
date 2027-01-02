@@ -59,6 +59,7 @@ fn python_reports_follow_the_verified_connection_and_keep_their_receipt_time() -
         stop: mpsc::channel().0,
         link,
         last: None,
+        core_groups: Vec::new(),
         python: None,
         connecting: false,
     };

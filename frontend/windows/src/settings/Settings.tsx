@@ -212,7 +212,7 @@ function Resources({ card }: { card: Card }) {
   return (
     <section className="part limits" style={{
       "--physical": (100 * card.physicalFraction) + "%", "--used": card.bookedFraction,
-      "--first": (100 * coreBands[0].cores / coreGauge.most) + "%",
+      "--first": (100 * (coreBands[0]?.cores ?? coreGauge.most) / coreGauge.most) + "%",
     } as CSSProperties}>
       <h3>Resource limits</h3>
       <Limit machine={machine} gauge={coreGauge} kind="cpu"
