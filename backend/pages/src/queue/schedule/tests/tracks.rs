@@ -136,7 +136,7 @@ fn an_offline_job_stops_at_its_last_report_and_becomes_live_again_in_place() {
     assert!(filtered.active.is_empty() && filtered.schedule.lanes[remote].clips.is_empty());
     state.machines[remote].online = true;
     let restored = page.view(&state);
-    assert_eq!(restored.active[0].status, "Running");
+    assert_eq!(restored.active[0].status, "Solving");
     assert!(!restored.active[0].last_seen);
     assert_eq!(restored.counts[0].jobs, 1);
     assert_eq!(bands(&restored.schedule, &id), bands(&connected.schedule, &id));

@@ -36,6 +36,9 @@ pub struct Logs {
 pub struct Progress {
     pub lines: u64,
     pub started: bool,
+    /// Local operation percentages reset repeatedly before the first solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modeling: Option<String>,
     pub done: u32,
     pub total: Option<u32>,
     pub elements: Option<u64>,
@@ -262,6 +265,7 @@ impl Progress {
             self.in_iterations = false;
             self.ramp = header.contains("Time-Dependent Solver");
             self.load_percent = 0;
+            self.modeling = None;
             self.started |= self.in_solver;
             if self.in_solver && matches!(self.kind.as_str(), "load" | "eigen") {
                 self.begin_step();
@@ -277,6 +281,20 @@ impl Progress {
         } else if line.starts_with("Continuation parameter ") && !line.starts_with("Continuation parameter stepsize") {
             self.ramp = true;
         } else if let Some((_, rest)) = line.split_once("Current Progress:") {
+            if !self.started
+                && let Some((_, operation)) = rest.split_once("% - ")
+            {
+                let label = match operation.trim() {
+                    "Updating selections" => Some("Updating selections"),
+                    "Form Union" => Some("Forming geometry"),
+                    "Generating equations" => Some("Generating equations"),
+                    op if op.starts_with("Compile Equations") => Some("Compiling equations"),
+                    op if op.starts_with("Dependent Variables") => Some("Setting variables"),
+                    op if op.contains("mesh") || op.contains("Mesh") => Some("Building the mesh"),
+                    _ => None,
+                };
+                self.modeling = label.map(str::to_owned);
+            }
             if let Some(pct) = first_number::<u8>(rest) {
                 self.load_percent = self.load_percent.max(pct.min(100));
             }

@@ -218,6 +218,16 @@ queue --> management SSH --> helper: registration, capacity, forwarded commands 
 - Log data travels with worker reads. Each reader keeps up to 256 KiB per log for the current
   attempt. Windows receive byte offsets to refresh the selected log without broadcasting its text.
   Only the verified output transfer publishes the final files.
+- Bridge version 6 keeps JSON control messages and carries file blocks as bounded binary
+  attachments. A block holds at most 768 KiB of original bytes. The sender uses fast zlib
+  only when it saves at least 5%. Up to four requests are in flight per transfer. Upload
+  writes run in wire order, downloads commit in cursor order, and heartbeat processing stays independent.
+- A helper can reuse original input files from 256 KiB to 64 MiB by SHA-256 and size.
+  This 128 MiB memory cache is scoped to one queue registration and cleared on owner change.
+  Each hit goes through the same private staging and verification as an upload. The sender
+  keeps the original manifest digest and resumes from the receiver's confirmed cursor.
+- Startup timings use the queue's monotonic clock. Live stages and acknowledged upload bytes
+  are separate from solver progress. A confirmed remote start adds a timing summary to job history.
 
 - `bridge/` manages helper identity, connections and resource reports. `relay/` carries requests and
   replies in both directions. `gateway/` handles commands whose project files live on the helper.

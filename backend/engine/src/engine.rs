@@ -511,6 +511,7 @@ impl Engine {
             }
             self.recorder.observe(&mut self.state);
             self.plan_with_sizing();
+            self.workers.live.stages(&mut self.state);
             let recorded = self.journal.record(&mut self.db, &self.state)?;
             self.notice_due |= recorded || self.changed.jobs || self.changed.folders;
             self.changed = Changes::default();

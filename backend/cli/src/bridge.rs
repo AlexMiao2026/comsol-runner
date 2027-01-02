@@ -1,6 +1,6 @@
 //! An SSH session carries just the helper's messages. It never owns the helper process.
 
-use comsolq_shared::connection::{Connection, bridge_line, home};
+use comsolq_shared::connection::{Connection, bridge_frame, home};
 use comsolq_shared::settings::{Control, Pin, Request};
 use comsolq_shared::{Answer, Call, OWNER, starting};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -89,7 +89,7 @@ fn relay(
 
 fn copy(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut line = Vec::new();
-    while bridge_line(&mut input, &mut line)? {
+    while bridge_frame(&mut input, &mut line)?.is_some() {
         output.write_all(&line)?;
         output.flush()?;
     }
@@ -119,7 +119,7 @@ mod tests {
         let (first, line) = mpsc::channel();
         thread::spawn(move || {
             let mut bytes = Vec::new();
-            bridge_line(&mut BufReader::new(output), &mut bytes).unwrap();
+            bridge_frame(&mut BufReader::new(output), &mut bytes).unwrap();
             first.send(bytes).unwrap();
         });
         assert_eq!(line.recv_timeout(SILENCE).unwrap(), b"{\"hello\":1}\n");
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn complete_lines_are_unchanged() {
-        let bytes = b"{\"hello\":5}\n{\"body\":\"one\\ntwo\"}\n";
+        let bytes = b"{\"hello\":6}\n\0\0\0\0\x03\n\0\xff{\"body\":\"one\\ntwo\"}\n";
         let mut output = Vec::new();
         copy(&bytes[..], &mut output).unwrap();
         assert_eq!(output, bytes);
@@ -146,6 +146,9 @@ mod tests {
         let mut output = Vec::new();
         assert!(copy(&b"{}\n{\"id\":1}"[..], &mut output).is_err());
         assert!(copy(BufReader::new(io::repeat(b'x')), &mut output).is_err());
+        for bad in [&b"\0\0\0\0\x04\nx"[..], b"\0\xff\xff\xff\xff", b"\0\0\0\0\x01x"] {
+            assert!(copy(bad, &mut output).is_err());
+        }
         assert_eq!(output, b"{}\n");
     }
 }

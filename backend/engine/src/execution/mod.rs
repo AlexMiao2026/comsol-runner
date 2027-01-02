@@ -214,7 +214,10 @@ impl Workers {
         self.active.insert(attempt, active);
         let resume = spec.resume.is_some();
         let reading = self.live.register(&spec.id, self.active[&attempt].monitor.started);
-        let logs = reading.logs();
+        let activity = reading.activity();
+        if !resume {
+            activity.prepare();
+        }
         let sink = send.clone();
         let post = move |notice: Notice| {
             reading.observe(&notice.update, notice.observed_at);
@@ -229,7 +232,7 @@ impl Workers {
                         spec,
                         receive,
                         heard,
-                        logs,
+                        activity,
                         |issue| post(Notice::local(attempt, issue)),
                         |record, flush| remote::ingest(attempt, &group, record, flush, &post),
                     )
@@ -302,6 +305,12 @@ impl Workers {
                 }
             }
             let change = notice.apply(&tx, &mut monitor, active.stop.is_some(), current)?;
+            if monitor.remote
+                && matches!(notice.update, Update::Event(Event::Started { .. }))
+                && let Some(summary) = self.live.startup(&monitor.id, monitor.started)
+            {
+                record(&tx, &monitor.id, "stage", &format!("{} {summary}", monitor.id))?;
+            }
             changes.push(change);
         }
         tx.commit()?;

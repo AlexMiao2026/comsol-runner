@@ -1,23 +1,44 @@
-//! One frame per line in either direction. Size is checked before writing even the first byte.
+//! JSON messages with optional bounded binary attachments. Size is checked before writing even the first byte.
 
 use super::Error;
-use comsolq_shared::connection::{BRIDGE_LIMIT, bridge_line};
+use comsolq_shared::connection::{BLOCK_LIMIT, BRIDGE_LIMIT, bridge_frame};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use std::time::SystemTime;
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const PROGRAM: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Frame {
-    Hello { version: u32, program: String, replay: bool },
-    Ping { sent: i64 },
-    Pong { sent: i64, clock: i64 },
-    Call { id: u64, deadline: i64, method: String, body: Value },
-    Reply { id: u64, result: Result<Value, Error> },
+    Hello {
+        version: u32,
+        program: String,
+        replay: bool,
+    },
+    Ping {
+        sent: i64,
+    },
+    Pong {
+        sent: i64,
+        clock: i64,
+    },
+    Call {
+        id: u64,
+        deadline: i64,
+        method: String,
+        body: Value,
+        #[serde(skip)]
+        block: Option<Vec<u8>>,
+    },
+    Reply {
+        id: u64,
+        result: Result<Value, Error>,
+        #[serde(skip)]
+        block: Option<Vec<u8>>,
+    },
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -39,8 +60,19 @@ impl Frame {
     }
 
     pub(super) fn read(input: &mut impl BufRead, bytes: &mut Vec<u8>) -> Result<Self, Error> {
-        match bridge_line(input, bytes) {
-            Ok(true) => serde_json::from_slice(bytes).map_err(|_| Error::Invalid),
+        match bridge_frame(input, bytes) {
+            Ok(Some(offset)) => {
+                let mut message: Self = serde_json::from_slice(&bytes[offset..]).map_err(|_| Error::Invalid)?;
+                if offset > 0 {
+                    let data = bytes[5..offset].to_vec();
+                    match &mut message {
+                        Self::Call { method, block, .. } if method == "transfer.write" => *block = Some(data),
+                        Self::Reply { result: Ok(_), block, .. } => *block = Some(data),
+                        _ => return Err(Error::Invalid),
+                    }
+                }
+                Ok(message)
+            }
             Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(Error::Invalid),
             _ => Err(Error::Closed),
         }
@@ -48,6 +80,14 @@ impl Frame {
 
     pub(super) fn encode(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
         bytes.clear();
+        if let Self::Call { block: Some(data), .. } | Self::Reply { block: Some(data), .. } = self {
+            if !(1..=BLOCK_LIMIT).contains(&data.len()) {
+                return Err(Error::Invalid);
+            }
+            bytes.push(0);
+            bytes.extend((data.len() as u32).to_be_bytes());
+            bytes.extend(data);
+        }
         serde_json::to_writer(Limited(bytes), self).map_err(|_| Error::Invalid)?;
         bytes.push(b'\n');
         Ok(())

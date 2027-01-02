@@ -2,6 +2,7 @@
 use super::{Event, Update};
 use crate::queue::{BUILDING, COLLECTING};
 use crate::shared::{now, seconds};
+use comsolq_engine::runs::worker::remote::Activity;
 use comsolq_shared::queue::{InUse, Job, JobState};
 use comsolq_shared::{Answer, State, updates::Pulse};
 use std::collections::HashMap;
@@ -18,7 +19,9 @@ pub(super) struct Reading(Arc<Mutex<Snapshot>>);
 
 #[derive(Default)]
 struct Snapshot {
-    logs: comsolq_engine::runs::worker::remote::Tails,
+    activity: Activity,
+    launched: bool,
+    modeling: Option<String>,
     start: i64,
     done: u32,
     total: Option<u32>,
@@ -38,15 +41,54 @@ pub(crate) fn merge_progress(job: &mut Job, done: u32, total: Option<u32>, perce
     true
 }
 
+impl Snapshot {
+    fn stage(&self, job: &Job) -> Option<String> {
+        if job.state != JobState::Running
+            || job.paused
+            || job.stage == "Checking the files"
+            || job.stage == COLLECTING
+            || job.start != Some(seconds(self.start))
+        {
+            return None;
+        }
+        let stage = if self.collecting {
+            COLLECTING.into()
+        } else if self.solving {
+            String::new()
+        } else if let Some(label) = self.activity.label(job.is_python()) {
+            label
+        } else if self.launched && !job.is_python() {
+            self.modeling.clone().unwrap_or_else(|| BUILDING.into())
+        } else if self.launched {
+            String::new()
+        } else {
+            return None;
+        };
+        Some(stage)
+    }
+
+    fn apply_stage(&self, job: &mut Job) -> bool {
+        let Some(stage) = self.stage(job) else {
+            return false;
+        };
+        if stage == job.stage {
+            return false;
+        }
+        job.stage = stage;
+        true
+    }
+}
+
 impl Reading {
-    pub(super) fn logs(&self) -> comsolq_engine::runs::worker::remote::Tails {
-        self.0.lock().unwrap().logs.clone()
+    pub(super) fn activity(&self) -> Activity {
+        self.0.lock().unwrap().activity.clone()
     }
 
     pub(super) fn observe(&self, update: &Update, at: i64) {
         let mut s = self.0.lock().unwrap();
         match update {
             Update::Event(Event::Progress { progress, percent }) => {
+                s.modeling.clone_from(&progress.modeling);
                 s.solving |= progress.started || progress.all_done;
                 s.done = s.done.max(progress.done);
                 s.total = progress.total.or(s.total);
@@ -54,6 +96,10 @@ impl Reading {
             }
             Update::Event(Event::Usage(sample)) => {
                 s.usage = (!sample.unavailable).then(|| (at, sample.in_use()));
+            }
+            Update::Event(Event::Started { .. }) => {
+                s.activity.started();
+                s.launched = true;
             }
             Update::Event(Event::Collecting) => s.collecting = true,
             Update::Unconfirmed { .. } => s.usage = None,
@@ -67,20 +113,12 @@ impl Reading {
             return false;
         }
         let mut changed = merge_progress(job, s.done, s.total, s.percent);
-        let offsets = s.logs.offsets();
+        let offsets = s.activity.logs.offsets();
         if offsets != job.log_offsets {
             job.log_offsets = offsets;
             changed = true;
         }
-        if job.state == JobState::Running && !job.paused {
-            if s.collecting && (job.stage.is_empty() || job.stage == BUILDING) {
-                job.stage = COLLECTING.into();
-                changed = true;
-            } else if s.solving && job.stage == BUILDING {
-                job.stage.clear();
-                changed = true;
-            }
-        }
+        changed |= s.apply_stage(job);
         if let Some((time, usage)) = &s.usage
             && at.abs_diff(*time) < 10_000
             && job.in_use.as_ref() != Some(usage)
@@ -93,13 +131,35 @@ impl Reading {
 }
 
 impl Readings {
+    pub(super) fn startup(&self, id: &str, start: i64) -> Option<String> {
+        let reading = self.0.lock().unwrap().get(id).cloned()?;
+        let s = reading.0.lock().unwrap();
+        if s.start != start {
+            return None;
+        }
+        s.activity.summary()
+    }
+
+    pub(crate) fn stages(&self, state: &mut State) {
+        for job in state.jobs.iter_mut().filter(|j| j.is_active()) {
+            if let Some(label) = self.stage(job) {
+                job.stage = label;
+            }
+        }
+    }
+
+    pub(crate) fn stage(&self, job: &Job) -> Option<String> {
+        let reading = self.0.lock().unwrap().get(&job.id).cloned()?;
+        reading.0.lock().unwrap().stage(job)
+    }
+
     pub(crate) fn log(&self, id: &str, start: i64, count: u32) -> Option<Vec<String>> {
         let reading = self.0.lock().unwrap().get(id).cloned()?;
         let snapshot = reading.0.lock().unwrap();
         if snapshot.start != start {
             return None;
         }
-        let logs = snapshot.logs.clone();
+        let logs = snapshot.activity.logs.clone();
         drop(snapshot);
         (logs.offsets() != [0; 2]).then(|| logs.lines(count))
     }

@@ -85,9 +85,9 @@ impl Pair {
         let server = transfers.clone();
         let lose = Arc::new(AtomicBool::new(false));
         let lost = lose.clone();
-        let peer = Peer::accept(Socket::open(temp.path())?, true, move |_, m, b| {
+        let peer = Peer::accept_blocks(Socket::open(temp.path())?, true, move |_, m, b, block| {
             if m.starts_with("transfer.") {
-                return server.handle(m, b);
+                return server.handle(m, b, block);
             }
             let result = deliver(&server, m, b)?;
             if m == "gateway.publish" && lost.swap(false, Ordering::SeqCst) {

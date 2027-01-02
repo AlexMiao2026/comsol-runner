@@ -1,7 +1,11 @@
 //! A fresh sibling directory becomes visible under the requested name in one rename.
 
 use super::manifest::{Stamp, leaf, local, measure, open};
-use super::{CHUNK, Cursor, Manifest, token};
+use super::{
+    CHUNK, Cursor, Manifest,
+    cache::{self, InputCache},
+    token,
+};
 use crate::runs::worker::{check_folder, identity};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -53,6 +57,7 @@ fn publish(from: &Path, to: &Path) -> io::Result<()> {
 
 pub(super) struct Stage {
     pub cursor: Cursor,
+    pub(super) cache: Option<(InputCache, u64)>,
     parent: Id,
     destination: PathBuf,
     root: PathBuf,
@@ -86,6 +91,7 @@ impl Stage {
         let folders = BTreeMap::from([(root.clone(), folder_id(&root)?)]);
         Ok(Self {
             cursor: Cursor::default(),
+            cache: None,
             parent: id,
             destination: destination.into(),
             root,
@@ -142,11 +148,16 @@ impl Stage {
             let saved = open(path)?;
             let stamp = Stamp::of(&saved)?;
             // Hash the actual staged file, including blocks written before reconnecting.
-            if identity(&saved)? != *id || measure(&self.root, entry.path.clone())? != *entry {
+            let cache = self.cache.as_ref().filter(|_| cache::eligible(entry));
+            let mut copy = cache.map(|_| Vec::with_capacity(entry.bytes as usize));
+            if identity(&saved)? != *id || measure(&self.root, entry.path.clone(), copy.as_mut())? != *entry {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("The size or checksum of {} does not match.", entry.path),
                 ));
+            }
+            if let (Some((cache, epoch)), Some(bytes)) = (cache, copy) {
+                cache.remember(*epoch, &entry.sha256, bytes);
             }
             self.completed.push(stamp);
             self.cursor = Cursor { index: cursor.index + 1, offset: 0 };

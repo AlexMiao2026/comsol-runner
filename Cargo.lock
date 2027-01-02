@@ -692,6 +692,7 @@ dependencies = [
  "base64 0.22.1",
  "comsolq-shared",
  "csv",
+ "flate2",
  "getrandom 0.4.4",
  "glob",
  "libc",

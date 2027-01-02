@@ -1,4 +1,5 @@
 //! A disconnect leaves the attempt and its launch key intact.
+use super::activity::Phase;
 use super::link::Link;
 use super::{Batch, Control, End, Order, Prepared, Read, Record, Spec, Update, files, token};
 use crate::relay::{Error, Peer};
@@ -42,7 +43,7 @@ fn transfer_error(peer: &Peer, message: String) -> Failure {
 
 struct Follow<'a> {
     spec: &'a Spec,
-    logs: super::Tails,
+    activity: super::Activity,
     order: Order,
     controls: Receiver<Control>,
     pending: Vec<Control>,
@@ -113,13 +114,24 @@ impl Follow<'_> {
         if peer.replay() != self.order.replay {
             return Err(Failure::Refused(Error::Replay.to_string()));
         }
+        self.activity.enter(Phase::Check);
         let prepared: Prepared =
             call(peer, "worker.prepare", json!([self.order, self.possible_launch, self.identity]))?;
         self.possible_launch |= prepared.serial > 0;
         if let Some(upload) = prepared.upload {
-            transfer::push(peer, &upload, &self.spec.folder, &self.order.inputs)
-                .map_err(|e| transfer_error(peer, e))?;
+            transfer::push_with_progress(
+                peer,
+                &upload,
+                &self.spec.folder,
+                &self.order.inputs,
+                |sent, total, reused, payload| self.activity.upload(sent, total, reused, payload),
+            )
+            .map_err(|e| transfer_error(peer, e))?;
+        } else if !self.possible_launch {
+            let total = self.order.inputs.iter().map(|entry| entry.bytes).sum();
+            self.activity.upload(total, total, total, 0);
         }
+        self.activity.enter(Phase::Launch);
         // A timed-out command may still be in flight on the old bridge.
         self.serial = self.serial.max(prepared.serial);
         while self.receive() {
@@ -128,7 +140,7 @@ impl Follow<'_> {
                     self.serial.checked_add(1).ok_or_else(|| Failure::Refused("Too many controls.".into()))?;
             }
             let request = Read {
-                logs: self.logs.offsets(),
+                logs: self.activity.logs.offsets(),
                 key: self.order.key.clone(),
                 after: self.after,
                 serial: self.serial,
@@ -137,7 +149,7 @@ impl Follow<'_> {
             // The first read authorizes launch. A lost or refused reply proves nothing about the child.
             self.possible_launch = true;
             let reply: Batch = call(peer, "worker.read", json!(request))?;
-            self.logs.append(reply.logs).map_err(Failure::Refused)?;
+            self.activity.logs.append(reply.logs).map_err(Failure::Refused)?;
             self.pending.clear();
             let empty = reply.records.is_empty();
             let mut records = reply.records.into_iter().peekable();
@@ -184,7 +196,7 @@ pub fn run(
     spec: Spec,
     controls: Receiver<Control>,
     after: u64,
-    logs: super::Tails,
+    activity: super::Activity,
     mut report: impl FnMut(Update) -> bool,
     mut send: impl FnMut(Record, bool) -> bool,
 ) -> Result<(), RunError> {
@@ -196,7 +208,7 @@ pub fn run(
     let key = order.key.clone();
     let mut follow = Follow {
         spec: &spec,
-        logs,
+        activity,
         order,
         controls,
         pending,
@@ -209,6 +221,7 @@ pub fn run(
     let mut delay = Duration::from_secs(1);
     let mut reported = None;
     while follow.receive() {
+        follow.activity.enter(Phase::Connect);
         let committed = follow.after;
         let result = match link.open(&key) {
             Ok(Some(task)) => follow.session(&task.peer, &mut send),

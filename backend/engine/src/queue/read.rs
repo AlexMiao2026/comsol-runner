@@ -35,7 +35,7 @@ pub fn read(db: &Connection) -> Result<Queue> {
                 (SELECT count(*) FROM attempt WHERE job_id=j.id AND retry_error IS NOT NULL) AS retries_used,
                 a.machine_id, a.cores,
                 CASE WHEN a.ended_at IS NULL THEN coalesce(a.initial_memory_mb,a.memory_mb) ELSE a.memory_mb END AS memory_mb,
-                a.gpu, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
+                a.gpu, a.pid, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
                 (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY (w.code='memory') DESC,w.raised_at LIMIT 1) AS warning,
                 (SELECT max(m.sent_at) FROM message m WHERE m.submission_id = s.id AND m.kind = 'ended' AND m.withdrawn_at IS NULL) AS told_at
          FROM shown JOIN job j ON j.submission_id = shown.submission_id
@@ -139,6 +139,7 @@ fn job(row: &Row) -> Result<Job> {
             total: row.get("steps_total")?,
         },
         stage: match (state, &*text("stage")?) {
+            (JobState::Running, "start") if row.get::<_, Option<u32>>("pid")?.is_none() => "Preparing inputs".into(),
             (JobState::Running, "start") if !python => super::BUILDING.into(),
             (JobState::Running, "collect") => super::COLLECTING.into(),
             (JobState::Running, "check") => "Checking the files".into(),

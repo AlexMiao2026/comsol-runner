@@ -14,6 +14,7 @@ test-lab = []
 base64 = "0.22"
 comsolq-shared.workspace = true
 csv = "1"
+flate2 = "1"
 getrandom = "0.4"
 glob = "0.3"
 png = "0.18"

@@ -225,7 +225,7 @@ impl Helper {
             && state.upload.is_none()
             && !self.reuse_inputs(&order, &spec.folder)?
         {
-            state.upload = Some(self.transfers.incoming(&spec.folder, order.inputs).map_err(io::Error::other)?);
+            state.upload = Some(self.transfers.inputs(&spec.folder, order.inputs).map_err(io::Error::other)?);
         }
         Ok(Prepared { upload: state.upload.clone(), serial: state.saved.serial })
     }

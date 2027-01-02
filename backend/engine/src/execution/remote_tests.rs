@@ -24,11 +24,11 @@ fn register(db: &Connection) -> Result<()> {
 }
 
 fn pair(
-    handle: impl Fn(&Peer, &str, Value) -> std::result::Result<Value, String> + Send + Sync + 'static,
+    handle: impl Fn(&Peer, &str, Value, &mut Option<Vec<u8>>) -> std::result::Result<Value, String> + Send + Sync + 'static,
 ) -> Result<(Peer, Peer)> {
     let dir = tempfile::tempdir()?;
     let listener = Listener::bind(dir.path())?;
-    let incoming = thread::spawn(move || Peer::accept(listener.accept().unwrap(), true, handle).unwrap());
+    let incoming = thread::spawn(move || Peer::accept_blocks(listener.accept().unwrap(), true, handle).unwrap());
     let queue = Peer::accept(Socket::open(dir.path())?, true, |_, _, _| Err("Unexpected reverse call.".into()))?;
     Ok((queue, incoming.join().unwrap()))
 }
@@ -76,7 +76,7 @@ fn telemetry_uses_helper_capacity_and_commit_and_clears_stale_samples() -> Resul
     let mut state = state(&db, &computer)?;
     state.now = 21.;
     state.machines[1].last_seen = 20.75;
-    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let (peer, _other) = pair(|_, _, _, _| Err("No commands expected.".into()))?;
     let mut workers = Workers::default();
     link(&mut workers, Some(peer.clone()))?;
     workers.samples.get_mut("lab").unwrap().commit_free_mb = Some(1024);
@@ -113,7 +113,7 @@ fn unregistered_offline_stale_and_wrong_mode_cannot_reserve() -> Result<()> {
         workers.start(db, state, inputs, &request(), |_| panic!("Unexpected worker."))
     };
     assert!(!start(&mut workers, &mut db, &state, &inputs())?);
-    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let (peer, _other) = pair(|_, _, _, _| Err("No commands expected.".into()))?;
     let link = link(&mut workers, Some(peer.clone()))?;
     assert!(!start(&mut workers, &mut db, &state, &inputs())?);
     register(&db)?;
@@ -142,7 +142,7 @@ fn replay_preview_uses_verified_helper_limits() -> Result<()> {
     let computer = settings::Computer::read()?;
     let mut state = state(&db, &computer)?;
     let mut workers = Workers::default();
-    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let (peer, _other) = pair(|_, _, _, _| Err("No commands expected.".into()))?;
     link(&mut workers, Some(peer.clone()))?;
     let mut live = inputs();
     let preview = |inputs: &Inputs, state: &State| -> Result<String> {
@@ -230,7 +230,7 @@ fn helper_commit_memory_and_preemption_stay_on_their_machine() -> Result<()> {
     register(&db)?;
     let run = launch::reserve(&mut db, &request(), "Free.", None, None, Some("lab"))?.unwrap();
     let mut workers = Workers::default();
-    let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+    let (peer, _other) = pair(|_, _, _, _| Err("No commands expected.".into()))?;
     link(&mut workers, Some(peer.clone()))?;
     let (controls, remote) = mpsc::channel();
     let mut monitor = run.monitor;
@@ -344,9 +344,9 @@ fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Resul
         let transfers = transfers.clone();
         let server = server.clone();
         let ack = ack.clone();
-        pair(move |peer, method, data| {
+        pair(move |peer, method, data, block| {
             if method.starts_with("transfer.") {
-                return transfers.handle(method, data);
+                return transfers.handle(method, data, block);
             }
             let result = server.handle(peer, method, data.clone())?;
             if method == "worker.ack" {
@@ -483,8 +483,12 @@ fn replay_refused_stop_keeps_the_same_worker_and_booking() -> Result<()> {
     let (mut db, _) = replay_job(&tmp, b"//RUN kind sweep\n//RUN out force.csv\n//REPLAY slow\n")?;
     let transfers = Transfers::default();
     let server = Server::new(tmp.path().join("helper"), Default::default(), transfers.clone())?;
-    let (peer, _other) = pair(move |peer, method, data| {
-        if method.starts_with("transfer.") { transfers.handle(method, data) } else { server.handle(peer, method, data) }
+    let (peer, _other) = pair(move |peer, method, data, block| {
+        if method.starts_with("transfer.") {
+            transfers.handle(method, data, block)
+        } else {
+            server.handle(peer, method, data)
+        }
     })?;
     let mut workers = Workers::default();
     link(&mut workers, Some(peer.clone()))?;
@@ -562,7 +566,7 @@ fn commit_and_joint_pressure_leave_in_budget_runs_alone() -> Result<()> {
         add_helper(&db)?;
         register(&db)?;
         let run = launch::reserve(&mut db, &request(), "Free.", None, None, Some("lab"))?.unwrap();
-        let (peer, _other) = pair(|_, _, _| Err("No commands expected.".into()))?;
+        let (peer, _other) = pair(|_, _, _, _| Err("No commands expected.".into()))?;
         let mut workers = Workers::default();
         link(&mut workers, Some(peer.clone()))?;
         let (controls, receive) = mpsc::channel();

@@ -351,6 +351,8 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
     let status = match current.state {
         _ if seen.is_some() => "Last seen",
         JobState::Stopping => "Stopping",
+        JobState::Running if !entry.is_batch() && !current.stage.is_empty() => current.stage.as_str(),
+        JobState::Running if !entry.is_batch() && !current.is_python() => "Solving",
         _ => entry.look().label(),
     };
     Row {
@@ -504,7 +506,11 @@ fn progress_of_job(state: &State, job: &Job) -> Progress {
     let (text, more) = time(state, job);
     Progress {
         parts: vec![Part { look: Look::of(job), runs: 1, percent: job.percent }],
-        percent: if job.is_active() { format!("{}%", job.percent) } else { String::new() },
+        percent: if job.is_active() && (job.stage.is_empty() || job.percent > 0) {
+            format!("{}%", job.percent)
+        } else {
+            String::new()
+        },
         text,
         more,
         remark: remark(job),

@@ -151,9 +151,9 @@ fn python_inputs_cannot_satisfy_a_pattern_and_empty_outputs_fail() -> Result {
 
 fn pair(server: Server, transfers: Transfers, conflict: Option<PathBuf>) -> (Peer, Peer) {
     let conflict = std::sync::Mutex::new(conflict);
-    Peer::pair(
+    Peer::pair_blocks(
         |_, _, _| Err("Unexpected reverse call.".into()),
-        move |peer, method, data| {
+        move |peer, method, data, block| {
             // Race creation of the private download folder once, before the first block.
             if method == "transfer.open"
                 && let Some(path) = conflict.lock().unwrap().take()
@@ -161,7 +161,7 @@ fn pair(server: Server, transfers: Transfers, conflict: Option<PathBuf>) -> (Pee
                 fs::write(path, "keep me").unwrap();
             }
             if method.starts_with("transfer.") {
-                transfers.handle(method, data)
+                transfers.handle(method, data, block)
             } else {
                 server.handle(peer, method, data)
             }
@@ -290,11 +290,11 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     assert!(next.call("worker.prepare", json!([invalid, false, null]), Duration::from_secs(2)).is_err());
     let current = link.clone();
     let replace = next.clone();
-    let (first, _old) = Peer::pair(
+    let (first, _old) = Peer::pair_blocks(
         |_, _, _| Err("No reverse calls.".into()),
-        move |peer, method, data| {
+        move |peer, method, data, block| {
             if method.starts_with("transfer.") {
-                return transfers.handle(method, data);
+                return transfers.handle(method, data, block);
             }
             let answer = server.handle(peer, method, data)?;
             if method == "worker.read" {
@@ -313,7 +313,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         spec.clone(),
         rx,
         0,
-        Tails::default(),
+        Activity::default(),
         |issue| {
             let Update::DeliveryBlocked(error) = issue else { panic!("{issue:?}") };
             assert!(error.contains("already exists"), "{error}");
@@ -351,7 +351,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     // The queue published its files but restarted before committing the end.
     let (_tx, rx) = channel();
     let mut repeated = 0;
-    let recovered = Tails::default();
+    let recovered = Activity::default();
     run(
         &link,
         spec.clone(),
@@ -369,7 +369,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     assert_eq!(repeated, 1);
     let archived = super::super::log_lines(&spec.category("logs"), 20)?;
     assert!(!archived.is_empty());
-    assert_eq!(recovered.lines(20), archived);
+    assert_eq!(recovered.logs.lines(20), archived);
     let bytes = fs::read(&copy)?;
     fs::write(&copy, "changed")?;
     assert!(ack(&next, &spec.group, last.sequence).is_err());
@@ -426,7 +426,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
         spec.clone(),
         rx,
         1,
-        Tails::default(),
+        Activity::default(),
         |e| panic!("{e:?}"),
         |record, _| {
             match record.update {
@@ -471,7 +471,7 @@ fn replay_only_a_fresh_prepare_refusal_can_end_an_attempt() -> Result {
             spec.clone(),
             rx,
             0,
-            Tails::default(),
+            Activity::default(),
             |issue| {
                 issues.push(issue);
                 false
@@ -516,7 +516,7 @@ fn replay_force_stop_reaches_a_worker_after_an_ordinary_stop_failed() -> Result 
         spec.clone(),
         rx,
         0,
-        Tails::default(),
+        Activity::default(),
         |issue| {
             let Update::Unconfirmed { reason, .. } = issue else { panic!("{issue:?}") };
             assert!(reason.contains("Cannot ask COMSOL to stop"), "{reason}");

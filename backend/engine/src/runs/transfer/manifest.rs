@@ -172,17 +172,27 @@ pub fn copy_stable(input: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn measure(root: &Path, name: String) -> io::Result<Entry> {
+pub(super) fn measure(root: &Path, name: String, copy: Option<&mut Vec<u8>>) -> io::Result<Entry> {
     let path = local(root, &name);
     let mut hash = Sha256::new();
-    let bytes = read_stable(&path, &name, |source| io::copy(source, &mut hash))?;
+    let bytes = read_stable(&path, &name, |source| {
+        if let Some(bytes) = copy {
+            // Limit allocation even if the staged file grew after its last write.
+            let limit = bytes.capacity() as u64;
+            source.take(limit).read_to_end(bytes)?;
+            hash.update(bytes.as_slice());
+            Ok(bytes.len() as u64)
+        } else {
+            io::copy(source, &mut hash)
+        }
+    })?;
     Ok(Entry { path: name, bytes, sha256: format!("{:x}", hash.finalize()) })
 }
 
 pub fn manifest(root: &Path, paths: Vec<String>) -> Result<Manifest, String> {
     names(paths.iter().map(String::as_str))?;
     check_folder(root).map_err(|e| e.to_string())?;
-    paths.into_iter().map(|name| measure(root, name).map_err(|e| e.to_string())).collect()
+    paths.into_iter().map(|name| measure(root, name, None).map_err(|e| e.to_string())).collect()
 }
 
 /// Verify only listed files. A job folder can also contain other runs.
@@ -190,7 +200,7 @@ pub fn verify(root: &Path, files: &Manifest) -> Result<(), String> {
     validate(files)?;
     check_folder(root).map_err(|e| e.to_string())?;
     for entry in files {
-        if measure(root, entry.path.clone()).map_err(|e| e.to_string())? != *entry {
+        if measure(root, entry.path.clone(), None).map_err(|e| e.to_string())? != *entry {
             return Err(format!("The size or checksum of {} does not match.", entry.path));
         }
     }

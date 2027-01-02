@@ -334,6 +334,7 @@ class Bridge(unittest.TestCase):
                 attempt = self.remote_running("J1")
                 live, = self.ask(self.queue, "show", "J1", "--log")["data"]["jobs"]
                 self.assertEqual(live["state"], "running")
+                self.assertTrue(any("payload bytes acknowledged" in event for event in live["events"]), live["events"])
                 self.assertIn("batch.log", live["log"])
                 self.assertTrue(any("Matrix factorization" in line for line in live["log"]))
 

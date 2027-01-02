@@ -1,13 +1,14 @@
 //! A helper owns the child. A connection only carries uploads, controls and journal reads.
 //! The queue acknowledges the last record separately, after committing the files and result.
 
+mod activity;
 mod client;
 mod files;
 mod journal;
 mod link;
 mod server;
 use super::tails;
-pub use tails::Tails;
+pub use activity::Activity;
 #[cfg(test)]
 mod tests;
 

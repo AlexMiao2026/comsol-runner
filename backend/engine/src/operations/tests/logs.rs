@@ -49,6 +49,21 @@ fn show_tails_the_real_log_files_and_follow_reports_tens() {
 }
 
 #[test]
+fn follow_shows_the_live_upload_separately_from_solver_progress() -> Result<()> {
+    let db = setup();
+    db.execute("UPDATE attempt SET percent=0,stage='start' WHERE job_id='J2.2'", [])?;
+    let mut state = State { jobs: crate::queue::read(&db)?.jobs, ..Default::default() };
+    state.jobs.iter_mut().find(|j| j.id == "J2.2").unwrap().stage = "Uploading 62%".into();
+    let shown = reports::show(&db, &["J2.2".into()], None, true, &state, &Default::default())?;
+    assert!(shown.message.ends_with("Uploading 62%"), "{}", shown.message);
+    let job = &shown.data["jobs"][0];
+    assert_eq!(job["stage"], "start");
+    assert_eq!(job["stageLabel"], "Uploading 62%");
+    assert_eq!(job["percent"], 0);
+    Ok(())
+}
+
+#[test]
 fn show_includes_live_commit_pressure_alongside_saved_warnings() -> Result<()> {
     let db = setup();
     let mut state = State { jobs: crate::queue::read(&db)?.jobs, ..Default::default() };

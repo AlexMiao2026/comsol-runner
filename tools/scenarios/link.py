@@ -32,7 +32,18 @@ def relay(root):
 
     def copy(reader, writer, from_queue):
         try:
-            for line in reader:
+            while prefix := reader.read(1):
+                attachment = b""
+                if prefix == b"\0":
+                    size = reader.read(4)
+                    length = int.from_bytes(size, "big")
+                    if len(size) != 4 or not 0 < length <= 768 * 1024 + 1:
+                        break
+                    attachment = prefix + size + reader.read(length)
+                    prefix = b""
+                line = prefix + reader.readline()
+                if not line.endswith(b"\n"):
+                    break
                 if offline.exists():
                     break
                 if (root / "drop-transfer").exists() or (root / "drop-reply").exists():
@@ -47,7 +58,7 @@ def relay(root):
                     if from_queue and frame.get("reply", {}).get("id") in pending and (root / "drop-reply").exists():
                         drop("reply")
                         break
-                writer.write(line)
+                writer.write(attachment + line)
                 writer.flush()
         except (BrokenPipeError, OSError):
             pass

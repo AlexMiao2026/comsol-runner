@@ -61,6 +61,7 @@ fn runs(memory: &Memory, entry: &Entry) -> Runs {
 
 fn tile_text(job: &Job) -> String {
     match (Look::of(job), job.start) {
+        (Look::Running, _) if job.percent == 0 && !job.stage.is_empty() => job.stage.clone(),
         (Look::Running, _) => format!("{}%", job.percent),
         (Look::Done, Some(start)) => words::span(job.ended_at.unwrap_or(start) - start),
         (Look::Waiting, _) => Look::Waiting.label().into(),

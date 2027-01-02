@@ -351,7 +351,7 @@ class Jobs(unittest.TestCase):
     def test_zero_exit_without_marker(self):
         (self.project / "TipSweep.java").write_bytes(b"//REPLAY no-marker\n" + SCRIPT)
         with self.running():
-            self.ask("submit", "TipSweep.java", *CPU)
+            self.ask("submit", "TipSweep.java", "--retries", "0", *CPU)
             end = self.ask("wait", "J1", "--for", "15s", code=1)
             self.assertIn("ALL DONE", end["message"])
             self.assertEqual(self.query("SELECT exit_code FROM attempt"), [(0,)])

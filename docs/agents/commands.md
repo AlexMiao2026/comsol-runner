@@ -412,8 +412,16 @@ job numbers and actions. Each page keeps its own search.
 | `comsolq show J141` | state, percent, step, parameters, computer and why, memory, [checks](problems.md#warnings-while-a-job-runs), files, and what others did to it |
 | `comsolq show FN8.2.1` | inspect runs of an experiment. Use `FN8.2.1-W` for one computer. Use the exact J number to change a run. |
 | `comsolq show J141 --log` | also the last 40 lines of COMSOL's log and of the script's output; `--lines 200` for more |
-| `comsolq show J141 --follow` | one line per change of stage and per 10 %, until the job ends |
+| `comsolq show J141 --follow` | live startup stages, then each change of stage and each 10 % of solver progress until the job ends |
 | `comsolq show J142` | a batch with one line per run: number, script, parameters, state. With `--log` also the last lines of each failed run. |
+
+During startup, the live status shows input preparation, connection, upload and launch.
+An upload percentage measures acknowledged input bytes, including verified reused files.
+It does not advance solver progress. COMSOL can report several local percentages before
+its first solve. The window shows the current modeling operation instead of adding these
+percentages to the job. In a JSON job report, `stageLabel` gives the live text when available
+and `stage` keeps the machine-readable stage. A remote startup event records the elapsed
+time for each phase and the input, reused and acknowledged payload byte counts.
 
 With `--json`, each live run in `data.jobs` includes `editState` for [guarded edits](#set).
 When no computer fits, `why` gives the short reason and `holds` lists the choices checked.
@@ -829,7 +837,9 @@ setting and history stay intact.
 Use a trusted SSH alias such as `lab` with a verified host key and non-interactive login.
 The queue opens a management SSH connection and a separate SSH connection for each remote
 attempt. Each runs `.comsol-runner/bin/comsolq bridge` on the helper. Use matching runner versions.
-Running jobs send new log bytes on their own connections. The queue keeps the latest 256 KiB of
+Update the queue and helpers together for bridge protocol 6. Each connection carries
+binary file blocks, with compression when useful. Shared inputs are verified in a private
+folder for every attempt. Running jobs send new log bytes on their own connections. The queue keeps the latest 256 KiB of
 each log for `show --log` until the verified result files arrive. Set installation and storage paths from the queue
 computer. A helper must use the folders it reports.
 

@@ -294,13 +294,28 @@ pub fn show(
         let stage = r.get::<_, Option<String>>("stage")?.unwrap_or_default();
         let percent = if status == "done" { 100 } else { r.get::<_, Option<u8>>("percent")?.unwrap_or_default() };
         let mut job = details(r)?;
+        // Keep the command's stable stage code alongside the live display label.
+        let display = state
+            .jobs
+            .iter()
+            .find(|j| j.id == id && j.is_active())
+            .map(|j| {
+                let label = readings.stage(j).unwrap_or_else(|| j.stage.clone());
+                if label.is_empty() && !j.is_python() && stage == "run" { "Solving".into() } else { label }
+            })
+            .filter(|s| !s.is_empty());
+        job["stageLabel"] = json!(display);
         job["stage"] = json!(stage);
         job["percent"] = json!(percent);
         job["step"] =
             json!({"done":r.get::<_,Option<u32>>("steps_done")?,"total":r.get::<_,Option<u32>>("steps_total")?});
         pending |= job["endedAt"].is_null();
         if follow {
-            text.push(format!("{} {status} {stage} {}%", label(&job), percent / 10 * 10));
+            if let Some(stage) = display.as_ref().filter(|_| percent == 0) {
+                text.push(format!("{} {status} {stage}", label(&job)));
+            } else {
+                text.push(format!("{} {status} {stage} {}%", label(&job), percent / 10 * 10));
+            }
         } else {
             let live = state.jobs.iter().find(|j| j.id == id);
             if let Some(live) = live {
@@ -332,7 +347,11 @@ pub fn show(
             job["memoryFrom"] = json!(r.get::<_, Option<String>>("memory_from")?);
             let mut line = description(&job);
             if status == "running" || status == "stopping" {
-                line.push_str(&format!("  {stage} {percent}%"));
+                if let Some(label) = display.as_ref().filter(|_| percent == 0) {
+                    line.push_str(&format!("  {label}"));
+                } else {
+                    line.push_str(&format!("  {stage} {percent}%"));
+                }
                 if job["step"]["total"].is_number() {
                     line.push_str(&format!("  step {} of {}", job["step"]["done"], job["step"]["total"]));
                 }

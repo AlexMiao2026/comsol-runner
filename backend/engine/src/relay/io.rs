@@ -120,7 +120,7 @@ fn write(mut output: impl Write, messages: Receiver<Frame>, session: &Weak<Sessi
                     continue;
                 }
                 Frame::Reply { id, .. } => {
-                    if (Frame::Reply { id, result: Err(Error::Invalid) }).encode(&mut bytes).is_err() {
+                    if (Frame::Reply { id, result: Err(Error::Invalid), block: None }).encode(&mut bytes).is_err() {
                         break;
                     }
                 }
@@ -158,6 +158,9 @@ fn read(
     // Measure a round trip after startup. Time spent starting SSH would bias the clock difference.
     session.upgrade().ok_or(Error::Closed)?.ping()?;
     let mut workers = None;
+    // A transfer can have several outstanding writes. Preserve wire order on
+    // a single worker without blocking the reader, heartbeats or other RPCs.
+    let mut writes = Pool::new(1);
     let mut last_id = 0;
     loop {
         let frame = Frame::read(&mut input, &mut bytes)?;
@@ -173,18 +176,21 @@ fn read(
                 if workers.is_none() {
                     state.skew_ms = clock.saturating_sub(sent.midpoint(now_ms()));
                     drop(state);
-                    workers = Some(Pool::new());
+                    workers = Some(Pool::new(HANDLERS));
                     ready.try_send(Ok(())).map_err(|_| Error::Closed)?;
                 }
             }
-            Frame::Reply { id, result } if workers.is_some() => link.answer(id, result),
-            Frame::Call { id, deadline, method, body } if id > last_id => {
+            Frame::Reply { id, result, block } if workers.is_some() => {
+                link.answer(id, result.map(|value| (value, block)))
+            }
+            Frame::Call { id, deadline, method, body, block } if id > last_id => {
                 let pool = workers.as_mut().ok_or(Error::Invalid)?;
+                let pool = if method == "transfer.write" { &mut writes } else { pool };
                 last_id = id;
                 let deadline = deadline.saturating_sub(link.state.lock().unwrap().skew_ms);
-                match pool.send(session, &handle, Job { id, deadline, method, body }) {
-                    Err(TrySendError::Full(_)) => link.send(Frame::Reply { id, result: Err(Error::Busy) })?,
-                    Err(TrySendError::Disconnected(_)) => return Err(Error::Closed),
+                match pool.send(session, &handle, Job { id, deadline, method, body, block }) {
+                    Err(Error::Busy) => link.send(Frame::Reply { id, result: Err(Error::Busy), block: None })?,
+                    Err(error) => return Err(error),
                     Ok(()) => {}
                 }
             }
@@ -199,6 +205,7 @@ struct Job {
     deadline: i64,
     method: String,
     body: Value,
+    block: Option<Vec<u8>>,
 }
 
 // Task links normally have one caller. Grow the pool only for concurrent requests.
@@ -207,21 +214,26 @@ struct Pool {
     incoming: Arc<Mutex<Receiver<Job>>>,
     pending: Arc<AtomicUsize>,
     threads: usize,
+    limit: usize,
 }
 
 impl Pool {
-    fn new() -> Self {
+    fn new(limit: usize) -> Self {
         let (jobs, incoming) = mpsc::sync_channel(HANDLERS);
-        Self { jobs, incoming: Arc::new(Mutex::new(incoming)), pending: Arc::default(), threads: 0 }
+        Self { jobs, incoming: Arc::new(Mutex::new(incoming)), pending: Arc::default(), threads: 0, limit }
     }
 
-    fn send(&mut self, session: &Weak<Session>, handle: &Arc<Handler>, job: Job) -> Result<(), TrySendError<Job>> {
+    fn send(&mut self, session: &Weak<Session>, handle: &Arc<Handler>, job: Job) -> Result<(), Error> {
         let count = self.pending.fetch_add(1, Ordering::Relaxed) + 1;
-        if self.threads < HANDLERS && count > self.threads {
+        if self.threads < self.limit && count > self.threads {
             self.start(session, handle);
         }
-        self.jobs.try_send(job).inspect_err(|_| {
+        self.jobs.try_send(job).map_err(|error| {
             self.pending.fetch_sub(1, Ordering::Relaxed);
+            match error {
+                TrySendError::Full(_) => Error::Busy,
+                TrySendError::Disconnected(_) => Error::Closed,
+            }
         })
     }
 
@@ -234,7 +246,7 @@ impl Pool {
         thread::spawn(move || {
             loop {
                 let next = incoming.lock().unwrap().recv();
-                let Ok(Job { id, deadline, method, body }) = next else { break };
+                let Ok(Job { id, deadline, method, body, mut block }) = next else { break };
                 let Some(link) = session.upgrade() else { break };
                 let peer = Peer(link);
                 if !peer.alive() {
@@ -243,10 +255,11 @@ impl Pool {
                 let result = if deadline <= now_ms() {
                     Err(Error::Timeout)
                 } else {
-                    handle(&peer, &method, body).map_err(Error::Refused)
+                    handle(&peer, &method, body, &mut block).map_err(Error::Refused)
                 };
                 pending.fetch_sub(1, Ordering::Relaxed);
-                if peer.0.send(Frame::Reply { id, result }).is_err() {
+                let block = if result.is_ok() && method == "transfer.read" { block } else { None };
+                if peer.0.send(Frame::Reply { id, result, block }).is_err() {
                     peer.close();
                     break;
                 }

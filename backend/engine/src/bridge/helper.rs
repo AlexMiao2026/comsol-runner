@@ -78,7 +78,14 @@ struct Task {
 }
 
 impl Task {
-    fn request(&self, service: &Service, peer: &Peer, method: &str, body: Value) -> std::result::Result<Value, String> {
+    fn request(
+        &self,
+        service: &Service,
+        peer: &Peer,
+        method: &str,
+        body: Value,
+        block: &mut Option<Vec<u8>>,
+    ) -> std::result::Result<Value, String> {
         // A reconnect by the same queue keeps live attempts. A new owner fences old readers.
         if service.queue.lock().unwrap().as_ref().is_none_or(|(owner, _)| *owner != self.owner) {
             return Err("The queue changed.".into());
@@ -88,7 +95,7 @@ impl Task {
             if transfer.as_ref().is_none_or(|token| body["token"].as_str() != Some(token)) {
                 return Err("This transfer belongs to another attempt.".into());
             }
-            return service.transfers.handle(method, body);
+            return service.transfers.handle(method, body, block);
         }
         let (key, field) = match method {
             "worker.prepare" => (&body[0]["key"], "upload"),
@@ -230,12 +237,19 @@ impl Service {
         Ok(json!(Report { sample, python_environments }))
     }
 
-    fn handle(&self, session: &Session, peer: &Peer, method: &str, body: Value) -> std::result::Result<Value, String> {
+    fn handle(
+        &self,
+        session: &Session,
+        peer: &Peer,
+        method: &str,
+        body: Value,
+        block: &mut Option<Vec<u8>>,
+    ) -> std::result::Result<Value, String> {
         if !peer.alive() {
             return Err("The connection closed.".into());
         }
         if let Some(Role::Task(task)) = session.role.get() {
-            return task.request(self, peer, method, body);
+            return task.request(self, peer, method, body, block);
         }
         match method {
             "helper.info" => Ok(json!(self.helper)),
@@ -250,6 +264,9 @@ impl Service {
                 }
                 session.role.set(Role::Manager).map_err(|_| "Already attached.")?;
                 self.commands.lock().unwrap().stop = None;
+                if queue.as_ref().is_some_and(|(id, _)| *id != owner) {
+                    self.transfers.forget_inputs();
+                }
                 *queue = Some((owner, peer.clone()));
                 drop(queue);
                 self.usage(session)
@@ -276,7 +293,7 @@ impl Service {
                 }
                 commands.prepare(peer)
             }
-            m if m.starts_with("transfer.") => self.transfers.handle(m, body),
+            m if m.starts_with("transfer.") => self.transfers.handle(m, body, block),
             m if m.starts_with("gateway.") => crate::gateway::deliver(&self.transfers, m, body),
             "worker.ack" => self.server.handle(peer, method, body),
             _ => Err("Unknown helper request.".into()),
@@ -295,9 +312,11 @@ impl Service {
             }
             let service = self.clone();
             let session = Session::default();
-            if let Ok(peer) = Peer::accept(connection, self.helper.pin.replay, move |peer, method, body| {
-                service.handle(&session, peer, method, body)
-            }) {
+            if let Ok(peer) =
+                Peer::accept_blocks(connection, self.helper.pin.replay, move |peer, method, body, block| {
+                    service.handle(&session, peer, method, body, block)
+                })
+            {
                 connections.push(peer);
             }
         }
@@ -479,7 +498,7 @@ mod tests {
             transfers,
         };
         let session = Session::default();
-        let call = |method, body| service.handle(&session, &peer, method, body);
+        let call = |method, body| service.handle(&session, &peer, method, body, &mut None);
         let key = "A".repeat(32);
         assert!(call("helper.task", json!([pin, other, key])).is_err());
         assert!(call("helper.task", json!([pin, owner, "invalid"])).is_err());

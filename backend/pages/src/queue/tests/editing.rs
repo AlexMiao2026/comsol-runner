@@ -28,6 +28,13 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
     assert!(page.answered(&show, &measured(7.5)));
     assert_eq!(value(preview(&page.view(&state)), "Peak RAM"), Some("7.5 GB"));
     state.jobs[index].start = Some(state.now - 1.0);
+    state.jobs[index].percent = 0;
+    state.jobs[index].stage = "Uploading 62%".into();
+    let uploading = page.view(&state);
+    let row = uploading.active.iter().find(|row| row.id == "J141").unwrap();
+    assert_eq!(row.status, "Uploading 62%");
+    assert!(row.progress.percent.is_empty());
+    assert_eq!(value(preview(&uploading), "Progress"), Some("Uploading 62%"));
     state.jobs[index].stage = "Building the mesh".into();
     assert_eq!(request(page.refresh(&state)), show);
     let view = page.view(&state);

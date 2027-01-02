@@ -22,16 +22,32 @@ pub const SILENCE: Duration = Duration::from_secs(5);
 /// The bridge and the two engines use the same limit, including the final newline.
 pub const BRIDGE_LIMIT: usize = 16 * 1024 * 1024;
 
-/// Read one complete bridge frame. Never pass on the start of a broken request.
-pub fn bridge_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
-    line.clear();
-    if input.take(BRIDGE_LIMIT as u64).read_until(b'\n', line)? == 0 {
-        return Ok(false);
+pub const BLOCK_LIMIT: usize = 768 * 1024 + 1;
+
+/// Return the JSON offset in a complete frame. The optional prefix is NUL, a
+/// big-endian byte count and that many opaque bytes. Never forward a partial frame.
+pub fn bridge_frame(input: &mut impl BufRead, frame: &mut Vec<u8>) -> io::Result<Option<usize>> {
+    frame.clear();
+    if input.fill_buf()?.first() == Some(&0) {
+        let mut prefix = [0; 5];
+        input.read_exact(&mut prefix)?;
+        let len = u32::from_be_bytes(prefix[1..].try_into().unwrap()) as usize;
+        if !(1..=BLOCK_LIMIT).contains(&len) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid attachment length."));
+        }
+        frame.extend(prefix);
+        frame.resize(5 + len, 0);
+        input.read_exact(&mut frame[5..])?;
     }
-    if line.last() != Some(&b'\n') {
+    let offset = frame.len();
+    let n = input.take((BRIDGE_LIMIT - offset) as u64).read_until(b'\n', frame)?;
+    if n == 0 && offset == 0 {
+        return Ok(None);
+    }
+    if n == 0 || frame.last() != Some(&b'\n') {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "An incomplete or oversized bridge message."));
     }
-    Ok(true)
+    Ok(Some(offset))
 }
 
 /// The runner's own folder, with its database and its socket. Tests name another one in `COMSOLQ_HOME`.

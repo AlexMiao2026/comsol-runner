@@ -8,6 +8,22 @@ fn pulse(before: &State, after: &State) -> Answer {
 }
 
 #[test]
+fn startup_text_does_not_report_zero_solver_progress() {
+    let scope = Scope::parse(Args::new(vec![])).unwrap();
+    let mut state = example();
+    state.jobs.retain(|j| j.id == "J141");
+    state.jobs[0].stage = "Uploading 62%".into();
+    state.jobs[0].percent = 0;
+    let mut current = None;
+    let frame = update(&scope, &mut current, Answer::State(Box::new(state))).unwrap().unwrap();
+    let mut text = vec![];
+    write(&frame, &mut text, false).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    let row = text.lines().find(|line| line.contains("J141")).unwrap();
+    assert!(row.ends_with("Uploading 62%") && !row.contains("0%"), "{row}");
+}
+
+#[test]
 fn snapshot_then_only_changes_in_the_selected_project() {
     let scope = Scope::parse(Args::new(vec!["--project".into(), "fan-noise".into()])).unwrap();
     let mut current = None;

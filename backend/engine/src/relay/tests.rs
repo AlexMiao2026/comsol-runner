@@ -123,7 +123,7 @@ fn missing_greeting_is_timed_out_even_with_a_blocked_reader() {
         input,
         std::io::sink(),
         true,
-        Arc::new(echo),
+        Arc::new(|p, m, v, _| echo(p, m, v)),
         Box::new(move || {
             drop(writer);
             closed.send(()).unwrap();
@@ -178,11 +178,14 @@ fn stale_or_repeated_changes_cannot_run() {
     send_frame(&mut writer, Frame::Pong { sent, clock });
     let server = incoming.join().unwrap();
     assert!((server.skew_ms() - 20_000).abs() < 1_000);
-    let change = |id, deadline| Frame::Call { id, deadline, method: "change".into(), body: json!(id) };
+    let change = |id, deadline| Frame::Call { id, deadline, method: "change".into(), body: json!(id), block: None };
     send_frame(&mut writer, change(1, clock - 2_000));
-    assert!(matches!(Frame::read(&mut reader, &mut bytes), Ok(Frame::Reply { id: 1, result: Err(Error::Timeout) })));
+    assert!(matches!(
+        Frame::read(&mut reader, &mut bytes),
+        Ok(Frame::Reply { id: 1, result: Err(Error::Timeout), .. })
+    ));
     send_frame(&mut writer, change(2, clock + 5_000));
-    assert!(matches!(Frame::read(&mut reader, &mut bytes), Ok(Frame::Reply { id: 2, result: Ok(_) })));
+    assert!(matches!(Frame::read(&mut reader, &mut bytes), Ok(Frame::Reply { id: 2, result: Ok(_), .. })));
     send_frame(&mut writer, change(2, clock + 5_000));
     assert!(matches!(Frame::read(&mut reader, &mut bytes), Err(Error::Closed)));
     assert!(!server.alive());

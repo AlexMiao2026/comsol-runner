@@ -10,7 +10,10 @@ fn folder() -> (tempfile::TempDir, PathBuf) {
 
 fn pair(transfers: &Transfers) -> (Peer, Peer) {
     let server = transfers.clone();
-    Peer::pair(|_, _, _| Err("Unexpected reply.".into()), move |_, method, body| server.handle(method, body))
+    Peer::pair_blocks(
+        |_, _, _| Err("Unexpected reply.".into()),
+        move |_, method, body, block| server.handle(method, body, block),
+    )
 }
 
 fn entry(name: &str, bytes: &[u8]) -> Entry {
@@ -150,15 +153,17 @@ fn interrupted_push_resumes_at_the_last_complete_block() {
     let server = Transfers::default();
     let token = server.incoming(&path, files.clone()).unwrap();
     let (peer, _remote) = pair(&server);
-    let block = json!({
-        "token": token, "digest": digest(&files).unwrap(), "cursor": Cursor::default(),
-        "data": BASE64_STANDARD.encode(&bytes[..CHUNK as usize])
-    });
-    peer.call("transfer.write", block.clone(), TIMEOUT).unwrap();
+    let block = json!({"token": token, "digest": digest(&files).unwrap(), "cursor": Cursor::default()});
+    let send = |peer: &Peer| {
+        peer.begin("transfer.write", block.clone(), Some(encode(bytes[..CHUNK as usize].to_vec()).unwrap()), TIMEOUT)
+            .unwrap()
+            .value()
+    };
+    send(&peer).unwrap();
     peer.close();
     assert!(!path.exists());
     let (peer, _remote) = pair(&server);
-    assert!(peer.call("transfer.write", block, TIMEOUT).is_err());
+    assert!(send(&peer).is_err());
     push(&peer, &token, &root, &files).unwrap();
     verify(&path, &files).unwrap();
 }
@@ -198,13 +203,15 @@ fn refuses_unregistered_files_directions_and_changes_to_the_manifest() {
         json!({"token": token, "digest": digest, "cursor": {"index": 0, "offset": 1}}),
         json!({"token": "unknown", "digest": digest, "cursor": cursor}),
     ] {
-        assert!(server.handle("transfer.read", body).is_err());
+        assert!(server.handle("transfer.read", body, &mut None).is_err());
     }
     let (peer, _remote) = pair(&server);
     assert!(push(&peer, &token, &root, &files).is_err());
     assert!(pull(&peer, &token, &root.join("out"), &vec![entry("b", b"b")]).is_err());
     fs::rename(root.join("b"), root.join("a")).unwrap();
-    assert!(server.handle("transfer.read", json!({"token": token, "digest": digest, "cursor": cursor})).is_err());
+    assert!(
+        server.handle("transfer.read", json!({"token": token, "digest": digest, "cursor": cursor}), &mut None).is_err()
+    );
 }
 
 #[test]
@@ -301,4 +308,88 @@ fn links_and_nonlocal_roots_are_rejected() {
         assert!(manifest(&root.join("link"), vec![]).is_err());
         assert!(Stage::new(&root.join("link").join("out")).is_err());
     }
+}
+
+#[test]
+fn binary_blocks_bound_decompression_and_reject_truncated_or_trailing_bytes() {
+    let raw = vec![0, 255, 10, 13, 0];
+    assert_eq!(decode(encode(raw.clone()).unwrap()).unwrap(), raw);
+    let mut compressed = encode(vec![7; CHUNK as usize]).unwrap();
+    assert_eq!(compressed[0], 1);
+    assert!(compressed.len() < CHUNK as usize / 10);
+    assert_eq!(decode(compressed.clone()).unwrap(), vec![7; CHUNK as usize]);
+    compressed.push(0);
+    assert!(decode(compressed.clone()).is_err());
+    compressed.truncate(compressed.len() - 2);
+    assert!(decode(compressed).is_err());
+    assert!(decode(encode(vec![0; CHUNK as usize + 1]).unwrap()).is_err());
+    assert!(decode(vec![2]).is_err());
+}
+
+#[test]
+fn repeated_inputs_skip_only_verified_bytes_and_never_share_writable_files() {
+    let (_temp, root) = folder();
+    fs::create_dir(root.join("original")).unwrap();
+    fs::write(root.join("original/a"), b"input").unwrap();
+    let data = vec![42; CHUNK as usize * 5 + 7];
+    fs::write(root.join("original/b"), &data).unwrap();
+    let server = Transfers::default();
+    let (peer, _remote) = pair(&server);
+    let upload = |dest: &str| {
+        let files = manifest(&root, vec!["original/a".into(), "original/b".into()]).unwrap();
+        let target = root.join(dest);
+        let ticket = server.inputs(&target, files.clone()).unwrap();
+        let mut history = vec![];
+        push_with_progress(&peer, &ticket, &root, &files, |sent, total, reused, payload| {
+            history.push((sent, total, reused, payload))
+        })
+        .unwrap();
+        server.revoke(&ticket);
+        verify(&target, &files).unwrap();
+        assert!(history.windows(2).all(|w| w[1].0 >= w[0].0));
+        let &(sent, total, reused, _) = history.last().unwrap();
+        assert_eq!(sent, total);
+        (reused, history.iter().map(|v| v.3).sum::<u64>())
+    };
+    let cold = upload("cold");
+    assert_eq!(cold.0, 0);
+    assert!(cold.1 < data.len() as u64 / 10);
+    fs::write(root.join("cold/original/b"), "changed").unwrap();
+    fs::write(root.join("original/a"), "other").unwrap();
+    assert_eq!(upload("warm"), (data.len() as u64, 6));
+    assert_eq!(fs::read(root.join("cold/original/b")).unwrap(), b"changed");
+    server.forget_inputs();
+    assert_eq!(upload("reset").0, 0);
+    fs::write(root.join("original/b"), vec![43; data.len()]).unwrap();
+    assert_eq!(upload("different").0, 0);
+}
+
+#[test]
+fn the_window_can_queue_binary_writes_before_the_first_acknowledgement() {
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    let (peer, _remote) = Peer::pair_blocks(
+        |_, _, _| unreachable!(),
+        move |_, method, body, block| {
+            assert_eq!(method, "transfer.write");
+            let index = body.as_u64().unwrap() as u8;
+            assert_eq!(block.take(), Some(vec![index, 0, 10, 255]));
+            tx.send(index).unwrap();
+            if index == 0 {
+                gate.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(Value::Null)
+        },
+    );
+    let pending: Vec<_> = (0..WINDOW as u8)
+        .map(|i| peer.begin("transfer.write", json!(i), Some(vec![i, 0, 10, 255]), TIMEOUT).unwrap())
+        .collect();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+    release.send(()).unwrap();
+    for r in pending {
+        r.value().unwrap();
+    }
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), (1..WINDOW as u8).collect::<Vec<_>>());
 }

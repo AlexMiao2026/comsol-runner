@@ -48,8 +48,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-type Reply = Result<Value, Error>;
-type Handler = dyn Fn(&Peer, &str, Value) -> Result<Value, String> + Send + Sync;
+type Reply = Result<(Value, Option<Vec<u8>>), Error>;
+type Handler = dyn Fn(&Peer, &str, Value, &mut Option<Vec<u8>>) -> Result<Value, String> + Send + Sync;
 
 #[derive(Clone)]
 pub struct Peer(Arc<Session>);
@@ -116,7 +116,19 @@ impl Peer {
         handle: impl Fn(&Peer, &str, Value) -> Result<Value, String> + Send + Sync + 'static,
         interrupt: impl FnOnce() + Send + 'static,
     ) -> Result<Self, Error> {
-        io::start(reader, writer, replay, Arc::new(handle), Box::new(interrupt), SILENCE)
+        io::start(
+            reader,
+            writer,
+            replay,
+            Arc::new(move |peer, method, body, block| {
+                if block.is_some() {
+                    return Err("Unexpected attachment.".into());
+                }
+                handle(peer, method, body)
+            }),
+            Box::new(interrupt),
+            SILENCE,
+        )
     }
 
     /// The helper accepts this connection on the separate listener in its bridge folder.
@@ -127,6 +139,16 @@ impl Peer {
     ) -> Result<Self, Error> {
         let (reader, writer, close) = connection.split().map_err(|_| Error::Closed)?;
         Self::connect(reader, writer, replay, handle, close)
+    }
+
+    /// Only the endpoint that owns transfer tokens can read or return a file block.
+    pub fn accept_blocks(
+        connection: Connection,
+        replay: bool,
+        handle: impl Fn(&Peer, &str, Value, &mut Option<Vec<u8>>) -> Result<Value, String> + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        let (reader, writer, close) = connection.split().map_err(|_| Error::Closed)?;
+        io::start(reader, writer, replay, Arc::new(handle), Box::new(close), SILENCE)
     }
 
     pub fn close(&self) {
@@ -152,6 +174,16 @@ impl Peer {
 
     /// A timeout or disconnect may follow an already completed change. Never resend it here.
     pub fn call_checked(&self, method: &str, body: Value, timeout: Duration) -> Result<Value, Error> {
+        self.begin(method, body, None, timeout)?.value()
+    }
+
+    pub(crate) fn begin(
+        &self,
+        method: &str,
+        body: Value,
+        block: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<Pending, Error> {
         let start = Instant::now();
         if timeout.is_zero() {
             return Err(Error::Timeout);
@@ -169,18 +201,11 @@ impl Peer {
             }
             let id = state.next_id;
             state.next_id = id.checked_add(1).ok_or(Error::Invalid)?;
-            state.send(Frame::Call { id, deadline, method: method.into(), body })?;
+            state.send(Frame::Call { id, deadline, method: method.into(), body, block })?;
             state.waiting.insert(id, answer);
             id
         };
-        match reply.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Disconnected) => Err(Error::Closed),
-            Err(RecvTimeoutError::Timeout) => {
-                self.0.state.lock().unwrap().waiting.remove(&id);
-                Err(Error::Timeout)
-            }
-        }
+        Ok(Pending { peer: self.clone(), id, start, timeout, reply })
     }
 
     #[cfg(test)]
@@ -188,10 +213,56 @@ impl Peer {
         left: impl Fn(&Peer, &str, Value) -> Result<Value, String> + Send + Sync + 'static,
         right: impl Fn(&Peer, &str, Value) -> Result<Value, String> + Send + Sync + 'static,
     ) -> (Self, Self) {
+        Self::pair_blocks(left, move |peer, method, body, _| right(peer, method, body))
+    }
+
+    #[cfg(test)]
+    pub fn pair_blocks(
+        left: impl Fn(&Peer, &str, Value) -> Result<Value, String> + Send + Sync + 'static,
+        right: impl Fn(&Peer, &str, Value, &mut Option<Vec<u8>>) -> Result<Value, String> + Send + Sync + 'static,
+    ) -> (Self, Self) {
         let folder = tempfile::tempdir().unwrap();
         let listener = comsolq_shared::connection::Listener::bind(folder.path()).unwrap();
-        let incoming = std::thread::spawn(move || Self::accept(listener.accept().unwrap(), true, right).unwrap());
+        let incoming =
+            std::thread::spawn(move || Self::accept_blocks(listener.accept().unwrap(), true, right).unwrap());
         let outgoing = Self::accept(Connection::open(folder.path()).unwrap(), true, left).unwrap();
         (outgoing, incoming.join().unwrap())
+    }
+}
+
+/// Deadlines include time queued behind earlier requests. Dropping a pipeline
+/// removes all remaining waiters, even when the caller fails locally.
+pub(crate) struct Pending {
+    peer: Peer,
+    id: u64,
+    reply: mpsc::Receiver<Reply>,
+    start: Instant,
+    timeout: Duration,
+}
+
+impl Pending {
+    fn wait(&self) -> Reply {
+        self.reply.recv_timeout(self.timeout.saturating_sub(self.start.elapsed())).map_err(|error| match error {
+            RecvTimeoutError::Disconnected => Error::Closed,
+            RecvTimeoutError::Timeout => Error::Timeout,
+        })?
+    }
+    pub(crate) fn value(self) -> Result<Value, Error> {
+        match self.wait()? {
+            (value, None) => Ok(value),
+            _ => Err(Error::Invalid),
+        }
+    }
+    pub(crate) fn block(self) -> Result<Vec<u8>, Error> {
+        match self.wait()? {
+            (Value::Null, Some(data)) => Ok(data),
+            _ => Err(Error::Invalid),
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.peer.0.state.lock().unwrap().waiting.remove(&self.id);
     }
 }

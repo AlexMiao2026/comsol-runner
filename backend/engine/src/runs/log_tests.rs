@@ -62,6 +62,11 @@ fn stationary_progress_belongs_only_to_the_current_solve() {
     let mut p = Logs::new("load").progress;
     p.script("[steps] 2");
     p.batch("---------- Current Progress: 100 % - Updating selections");
+    assert_eq!(p.modeling.as_deref(), Some("Updating selections"));
+    assert_eq!(p.percent(0.1, None), Some(0));
+    p.batch("------ Current Progress: 60 % - Generating equations");
+    assert_eq!(p.modeling.as_deref(), Some("Generating equations"));
+    assert_eq!(p.percent(0.2, None), Some(0));
     p.batch("<---- Stationary Solver 1 in Study 1");
     assert_eq!(p.percent(1.0, None), Some(0));
     p.batch("---        Current Progress:  36 % - Matrix factorization");
