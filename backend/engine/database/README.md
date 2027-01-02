@@ -86,7 +86,7 @@ The file is `~/.comsol-runner/runner.db`. Once a day the engine writes a copy to
 `~/.comsol-runner/backup/` and keeps the last seven. It must not lie in a synchronised folder
 such as OneDrive, which could copy it half written.
 
-The engine saves a copy of a version 1 through 9 database in `backup/` before applying the remaining
+The engine saves a copy of a version 1 through 11 database in `backup/` before applying the remaining
 parts of `schema.sql` in one transaction. A job without checked inputs has no `job_input` row
 and cannot start. Version 3 records the RAM part of a Windows reservation separately from the
 total request. A refused allocation gives only a lower bound. A waiting job can fail without
@@ -105,7 +105,7 @@ An explicit stop cancels the retry. Imports can fill in missing computer details
 Version 7 adds `memory_sample`. The queue timestamps each helper report on arrival. It keeps 25 hours
 of observations, saving a batch every 30 seconds and on shutdown. An unexpected exit can lose the
 last batch. On each computer the chart keeps the most severe observation in each time interval,
-breaking ties by the highest share of RAM used. Windows pressure includes the commit limit.
+breaking ties by the highest share of RAM used. Historical pressure can include Windows Commit. New RAM samples use only physical RAM.
 
 Version 8 adds `watch_event`. The queue saves a snapshot at startup and appends changes to
 job status and progress even while no client is connected. The last 4,096 publications share
@@ -136,6 +136,9 @@ projects. It saves the input signature and full reply in `submission_receipt` in
 transaction as the jobs, even when every requested run already exists. A retry with the same
 files, parameters, targets and options gets that reply again, including after a restart or
 when using `--again`. A changed request needs a new key. Previews never reserve a key.
+
+Version 12 preserves each machine's booking budget and allows it to exceed installed RAM.
+It adds per-machine Hold, Freeze and Stop thresholds for system RAM use, defaulting to 90%, 95% and 97%.
 
 ## Tried out on 2026-12-22
 

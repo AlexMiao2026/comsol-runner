@@ -16,7 +16,7 @@ impl Engine {
             manifest_changed = true;
             self.refresh()?;
         }
-        if self.workers.protect(&mut self.db, &self.state, &self.inputs)? {
+        if self.workers.protect(&mut self.db, &self.state)? {
             self.changed.jobs = true;
             self.refresh()?;
         }
@@ -25,7 +25,6 @@ impl Engine {
         for handover in decisions.preemptions {
             self.changed.jobs |= self.workers.preempt(&mut self.db, &handover.cutoff, &handover.victims)?;
         }
-        self.workers.caps(&self.state, &self.inputs, &decisions.starts);
         if decisions.starts.iter().any(|s| s.gpu && self.state.machine(&s.machine).is_some_and(|m| m.address.is_none()))
         {
             self.computer.refresh_gpu();

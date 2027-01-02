@@ -533,3 +533,14 @@ ALTER TABLE attempt ADD COLUMN initial_memory_mb INTEGER CHECK (initial_memory_m
 ALTER TABLE attempt ADD COLUMN commit_cap_mb INTEGER CHECK (commit_cap_mb > 0);
 ALTER TABLE attempt ADD COLUMN commit_retry_mb INTEGER CHECK (commit_retry_mb > 0);
 PRAGMA user_version = 11;
+
+-- Upgrade from version 11
+-- Replace the column whose old CHECK bound the booking budget to physical RAM.
+ALTER TABLE machine ADD COLUMN budget_mb INTEGER NOT NULL DEFAULT 1024 CHECK (budget_mb BETWEEN 1 AND 4294967295);
+UPDATE machine SET budget_mb=memory_limit_mb;
+ALTER TABLE machine DROP COLUMN memory_limit_mb;
+ALTER TABLE machine RENAME COLUMN budget_mb TO memory_limit_mb;
+ALTER TABLE machine ADD COLUMN memory_hold_percent INTEGER NOT NULL DEFAULT 90 CHECK (memory_hold_percent BETWEEN 1 AND 98);
+ALTER TABLE machine ADD COLUMN memory_freeze_percent INTEGER NOT NULL DEFAULT 95 CHECK (memory_freeze_percent BETWEEN 2 AND 99);
+ALTER TABLE machine ADD COLUMN memory_stop_percent INTEGER NOT NULL DEFAULT 97 CHECK (memory_stop_percent BETWEEN 3 AND 100);
+PRAGMA user_version = 12;

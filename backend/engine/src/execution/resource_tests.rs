@@ -1,9 +1,6 @@
 use super::super::*;
 use crate::shared::{example, now};
-use comsolq_engine::{
-    memory::Room,
-    runs::{logs::Progress, worker::Sample},
-};
+use comsolq_engine::runs::{logs::Progress, worker::Sample};
 use std::time::{Duration, Instant};
 
 fn start(db: &mut Connection, gpu: bool) -> Result<Run> {
@@ -34,8 +31,20 @@ fn active(run: Run) -> (Active, mpsc::Receiver<Control>) {
     (Active { controls, keep: false, stop: None, monitor: run.monitor }, receive)
 }
 
-fn room() -> Room {
-    Room { here: 16, largest: 52, floor: 0, starts_here: 1 }
+fn readings(db: &Connection, used_mb: u32) -> Result<State> {
+    let mut state = State {
+        jobs: crate::queue::read(db)?.jobs,
+        machines: crate::settings::read(db, &crate::settings::Computer::read()?)?,
+        now: crate::shared::seconds(now()),
+        ..Default::default()
+    };
+    state.machines[0].ram = Some(comsolq_shared::settings::Ram {
+        at_ms: now(),
+        used_mb,
+        total_mb: 64000,
+        pressure: comsolq_engine::memory::pressure(f64::from(64000 - used_mb), 64000.),
+    });
+    Ok(state)
 }
 
 #[test]
@@ -53,8 +62,6 @@ fn requests_keep_gpu_commit_separate_and_recovery_retains_peaks() -> Result<()> 
         ..Sample::default()
     };
     a.monitor.usage(&mut db, attempt, &sample, card, Instant::now())?;
-    let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-    assert!(!a.evaluate(&mut db, attempt, &job, room(), false, true)?);
     assert!(rx.try_recv().is_err());
     let amounts = db.query_row(
         "SELECT memory_mb,request_mb,request_ram_mb,peak_gpu_memory_mb FROM attempt WHERE id=?",
@@ -69,30 +76,87 @@ fn requests_keep_gpu_commit_separate_and_recovery_retains_peaks() -> Result<()> 
 }
 
 #[test]
-fn oversized_notice_uses_only_the_physical_peak_and_original_limit() -> Result<()> {
-    for request_mb in [Some(62 * 1024), Some(12 * 1024), None] {
-        let mut db = database()?;
-        let run = start(&mut db, false)?;
-        let attempt = run.attempt;
-        let (mut active, rx) = active(run);
-        let sample = Sample { memory_mb: 54 * 1024, request_mb, ..Sample::default() };
-        active.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
-        let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-        assert!(active.evaluate(&mut db, attempt, &job, room(), false, true)?);
-        assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
-        db.execute("UPDATE machine SET memory_limit_mb=32768", [])?;
-        let end = Update::End(End { stopped: true, error: Some("hostile log".into()), ..End::default() });
-        events::save(&mut db, attempt, &end)?;
-        let mail: String = db.query_row("SELECT text FROM message WHERE kind='ended'", [], |r| r.get(0))?;
-        let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-        for text in [&mail, &job.error] {
-            assert!(text.contains("52 GB"), "{text}");
-            assert!(text.contains("Stage: start."), "{text}");
-            assert!(!text.contains("hostile") && !text.contains("limit_gb"));
-            assert!(!text.contains("requested"));
-            assert!(text.contains("at least 54 GB"));
-        }
-    }
+fn only_current_system_and_job_ram_overruns_together_allow_a_stop() -> Result<()> {
+    let mut db = database()?;
+    let run = start(&mut db, false)?;
+    let attempt = run.attempt;
+    let (a, rx) = active(run);
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, a);
+    let mut state = readings(&db, 34000)?;
+    let mut sample = Sample { memory_mb: 9216, reserved_mb: Some(12000), cap_mb: Some(12000), ..Default::default() };
+    let update = |workers: &mut Workers, db: &mut Connection, reading: &Sample| -> Result<()> {
+        workers.update(db, &Notice::local(attempt, Update::Event(Event::Usage(reading.clone()))))?;
+        Ok(())
+    };
+    update(&mut workers, &mut db, &sample)?;
+    // 30 GB free. Neither an extra GiB nor a Windows Commit limit may interrupt the run.
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(rx.try_recv().is_err());
+    assert!(crate::queue::read(&db)?.jobs.pop().unwrap().warning.contains("9216 MiB"));
+    state.machines[0].ram.as_mut().unwrap().used_mb = 57600;
+    assert!(!workers.protect(&mut db, &state)?);
+    state.machines[0].ram.as_mut().unwrap().used_mb = 57601;
+    assert!(!workers.protect(&mut db, &state)?);
+    state.machines[0].ram.as_mut().unwrap().used_mb = 60800;
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(rx.try_recv().is_err());
+    state.machines[0].ram.as_mut().unwrap().used_mb = 60801;
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
+    sample.frozen = true;
+    update(&mut workers, &mut db, &sample)?;
+    state.machines[0].ram.as_mut().unwrap().used_mb = 62080;
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(rx.try_recv().is_err());
+    state.machines[0].thresholds.memory_freeze_percent = 97;
+    state.machines[0].thresholds.memory_stop_percent = 98;
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(false))));
+    sample.frozen = false;
+    sample.memory_mb = 8192;
+    update(&mut workers, &mut db, &sample)?;
+    state.machines[0].ram.as_mut().unwrap().used_mb = 63500;
+    assert!(!workers.protect(&mut db, &state)?);
+    sample.memory_mb = 8193;
+    update(&mut workers, &mut db, &sample)?;
+    state.now += 20.;
+    assert!(!workers.protect(&mut db, &state)?);
+    state.now -= 20.;
+    workers.active.get_mut(&attempt).unwrap().monitor.sample_ms = Some(now() - 20000);
+    assert!(!workers.protect(&mut db, &state)?);
+    update(&mut workers, &mut db, &sample)?;
+    assert!(rx.try_recv().is_err());
+    assert!(workers.protect(&mut db, &state)?);
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
+    assert!(rx.try_recv().is_err());
+    let reason: String =
+        db.query_row("SELECT pressure_stop FROM run_control WHERE attempt_id=?", [attempt], |r| r.get(0))?;
+    assert!(reason.contains("98%") && reason.contains("8193 MiB") && reason.contains("8192 MiB"));
+    Ok(())
+}
+
+#[test]
+fn too_large_is_decided_only_after_both_live_thresholds_are_exceeded() -> Result<()> {
+    let mut db = database()?;
+    let run = start(&mut db, false)?;
+    let attempt = run.attempt;
+    let (mut active, rx) = active(run);
+    let high = Sample { memory_mb: 9 * 1024, ..Default::default() };
+    active.monitor.usage(&mut db, attempt, &high, None, Instant::now())?;
+    let mut state = readings(&db, 34000)?;
+    state.machines[0].memory_limit = 8;
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, active);
+    assert!(!workers.protect(&mut db, &state)?);
+    assert!(rx.try_recv().is_err());
+    state.machines[0].ram.as_mut().unwrap().used_mb = 63000;
+    assert!(workers.protect(&mut db, &state)?);
+    assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
+    events::save(&mut db, attempt, &Update::End(End { stopped: true, ..Default::default() }))?;
+    let message: String = db.query_row("SELECT error_title FROM job WHERE id='J2.3'", [], |r| r.get(0))?;
+    assert!(message.contains("9 GB") && message.contains("8 GB"), "{message}");
     Ok(())
 }
 
@@ -129,8 +193,10 @@ fn preemption_survives_restart_and_the_owner_can_still_stop() -> Result<()> {
         let sample =
             Sample { memory_mb: 17000, reserved_mb: Some(17000), request_mb: Some(17000), ..Sample::default() };
         a.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
-        let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-        assert!(a.evaluate(&mut db, attempt, &job, room(), true, false)?);
+        let state = readings(&db, 63000)?;
+        let mut workers = Workers::default();
+        workers.active.insert(attempt, a);
+        assert!(workers.protect(&mut db, &state)?);
         assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
         assert!(launch::recover(&db)?.pop().unwrap().monitor.pressure_stop);
         if owner {
@@ -147,38 +213,32 @@ fn preemption_survives_restart_and_the_owner_can_still_stop() -> Result<()> {
 }
 
 #[test]
-fn small_overruns_still_raise_the_booking_without_warning() -> Result<()> {
-    for (extra_mb, warnings) in [(819, 0), (1024, 0), (1025, 1)] {
-        let mut db = database()?;
-        let run = start(&mut db, false)?;
-        let attempt = run.attempt;
-        let (mut active, controls) = active(run);
-        active.monitor.first_over = true;
-        let sample = Sample { memory_mb: 8 * 1024 + extra_mb, ..Sample::default() };
-        active.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
+fn any_overrun_warns_once_without_changing_the_booking_and_clears_on_recovery() -> Result<()> {
+    let mut db = database()?;
+    let run = start(&mut db, false)?;
+    let attempt = run.attempt;
+    let (mut a, rx) = active(run);
+    for used in [8192, 8193, 9216, 10300] {
+        let sample = Sample { memory_mb: used, ..Default::default() };
+        a.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
+        crate::operations::alerts(&mut db)?;
         let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-        assert!(active.evaluate(&mut db, attempt, &job, room(), false, true)?);
-        let updated = crate::queue::read(&db)?.jobs.pop().unwrap();
-        assert_eq!(updated.memory, Some(sample.memory_mb.div_ceil(1024) as u32));
-        let count =
-            db.query_row("SELECT count(*) FROM warning WHERE attempt_id=? AND code='memory'", [attempt], |r| {
-                r.get::<_, u32>(0)
-            })?;
-        assert_eq!(count, warnings);
-        if warnings > 0 {
-            assert!(updated.warning.contains("RAM 9217 MiB") && updated.warning.contains("8192 MiB"));
-            active.monitor.usage(&mut db, attempt, &sample, None, Instant::now())?;
-            assert!(crate::queue::read(&db)?.jobs.pop().unwrap().warning.is_empty());
-            let event: String = db.query_row("SELECT text FROM event ORDER BY id DESC LIMIT 1", [], |r| r.get(0))?;
-            assert!(event.contains("RAM recovered"));
-        }
-        assert!(controls.try_recv().is_err());
+        assert_eq!(job.memory, Some(8));
+        assert_eq!(job.warning.contains("8192 MiB"), used > 8192);
     }
+    let text: String = db.query_row("SELECT text FROM message WHERE kind='warning'", [], |r| r.get(0))?;
+    assert!(text.contains("8193 MiB") && text.contains("8192 MiB"));
+    assert_eq!(db.query_row("SELECT count(*) FROM message", [], |r| r.get::<_, u32>(0))?, 1);
+    let back = Sample { memory_mb: 8192, ..Default::default() };
+    a.monitor.usage(&mut db, attempt, &back, None, Instant::now())?;
+    assert!(crate::queue::read(&db)?.jobs.pop().unwrap().warning.is_empty());
+    assert_eq!(launch::recover(&db)?.pop().unwrap().monitor.peak_ram, 10300);
+    assert!(rx.try_recv().is_err());
     Ok(())
 }
 
 #[test]
-fn every_warning_is_recorded_once_and_freezing_waits_for_confirmation() -> Result<()> {
+fn solver_warnings_and_commit_alerts_do_not_interrupt_an_attempt() -> Result<()> {
     let mut db = database()?;
     db.execute_batch(
         "UPDATE job SET setup='s2' WHERE id='J2.3'; UPDATE attempt SET gpu=1 WHERE id=2;
@@ -206,29 +266,15 @@ fn every_warning_is_recorded_once_and_freezing_waits_for_confirmation() -> Resul
         a.monitor.progress(&tx, attempt, &p)?;
         tx.commit()?;
     }
-    let mut job = crate::queue::read(&db)?.jobs.pop().unwrap();
-    a.evaluate(&mut db, attempt, &job, room(), true, true)?;
-    job = crate::queue::read(&db)?.jobs.pop().unwrap();
     sample.memory_mb = 9500;
     sample.reserved_mb = Some(9500);
     sample.cores = 2.;
     a.monitor.usage(&mut db, attempt, &sample, None, tick + Duration::from_secs(306))?;
-    a.evaluate(&mut db, attempt, &job, room(), true, true)?;
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
-    assert_eq!(a.monitor.frozen_at, None);
-    sample.frozen = true;
-    a.monitor.usage(&mut db, attempt, &sample, None, tick + Duration::from_secs(307))?;
-    job.paused = true;
-    a.evaluate(&mut db, attempt, &job, room(), true, false)?;
     assert!(rx.try_recv().is_err());
-    a.evaluate(&mut db, attempt, &job, room(), false, true)?;
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(false))));
-    sample.frozen = false;
-    a.monitor.usage(&mut db, attempt, &sample, None, tick + Duration::from_secs(308))?;
     assert_eq!(a.monitor.frozen_at, None);
     let count = db.query_row("SELECT count(*) FROM warning WHERE attempt_id=?", [attempt], |r| r.get::<_, u32>(0))?;
     assert_eq!(count, 6);
-    assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 8);
+    assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 7);
     Ok(())
 }
 
@@ -287,7 +333,6 @@ fn only_three_different_scripts_in_a_row_pause_the_machine() -> Result<()> {
 #[test]
 fn accounting_and_pressure_use_only_this_workers_observations() -> Result<()> {
     use crate::settings;
-    use comsolq_engine::memory::Pressure;
     let mut db = database()?;
     let run = start(&mut db, false)?;
     let attempt = run.attempt;
@@ -310,38 +355,18 @@ fn accounting_and_pressure_use_only_this_workers_observations() -> Result<()> {
     assert_eq!(cpu.at_ms, computer.measured_at);
     assert_eq!(cpu.percent, computer.in_use().cores / f64::from(computer.cores) * 100.);
     assert_eq!(pc.gpu_load, computer.gpu_load);
-    workers.budgets.get_mut("win").unwrap().commit = Some(30 * 1024);
-    workers.budgets.get_mut("win").unwrap().available = 20 * 1024;
-    workers.caps(&state, &inputs, &[]);
-    assert!(matches!(rx.try_recv(), Ok(Control::Cap(30720))));
-    workers.active.get_mut(&attempt).unwrap().monitor.first_over = true;
-    workers.caps(&state, &inputs, &[]);
-    assert!(rx.try_recv().is_err(), "first solve does not change Commit room");
+    assert!(rx.try_recv().is_err());
     inputs.probes = 1;
     inputs.mesh_usage = Sample { memory_mb: 1024, cores: 0.5, reserved_mb: Some(1536), ..Default::default() };
     workers.account(&mut state, &mut inputs, &computer);
     assert_eq!((state.machines[0].ours.cores, state.machines[0].ours.memory), (2., 3.));
-    workers.budgets.get_mut("win").unwrap().commit = Some(30 * 1024);
-    workers.budgets.get_mut("win").unwrap().available = 20 * 1024;
-    workers.caps(&state, &inputs, &[]);
-    assert!(matches!(rx.try_recv(), Ok(Control::Cap(26624))));
-    workers.budgets.get_mut("win").unwrap().pressure = Some(Pressure::Freeze);
-    for _ in 0..2 {
-        workers.protect(&mut db, &state, &inputs)?;
-    }
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
-    assert!(rx.try_recv().is_err());
-    workers.budgets.get_mut("win").unwrap().pressure = Some(Pressure::Stop);
-    for _ in 0..2 {
-        workers.protect(&mut db, &state, &inputs)?;
-    }
-    assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
+    workers.protect(&mut db, &state)?;
     assert!(rx.try_recv().is_err());
     Ok(())
 }
 
 #[test]
-fn simultaneous_commit_warnings_keep_one_worker_running_until_pause_is_confirmed() -> Result<()> {
+fn simultaneous_commit_warnings_never_interrupt_in_budget_jobs() -> Result<()> {
     let mut db = example::database();
     db.execute("INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','Clip.class',0,'[]')", [])?;
     let run = start(&mut db, false)?;
@@ -350,6 +375,8 @@ fn simultaneous_commit_warnings_keep_one_worker_running_until_pause_is_confirmed
     let (controls, second) = mpsc::channel();
     let mut monitor = Monitor::default();
     monitor.id = "J2.2".into();
+    monitor.budget_mb = 10000;
+    db.execute("DELETE FROM warning WHERE attempt_id=3", [])?;
     monitor.machine = "win".into();
     let mut workers = Workers::default();
     workers.active.insert(attempt, a);
@@ -368,19 +395,14 @@ fn simultaneous_commit_warnings_keep_one_worker_running_until_pause_is_confirmed
     };
     workers.account(&mut state, &mut inputs, &computer);
     assert!(state.jobs.iter().filter(|j| j.is_active()).all(|j| j.warning.contains("Windows Commit")));
-    let budget = workers.budgets.get_mut("win").unwrap();
-    budget.available = 32 * 1024;
-    budget.pressure = Some(comsolq_engine::memory::Pressure::Normal);
-    for _ in 0..2 {
-        workers.protect(&mut db, &state, &inputs)?;
-    }
-    let sent: Vec<_> = first.try_iter().chain(second.try_iter()).collect();
-    assert!(matches!(sent.as_slice(), [Control::Freeze(true)]), "{sent:?}");
+    let state = readings(&db, 63800)?;
+    workers.protect(&mut db, &state)?;
+    assert!(first.try_recv().is_err() && second.try_recv().is_err());
     Ok(())
 }
 
 #[test]
-fn commit_warning_precedes_the_cap_and_peak_room_survives_a_dip() -> Result<()> {
+fn commit_warnings_do_not_inflate_reservations_or_freeze_jobs() -> Result<()> {
     let mut db = database()?;
     let run = start(&mut db, false)?;
     let attempt = run.attempt;
@@ -409,26 +431,18 @@ fn commit_warning_precedes_the_cap_and_peak_room_survives_a_dip() -> Result<()> 
     let job = state.jobs.iter().find(|j| j.id == "J2.3").unwrap();
     assert!(job.warning.contains("Windows Commit"));
     let a = workers.active.get_mut(&attempt).unwrap();
-    // A lone worker gets a warning too. Another worker allows a pause even during the first solve.
-    a.evaluate(&mut db, attempt, job, room(), false, true)?;
-    assert!(rx.try_recv().is_err());
-    a.evaluate(&mut db, attempt, job, room(), true, true)?;
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
-    sample.frozen = true;
     sample.cap_mb = Some(11000);
     assert!(matches!(a.monitor.usage(&mut db, attempt, &sample, None, tick)?, Change::Stage));
     state.jobs = crate::queue::read(&db)?.jobs;
     workers.account(&mut state, &mut inputs, &computer);
     let job = state.jobs.iter().find(|j| j.id == "J2.3").unwrap();
-    assert!(job.paused && job.warning.is_empty());
+    assert!(!job.paused && job.warning.is_empty());
     let a = workers.active.get_mut(&attempt).unwrap();
-    a.evaluate(&mut db, attempt, job, room(), true, true)?;
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(false))));
-    sample.frozen = false;
+    assert!(rx.try_recv().is_err());
     sample.reserved_mb = Some(150);
     a.monitor.usage(&mut db, attempt, &sample, None, tick)?;
     workers.account(&mut state, &mut inputs, &computer);
-    assert_eq!(inputs.jobs["J2.3"].estimate("win", false).commit_mb(8, None), 10400);
+    assert_eq!(inputs.jobs["J2.3"].estimate("win", false).commit_mb(8, None), 8192);
     assert_eq!(inputs.jobs["J2.3"].estimate("other", false).commit_mb(8, None), 8192);
     assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 1);
     Ok(())
@@ -489,13 +503,11 @@ fn python_working_sets_replay_independently_of_private_commit() -> Result<()> {
     let attempt = run.attempt;
     let (mut a, rx) = active(run);
     a.monitor.python = true;
-    let job = crate::queue::read(&db)?.jobs.pop().unwrap();
     let tick = Instant::now();
     for (index, (memory_mb, commit, cap)) in samples.into_iter().enumerate() {
         let sample =
             Sample { cores: 1., memory_mb, reserved_mb: Some(commit), cap_mb: Some(cap), ..Default::default() };
         a.monitor.usage(&mut db, attempt, &sample, None, tick + Duration::from_secs(index as u64 * 5))?;
-        assert!(!a.evaluate(&mut db, attempt, &job, room(), true, true)?);
     }
     assert!(rx.try_recv().is_err());
     let mut p = Progress::default();
@@ -510,11 +522,10 @@ fn python_working_sets_replay_independently_of_private_commit() -> Result<()> {
     )?;
     assert_eq!(totals, (4096, 4096, 1739, 6675));
     assert_eq!(db.query_row("SELECT count(*) FROM warning WHERE attempt_id=?", [attempt], |r| r.get::<_, u32>(0))?, 0);
-    // A tighter cap can pause the same allocation, never promote it to a RAM booking.
+    // A tighter cap is diagnostic only.
     let near = Sample { memory_mb: 1739, reserved_mb: Some(6675), cap_mb: Some(7200), ..Default::default() };
     a.monitor.usage(&mut db, attempt, &near, None, tick + Duration::from_secs(180))?;
-    assert!(!a.evaluate(&mut db, attempt, &job, room(), true, true)?);
-    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
+    assert!(rx.try_recv().is_err());
     assert_eq!(crate::queue::read(&db)?.jobs.pop().unwrap().memory, Some(4));
     Ok(())
 }
@@ -528,8 +539,6 @@ fn missing_sample_neither_reports_zero_nor_clears_an_active_warning() -> Result<
     a.monitor.first_over = true;
     let high = Sample { memory_mb: 10300, reserved_mb: Some(7200), ..Default::default() };
     a.monitor.usage(&mut db, attempt, &high, None, Instant::now())?;
-    let job = crate::queue::read(&db)?.jobs.pop().unwrap();
-    assert!(a.evaluate(&mut db, attempt, &job, room(), false, true)?);
     let missing = Sample { unavailable: true, warning: Some("No counters".into()), ..Default::default() };
     a.monitor.usage(&mut db, attempt, &missing, None, Instant::now())?;
     assert!(a.monitor.sample.is_none());

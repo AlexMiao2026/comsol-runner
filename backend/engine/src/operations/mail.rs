@@ -142,7 +142,7 @@ fn session_jobs(db: &Connection, ctx: &Context) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Slow runs and extra memory are reported at the end. A stuck run can block all the waiting ones.
+/// RAM overruns are reported while the job runs. A stuck run can block all the waiting ones.
 pub fn alerts(db: &mut Connection) -> Result<()> {
     let tx = db.transaction()?;
     let mut query = tx.prepare_cached(
@@ -154,7 +154,7 @@ pub fn alerts(db: &mut Connection) -> Result<()> {
          )
          SELECT r.id,r.submission_id,r.attempt,w.code,w.title,w.advice FROM running r JOIN warning w ON w.attempt_id=r.attempt
          WHERE w.cleared_at IS NULL AND w.told_at IS NULL AND (
-           (w.code='quiet' AND NOT EXISTS(SELECT 1 FROM running b WHERE b.submission_id=r.submission_id AND NOT b.stuck))
+           w.code='memory' OR (w.code='quiet' AND NOT EXISTS(SELECT 1 FROM running b WHERE b.submission_id=r.submission_id AND NOT b.stuck))
            OR (w.code IN ('gpu','converge','disk') AND NOT EXISTS(
               SELECT 1 FROM job j WHERE j.submission_id=r.submission_id AND j.ended_at IS NULL AND j.id<>r.id)))"
     )?;

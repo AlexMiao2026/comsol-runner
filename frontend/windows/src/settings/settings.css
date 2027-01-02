@@ -46,8 +46,12 @@
 #page-settings .field input { color: var(--text); width: 100%; font: 12px/1.4 "Cascadia Mono", "SF Mono", Consolas, monospace; }
 .gauge { --knob: 14px; }
 .gauge-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 5px; white-space: nowrap; }
-.gauge-head h4 { width: 62px; }
-.gauge-head output { font-weight: 600; font-size: 15px; }
+.gauge-head h4 { min-width: 92px; }
+.gauge-head output { color: var(--dim); font-size: 12px; }
+.gauge-head input, .pressure-fields input { width: 74px; min-height: 28px; padding: 2px 5px; color: var(--text); font-weight: 600; }
+.pressure-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; }
+.pressure-fields label { display: inline-flex; align-items: center; gap: 4px; }
+.pressure-fields input { width: 58px; }
 .in-use { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .in-use .key { margin-left: 5px; }
 .key.used { --hue: var(--accent); }
@@ -60,9 +64,9 @@
   var(--raised); transition: none; }
 .gauge-bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to right, transparent 0 calc(100% / var(--total) - 2px), var(--panel) calc(100% / var(--total) - 2px) calc(100% / var(--total))); }
 .gauge.fine .gauge-bar::after { background: repeating-linear-gradient(to right, transparent 0 calc(400% / var(--total) - 2px), var(--panel) calc(400% / var(--total) - 2px) calc(400% / var(--total))); }
-.gauge input { appearance: none; position: absolute; inset: 0; width: calc(100% + var(--knob)); margin: 0 calc(var(--knob) / -2); height: 20px; background: none; cursor: ew-resize; }
-.gauge input::-webkit-slider-thumb { appearance: none; width: var(--knob); height: 20px; border-radius: 5px; background: linear-gradient(to right, transparent 5px, #fff 5px 9px, transparent 9px); border: 0; }
-.gauge input::-moz-range-thumb { width: var(--knob); height: 20px; border-radius: 5px; background: linear-gradient(to right, transparent 5px, #fff 5px 9px, transparent 9px); border: 0; }
+.gauge-body input { appearance: none; position: absolute; inset: 0; width: calc(100% + var(--knob)); margin: 0 calc(var(--knob) / -2); height: 20px; background: none; cursor: ew-resize; }
+.gauge-body input::-webkit-slider-thumb { appearance: none; width: var(--knob); height: 20px; border-radius: 5px; background: linear-gradient(to right, transparent 5px, #fff 5px 9px, transparent 9px); border: 0; }
+.gauge-body input::-moz-range-thumb { width: var(--knob); height: 20px; border-radius: 5px; background: linear-gradient(to right, transparent 5px, #fff 5px 9px, transparent 9px); border: 0; }
 
 .card .setting { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; min-height: 42px; }
 .card .setting label { color: var(--dim); }

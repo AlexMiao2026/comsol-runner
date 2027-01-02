@@ -150,6 +150,48 @@ pub struct Control {
     pub stop: Option<String>,
 }
 
+/// The stored budget is in whole MiB. A manual booking can exceed installed memory.
+pub const MAX_BUDGET_GB: u32 = u32::MAX / 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Thresholds {
+    pub memory_hold_percent: u32,
+    pub memory_freeze_percent: u32,
+    pub memory_stop_percent: u32,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self { memory_hold_percent: 90, memory_freeze_percent: 95, memory_stop_percent: 97 }
+    }
+}
+
+impl Thresholds {
+    pub fn validate(self) -> Result<Self, &'static str> {
+        let Self { memory_hold_percent: hold, memory_freeze_percent: freeze, memory_stop_percent: stop } = self;
+        if hold > 0 && hold < freeze && freeze < stop && stop <= 100 {
+            Ok(self)
+        } else {
+            Err("Use whole percentages from 1 to 100 in order: Hold < Freeze < Stop.")
+        }
+    }
+
+    /// Use the unrounded reading. Equality stays in the lower band.
+    pub fn pressure(self, used: f64, total: f64) -> Pressure {
+        let above = |n| used * 100. > total * f64::from(n);
+        if above(self.memory_stop_percent) {
+            Pressure::Stop
+        } else if above(self.memory_freeze_percent) {
+            Pressure::Freeze
+        } else if above(self.memory_hold_percent) {
+            Pressure::Hold
+        } else {
+            Pressure::Normal
+        }
+    }
+}
+
 /// What the owner sets for a computer. `None` stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -159,6 +201,13 @@ pub struct Change {
     /// GB
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_hold_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_freeze_percent: Option<u32>,
+    /// System RAM use above which over-budget jobs may be stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_stop_percent: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_allowed: Option<bool>,
     /// GB of disk that stay free. With less, no new job starts there.
@@ -196,6 +245,8 @@ pub struct Machine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_load: Option<Utilization>,
     pub memory_limit: u32,
+    #[serde(flatten)]
+    pub thresholds: Thresholds,
     /// `None`: none that COMSOL can use.
     pub gpu: Option<GpuCard>,
     pub gpu_allowed: bool,
@@ -234,6 +285,10 @@ pub struct Usage {
 }
 
 impl Machine {
+    pub fn overbooking(&self) -> bool {
+        self.memory_limit > self.memory
+    }
+
     pub fn live_percent(&self, now: f64, sample: Option<Utilization>) -> Option<f64> {
         let sample = sample?;
         (self.online && recent(now, sample.at_ms as f64 / 1000.) && (0.0..=100.).contains(&sample.percent))

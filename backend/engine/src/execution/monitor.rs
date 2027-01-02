@@ -22,11 +22,9 @@ pub(super) struct Monitor {
     pub gpu_used: Option<u64>,
     pub first_over: bool,
     pub collecting: bool,
-    pub protection_error: bool,
+    pub budget_mb: u64,
     pub pressure_stop: bool,
-    pub cap: Option<u64>,
     pub freeze: Option<bool>,
-    pub measured: Option<(u64, &'static str)>,
     pub frozen_at: Option<i64>,
     pub frozen_s: f64,
     pub request: u64,
@@ -50,6 +48,7 @@ impl Monitor {
         let mut monitor = Self {
             id: row.get("id")?,
             machine: row.get("machine_id")?,
+            budget_mb: u64::from(row.get::<_, u32>("budget_mb")?),
             remote: row.get("remote")?,
             python,
             gpu_before: row.get::<_, Option<u32>>("gpu_before_mb")?.map(u64::from),
@@ -75,9 +74,8 @@ impl Monitor {
         Ok(monitor)
     }
 
-    /// Python has no first solve. Share spare memory from the first reading.
-    pub fn share_memory(&self) -> bool {
-        self.python || self.first_over
+    pub fn over_budget(&self, used_mb: u64) -> bool {
+        self.budget_mb > 0 && used_mb > self.budget_mb
     }
 
     pub fn commit_warning(&self) -> Option<String> {
@@ -130,7 +128,6 @@ impl Monitor {
             self.first_over = true;
             let ram = self.peak_ram;
             if ram > 0 {
-                self.measured = Some((ram, "the first solve"));
                 db.execute(
                     "UPDATE attempt SET first_solve_mb=? WHERE id=? AND ended_at IS NULL",
                     params![i64::try_from(ram)?, attempt],
@@ -207,7 +204,11 @@ impl Monitor {
         let since = idle.then(|| self.idle_since.filter(|_| fresh).unwrap_or(at));
         let quiet = since.is_some_and(|t| at.duration_since(t) >= Duration::from_secs(300));
         let mut alert = check.idle(tx, quiet)?;
-        alert |= check.recovered(tx, sample.memory_mb, time)?;
+        if self.over_budget(sample.memory_mb) {
+            alert |= check.memory(tx, sample.memory_mb, self.budget_mb, time)?;
+        } else {
+            alert |= check.recovered(tx, sample.memory_mb, time)?;
+        }
         if !self.collecting
             && !sample.frozen
             && let Some(usual) = self.usual
@@ -220,13 +221,7 @@ impl Monitor {
             record(tx, &self.id, "warning", &format!("{} {warning}", self.id))?;
         }
         if change {
-            let text = if sample.frozen {
-                "Paused to protect memory."
-            } else if sample.near_commit_cap() {
-                "Run resumed alone. Commit is still near its cap."
-            } else {
-                "Memory pressure recovered. Run resumed."
-            };
+            let text = if sample.frozen { "Paused to protect memory." } else { "Run resumed." };
             let when = comsolq_shared::words::stamp(seconds(time));
             record(tx, &self.id, "memory", &format!("{} {when} · {text}", self.id))?;
         }
@@ -265,10 +260,8 @@ impl Monitor {
                 self.frozen_s += seconds((time - t).max(0));
             }
         }
-        if let Some(message) = &sample.warning {
-            self.protection_error = ["Cannot freeze the run.", "Cannot resume the run.", "Cannot set the Commit cap"]
-                .iter()
-                .any(|prefix| message.starts_with(prefix));
+        if self.freeze == Some(sample.frozen) || sample.warning.is_some() {
+            self.freeze = None;
         }
         self.warning.clone_from(&sample.warning);
         self.idle_since = since;

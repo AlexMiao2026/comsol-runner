@@ -204,7 +204,7 @@ impl Service {
     fn sample(&self, computer: &mut Computer, folder: &Path) -> Sample {
         computer.look();
         let (disk, total) = computer.disk(folder);
-        let commit = worker::commit_mb();
+        let commit = computer.commit_mb;
         Sample {
             busy: !self.idle(),
             usage: computer.in_use(),

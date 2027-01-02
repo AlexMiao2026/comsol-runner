@@ -5,10 +5,20 @@ built. Later bookings use the highest comparable working-set peak plus 30%, roun
 whole GiB. For example, a stable 1.4 GiB peak needs 2 GiB. Windows Commit is a separate
 limit. The runner checks system Commit headroom and never adds private Commit to RAM.
 
-At 80% of a Windows job's Commit limit, the queue warns in the job view and inbox.
-It can pause a run while others continue. It keeps the observed Commit peak plus 30%
-in the plan even when a solver temporarily releases memory. A single large allocation
-can fail between readings. The peak and the last limit can come from different times.
+A job above its RAM booking gets a warning in the job view and inbox. Use the recorded peak to
+adjust later bookings. The current booking stays in place.
+
+The machine RAM budget is the total of concurrent bookings. In Settings, drag up to installed
+RAM or type a larger whole number. For example, a 70 GB budget on a 64 GB machine can admit
+two 35 GB bookings. This assumes staggered peaks and risks paging or allocation failure.
+
+By default, system RAM use above 90% holds new starts. Above 95% the runner can freeze one job
+that is over its own RAM booking. Above 97% it can stop such an attempt. Equality stays in the
+lower band. A frozen run resumes when the pressure or overrun clears. Adjust these percentages
+per computer in Settings or with [machine](commands.md#machine).
+
+Windows Commit can delay new starts. Ordinary solves have no runner-imposed Commit cap.
+An allocation can still fail between readings. Check the job log and the Windows Commit peak.
 
 ## What decides it
 
@@ -90,9 +100,9 @@ Check the attempts with `comsolq show ID` if a run takes longer than expected.
 
 | When | What happens |
 |---|---|
-| physical RAM exceeds available space | The runner can pause or retry with the measured requirement. Repeated retries do not claim all RAM. |
-| the run needs more later | It gets more if there is room. It may be paused until another job has ended, and then goes on where it was. |
-| it ends with `Out of memory` | A Windows cap failure increases the Commit requirement. A general allocation failure can retry once with 1.5 times the RAM. If the retry fails, inspect the log. |
+| RAM use exceeds the job booking | The warning shows the observed RAM and budget. |
+| both RAM thresholds are exceeded | Freeze can pause the run. Stop can end the attempt and retry if the observed requirement fits. |
+| it ends with `Out of memory` | A Python allocation failure with a measured Commit peak can retry once with more Commit headroom. A general allocation failure can retry once with 1.5 times the RAM. If the retry fails, inspect the log. |
 
 ## Too large for every computer
 

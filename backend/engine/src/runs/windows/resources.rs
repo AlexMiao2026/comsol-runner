@@ -86,6 +86,25 @@ struct FreezeInfo {
 }
 
 impl Run {
+    /// A verified solve recovered across an upgrade may still carry an old queue cap.
+    pub(in crate::runs) fn clear_solve_cap(&self) -> io::Result<()> {
+        let mut info = limits(&self.job)?;
+        if info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY == 0 {
+            return Ok(());
+        }
+        info.BasicLimitInformation.LimitFlags &= !JOB_OBJECT_LIMIT_JOB_MEMORY;
+        info.JobMemoryLimit = 0;
+        // SAFETY: Preserve all unrelated settings on the same live job handle.
+        check(unsafe {
+            SetInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size_of_val(&info) as u32,
+            )
+        })
+    }
+
     pub(in crate::runs) fn cap(&self, mb: u64) -> io::Result<()> {
         limit(&self.job, mb)
     }

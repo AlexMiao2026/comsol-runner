@@ -155,7 +155,7 @@ public struct SettingsPage: View {
                     ramToggle
                 }
                 settingsGroup("Pressure levels", "waveform.path.ecg") {
-                    Text("RAM pressure follows free physical memory. Windows also checks free Commit separately. Either can pause jobs.")
+                    Text("Set RAM thresholds on each computer. Windows Commit is checked separately for new starts.")
                         .font(.small).foregroundStyle(Palette.dim)
                     ForEach(view.levels, id: \.name) { level in
                         HStack {

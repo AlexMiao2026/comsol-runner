@@ -587,6 +587,9 @@ mod tests {
         assert_eq!(found.counters()?.cap_mb, Some(256));
         found.cap(384)?;
         assert_eq!(found.counters()?.cap_mb, Some(384));
+        found.clear_solve_cap()?;
+        assert_eq!(found.counters()?.cap_mb, None);
+        assert!(found.frozen()?);
         found.freeze(true)?;
         found.freeze(false)?;
         assert!(!found.frozen()?);

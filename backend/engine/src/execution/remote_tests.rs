@@ -249,13 +249,14 @@ fn helper_commit_memory_and_preemption_stay_on_their_machine() -> Result<()> {
     assert_eq!(state.machines[1].others, Usage { cores: 5., memory: 10. });
     assert_eq!(inputs.machines["lab"].commit_gb, Some(19.));
     assert_eq!(inputs.machines["lab"].gpu_gb, Some(4.));
-    workers.caps(&state, &inputs, &[start()]);
-    assert!(matches!(remote.try_recv(), Ok(Control::Cap(19456))));
-    while local.try_recv().is_ok() {}
+    assert!(remote.try_recv().is_err() && local.try_recv().is_err());
     state.machines[0].online = false;
     state.machines[1].others.memory = 31.9;
     workers.account(&mut state, &mut inputs, &computer);
-    workers.protect(&mut db, &state, &inputs)?;
+    workers.protect(&mut db, &state)?;
+    assert!(remote.try_recv().is_err());
+    workers.active.get_mut(&run.attempt).unwrap().monitor.sample.as_mut().unwrap().memory_mb = 8193;
+    assert!(workers.protect(&mut db, &state)?);
     assert!(matches!(remote.try_recv(), Ok(Control::Kill)));
     assert!(local.try_recv().is_err());
     peer.close();
@@ -346,7 +347,6 @@ fn replay_disconnected_recovery_and_lost_receipt_never_repeat_a_start() -> Resul
     let starts = comsolq_engine::schedule::plan_with(&mut state, &inputs).starts;
     assert_eq!(starts.len(), 1);
     assert_eq!(starts[0].machine, "lab");
-    workers.caps(&state, &inputs, &starts);
     let (tx, rx) = mpsc::channel();
     let send = move |notice| tx.send(notice).is_ok();
     assert!(workers.start(&mut db, &state, &inputs, &starts[0], send.clone())?);
@@ -526,7 +526,7 @@ fn replay_refused_stop_keeps_the_same_worker_and_booking() -> Result<()> {
 }
 
 #[test]
-fn commit_only_and_joint_pressure_report_both_causes_and_recover() -> Result<()> {
+fn commit_and_joint_pressure_leave_in_budget_runs_alone() -> Result<()> {
     for joint in [false, true] {
         let mut db = checked();
         add_helper(&db)?;
@@ -549,25 +549,21 @@ fn commit_only_and_joint_pressure_report_both_causes_and_recover() -> Result<()>
         }
         workers.samples.get_mut("lab").unwrap().commit_free_mb = Some(1280);
         workers.account(&mut state, &mut inputs, &computer);
-        workers.protect(&mut db, &state, &inputs)?;
-        assert!(matches!(receive.try_recv(), Ok(Control::Freeze(true))));
-        let warning: String =
-            db.query_row("SELECT text FROM event WHERE kind='warning' ORDER BY id DESC LIMIT 1", [], |r| r.get(0))?;
-        assert!(warning.contains("Commit free 1280 MiB below 5%"), "{warning}");
-        assert_eq!(warning.contains("RAM free"), joint);
+        workers.protect(&mut db, &state)?;
+        assert!(receive.try_recv().is_err());
         let frozen = Sample { frozen: true, ..sample.clone() };
         let monitor = &mut workers.active.get_mut(&run.attempt).unwrap().monitor;
         monitor.usage(&mut db, run.attempt, &frozen, None, Instant::now())?;
         workers.samples.get_mut("lab").unwrap().commit_free_mb = Some(20480);
         state.machines[1].others.memory = 12.;
         workers.account(&mut state, &mut inputs, &computer);
-        workers.protect(&mut db, &state, &inputs)?;
+        workers.protect(&mut db, &state)?;
         assert!(matches!(receive.try_recv(), Ok(Control::Freeze(false))));
         let monitor = &mut workers.active.get_mut(&run.attempt).unwrap().monitor;
         monitor.usage(&mut db, run.attempt, &sample, None, Instant::now())?;
         let resumed: String =
             db.query_row("SELECT text FROM event WHERE kind='memory' ORDER BY id DESC LIMIT 1", [], |r| r.get(0))?;
-        assert!(resumed.contains("recovered"), "{resumed}");
+        assert!(resumed.contains("Run resumed."), "{resumed}");
         peer.close();
     }
     Ok(())

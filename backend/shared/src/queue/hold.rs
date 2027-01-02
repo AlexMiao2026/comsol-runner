@@ -85,7 +85,7 @@ impl HoldReason {
             Self::Python { detail } => format!("{name} · {detail}"),
             Self::NoComsol => format!("COMSOL was not found on {name}."),
             Self::Disk { .. } => format!("Too little free disk on {name}."),
-            Self::Pressure { .. } => format!("Less than 10% of RAM is free on {name}."),
+            Self::Pressure { .. } => format!("RAM use exceeds the Hold threshold on {name}."),
             Self::CoreLimit { limit, .. } => format!("The core limit on {name} is {limit}."),
             Self::MemoryLimit { limit, .. } => format!("The memory limit on {name} is {limit} GB."),
             Self::Cores { .. } => format!("Waiting for cores on {name}."),
@@ -140,7 +140,7 @@ impl Hold {
             Commit { required, available } => gb(required, available, "Windows Commit space"),
             GpuMemory { required, available } => gb(required, available, "GPU memory"),
             Disk { required, available } => gb(required.into(), available, "free disk space"),
-            Pressure { required, available } => gb(required, available, "free RAM for the 10% reserve"),
+            Pressure { required, available } => gb(required, available, "free RAM at the Hold threshold"),
             GpuBusy { .. } => match &self.blocking_job {
                 Some(id) => format!("{prefix} is in use by {id}."),
                 None => format!("{prefix} is in use."),

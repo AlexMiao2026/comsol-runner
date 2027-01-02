@@ -25,6 +25,9 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     let folder = args.value("--folder")?;
     let cores = args.value("--cores")?;
     let memory = args.value("--memory")?;
+    let memory_hold_percent = args.number("--memory-hold")?;
+    let memory_freeze_percent = args.number("--memory-freeze")?;
+    let memory_stop_percent = args.number("--memory-stop")?;
     let gpu = args.value("--gpu")?;
     let disk_keep = args.number("--keep-free")?;
     let (pause, resume) = (args.flag("--pause"), args.flag("--resume"));
@@ -33,8 +36,16 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
         return Err(Failure::refused("Choose --pause or --resume."));
     }
     let metadata = address.is_some() || rename.is_some() || comsol.is_some() || folder.is_some();
-    let changes =
-        metadata || cores.is_some() || memory.is_some() || gpu.is_some() || disk_keep.is_some() || pause || resume;
+    let changes = metadata
+        || cores.is_some()
+        || memory.is_some()
+        || memory_hold_percent.is_some()
+        || memory_freeze_percent.is_some()
+        || memory_stop_percent.is_some()
+        || gpu.is_some()
+        || disk_keep.is_some()
+        || pause
+        || resume;
     let name = args.word();
     let target = if matches!(name.as_deref(), Some("add" | "check" | "remove")) {
         Some(args.word().filter(|s| !s.trim().is_empty()).ok_or_else(|| Failure::refused("Name a computer."))?)
@@ -78,6 +89,9 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
         Ok(Change {
             core_limit: cores.as_deref().map(|n| most("--cores", n, machine.map(|m| m.cores))).transpose()?,
             memory_limit: memory.as_deref().map(|n| most("--memory", n, machine.map(|m| m.memory))).transpose()?,
+            memory_hold_percent,
+            memory_freeze_percent,
+            memory_stop_percent,
             gpu_allowed: match gpu.as_deref() {
                 None => None,
                 Some("on") => Some(true),
@@ -181,6 +195,10 @@ fn text(card: &Card) -> String {
     );
     let gpu = if card.gpu.usable && !card.gpu.allowed { ", COMSOL leaves it alone" } else { "" };
     rows.push(line("GPU", format!("{}{gpu}", card.gpu.text)));
+    rows.push(line(
+        "System RAM thresholds",
+        card.bands.iter().map(|b| format!("{} > {}%", b.name, b.value)).collect::<Vec<_>>().join(", "),
+    ));
     rows.push(line("RAM", card.ram.about.clone()));
     rows.push(line("Disk", format!("{}, {} GB stay free", card.disk.text, card.disk.keep)));
     format!("{}: {}\n{}\n{}", card.name, card.about, card.status.text, table(&rows, &[]))

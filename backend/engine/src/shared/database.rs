@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 11;
+const VERSION: i64 = 12;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -20,6 +20,7 @@ const FROM_SEVEN: &str = "-- Upgrade from version 7";
 const FROM_EIGHT: &str = "-- Upgrade from version 8";
 const FROM_NINE: &str = "-- Upgrade from version 9";
 const FROM_TEN: &str = "-- Upgrade from version 10";
+const FROM_ELEVEN: &str = "-- Upgrade from version 11";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -78,7 +79,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=10 => {
+        old @ 1..=11 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -91,7 +92,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 7 => FROM_SEVEN,
                 8 => FROM_EIGHT,
                 9 => FROM_NINE,
-                _ => FROM_TEN,
+                10 => FROM_TEN,
+                _ => FROM_ELEVEN,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -204,6 +206,23 @@ pub fn for_test() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_eleven_keeps_ram_budgets_and_adds_a_separate_stop_threshold() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_ELEVEN).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        drop(db);
+        let db = open(home.path())?;
+        let saved: (u32, u32) =
+            db.query_row("SELECT memory_limit_mb,memory_stop_percent FROM machine WHERE id='win'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        assert_eq!(saved, (53248, comsolq_shared::settings::Thresholds::default().memory_stop_percent));
+        assert_eq!(version(&db), VERSION);
+        Ok(())
+    }
 
     #[test]
     fn version_ten_preserves_old_bookings_and_never_infers_missing_metrics() -> Result<()> {

@@ -238,6 +238,9 @@ fn settings(run: &Replay, live: &Live) {
     let field = match gauge.limit {
         Limit::Cores => "coreLimit",
         Limit::Memory => "memoryLimit",
+        Limit::MemoryHold => "memoryHoldPercent",
+        Limit::MemoryFreeze => "memoryFreezePercent",
+        Limit::MemoryStop => "memoryStopPercent",
     };
     assert_eq!(run.ask(&["machine"])["machines"][0][field], 1);
     assert!(start.elapsed() < UPDATE);

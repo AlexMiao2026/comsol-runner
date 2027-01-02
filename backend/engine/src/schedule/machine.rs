@@ -1,6 +1,6 @@
 use super::resources::Resources;
 use super::{Choice, Demand, Inputs, Release, VictimRank};
-use crate::memory::{Estimate, Pressure, pressure};
+use crate::memory::{Estimate, Pressure};
 use crate::runs::worker::{Sample, size};
 use comsolq_shared::python::PythonEnvironment;
 use comsolq_shared::queue::{Gpu, Hold, HoldReason, Job, JobState, Priority};
@@ -75,7 +75,11 @@ impl<'a> Computer<'a> {
             stopping: HashMap::new(),
             capacity: Resources {
                 cores: left(machine.cores, machine.others.cores, machine.core_limit),
-                memory: left(machine.memory, machine.others.memory, machine.memory_limit),
+                memory: if machine.overbooking() {
+                    machine.memory_limit
+                } else {
+                    left(machine.memory, machine.others.memory, machine.memory_limit)
+                },
                 commit: limits.and_then(|l| l.commit_gb).unwrap_or(f64::INFINITY),
                 gpu: u32::from(machine.gpu_allowed && gpu_gb > 0.),
             },
@@ -109,14 +113,15 @@ impl<'a> Computer<'a> {
         self.reserve_experiment(job);
         let used = job.in_use.as_ref();
         self.measured_gb += used.map_or(0., |u| u.memory.max(0.));
-        let memory = job.memory.unwrap_or(self.machine.memory).max(used.map_or(0, |u| u.memory.ceil() as u32));
+        let memory = job.memory.unwrap_or(self.machine.memory);
         let need = Resources {
             cores: job.cores.unwrap_or(self.machine.cores).max(used.map_or(0, |u| u.cores.ceil() as u32)),
             memory,
-            commit: estimate
-                .commit_mb(job.memory.unwrap_or(memory), used.and_then(|u| u.commit).map(|gb| (gb * 1024.) as u64))
-                as f64
-                / 1024.,
+            commit: if self.machine.overbooking() {
+                used.and_then(|u| u.commit).unwrap_or(0.)
+            } else {
+                estimate.commit_mb(memory, used.and_then(|u| u.commit).map(|gb| (gb * 1024.) as u64)) as f64 / 1024.
+            },
             gpu: u32::from(job.gpu),
         };
         self.active.add(need);
@@ -162,10 +167,17 @@ impl<'a> Computer<'a> {
         } else {
             f64::from(self.machine.memory_mb) / 1024.
         };
-        let free = total - self.machine.others.memory - managed;
-        if matches!(self.closed, None | Some(HoldReason::Pressure { .. })) && pressure(free, total) != Pressure::Normal
+        let (used, total) = self.machine.ram.map_or((self.machine.others.memory + managed, total), |ram| {
+            (f64::from(ram.used_mb) / 1024., f64::from(ram.total_mb) / 1024.)
+        });
+        let free = total - used;
+        if matches!(self.closed, None | Some(HoldReason::Pressure { .. }))
+            && self.machine.thresholds.pressure(used, total) != Pressure::Normal
         {
-            self.closed = Some(HoldReason::Pressure { required: total * 0.10, available: free.max(0.) });
+            self.closed = Some(HoldReason::Pressure {
+                required: total * f64::from(100 - self.machine.thresholds.memory_hold_percent) / 100.,
+                available: free.max(0.),
+            });
         }
     }
 
@@ -175,9 +187,13 @@ impl<'a> Computer<'a> {
         self.check_pressure(m.ours.memory.max(self.measured_gb));
         // Aggregate samples may include work which has no job in the queue. Count only the excess.
         let excess = |used: f64, active: u32| (used.ceil() as u32).saturating_sub(active);
-        let memory = excess(m.ours.memory, self.active.memory);
+        let memory = excess(m.ours.memory.max(self.measured_gb), self.active.memory);
         self.capacity.cores = self.capacity.cores.saturating_sub(excess(m.ours.cores, self.active.cores));
-        self.capacity.memory = self.capacity.memory.saturating_sub(memory);
+        // An overrun consumes physical headroom, never another booking's share of the budget.
+        if !m.overbooking() {
+            let physical = m.memory.saturating_sub(m.others.memory.ceil() as u32);
+            self.capacity.memory = m.memory_limit.min(physical.saturating_sub(memory));
+        }
 
         if m.gpu_in_use && self.active.gpu == 0 {
             self.capacity.gpu = 0;
@@ -298,7 +314,7 @@ impl<'a> Computer<'a> {
             }
         }
         let estimate = demand.estimate(&self.machine.id, gpu);
-        let limit = self.machine.memory_limit.min(self.machine.memory);
+        let limit = self.machine.memory_limit;
         let (memory, source, limited) = booking(job, demand, estimate, limit);
         let (preferred, serial) = if demand.python.is_some() { (1, 1.) } else { cores(job, self.machine, gpu) };
         let most = job.set.cores.unwrap_or(preferred.min(self.capacity.cores));
@@ -306,7 +322,12 @@ impl<'a> Computer<'a> {
         let mut need = Resources {
             cores: least,
             memory,
-            commit: estimate.commit_mb(memory, None) as f64 / 1024.,
+            // An explicit overbooking budget allows staggered peaks. Actual Commit still gates admission.
+            commit: if self.machine.overbooking() {
+                estimate.commit_gb.max(1. / 1024.)
+            } else {
+                estimate.commit_mb(memory, None) as f64 / 1024.
+            },
             gpu: u32::from(gpu),
         };
         // Other programs and active bookings can change. Only the configured or physical
@@ -345,10 +366,15 @@ impl<'a> Computer<'a> {
         let full = estimate.seconds.filter(|s| *s > 0. && s.is_finite()).unwrap_or(600.);
         let uses_pinned_host =
             job.set.machine.is_none() && job.experiment.as_ref().is_some_and(|e| self.pinned.contains(&e.id));
+        // Each observed peak must fit on its own. Concurrent bookings can share the same headroom.
+        if self.machine.overbooking() {
+            need.commit = 0.;
+        }
         // At equal predicted duration, spread Python jobs over the hosts with room for the most copies.
         let python_slots = if demand.python.is_some() {
             let free = self.capacity.minus(occupied);
-            (free.cores / need.cores).min(free.memory / memory).min((free.commit / need.commit) as u32)
+            let slots = (free.cores / need.cores).min(free.memory / memory);
+            if need.commit == 0. { slots } else { slots.min((free.commit / need.commit) as u32) }
         } else {
             0
         };

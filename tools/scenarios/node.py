@@ -187,9 +187,12 @@ class Node:
 
     def request(self, pid):
         require(self.mode == "replay" and self.ready(pid, 40, 1)[0] == 40, "No oversized test process")
+        atomic(self.home / "pressure", "stop")
         atomic(self.home / f"sample-{int(pid)}", "request")
 
     def killed(self, pid):
+        (self.home / "pressure").unlink(missing_ok=True)
+        (self.home / f"sample-{int(pid)}").unlink(missing_ok=True)
         return int((self.home / f"killed-{int(pid)}").read_text("ascii"))
 
     def receipts(self):

@@ -71,8 +71,8 @@ Use one `--group` per invocation. It cannot be combined with `--full`.
 | 21–26 | Disconnect while 22 and 23 run remotely and 24 locally. Finish 23 offline. Dispatch fixed and automatic jobs. Restart the queue during 24. | Notice the lost link within 15 seconds. Retain 23 until acknowledgement. Start 26 locally while 25 waits. Preserve process identities and the pending wait. |
 | 27–28 | Drop the second block of a result, then lose a committed submission reply. | Recover the checked download and match the retried submission to its original ID. |
 | 29–38 | Occupy eight cores with four jobs. Submit 38 first as High, then five Cutoffs. | 33 uses the helper. 34 stops 30. 35 stops 29 and 30. 36 stops only GPU holder 31. 37 waits for 36. Check exit before reuse, place, priority and restart order. |
-| 39–41 | Report a 9 GB request for a live process tree with an 8 GB limit on each machine. | 40 fails once. The worker records its actual termination call. Check both PIDs disappear, 39 keeps its identity and 41 starts only after release. |
-| 42–44 | Give the helper more room, inject a late allocation error twice, then reach 90% of a task cap beside another run. | 42 retries on the helper. 43 starts at 4 GB and retries once at 6 GB. 44 freezes and resumes with its original PID. 44 runs beside 39 before the limits change. |
+| 39–41 | Report a 9 GB working set with 8 GB budgets and system RAM above Stop. | 40 fails once. The worker records its actual termination call. Check both PIDs disappear, 39 keeps its identity and 41 starts only after release. |
+| 42–44 | Give the helper more room, inject a late allocation error twice, then test a Commit warning and a RAM overrun beside another run. | 42 retries on the helper. 43 starts at 4 GB and retries once at 6 GB. 44 keeps running until both RAM conditions hold, then freezes and resumes with its original PID. 44 runs beside 39 before the limits change. |
 | 45–48 | Exit zero without a completion marker, write an empty table, request a gentle stop and a forced stop. | Two failures. Only the gentle stop returns a partial model. No stray processes. |
 
 The interruption counts above apply to the fixed eight-core setup. With other limits and workloads,
@@ -90,7 +90,7 @@ the worker terminates it. A [Queue observer](../backend/pages/examples/lab_scree
 running job and checks its failure detail in the view shared by both windows. The notice must
 show the request and limit, agree with the submitter's message and survive an engine restart.
 The pressure exercise changes the readings for hold, freeze and stop. On Windows it repeats with
-low commit headroom and normal RAM. The full run separately simulates eight busy cores on a
+low Commit headroom and normal RAM, which must leave the active job running. The full run separately simulates eight busy cores on a
 16-core computer and checks that a nine-core job waits until they are released.
 
 The full run also repeats 40 in an independent queue. The test process touches one 32 MiB buffer

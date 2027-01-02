@@ -111,7 +111,7 @@
     if (gpu && (!job.gpuStep || !computer.gpu)) return { machine, gpu, reason: "gpuUnavailable" };
     if (gpu && !computer.gpuAllowed) return { machine, gpu, reason: "gpuDisabled" };
     for (const key of ["cores", "memory"]) {
-      const limit = Math.min(computer[key], key === "cores" ? computer.coreLimit : computer.memoryLimit);
+      const limit = key === "cores" ? computer.coreLimit : computer.memoryLimit;
       if (option[key] > limit) {
         return { machine, gpu, reason: key === "cores" ? "coreLimit" : "memoryLimit", required: option[key], available: Math.max(0, room[key]), limit };
       }
@@ -150,7 +150,7 @@
   function capacity(machine) {
     return {
       cores: Math.min(machine.coreLimit, Math.floor(machine.cores - machine.others.cores)),
-      memory: Math.min(machine.memoryLimit, machine.memory - machine.others.memory),
+      memory: machine.memoryLimit > machine.memory ? machine.memoryLimit : Math.min(machine.memoryLimit, machine.memory - machine.others.memory),
       gpu: machine.gpu && machine.gpuAllowed ? 1 : 0,
     };
   }
@@ -712,7 +712,11 @@
     },
     machine(command) {
       const machine = machineOf(command.machine);
-      const keys = ["coreLimit", "memoryLimit", "gpuAllowed", "diskKeep", "paused", "name", "address", "comsol", "folder", "online"].filter((key) => key in command);
+      const keys = ["coreLimit", "memoryLimit", "memoryHoldPercent", "memoryFreezePercent", "memoryStopPercent", "gpuAllowed", "diskKeep", "paused", "name", "address", "comsol", "folder", "online"].filter((key) => key in command);
+      const { memoryHoldPercent: hold, memoryFreezePercent: freeze, memoryStopPercent: stop } = { ...machine, ...command };
+      if (![hold, freeze, stop].every(Number.isInteger) || !(1 <= hold && hold < freeze && freeze < stop && stop <= 100)) {
+        return { ok: false, message: "Use whole percentages from 1 to 100 in order: Hold < Freeze < Stop." };
+      }
       if (command.diskKeep >= machine.diskTotal) return { ok: false, message: `The disk of ${machine.name} has only ${machine.diskTotal.toLocaleString("en-US")} GB.` };
       const stopRequested = machine.stopping || machine.helperStopped;
       const before = Object.fromEntries(keys.map((key) => [key, machine[key]]));
@@ -720,7 +724,10 @@
       if ("online" in command) setConnection(machine, command.online);
       const say = {
         coreLimit: () => `Jobs may use ${count(machine.coreLimit, "core")} on ${machine.name}.`,
-        memoryLimit: () => `Jobs may use ${machine.memoryLimit} GB on ${machine.name}.`,
+        memoryLimit: () => `Jobs may book ${machine.memoryLimit} GB on ${machine.name}.`,
+        memoryHoldPercent: () => "Hold new jobs above " + hold + "% system RAM.",
+        memoryFreezePercent: () => "Freeze over-budget jobs above " + freeze + "% system RAM.",
+        memoryStopPercent: () => `Stop over-budget jobs above ${machine.memoryStopPercent}% system RAM on ${machine.name}.`,
         gpuAllowed: () => `COMSOL ${machine.gpuAllowed ? "may use" : "leaves"} the GPU of ${machine.name}${machine.gpuAllowed ? "" : " alone"}.`,
         diskKeep: () => `${machine.diskKeep} GB stay free on ${machine.name}.`,
         paused: () => (machine.paused ? `${machine.name} takes no new jobs.` : `${machine.name} takes jobs again.`),
@@ -750,7 +757,7 @@
       for (let i = 2; Object.values(sim.machineCodes).includes(code); i++) code = "L" + i;
       sim.machineCodes[id] = code;
       sim.machines.push({
-        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, speed: 1.05,
+        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.05,
         gpu: { name: "RTX A5000", memory: 24, speed: 0.8 }, gpuAllowed: true, disk: 1630, diskTotal: 2000, diskKeep: 10, others: { cores: 0.6, memory: 6 },
         comsol: "/usr/local/comsol64/multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: sim.now,
       });
@@ -1047,12 +1054,12 @@
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,
       machines: [
         {
-          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreLimit: 24, memory: 64, memoryLimit: 52, speed: 1,
+          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreLimit: 24, memory: 64, memoryLimit: 52, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1,
           gpu: { name: "RTX 4090", memory: 24, speed: 1 }, gpuAllowed: true, disk: 1249, diskTotal: 1860, diskKeep: 50, others: { cores: 0.9, memory: 9 },
           comsol: "C:\\Program Files\\COMSOL\\COMSOL64\\Multiphysics", version: "6.4", folder: "D:\\comsol-jobs", online: true, paused: false, lastSeen: now,
         },
         {
-          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreLimit: 12, memory: 48, memoryLimit: 36, speed: 1.35,
+          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreLimit: 12, memory: 48, memoryLimit: 36, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.35,
           gpu: null, gpuAllowed: false, disk: 212, diskTotal: 994, diskKeep: 20, others: { cores: 2.4, memory: 11 },
           comsol: "/Applications/COMSOL64/Multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: now,
         },

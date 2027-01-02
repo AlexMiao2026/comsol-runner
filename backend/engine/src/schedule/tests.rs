@@ -18,6 +18,7 @@ fn machine(id: &str) -> Machine {
         cpu_load: None,
         gpu_load: None,
         memory_limit: 52,
+        thresholds: Default::default(),
         gpu: Some(GpuCard { name: "GPU".into(), memory: 24 }),
         gpu_allowed: true,
         disk: 100.,

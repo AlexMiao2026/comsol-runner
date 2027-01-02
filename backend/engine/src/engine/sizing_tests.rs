@@ -61,7 +61,10 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
         UPDATE machine SET cores=1000, memory_mb=1024000, core_limit=4, memory_limit_mb=16384, disk_keep_mb=0",
     )?;
     db.execute("UPDATE machine SET job_folder=?", [temp.path().join("jobs").to_str()])?;
-    let mut engine = Engine::load(db, Computer::read()?)?;
+    // This replay exercises two concurrent probes regardless of unrelated work on the test host.
+    let mut computer = Computer::read()?;
+    computer.commit_mb = Some((16 * 1024, 32 * 1024));
+    let mut engine = Engine::load(db, computer)?;
     let machine = &engine.state.machines[0];
     let context = Context { project: temp.path().display().to_string(), ..Context::owner() };
     let request = Request {
@@ -102,7 +105,7 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     engine.changed.pause = true;
     engine.refresh()?;
     engine.measure_waiting(&pool)?;
-    assert_eq!(engine.inputs.probes, 2, "On Windows two probes need 12 GB of free commit");
+    assert_eq!(engine.inputs.probes, 2);
     assert_eq!(engine.sizing.active.len(), 2);
     assert!(!engine.room_for_probe());
     assert!(engine.inputs.jobs["J3.1"].measuring && engine.inputs.jobs["J3.3"].measuring);

@@ -13,6 +13,8 @@ pub(super) struct Record {
     pub info: Description,
     pub core_limit: u32,
     pub memory_limit_mb: u32,
+    #[serde(default)]
+    pub thresholds: comsolq_shared::settings::Thresholds,
     pub gpu_allowed: bool,
     pub disk_keep_mb: u32,
     pub paused_by: Option<String>,
@@ -42,6 +44,11 @@ impl Record {
             },
             core_limit: row.get("core_limit")?,
             memory_limit_mb: row.get("memory_limit_mb")?,
+            thresholds: comsolq_shared::settings::Thresholds {
+                memory_hold_percent: row.get("memory_hold_percent")?,
+                memory_freeze_percent: row.get("memory_freeze_percent")?,
+                memory_stop_percent: row.get("memory_stop_percent")?,
+            },
             gpu_allowed: row.get("gpu_allowed")?,
             disk_keep_mb: row.get("disk_keep_mb")?,
             paused_by: row.get("paused_by")?,
@@ -58,6 +65,7 @@ impl Record {
             address,
             core_limit: info.cores,
             memory_limit_mb: (gb * 1024).min(u64::from(info.memory_mb)) as u32,
+            thresholds: Default::default(),
             gpu_allowed: true,
             disk_keep_mb: 10 * 1024,
             paused_by: None,
@@ -80,7 +88,6 @@ impl Record {
             }
         }
         self.core_limit = self.core_limit.min(info.cores);
-        self.memory_limit_mb = self.memory_limit_mb.min(info.memory_mb);
         self.info = info;
         self.seen_at = Some(super::now());
     }
@@ -91,12 +98,12 @@ impl Record {
         db.execute(
             "INSERT INTO machine (id,name,address,comsol_path,job_folder,system,chip,cores,memory_mb,
                  gpu_name,gpu_memory_mb,core_limit,memory_limit_mb,gpu_allowed,disk_keep_mb,paused_by,
-                 comsol_version,seen_at,removed_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+                 comsol_version,seen_at,removed_at,memory_stop_percent,memory_hold_percent,memory_freeze_percent)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
              ON CONFLICT(id) DO UPDATE SET
                  name=?2,address=?3,comsol_path=?4,job_folder=?5,system=?6,chip=?7,cores=?8,memory_mb=?9,
                  gpu_name=?10,gpu_memory_mb=?11,core_limit=?12,memory_limit_mb=?13,gpu_allowed=?14,
-                 disk_keep_mb=?15,paused_by=?16,comsol_version=?17,seen_at=?18,removed_at=?19",
+                 disk_keep_mb=?15,paused_by=?16,comsol_version=?17,seen_at=?18,removed_at=?19,memory_stop_percent=?20,memory_hold_percent=?21,memory_freeze_percent=?22",
             params![
                 self.id,
                 self.name,
@@ -117,6 +124,9 @@ impl Record {
                 (!info.version.is_empty()).then_some(&info.version),
                 self.seen_at,
                 self.removed_at,
+                self.thresholds.memory_stop_percent,
+                self.thresholds.memory_hold_percent,
+                self.thresholds.memory_freeze_percent,
             ],
         )?;
         Ok(())

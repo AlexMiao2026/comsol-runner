@@ -81,22 +81,21 @@ impl Checks<'_> {
         }
     }
 
-    pub fn memory(&self, tx: &Transaction, used_mb: u64, booked: u32, at: i64) -> Result<bool> {
+    pub fn memory(&self, tx: &Transaction, used_mb: u64, limit: u64, at: i64) -> Result<bool> {
         let when = comsolq_shared::words::stamp(crate::shared::seconds(at));
-        let limit = u64::from(booked) * 1024;
         self.warn(
             tx,
             "memory",
-            &format!("{when} · RAM {used_mb} MiB exceeded the {limit} MiB booking by more than 1 GiB."),
-            "Check the updated RAM booking and peak.",
+            &format!("{when} · RAM {used_mb} MiB exceeded the {limit} MiB budget."),
+            "Use the RAM peak to plan the next run.",
         )
     }
 
     pub fn recovered(&self, tx: &Transaction, used_mb: u64, at: i64) -> Result<bool> {
         let cleared = tx.execute(
             "UPDATE warning SET cleared_at=max(raised_at,?1) WHERE attempt_id=?2 AND code='memory'
-             AND cleared_at IS NULL AND ?3 <= (SELECT memory_mb FROM attempt WHERE id=?2)",
-            params![at, self.attempt, i64::try_from(used_mb)?],
+             AND cleared_at IS NULL",
+            params![at, self.attempt],
         )? > 0;
         if cleared {
             let when = comsolq_shared::words::stamp(crate::shared::seconds(at));

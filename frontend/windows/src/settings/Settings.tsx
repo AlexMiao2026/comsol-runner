@@ -144,7 +144,7 @@ function Preferences({ view, timelineOptions, recording }: Props & { recording: 
       </div>
       <div className="part">
         <h3>Pressure levels</h3>
-        <small>RAM pressure follows free physical memory. Windows also checks free Commit separately. Either can pause jobs.</small>
+        <small>Set RAM thresholds on each computer. Windows Commit is checked separately for new starts.</small>
         {view.levels.map(level => (
           <div className="setting" key={level.name}>
             <b className={`state ${level.tone}`}>{level.name}</b><small>{level.detail}</small>
@@ -208,8 +208,14 @@ function Computer({ card, summary, configure }: { card: Card; summary: string; c
       <div className="part">
         <h3>Resource limits</h3>
         <p className={card.commit.tone}>{card.commit.text}</p>
-        <small>Drag the white line to set the most jobs may use.</small>
         {card.gauges.map(gauge => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
+        <div className="pressure-fields">
+          <span>{card.normal}</span>
+          {card.bands.map(band => <label key={band.limit}>{band.name} &gt;
+            <LimitInput machine={machine} {...band} max={100} />%
+          </label>)}
+        </div>
+        <small>{card.limitsHelp}</small>
         <Preference name="GPU" hint={gpu.text}>
           {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
         </Preference>
@@ -299,28 +305,46 @@ function AddComputer({ form: { connecting, help }, cancel }: { form: NewComputer
   );
 }
 
+function LimitInput({ machine, limit, name, value, max }: Pick<Gauge, "limit" | "name" | "value"> & { machine: string; max: number }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (field.current && document.activeElement !== field.current) field.current.value = String(value);
+  }, [value]);
+  return <input ref={field} type="number" min={1} max={max} step={1} required aria-label={name}
+    defaultValue={value} onKeyDown={({ key, currentTarget }) => {
+      if (key === "Escape") currentTarget.value = String(value);
+      if (key === "Enter" || key === "Escape") currentTarget.blur();
+    }}
+    onBlur={({ currentTarget: input }) => {
+      const next = input.valueAsNumber;
+      if (input.validity.valid && next !== value) act({ limit: { machine, limit, value: next } });
+      input.value = String(value);
+    }} />;
+}
+
 function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
-  const { limit, name, text, value, most } = gauge;
+  const { limit, name, text, sliderValue, sliderMin, most } = gauge;
   const handle = useRef<HTMLInputElement>(null);
   const held = useRef(false);
   useEffect(() => {
-    if (handle.current && !held.current) handle.current.value = String(value);
+    if (handle.current && !held.current) handle.current.value = String(sliderValue);
   });
   useEffect(() => {
     const input = handle.current;
     // Native change commits the drag on release.
     const drop = () => {
       held.current = false;
-      if (input) act({ limit: { machine, limit, value: chosen(input) } });
+      if (input) act({ limit: { machine, limit, value: chosen(input, sliderMin) } });
     };
     input?.addEventListener("change", drop);
     return () => input?.removeEventListener("change", drop);
-  }, [machine, limit]);
+  }, [machine, limit, sliderMin]);
   return (
-    <div className={most > 40 ? "gauge fine" : "gauge"} style={{ "--total": most, "--limit": value / most, "--used": gauge.ours, "--others": gauge.others } as CSSProperties}>
+    <div className={most > 40 ? "gauge fine" : "gauge"} style={{ "--total": most, "--limit": sliderValue / most, "--used": gauge.ours, "--others": gauge.others } as CSSProperties}>
       <div className="gauge-head">
         <h4>{name}</h4>
-        <output>{text}</output>
+        {gauge.entrySuffix && <LimitInput machine={machine} {...gauge} max={gauge.inputMax} />}
+        <output>{gauge.entrySuffix ?? text}</output>
         <small className="in-use">In use: <i className="key used" />{gauge.oursText} <i className="key others" />{gauge.othersText}</small>
       </div>
       <div className="gauge-body">
@@ -330,12 +354,12 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
           type="range"
           min={0}
           max={most}
-          defaultValue={value}
-          aria-label={`Most ${name.toLowerCase()} for jobs`}
+          defaultValue={sliderValue}
+          aria-label={name + " slider"}
           aria-valuetext={text}
           onInput={(event) => {
             held.current = true;
-            act({ drag: { machine, limit, value: chosen(event.currentTarget) } });
+            act({ drag: { machine, limit, value: chosen(event.currentTarget, sliderMin) } });
           }}
         />
       </div>
@@ -343,9 +367,9 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
   );
 }
 
-/** Zero aligns the handle with the bar. The minimum choice is one. */
-function chosen(handle: HTMLInputElement) {
-  const value = Math.max(1, Number(handle.value));
+/** Zero aligns the handle with the bar. The backend supplies the lowest valid choice. */
+function chosen(handle: HTMLInputElement, minimum: number) {
+  const value = Math.max(minimum, Number(handle.value));
   handle.value = String(value);
   return value;
 }

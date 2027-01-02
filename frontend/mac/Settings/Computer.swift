@@ -28,12 +28,24 @@ struct Computer: View {
             metrics
             settingsGroup("Resource limits", "slider.horizontal.3") {
                 Text(card.commit.text).font(.small).foregroundStyle(card.commit.tone.color)
-                Text("Drag the white line to set the most jobs may use.").font(.small).foregroundStyle(Palette.dim)
                 ForEach(card.gauges, id: \.limit) { gauge in
                     LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {
                         act(.limit(machine: card.id, limit: gauge.limit, value: $0))
                     }
                 }
+                HStack(spacing: 12) {
+                    Text(card.normal)
+                    ForEach(card.bands, id: \.limit) { band in
+                        HStack(spacing: 4) {
+                            Text("\(band.name) >")
+                            LimitInput(name: band.name, value: band.value, maximum: 100) {
+                                act(.limit(machine: card.id, limit: band.limit, value: $0))
+                            }
+                            Text("%")
+                        }
+                    }
+                }.font(.small)
+                Text(card.limitsHelp).font(.small).foregroundStyle(Palette.dim)
                 preferenceRow("GPU", card.gpu.text) {
                     if card.gpu.usable {
                         settingsToggle("COMSOL may use the GPU", card.gpu.allowed) { act(.gpu(machine: card.id, allowed: $0)) }

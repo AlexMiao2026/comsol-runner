@@ -475,12 +475,21 @@ fn execute(
     let process = match spec.resume {
         Some(saved) => {
             let process = spec.recover(saved)?;
-            if process.is_some() {
+            if let Some(child) = &process {
                 // A damaged log must not prevent monitoring the live run.
                 match usage::Monitor::open(spec) {
                     Ok(monitor) => usage = monitor,
                     Err(e) => usage.warning(format!("Cannot reopen usage.csv. {e}")),
                 }
+                #[cfg(windows)]
+                {
+                    requests.cap = None;
+                    if let Err(e) = child.clear_solve_cap() {
+                        usage.warning(format!("Cannot release the old Windows Commit limit. {e}"));
+                    }
+                }
+                #[cfg(unix)]
+                let _ = child;
             }
             process
         }

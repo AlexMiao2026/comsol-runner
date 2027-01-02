@@ -43,10 +43,7 @@ pub fn reading(pid: u32, sample: &mut Sample) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     match value.as_str() {
-        "request" => {
-            fs::remove_file(path)?;
-            sample.memory_mb = 9 * 1024;
-        }
+        "request" => sample.memory_mb = 9 * 1024,
         "near-cap" => {
             sample.reserved_mb = Some(4608);
             sample.cap_mb = Some(5120);

@@ -123,6 +123,9 @@ pub struct MachineSetting {
 pub enum Limit {
     Cores,
     Memory,
+    MemoryHold,
+    MemoryFreeze,
+    MemoryStop,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -198,7 +201,10 @@ pub struct Card {
     pub connection: Vec<MachineSetting>,
     pub can_remove: bool,
     pub busy: String,
-    /// Of cores and of memory.
+    pub limits_help: String,
+    pub normal: String,
+    pub bands: Vec<ThresholdField>,
+    /// CPU allocation, RAM allocation and the system RAM stop threshold.
     pub gauges: Vec<Gauge>,
     pub resources: ResourceUsage,
     pub ram: RamReading,
@@ -207,6 +213,15 @@ pub struct Card {
     pub gpu: Gpu,
     pub disk: Disk,
     pub takes_jobs: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct ThresholdField {
+    pub limit: Limit,
+    pub name: String,
+    pub value: u32,
 }
 
 /// A bar for what a computer has, with the limit for jobs and what is in use now.
@@ -221,6 +236,10 @@ pub struct Gauge {
     pub text: String,
     pub value: u32,
     pub most: u32,
+    pub slider_value: u32,
+    pub slider_min: u32,
+    pub input_max: u32,
+    pub entry_suffix: Option<String>,
     /// Parts of the bar, from 0 to 1, and the same in words.
     pub ours: f64,
     pub others: f64,
@@ -271,6 +290,9 @@ impl Memory {
                 let change = match limit {
                     Limit::Cores => Change { core_limit: Some(value), ..Change::default() },
                     Limit::Memory => Change { memory_limit: Some(value), ..Change::default() },
+                    Limit::MemoryHold => Change { memory_hold_percent: Some(value), ..Change::default() },
+                    Limit::MemoryFreeze => Change { memory_freeze_percent: Some(value), ..Change::default() },
+                    Limit::MemoryStop => Change { memory_stop_percent: Some(value), ..Change::default() },
                 };
                 self.dragged = Some(Dragged { machine: machine.clone(), limit, value });
                 (machine, change)
@@ -341,6 +363,9 @@ impl Memory {
             && match dragged.limit {
                 Limit::Cores => change.core_limit,
                 Limit::Memory => change.memory_limit,
+                Limit::MemoryHold => change.memory_hold_percent,
+                Limit::MemoryFreeze => change.memory_freeze_percent,
+                Limit::MemoryStop => change.memory_stop_percent,
             } == Some(dragged.value)
         {
             self.dragged = None;
@@ -372,10 +397,10 @@ impl Memory {
                 "Recording is paused".into()
             },
             levels: [
-                ("Normal", "10% or more available", Tone::Good),
-                ("Hold new jobs", "5% to under 10% available", Tone::Warn),
-                ("Pause a job", "3% to under 5% available", Tone::Warn),
-                ("Stop a job", "Under 3% available", Tone::Bad),
+                ("Normal", "Start jobs within the budget", Tone::Good),
+                ("Hold", "Wait before starting new jobs", Tone::Warn),
+                ("Freeze", "Pause an over-budget job", Tone::Warn),
+                ("Stop", "End an over-budget attempt", Tone::Bad),
             ]
             .into_iter()
             .map(|(name, detail, tone)| PressureLevel { name: name.into(), detail: detail.into(), tone })
@@ -390,7 +415,22 @@ impl Memory {
 
     fn card(&self, state: &State, machine: &Machine) -> Card {
         let gpu = machine.gpu.as_ref();
+        let levels = machine.thresholds;
+        let bands: Vec<_> = [
+            (Limit::MemoryHold, "Hold", levels.memory_hold_percent),
+            (Limit::MemoryFreeze, "Freeze", levels.memory_freeze_percent),
+            (Limit::MemoryStop, "Stop", levels.memory_stop_percent),
+        ]
+        .into_iter()
+        .map(|(limit, name, value)| ThresholdField {
+            limit,
+            name: name.into(),
+            value: self.value(machine, limit, value),
+        })
+        .collect();
         Card {
+            normal: format!("Normal ≤ {}%", bands[0].value),
+            bands,
             id: machine.id.clone(),
             code: state.machine_codes.get(&machine.id).cloned(),
             name: machine.name.clone(),
@@ -417,7 +457,9 @@ impl Memory {
                 _ => "",
             }
             .into(),
-            gauges: vec![self.gauge(machine, Limit::Cores, state.now), self.gauge(machine, Limit::Memory, state.now)],
+            limits_help: "Type a budget above installed RAM to allow overlapping bookings. Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget.".into(),
+            gauges: [Limit::Cores, Limit::Memory, Limit::MemoryStop].into_iter()
+                .map(|limit| self.gauge(machine, limit, state.now)).collect(),
             gpu: Gpu {
                 text: gpu.map_or("None that COMSOL can use".into(), |gpu| {
                     words::listed([
@@ -439,36 +481,59 @@ impl Memory {
         }
     }
 
+    fn value(&self, machine: &Machine, limit: Limit, value: u32) -> u32 {
+        self.dragged.as_ref().filter(|d| d.machine == machine.id && d.limit == limit).map_or(value, |d| d.value)
+    }
+
     fn gauge(&self, machine: &Machine, limit: Limit, now: f64) -> Gauge {
-        let (name, unit, value, most, usage) = match limit {
+        let (name, value, most, usage) = match limit {
             Limit::Cores => (
                 "Cores",
-                "",
                 machine.core_limit,
                 machine.cores,
                 machine.live_percent(now, machine.cpu_load).map(|_| (machine.ours.cores, machine.others.cores)),
             ),
             Limit::Memory => (
-                "Memory",
-                " GB",
+                "RAM budget",
                 machine.memory_limit,
                 machine.memory,
                 machine.live_ram(now).map(|_| (machine.ours.memory, machine.others.memory)),
             ),
+            Limit::MemoryHold | Limit::MemoryFreeze => unreachable!("These thresholds have no slider"),
+            Limit::MemoryStop => (
+                "System RAM",
+                machine.thresholds.memory_stop_percent,
+                100,
+                machine.live_ram(now).map(|ram| {
+                    let total = ram.fraction() * 100.;
+                    let jobs = (machine.ours.memory * 102400. / f64::from(ram.total_mb.max(1))).min(total);
+                    (jobs, total - jobs)
+                }),
+            ),
         };
-        let dragged = self.dragged.as_ref().filter(|d| d.machine == machine.id && d.limit == limit);
-        let value = dragged.map_or(value, |d| d.value);
+        let value = self.value(machine, limit, value);
+        let entry_suffix = match limit {
+            Limit::Cores => Some(format!("of {most}")),
+            Limit::Memory => Some(format!("GB · {most} GB installed")),
+            _ => None,
+        };
+        let suffix = if limit == Limit::MemoryStop { "%" } else { "" };
         let part = |used: f64| (used / f64::from(most)).clamp(0.0, 1.0);
         Gauge {
             limit,
             name: name.into(),
-            text: format!("{value} of {most}{unit}"),
+            text: entry_suffix.as_ref().map_or_else(|| format!("Stop above {value}%"), |s| format!("{value} {s}")),
+            entry_suffix,
+            input_max: if limit == Limit::Memory { settings::MAX_BUDGET_GB } else { most },
+            slider_min: if limit == Limit::MemoryStop { machine.thresholds.memory_freeze_percent + 1 } else { 1 },
+            slider_value: value.min(most),
             value,
             most,
             ours: usage.map_or(0., |(ours, _)| part(ours)),
             others: usage.map_or(0., |(_, others)| part(others)),
-            ours_text: usage.map_or_else(|| "Jobs —".into(), |(ours, _)| format!("Jobs {}", ours.round())),
-            others_text: usage.map_or_else(|| "others —".into(), |(_, others)| format!("others {}", others.round())),
+            ours_text: usage.map_or_else(|| "Jobs —".into(), |(ours, _)| format!("Jobs {}{suffix}", ours.round())),
+            others_text: usage
+                .map_or_else(|| "others —".into(), |(_, others)| format!("others {}{suffix}", others.round())),
         }
     }
 }

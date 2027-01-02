@@ -1181,7 +1181,8 @@ uses generic hardware and paths. Treat paths, addresses and logs as local inform
 |---|---|
 | `id`, `name`, `address` | Stable machine ID, editable display name and SSH destination. `null` address identifies the queue computer. |
 | `system`, `chip`, `cores`, `coreLimit` | Operating system, CPU description, physical cores and allowed cores. |
-| `memory`, `memoryMb`, `memoryLimit` | Rounded RAM in GB, capacity in MB and allowed RAM in GB. |
+| `memory`, `memoryMb`, `memoryLimit` | Rounded RAM in GB, capacity in MB and concurrent booking budget in GB. The budget may exceed installed RAM. |
+| `memoryHoldPercent`, `memoryFreezePercent`, `memoryStopPercent` | System RAM used, in whole percentages. Defaults are 90, 95 and 97. Hold delays starts. Freeze and Stop require a job currently above its own RAM booking. |
 | `ram` | Optional current [RAM reading](#recording). |
 | `cpuLoad`, `gpuLoad` | Optional whole-device samples with `atMs` (Unix milliseconds) and numeric `percent` (0 to 100). Check freshness and `online` before showing a value as live. |
 | `gpu`, `gpuAllowed`, `gpuInUse` | Card with `name` and `memory` in GB or `null`, permission to use it, and whether a runner job uses it. |
@@ -1196,6 +1197,7 @@ uses generic hardware and paths. Treat paths, addresses and logs as local inform
 | Action | Options and response |
 |---|---|
 | `machine NAME` with limits | `--cores N` and `--memory GB` also accept `max` on an existing machine. `--gpu on\|off` allows or forbids GPU use. `--keep-free GB` sets the disk reserve. Choose `--pause` or `--resume` to control new starts. Applying only limits returns `{message, undo}`. |
+| RAM thresholds | `--memory-hold N`, `--memory-freeze N`, `--memory-stop N`. Set any subset with 1 ≤ Hold < Freeze < Stop ≤ 100. Each action requires usage strictly above its threshold. |
 | Change metadata | `--name NAME`, `--ssh ADDRESS`, `--comsol FOLDER`, `--folder FOLDER`. These edits and previews of limits return a report with `data.id`, `data.machine` and `data.dryRun`. Read `machine NAME` again for live samples. |
 | `machine add NAME --ssh ADDRESS` | Register a helper. Can include initial limits. An actual first add can install a supplied Mac package. Use a trusted SSH alias. |
 | `machine check NAME`, `machine remove NAME` | Check availability and COMSOL, or remove the registration. Removal can be refused while busy. Add, check and remove return machine reports like metadata edits. |

@@ -33,7 +33,7 @@ pub fn read(db: &Connection) -> Result<Queue> {
                 p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
                 (SELECT count(*) FROM attempt WHERE job_id = j.id) AS attempts,
                 a.machine_id, a.cores, a.memory_mb, a.gpu, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
-                (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY w.raised_at LIMIT 1) AS warning,
+                (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY (w.code='memory') DESC,w.raised_at LIMIT 1) AS warning,
                 (SELECT max(m.sent_at) FROM message m WHERE m.submission_id = s.id AND m.kind = 'ended' AND m.withdrawn_at IS NULL) AS told_at
          FROM shown JOIN job j ON j.submission_id = shown.submission_id
               AND (j.latest = 1 OR j.state IN ('running', 'stopping'))

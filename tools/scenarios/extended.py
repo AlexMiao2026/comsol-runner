@@ -86,6 +86,8 @@ def observed_growth(lab):
     pid = run["pid"]
     tree = [pid, run["child"]]
     require(lab.q.living(tree) == tree, run)
+    atomic(lab.q.home / "pressure", "stop")
+    lab.q.ask("wait", lab.ids[40], "--for", "2s", code=4)
     atomic(lab.q.home / f"sample-{pid}", "observe")
     lab.until("Bounded working-set growth", lambda: lab.job(40)["ended_at"], 20)
     before, after, scaled = map(int, (lab.q.home / f"growth-{pid}").read_text("ascii").split())
@@ -128,12 +130,26 @@ def pressure(lab, source="pressure"):
         lab.submit(41)
         lab.q.ask("wait", lab.ids[41], "--for", "2s", code=4)
         require(lab.job(41)["state"] == "waiting" and not lab.attempts(41), "Started under pressure")
+        sample = lab.q.home / f"sample-{first['pid']}"
+        atomic(sample, "request")
+        lab.until("Job overrun", lambda: lab.attempts(15)[0]["peak_memory_mb"] >= 9216)
         atomic(reading, "freeze")
+        if source == "commit-pressure":
+            atomic(reading, "stop")
+            lab.q.ask("wait", lab.ids[15], "--for", "2s", code=4)
+            require(not lab.attempts(15)[0]["frozen_at"], "Commit alone froze the job")
+            sample.unlink()
+            reading.unlink()
+            lab.release(15)
+            lab.finish(15, 41)
+            require(len(settled(lab)) == 2, "Commit alone interrupted a job")
+            return
         lab.until("Pressure freeze", lambda: lab.attempts(15)[0]["frozen_at"])
         require(lab.q.living([first["pid"]]), "Frozen process disappeared")
         atomic(reading, "stop")
         lab.until("Pressure requeue", lambda: lab.attempts(15)[0]["requeued_why"] == "no room")
         require(not lab.q.living([first["pid"]]), "Pressure stop left a process")
+        sample.unlink()
     finally:
         reading.unlink(missing_ok=True)
     lab.ready(15, 2)

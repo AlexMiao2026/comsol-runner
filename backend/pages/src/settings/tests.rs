@@ -32,6 +32,28 @@ fn code_settings_follow_queue_support_and_send_owner_actions() {
 }
 
 #[test]
+fn typed_budget_exceeds_the_slider_and_thresholds_have_separate_commands() {
+    let mut page = Memory::default();
+    let mut state = Example::load().state;
+    state.machines[0].memory = 64;
+    let machine = state.machines[0].id.clone();
+    let card = page.view(&state).cards.remove(0);
+    assert_eq!(card.bands.iter().map(|b| b.value).collect::<Vec<_>>(), [90, 95, 97]);
+    for (limit, value, expected) in [
+        (super::Limit::MemoryHold, 89, Change { memory_hold_percent: Some(89), ..Default::default() }),
+        (super::Limit::MemoryFreeze, 94, Change { memory_freeze_percent: Some(94), ..Default::default() }),
+        (super::Limit::MemoryStop, 99, Change { memory_stop_percent: Some(99), ..Default::default() }),
+        (super::Limit::Memory, 70, Change { memory_limit: Some(70), ..Default::default() }),
+    ] {
+        let request = ask(&mut page, Limit { machine: machine.clone(), limit, value });
+        assert_eq!(request, settings::Request::Change { machine: machine.clone(), change: expected }.into());
+    }
+    let gauge = page.view(&state).cards.remove(0).gauges.remove(1);
+    assert_eq!((gauge.value, gauge.slider_value, gauge.most), (70, 64, 64));
+    assert!(gauge.input_max >= 70);
+}
+
+#[test]
 fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty() {
     let mut page = Memory::default();
     let mut state = Example::load().state;

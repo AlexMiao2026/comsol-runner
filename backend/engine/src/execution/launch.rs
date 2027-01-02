@@ -151,7 +151,7 @@ fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
     let mut query = db.prepare_cached(
         "SELECT j.*, i.class, i.java_io, i.patterns, i.force_stop OR a.cutoff_id IS NOT NULL AS force_stop,
                 s.folder, c.folder AS work, c.group_name,
-                a.number, a.cores, a.gpu, a.pid, a.pid_started_at, m.comsol_path,
+                a.number, a.cores, a.gpu, coalesce(a.initial_memory_mb,a.memory_mb) AS budget_mb, a.pid, a.pid_started_at, m.comsol_path,
                 a.heard,a.machine_id,m.address IS NOT NULL AS remote,
                 a.started_at,a.frozen_at,a.frozen_s,a.steps_done,a.request_mb,a.first_solve_mb,
                 a.peak_memory_mb,a.peak_reserved_mb,a.stage,c.gpu_before_mb,c.pressure_stop,

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum MemoryError {
     TooLarge { earlier: bool, request_mb: Option<u64>, observed_mb: u64, limit_gb: u32 },
     Refused { cap_mb: u32 },
-    Allocation { peak_mb: u32, cap_mb: u32 },
+    Allocation { peak_mb: u32, cap_mb: Option<u32> },
 }
 
 fn gb(mb: u64) -> String {
@@ -13,11 +13,12 @@ fn gb(mb: u64) -> String {
 }
 
 impl MemoryError {
-    pub(crate) fn allocation(peak_mb: u32, cap_mb: u32) -> String {
-        format!(
-            "Python could not allocate memory. Windows Commit peaked at {peak_mb} MiB. \
-             The last job limit was {cap_mb} MiB."
-        )
+    pub(crate) fn allocation(peak_mb: u32, cap_mb: Option<u32>) -> String {
+        let mut text = format!("Python could not allocate memory. Windows Commit peaked at {peak_mb} MiB.");
+        if let Some(cap) = cap_mb {
+            text.push_str(&format!(" The last job limit was {cap} MiB."));
+        }
+        text
     }
 
     pub(crate) fn message_for(&self, python: bool) -> String {

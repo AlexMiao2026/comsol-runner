@@ -223,9 +223,17 @@ def memory(lab):
     lab.until("First solve completed", lambda: lab.attempts(44)[0]["first_solve_mb"])
     sample = lab.q.home / f"sample-{frozen['pid']}"
     atomic(sample, "near-cap")
+    lab.until("Commit warning", lambda: lab.attempts(44)[0]["commit_cap_mb"] == 5120)
+    require(not lab.attempts(44)[0]["frozen_at"], "Commit alone froze a run")
+    atomic(sample, "request")
+    lab.until("RAM overrun", lambda: lab.attempts(44)[0]["peak_memory_mb"] >= 9216)
+    require(not lab.attempts(44)[0]["frozen_at"], "A booking alone froze a run")
+    pressure = lab.q.home / "pressure"
+    atomic(pressure, "freeze")
     lab.until("Freeze confirmation", lambda: lab.attempts(44)[0]["frozen_at"])
     lab.release(39)
     lab.finish(39)
+    pressure.unlink()
     sample.unlink()
     lab.until("Thaw confirmation", lambda: lab.attempts(44)[0]["frozen_at"] is None)
     require(identity(lab.attempts(44)[0]) == identity(frozen), "Frozen task was restarted")
@@ -237,8 +245,11 @@ def memory(lab):
     lab.submit(42)
     small = lab.ready(42)
     require(small["machine_id"] == q, small)
+    atomic(pressure, "stop")
     atomic(lab.q.home / f"sample-{small['pid']}", "request")
     lab.until("Requeue on larger host", lambda: lab.attempts(42)[0]["requeued_why"] == "no room")
+    pressure.unlink()
+    (lab.q.home / f"sample-{small['pid']}").unlink()
     lab.q.ask("machine", h, "--resume")
     large = lab.ready(42, 2)
     require(large["machine_id"] == h and large["memory_mb"] >= 9 * 1024, large)
@@ -246,7 +257,7 @@ def memory(lab):
     lab.finish(42)
 
     lab.submit(43)
-    # A booking can change again after the first factorization. Read it at launch.
+    # Compare launch bookings across the bounded retry.
     for number, mb in [(1, 4096), (2, 6144)]:
         fresh = lab.ready(43, number)
         require(fresh["memory_mb"] == mb, fresh)

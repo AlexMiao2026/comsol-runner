@@ -62,7 +62,6 @@ pub struct Workers {
     pub live: live::Readings,
     active: HashMap<i64, Active>,
     pub gpu_now: Option<u64>,
-    budgets: HashMap<String, protection::Budget>,
     links: HashMap<String, Link>,
     samples: HashMap<String, crate::bridge::Sample>,
     receipts: remote::Receipts,
@@ -166,8 +165,6 @@ impl Workers {
             let prior = &self.active[&attempt].monitor;
             run.monitor.unconfirmed.clone_from(&prior.unconfirmed);
             run.monitor.retry_delay = prior.retry_delay;
-            run.monitor.cap = prior.cap;
-            run.monitor.freeze = prior.freeze;
             self.attach(run, link, send.clone());
         }
         Ok(())
@@ -202,10 +199,9 @@ impl Workers {
             (None, self.gpu_now)
         };
         let gpu_before = gpu.filter(|_| start.gpu);
-        let Some(mut run) = launch::reserve(db, start, &job.why, usual, gpu_before, machine.address.as_deref())? else {
+        let Some(run) = launch::reserve(db, start, &job.why, usual, gpu_before, machine.address.as_deref())? else {
             return Ok(false);
         };
-        run.monitor.cap = self.budgets.get(&machine.id).and_then(|b| b.start_cap(&start.id));
         self.attach(run, link, send);
         Ok(true)
     }
@@ -214,12 +210,6 @@ impl Workers {
         let Run { attempt, spec, stop, monitor, heard } = run;
         let (controls, receive) = mpsc::channel();
         let mut active = Active { controls, keep: spec.keep_model, stop: None, monitor };
-        if let Some(mb) = active.monitor.cap {
-            let _ = active.controls.send(Control::Cap(mb));
-        }
-        if let Some(freeze) = active.monitor.freeze {
-            let _ = active.controls.send(Control::Freeze(freeze));
-        }
         active.signal(spec.keep_model, stop.or_else(|| active.monitor.pressure_stop.then_some(true)));
         self.active.insert(attempt, active);
         let resume = spec.resume.is_some();

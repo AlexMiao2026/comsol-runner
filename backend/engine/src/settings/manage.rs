@@ -96,6 +96,7 @@ pub fn resolve(db: &Connection, request: &Request) -> Result<Source> {
             }
             probe::address(address)?;
             unique(db, &id, name, Some(address))?;
+            super::validate_memory(Default::default(), limits)?;
             if limits.core_limit == Some(0) || limits.memory_limit == Some(0) {
                 return Err("Cores and memory must be positive.".into());
             }

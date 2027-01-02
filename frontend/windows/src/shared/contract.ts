@@ -12,9 +12,9 @@ about: string, status: Remark, helper: HelperControl | null,
 /**
  * How it is reached, and its folders.
  */
-connection: Array<MachineSetting>, canRemove: boolean, busy: string,
+connection: Array<MachineSetting>, canRemove: boolean, busy: string, limitsHelp: string, normal: string, bands: Array<ThresholdField>,
 /**
- * Of cores and of memory.
+ * CPU allocation, RAM allocation and the system RAM stop threshold.
  */
 gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, commit: Remark, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
@@ -147,7 +147,7 @@ export type Gauge = { limit: Limit, name: string,
 /**
  * `20 of 24`
  */
-text: string, value: number, most: number,
+text: string, value: number, most: number, sliderValue: number, sliderMin: number, inputMax: number, entrySuffix: string | null,
 /**
  * Parts of the bar, from 0 to 1, and the same in words.
  */
@@ -200,7 +200,7 @@ export type LaneHeight = {
  * The lane ID, including for computers found only in history.
  */
 machine: string, pixels: number, };
-export type Limit = "cores" | "memory";
+export type Limit = "cores" | "memory" | "memoryHold" | "memoryFreeze" | "memoryStop";
 /**
  * How a job looks. A job that is stopping looks like a running one.
  */
@@ -438,6 +438,7 @@ export type StoragePart = { label: string, size: string, fraction: number, hue: 
  */
 export type System = "windows" | "mac" | "linux";
 export type Tab = { page: PageName, choice: Choice, };
+export type ThresholdField = { limit: Limit, name: string, value: number, };
 export type Tile = { run: string,
 /**
  * What is different in it. In a table it stands on the sides.

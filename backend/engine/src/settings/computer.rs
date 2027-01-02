@@ -17,6 +17,8 @@ pub struct Computer {
     pub gpu_free_mb: Option<u64>,
     pub cores: u32,
     pub memory_mb: u32,
+    /// Free and total Windows Commit, sampled alongside RAM.
+    pub commit_mb: Option<(u64, u64)>,
     pub measured_at: i64,
     pub chip: String,
     /// Name and memory of the GPU, if COMSOL can use it.
@@ -48,6 +50,7 @@ impl Computer {
         let computer = Self {
             cores: u32::try_from(System::physical_core_count()?).unwrap_or(u32::MAX),
             memory_mb: u32::try_from(system.total_memory() / MB).unwrap_or(u32::MAX),
+            commit_mb: comsolq_engine::runs::worker::commit_mb(),
             measured_at: crate::shared::now(),
             chip: system.cpus().first().map_or(String::new(), |cpu| short(cpu.brand())),
             gpu,
@@ -82,6 +85,7 @@ impl Computer {
     pub fn look(&mut self) {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
+        self.commit_mb = comsolq_engine::runs::worker::commit_mb();
         self.measured_at = crate::shared::now();
         if self.disk_at.elapsed() >= Duration::from_secs(60) {
             self.disks.refresh(true);

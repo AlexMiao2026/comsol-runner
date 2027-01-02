@@ -8,12 +8,14 @@ fn live_load_counts_once_and_low_free_memory_blocks_starts() {
     state.jobs[1].set.memory = Some(24);
     let starts = plan_with(&mut state, &Inputs::default()).starts;
     assert_eq!(starts[0].cores, 7);
-    state.jobs[1].set.memory = Some(25);
+    state.jobs[1].set.memory = Some(26);
+    assert_eq!(plan_with(&mut state, &Inputs::default()).starts.len(), 1);
+    state.jobs[1].set.memory = Some(27);
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
     state.machines[0].others.memory = 31.;
     state.jobs[1].set.memory = Some(1);
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty());
-    assert!(state.jobs[1].why.contains("10%"));
+    assert!(state.jobs[1].why.contains("Hold"));
     state.machines[0].ours.memory = 10.;
     assert!(plan_with(&mut state, &Inputs::default()).starts.is_empty(), "the per-run sample already shows the rise");
     state.jobs[0].in_use.as_mut().unwrap().memory = 10.;
@@ -24,6 +26,32 @@ fn live_load_counts_once_and_low_free_memory_blocks_starts() {
         state.jobs[1].holds[0].reason,
         comsolq_shared::queue::HoldReason::Pressure { required: 6.4, available: 0. }
     );
+}
+
+#[test]
+fn explicit_overbooking_allows_staggered_peaks_and_still_checks_actual_ram() {
+    let mut state = queue(3);
+    state.machines[0].memory_limit = 70;
+    state.machines[0].others.memory = 30.;
+    for (job, gb) in state.jobs.iter_mut().zip([35, 35, 1]) {
+        job.set.memory = Some(gb);
+        job.set.cores = Some(1);
+    }
+    let mut inputs = Inputs::default();
+    inputs.machines.insert("win".into(), Limits { commit_gb: Some(40.), ..Default::default() });
+    for id in ["J1", "J2"] {
+        inputs.jobs.entry(id.into()).or_default().cpu.commit_gb = 25.;
+    }
+    let starts = plan_with(&mut state, &inputs).starts;
+    assert_eq!(starts.iter().map(|s| s.memory).collect::<Vec<_>>(), [35, 35]);
+    running(&mut state.jobs[0]);
+    state.jobs[0].memory = Some(35);
+    state.jobs[0].in_use = Some(InUse { cores: 1., memory: 8., commit: Some(12.) });
+    assert_eq!(plan_with(&mut state, &inputs).starts[0].memory, 35);
+    state.machines[0].thresholds.memory_hold_percent = 60;
+    state.machines[0].others.memory = 31.;
+    assert!(plan_with(&mut state, &inputs).starts.is_empty());
+    assert!(state.jobs[1].why.contains("Hold"));
 }
 
 #[test]

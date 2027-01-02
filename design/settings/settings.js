@@ -9,41 +9,58 @@
 
   // ------------------------------------------------------------------ parts of a card
 
-  /* The handle marks the limit for jobs. The fill shows what is in use. */
+  function numberField(name, save) {
+    const input = el("input", { type: "number", min: 1, step: 1, required: true, "aria-label": name });
+    let known;
+    input.onkeydown = e => {
+      if (e.key === "Escape") input.value = known;
+      if (e.key === "Enter" || e.key === "Escape") input.blur();
+    };
+    input.onblur = async () => {
+      const value = input.valueAsNumber;
+      if (input.validity.valid && value !== known) await save(value);
+      input.value = known;
+    };
+    return { input, update(n, max) {
+      known = n;
+      input.max = max;
+      if (document.activeElement !== input) input.value = n;
+    }};
+  }
+
   function gauge(name, unit, save) {
+    const percent = unit === "%";
+    const field = numberField(name, save);
     const value = el("output");
     const use = el("small", { class: "in-use" });
+    const range = el("input", { type: "range", min: 0, step: 1, "aria-label": name + " slider" });
     const bar = el("div", { class: "gauge-bar", "aria-hidden": "true" });
-    /* It begins at 0, so that the handle stands at the end of what may be used. The least is 1. */
-    const range = el("input", { type: "range", min: 0, step: 1 });
-    const chosen = () => (range.value = Math.max(1, range.value));
-    let busy = false;
-    let last = null;
-    const node = el("div", { class: "gauge" }, el("div", { class: "gauge-head" }, el("h4", null, name), value, use), el("div", { class: "gauge-body" }, bar, range));
-    const show = (limit) => {
-      const { total } = last;
-      node.style.setProperty("--limit", limit / total);
-      setText(value, `${limit} of ${total}${unit ? ` ${unit}` : ""}`);
-      range.setAttribute("aria-valuetext", `${limit} of ${total} ${unit || name.toLowerCase()}`);
+    const head = el("div", { class: "gauge-head" }, el("h4", null, name));
+    if (!percent) head.append(field.input);
+    head.append(value, use);
+    const node = el("div", { class: "gauge" }, head, el("div", { class: "gauge-body" }, bar, range));
+    let busy = false, minimum = 1;
+    const chosen = () => Math.max(minimum, range.valueAsNumber);
+    const show = (n) => {
+      node.style.setProperty("--limit", Math.min(1, n / range.max));
+      field.update(n, unit === "GB" ? 4194303 : range.max);
+      setText(value, percent ? "Stop above " + n + "%" : unit === "GB" ? "GB · " + range.max + " GB installed" : "of " + range.max);
+      range.setAttribute("aria-valuetext", percent ? value.textContent : n + " " + value.textContent);
     };
-    range.addEventListener("input", () => { busy = true; show(chosen()); });
+    range.addEventListener("input", () => { busy = true; range.value = chosen(); show(chosen()); });
     range.addEventListener("change", async () => { await save(chosen()); busy = false; panel.draw(); });
-    return {
-      node,
-      update({ total, limit, used, others }) {
-        last = { total };
-        range.max = total;
-        range.setAttribute("aria-label", `Most ${name.toLowerCase()} for jobs`);
-        node.style.setProperty("--total", total);
-        node.style.setProperty("--used", Math.min(1, used / total));
-        node.style.setProperty("--others", Math.min(1, others / total));
-        node.classList.toggle("fine", total > 40);
-        redraw(use, [Math.round(used), Math.round(others)], () => ["In use:", el("i", { class: "key used" }), `Jobs ${Math.round(used)}`, el("i", { class: "key others" }), `others ${Math.round(others)}`]);
-        if (busy) return;
-        if (Number(range.value) !== limit) range.value = limit;
-        show(limit);
-      },
-    };
+    return { node, field, update({ total, limit, used, others, min = 1 }) {
+      minimum = min;
+      range.max = total;
+      node.style.setProperty("--total", total);
+      node.style.setProperty("--used", Math.min(1, used / total));
+      node.style.setProperty("--others", Math.min(1, others / total));
+      node.classList.toggle("fine", total > 40);
+      const suffix = percent ? "%" : "";
+      redraw(use, [Math.round(used), Math.round(others)], () => ["In use:", el("i", { class: "key used" }),
+        "Jobs " + Math.round(used) + suffix, el("i", { class: "key others" }), "others " + Math.round(others) + suffix]);
+      if (!busy) { range.value = Math.min(limit, total); show(limit); }
+    }};
   }
 
   function toggle(label, save) {
@@ -150,10 +167,10 @@
       body.append(el("div", { class: "part" }, el("h3", null, "History"),
         preference(label, "Collect samples while the engine is running.", control.node),
         preference("Sample interval", "Time between system measurements", intervals), ram));
-      const levels = [["Normal", "10% or more available", "good"], ["Hold new jobs", "5% to under 10% available", "warn"],
-        ["Pause a job", "3% to under 5% available", "warn"], ["Stop a job", "Under 3% available", "bad"]];
+      const levels = [["Normal", "Start jobs within the budget", "good"], ["Hold", "Wait before starting new jobs", "warn"],
+        ["Freeze", "Pause an over-budget job", "warn"], ["Stop", "End an over-budget attempt", "bad"]];
       body.append(el("div", { class: "part" }, el("h3", null, "Pressure levels"),
-        el("small", null, "RAM pressure follows free physical memory. Windows also checks free Commit separately. Either can pause jobs."),
+        el("small", null, "Set RAM thresholds on each computer. Windows Commit is checked separately for new starts."),
         levels.map(([name, text, tone]) => el("div", { class: "setting" },
           el("b", { class: `state ${tone}` }, name), el("small", null, text)))));
     }
@@ -206,7 +223,15 @@
     const comsol = field("COMSOL folder", (text) => set({ comsol: text }));
     const folder = field("Job folder", (text) => set({ folder: text }));
     const cores = gauge("Cores", "", (coreLimit) => set({ coreLimit }));
-    const memory = gauge("Memory", "GB", (memoryLimit) => set({ memoryLimit }));
+    const memory = gauge("RAM budget", "GB", (memoryLimit) => set({ memoryLimit }));
+    const stop = gauge("System RAM", "%", (memoryStopPercent) => set({ memoryStopPercent }));
+    const hold = numberField("Hold", memoryHoldPercent => set({ memoryHoldPercent }));
+    const freeze = numberField("Freeze", memoryFreezePercent => set({ memoryFreezePercent }));
+    const normal = el("span");
+    stop.field.input.setAttribute("aria-label", "Stop");
+    const bands = el("div", { class: "pressure-fields" }, normal,
+      ...[["Hold", hold], ["Freeze", freeze], ["Stop", stop.field]].map(([label, entry]) =>
+        el("label", null, label + " > ", entry.input, "%")));
     const gpu = toggle("COMSOL may use the GPU", (gpuAllowed) => set({ gpuAllowed }));
     const gpuText = el("span");
     const gpuLine = preference("GPU", gpuText, gpu.node);
@@ -222,7 +247,8 @@
     return {
       node: el("section", { class: "card", "data-machine": id }, head, stats,
         el("div", { class: "part" }, el("h3", null, "Resource limits"), commit,
-          el("small", null, "Drag the white line to set the most jobs may use."), cores.node, memory.node, gpuLine, diskLine),
+          cores.node, memory.node, stop.node, bands,
+          el("small", null, "Type a budget above installed RAM to allow overlapping bookings. Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget."), gpuLine, diskLine),
         el("div", { class: "part" }, el("h3", null, "Scheduling"),
           preference("Accept new jobs", "Current jobs keep running when paused.", takes.node),
           preference("Memory recording", recordSummary, button("Configure", "small", () => choose("recording")))),
@@ -246,6 +272,13 @@
         folder.update(m.folder);
         cores.update({ total: m.cores, limit: m.coreLimit, used: m.use.cores, others: m.others.cores });
         memory.update({ total: m.memory, limit: m.memoryLimit, used: m.use.memory, others: m.others.memory });
+        const total = m.ram?.totalMb / 1024 || m.memory;
+        const used = m.use.memory / total * 100;
+        const overall = m.ram ? 100 * m.ram.usedMb / m.ram.totalMb : 100 * (m.use.memory + m.others.memory) / total;
+        setText(normal, "Normal ≤ " + m.memoryHoldPercent + "%");
+        hold.update(m.memoryHoldPercent, 100);
+        freeze.update(m.memoryFreezePercent, 100);
+        stop.update({ total: 100, min: m.memoryFreezePercent + 1, limit: m.memoryStopPercent, used, others: Math.max(0, overall - used) });
         gpu.node.hidden = !m.gpu;
         gpu.update(m.gpuAllowed);
         setText(gpuText, m.gpu ? `${m.gpu.name}, ${m.gpu.memory} GB, one job at a time${m.gpuInUse ? ", in use" : ""}` : "None that COMSOL can use");

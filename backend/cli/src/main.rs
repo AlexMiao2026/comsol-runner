@@ -51,7 +51,7 @@ comsolq clean --file PATH [--file PATH ...] [--unfetched] (--dry-run | --preview
 comsolq python [--json]                 Python environments on each computer
 comsolq machine [NAME]                  the computers and their limits
 comsolq machine NAME --code CODE
-comsolq machine NAME [--cores N] [--memory GB] [--gpu on|off] [--keep-free GB] [--pause|--resume]
+comsolq machine NAME [--cores N] [--memory GB] [--memory-hold PERCENT] [--memory-freeze PERCENT] [--memory-stop PERCENT] [--gpu on|off] [--keep-free GB] [--pause|--resume]
 comsolq machine NAME --reconnect|--stop-helper    owner on the queue computer only
 comsolq machine add NAME --ssh ADDRESS  or   machine check|remove NAME
 comsolq recording [--on|--off] [--interval 2|5|10]    system memory use and pressure

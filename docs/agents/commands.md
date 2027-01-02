@@ -766,7 +766,7 @@ for each computer. Add `--json` for the following fields.
 
 Pressure levels are `normal`, `hold`, `freeze` and `stop`. RAM and Windows Commit have independent pressure levels.
 The `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure` or null on hosts without data.
-Either metric can pause a run. Earlier saved pressure samples retain their original meaning.
+Windows Commit only affects new starts. Memory freezes and stops require both high system RAM and a job over its RAM budget. Earlier saved pressure samples retain their original meaning.
 
 Only change settings at the owner's request. Use `comsolq recording --on --interval 2 --dry-run`
 to preview. Omitted settings stay unchanged. `--off` pauses new history samples. Current readings
@@ -777,7 +777,8 @@ and memory protection continue, and older readings expire on schedule.
 | Command | Effect |
 |---|---|
 | `comsolq machine` | every computer: address, what it has, its limits, what COMSOL and other programs use now, what runs there, and why it takes no jobs if it takes none |
-| `comsolq machine win --cores 20 --memory 52` | how much of its cores and memory COMSOL may use. `max` stands for all: `--cores max` |
+| `comsolq machine win --cores 20 --memory 70` | Set the concurrent booking budget. A typed RAM budget can exceed installed RAM. Use `--memory max` for installed RAM. |
+| `comsolq machine win --memory-hold 90 --memory-freeze 95 --memory-stop 97` | Set whole percentages of system RAM used. Use 1 to 100 with Hold < Freeze < Stop. These are the defaults. |
 | `comsolq machine win --gpu off`, `--gpu on` | whether COMSOL may use the GPU |
 | `comsolq machine win --code W` | assign a unique code for future experiment labels. Start with a letter, then use letters or digits. Previous attempts keep their original codes. |
 | `comsolq machine win --keep-free 50` | GB of disk that stay free. Below that nothing new starts there. |
@@ -926,7 +927,7 @@ This maps the [app preview](../../design/app.html) to commands.
 | Project and computer codes | `comsolq project list`, `comsolq project register --code FN --name fan-noise`, `comsolq machine win --code W` |
 | Timeline range, RAM and Next up | `comsolq timeline --slots --json --span 15` returns both series. The window saves visibility locally. |
 | Recording and sample interval | `comsolq recording --on --interval 5`, `comsolq recording --off` |
-| Drag the white line | `comsolq machine win --cores 20`, `comsolq machine win --memory 52` |
+| Drag the white line or type a budget | `comsolq machine win --cores 20`, `comsolq machine win --memory 52` |
 | GPU, "keep ... GB free" | `comsolq machine win --gpu off`, `comsolq machine win --keep-free 50` |
 | "Takes new jobs" | `comsolq machine mac --pause`, `comsolq machine mac --resume` |
 | "Stop helper", "Cancel stop" or "Reconnect" | `comsolq machine mac --stop-helper`, `comsolq machine mac --reconnect` |

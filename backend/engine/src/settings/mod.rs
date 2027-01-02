@@ -16,7 +16,7 @@ pub use computer::Computer;
 
 use crate::shared::history::{self, By};
 use crate::shared::{Result, now, seconds};
-use comsolq_shared::settings::{Change, GpuCard, Machine, Usage};
+use comsolq_shared::settings::{Change, GpuCard, MAX_BUDGET_GB, Machine, Thresholds, Usage};
 use comsolq_shared::{Answer, words};
 use rusqlite::types::Value as Column;
 use rusqlite::{Connection, Row, Transaction, params};
@@ -36,7 +36,16 @@ pub(crate) fn machine_codes(db: &Connection) -> Result<BTreeMap<String, String>>
 
 pub const KIND: &str = "machine";
 /// What a change can set. The names stand in the history as well.
-const CHANGEABLE: [&str; 5] = ["core_limit", "memory_limit_mb", "gpu_allowed", "disk_keep_mb", "paused_by"];
+const CHANGEABLE: [&str; 8] = [
+    "core_limit",
+    "memory_limit_mb",
+    "memory_hold_percent",
+    "memory_freeze_percent",
+    "memory_stop_percent",
+    "gpu_allowed",
+    "disk_keep_mb",
+    "paused_by",
+];
 
 /// Refresh only observed hardware. Never replace paths or raise limits on reconnect.
 pub(crate) fn connected(db: &Connection, id: &str, info: probe::Description) -> Result<()> {
@@ -48,7 +57,7 @@ pub(crate) fn connected(db: &Connection, id: &str, info: probe::Description) -> 
     saved.save(db)
 }
 
-/// Keep owner settings within the detected hardware limits.
+/// Refresh hardware without reducing an intentional RAM overbooking.
 pub fn register(db: &mut Connection, computer: &Computer) -> Result<()> {
     let info = probe::description(computer);
     let id = computer::id();
@@ -108,6 +117,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         cpu_load: None,
         gpu_load: None,
         memory_limit: gb(record.memory_limit_mb),
+        thresholds: record.thresholds,
         gpu: info.gpu.map(|(name, mb)| GpuCard { name, memory: gb(mb) }),
         gpu_allowed: record.gpu_allowed,
         disk: 0.0,
@@ -145,7 +155,7 @@ pub fn change(db: &mut Connection, by: By, machine: &str, change: &Change) -> Re
 fn apply_limits(tx: &Transaction, by: By, has: &Record, change: &Change) -> Result<Value> {
     let machine = &has.id;
     let mut before = Map::from_iter([("machine".to_owned(), Value::from(machine.as_str()))]);
-    for (column, value) in values(has, change, by.who) {
+    for (column, value) in values(change, by.who) {
         let old: Column =
             tx.query_row(&format!("SELECT {column} FROM machine WHERE id = ?"), [machine], |row| row.get(0))?;
         tx.execute(&format!("UPDATE machine SET {column} = ? WHERE id = ?"), params![value, machine])?;
@@ -168,12 +178,25 @@ fn apply_limits(tx: &Transaction, by: By, has: &Record, change: &Change) -> Resu
     Ok(before.into())
 }
 
+fn validate_memory(current: Thresholds, change: &Change) -> Result<()> {
+    if change.memory_limit.is_some_and(|gb| !(1..=MAX_BUDGET_GB).contains(&gb)) {
+        return Err(format!("Choose a RAM budget from 1 to {MAX_BUDGET_GB} GB.").into());
+    }
+    Thresholds {
+        memory_hold_percent: change.memory_hold_percent.unwrap_or(current.memory_hold_percent),
+        memory_freeze_percent: change.memory_freeze_percent.unwrap_or(current.memory_freeze_percent),
+        memory_stop_percent: change.memory_stop_percent.unwrap_or(current.memory_stop_percent),
+    }
+    .validate()?;
+    Ok(())
+}
+
 fn refused(has: &Record, change: &Change) -> Option<String> {
-    let (name, memory) = (&has.name, (f64::from(has.info.memory_mb) / 1024.0).round() as u32);
+    let name = &has.name;
     if change.core_limit.is_some_and(|n| n == 0 || n > has.info.cores) {
         Some(format!("{name} has 1 to {} to give.", words::plural(has.info.cores, "core")))
-    } else if change.memory_limit.is_some_and(|gb| gb == 0 || gb > memory) {
-        Some(format!("{name} has 1 to {memory} GB to give."))
+    } else if let Err(error) = validate_memory(has.thresholds, change) {
+        Some(error.to_string())
     } else if change.gpu_allowed == Some(true) && has.info.gpu.is_none() {
         Some(format!("{name} has no GPU that COMSOL can use."))
     } else {
@@ -181,13 +204,15 @@ fn refused(has: &Record, change: &Change) -> Option<String> {
     }
 }
 
-fn values(has: &Record, change: &Change, who: &str) -> Vec<(&'static str, Column)> {
+fn values(change: &Change, who: &str) -> Vec<(&'static str, Column)> {
     let number = |n: u32| Column::Integer(n.into());
-    let [cores, memory, gpu, disk, paused] = CHANGEABLE;
+    let [cores, memory, hold, freeze, stop, gpu, disk, paused] = CHANGEABLE;
     [
         change.core_limit.map(|n| (cores, number(n))),
-        // The last GB is not a whole one: a part of the memory belongs to the system.
-        change.memory_limit.map(|gb| (memory, number(gb.saturating_mul(1024).min(has.info.memory_mb)))),
+        change.memory_limit.map(|gb| (memory, number(gb * 1024))),
+        change.memory_hold_percent.map(|n| (hold, number(n))),
+        change.memory_freeze_percent.map(|n| (freeze, number(n))),
+        change.memory_stop_percent.map(|n| (stop, number(n))),
         change.gpu_allowed.map(|on| (gpu, number(on.into()))),
         change.disk_keep.map(|gb| (disk, number(gb.saturating_mul(1024)))),
         change.paused.map(|on| (paused, if on { Column::Text(who.into()) } else { Column::Null })),
@@ -200,7 +225,10 @@ fn values(has: &Record, change: &Change, who: &str) -> Vec<(&'static str, Column
 fn sentences(Record { name, .. }: &Record, change: &Change) -> Vec<String> {
     [
         change.core_limit.map(|n| format!("Jobs may use {} on {name}.", words::plural(n, "core"))),
-        change.memory_limit.map(|gb| format!("Jobs may use {gb} GB on {name}.")),
+        change.memory_limit.map(|gb| format!("Jobs may book {gb} GB on {name}.")),
+        change.memory_hold_percent.map(|n| format!("Hold new jobs above {n}% system RAM on {name}.")),
+        change.memory_freeze_percent.map(|n| format!("Freeze over-budget jobs above {n}% system RAM on {name}.")),
+        change.memory_stop_percent.map(|n| format!("Stop over-budget jobs above {n}% system RAM on {name}.")),
         change.gpu_allowed.map(|on| {
             if on {
                 format!("COMSOL may use the GPU of {name}.")
@@ -239,7 +267,9 @@ pub fn undo(tx: &Transaction, before: &Value) -> Result<String> {
         };
         tx.execute(&format!("UPDATE machine SET {column} = ? WHERE id = ?"), params![old, machine])?;
     }
-    let name: String = tx.query_row("SELECT name FROM machine WHERE id = ?", [machine], |row| row.get(0))?;
+    let restored = Record::get(tx, machine)?.ok_or("Missing computer.")?;
+    restored.thresholds.validate()?;
+    let name = restored.name;
     Ok(format!("The settings of {name} are as before."))
 }
 
@@ -286,9 +316,9 @@ mod tests {
         };
         assert_eq!(
             message,
-            "Jobs may use 20 cores on Windows. Jobs may use 64 GB on Windows. COMSOL leaves the GPU of Windows alone. Windows takes no new jobs. Running ones go on."
+            "Jobs may use 20 cores on Windows. Jobs may book 64 GB on Windows. COMSOL leaves the GPU of Windows alone. Windows takes no new jobs. Running ones go on."
         );
-        assert_eq!(limits(&db), (20, 65_277, false, Some("owner".into())), "64 GB are all that it has");
+        assert_eq!(limits(&db), (20, 65_536, false, Some("owner".into())));
 
         history::undo(&mut db, OWNER, number, &comsolq_shared::work::Context::owner(), |tx, _, before| {
             undo(tx, before)
@@ -304,7 +334,11 @@ mod tests {
         for wrong in [
             Change { core_limit: Some(25), paused: Some(true), ..Change::default() },
             Change { core_limit: Some(0), ..Change::default() },
-            Change { memory_limit: Some(65), ..Change::default() },
+            Change { memory_hold_percent: Some(95), memory_limit: Some(70), ..Change::default() },
+            Change { memory_freeze_percent: Some(98), ..Change::default() },
+            Change { memory_stop_percent: Some(0), ..Change::default() },
+            Change { memory_stop_percent: Some(101), ..Change::default() },
+            Change { memory_limit: Some(MAX_BUDGET_GB + 1), ..Change::default() },
             Change::default(),
         ] {
             assert!(matches!(change(&mut db, OWNER, "win", &wrong).unwrap(), Answer::Refused { .. }), "{wrong:?}");
@@ -322,10 +356,23 @@ mod tests {
         let mut computer = Computer::read().unwrap();
         computer.cores = 24;
         register(&mut db, &computer).unwrap();
-        let limit = Change { core_limit: Some(20), ..Change::default() };
+        let limit = Change {
+            core_limit: Some(20),
+            memory_limit: Some(70),
+            memory_hold_percent: Some(88),
+            memory_freeze_percent: Some(93),
+            memory_stop_percent: Some(98),
+            ..Change::default()
+        };
         assert!(matches!(change(&mut db, OWNER, computer::id(), &limit).unwrap(), Answer::Done { .. }));
         register(&mut db, &computer).unwrap();
         assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 20);
+        let levels = read(&db, &computer).unwrap()[0].thresholds;
+        assert_eq!(
+            (levels.memory_hold_percent, levels.memory_freeze_percent, levels.memory_stop_percent),
+            (88, 93, 98)
+        );
+        assert_eq!(read(&db, &computer).unwrap()[0].memory_limit, 70);
         computer.cores = 16;
         register(&mut db, &computer).unwrap();
         assert_eq!(read(&db, &computer).unwrap()[0].core_limit, 16);

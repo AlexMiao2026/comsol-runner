@@ -16,7 +16,7 @@ exit code 6, only when it helps. To go on waiting, call `comsolq wait` again.
 | `Hard to converge: one solve is at iteration 15.` | when it is the last run | COMSOL gives up at 25. In the recorded runs, all 3 that failed got to 15, but only 6 of 181 good ones. | Let it go on if this setup got through before. Otherwise stop it and use smaller load steps, or start from the last solved state. |
 | `Booked the GPU but does not use it.` | when it is the last run | COMSOL's log does not name the cuDSS solver. The results are right, but it is slower and blocks the GPU for others. | If much is left: stop it, and choose cuDSS on every direct solver when the script gets `gpu=on` ([how](script.md#the-gpu)). |
 | `Works on the disk: the model needs more than the 64 GB of RAM.` | when it is the last run | COMSOL has moved the numbers of its solver to the disk. The results are right, but in a test it took 5 times as long. | If much is left: stop it, then [make the model smaller or choose the disk in the script](memory.md#too-large-for-every-computer), which took only twice as long. |
-| `Uses 21 GB, more than the 16 GB booked.` | at the end | After the first solve, use exceeded the current booking by more than 1 GB. Smaller increases still raise the booking quietly. | Nothing, [the runner deals with it](memory.md#when-the-estimate-was-wrong). The next run of this setup knows it. |
+| `RAM 9216 MiB exceeded the 8192 MiB budget.` | during the run | Current physical RAM exceeds the launch booking. | Review the peak for the next booking. Only high system RAM can also [trigger a freeze or stop](memory.md#when-the-estimate-was-wrong). |
 | `Takes 1.8 times as long as usual.` | at the end | Usually other programs on that computer, or the GPU is not used. | `comsolq machine` shows what other programs take now, `usage.csv` among the job's logs what they took during the run. Tell the owner if they are the cause. |
 
 ## Questions to you
@@ -70,7 +70,7 @@ nothing else of it goes on. Runs that are done can already be fetched.
 | Reason | What to do |
 |---|---|
 | Measuring the mesh | Wait for the first size reading. [COMSOL can already be solving](memory.md#ask-the-runner) when the reading arrives. |
-| `Waiting for memory on Windows.` | Wait for enough memory to be free. The [booking](memory.md) can change as the solver runs. |
+| `Waiting for memory on Windows.` | Wait for enough memory to be free. Review the [booking and system RAM thresholds](memory.md). |
 | `Waiting for J141 to stop.` | A Cutoff needs resources that are still in use. Wait for the stop to finish. |
 | `Restarts after J146.` | A [Cutoff](commands.md#priorities) interrupted the run. Wait on the same job number. Its next attempt starts from scratch. |
 | Frozen because memory is low | Wait for enough memory to be free. A frozen run keeps what it has solved. |

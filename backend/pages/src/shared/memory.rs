@@ -26,8 +26,8 @@ pub(crate) fn commit(machine: &comsolq_shared::settings::Machine, now: f64) -> s
     let (action, tone) = match c.pressure {
         Pressure::Normal => ("Normal", Tone::Good),
         Pressure::Hold => ("Below 10% · Hold starts", Tone::Warn),
-        Pressure::Freeze => ("Below 5% · Pause", Tone::Warn),
-        Pressure::Stop => ("Below 3% · Stop", Tone::Bad),
+        Pressure::Freeze => ("Below 5% · Hold starts", Tone::Warn),
+        Pressure::Stop => ("Below 3% · Hold starts", Tone::Bad),
     };
     let text = format!(
         "Commit · {} free of {} · {action}",

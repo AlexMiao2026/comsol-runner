@@ -55,19 +55,21 @@ fn request_replaces_a_guess_only_when_observed() {
     assert_eq!(watch.sample(2.75, 9., 2.), None);
     assert_eq!(watch.sample(3., 9.8, 2.), Some(9.8));
     assert_eq!(watch.sample(4., 10., 4.), None);
-    let room = Room { here: 6, largest: 52, starts_here: 1, floor: 0 };
-    assert_eq!(room.measured(9.8, false), Decision::Retry { gb: 13, alone: false });
-    assert_eq!(Room { starts_here: 2, ..room }.measured(9.8, false), Decision::Retry { gb: 13, alone: true });
-    assert_eq!(room.measured(62., false), Decision::TooLarge);
-    assert_eq!(room.measured(5., false), Decision::Book(6));
-    assert_eq!(room.measured(3., true), Decision::Book(6));
-    assert_eq!(Room { floor: 6, ..room }.measured(2., false), Decision::Book(6));
 }
 
 #[test]
-fn caps_and_pressure_act_before_the_computer_runs_out() {
-    assert_eq!(caps(100, &[20, 30, 10]), Some(vec![33, 43, 23]));
-    assert_eq!(caps(100, &[60, 41]), None);
+fn stop_threshold_uses_strict_whole_machine_ram_comparison() {
+    let mut levels = comsolq_shared::settings::Thresholds::default();
+    assert_eq!(levels.pressure(57600., 64000.), Pressure::Normal);
+    assert_eq!(levels.pressure(57601., 64000.), Pressure::Hold);
+    assert_eq!(levels.pressure(62080., 64000.), Pressure::Freeze);
+    assert_eq!(levels.pressure(62081., 64000.), Pressure::Stop);
+    levels.memory_stop_percent = 100;
+    assert_eq!(levels.pressure(64000., 64000.), Pressure::Freeze);
+}
+
+#[test]
+fn pressure_levels_and_retry_limits() {
     assert_eq!(pressure(10., 100.), Pressure::Normal);
     assert_eq!(pressure(9.99, 100.), Pressure::Hold);
     assert_eq!(pressure(5., 100.), Pressure::Hold);
@@ -75,10 +77,6 @@ fn caps_and_pressure_act_before_the_computer_runs_out() {
     assert_eq!(pressure(3., 100.), Pressure::Freeze);
     assert_eq!(pressure(2.99, 100.), Pressure::Stop);
     assert_eq!(pressure(2., 100.), Pressure::Stop);
-    let room = Room { here: 12, largest: 52, starts_here: 1, floor: 0 };
-    assert_eq!(room.watching(4, 5.5, 10., true), Decision::Book(6));
-    assert_eq!(room.watching(4, 9., 10., true), Decision::Freeze(12));
-    assert_eq!(room.watching(4, 9., 10., false), Decision::Book(9));
     assert_eq!(after_out_of_memory(5, false), Some(8));
     assert_eq!(after_out_of_memory(8, true), None);
 }

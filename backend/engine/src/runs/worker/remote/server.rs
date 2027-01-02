@@ -291,7 +291,7 @@ impl Attempt {
         for control in [
             requests.stop.then_some(Control::Stop),
             requests.kill.then_some(Control::Kill),
-            requests.cap.map(Control::Cap),
+            requests.cap.filter(|_| !resume).map(Control::Cap),
             requests.freeze.map(Control::Freeze),
         ]
         .into_iter()

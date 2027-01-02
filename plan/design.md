@@ -324,7 +324,7 @@ is filled. The peak can still be higher. Tests are in the
 
 ```text
 working set -> RAM peak    -> RAM booking -> placement and RAM pressure
-private use -> Commit peak -> Commit need -> Windows headroom and job cap
+private use -> Commit peak -> Commit need -> Windows admission check
 ```
 
 ### The estimate
@@ -343,7 +343,7 @@ time count. Skip partial steps, interrupted attempts and Python runs missing suc
 accounting or using less than two CPU seconds. Failed attempts can supply retry bounds for that job only.
 
 `//RUN memory 24` sets a minimum. `--memory 24` requests a fixed RAM booking. A measured RAM
-overrun can raise it. The command and both windows distinguish the requested value, actual
+overrun can raise a later booking. The command and both windows distinguish the requested value, actual
 launch booking, current booking, live readings and lifetime peaks. The UI uses GB for GiB.
 
 ### What the solver asks for
@@ -354,8 +354,8 @@ toward the RAM booking.
 
 ### When the first solve is over
 
-Recheck RAM from the observed working-set peak. Preserve fixed reservations and script minima.
-Windows uses a 30% margin and a RAM-only first solve uses 70%. New mesh sizes restart observation.
+Record the working-set peak at the first solve for diagnosis. Keep the launch booking during the run.
+New mesh sizes restart observation.
 
 ### A model that never ran
 
@@ -364,45 +364,40 @@ cores and 4 GiB for up to ten minutes. Image exports have no mesh to measure.
 
 ### A run that needs more than expected
 
-RAM grows in whole GiB. A large overrun records the sample time, measured RAM and old booking.
-A new sample within the booking clears the warning. If a run needs more physical RAM than a
-machine can provide, it may retry elsewhere. Only observed RAM can prove a job too large.
-
-On Windows, keep the larger of the initial Commit estimate and this attempt's observed
-Commit peak plus 30%. The next solve can need the same buffers again. Without history,
-use the RAM booking as the initial Commit estimate. Add managed
-Commit back to system free once, keep 4 GiB for other programs, then deduct each job and probe
-once. Share remaining Commit equally across job caps, including simultaneous starts. Recompute
-when use changes. At 80% of a cap, warn even when a run is alone. With other runs active,
-the worker can pause until there is room. A Commit refusal raises the retry requirement
-on that computer alone. Repeated requeues never claim all RAM.
+Warn on any overrun of the launch booking. Save the reading and budget for the owner and clear
+the live warning when use returns within budget. Keep the job running unless both the system
+RAM and job RAM thresholds are exceeded.
 
 ### The whole computer
 
-The owner may open a large program at any time, so the whole computer is watched every second too:
+Settings stores three whole percentages per computer in strictly increasing order from 1 to 100.
+Use unrounded system RAM readings. The highest threshold exceeded determines the action.
 
-| Free | Reaction |
+| System RAM used by default | Reaction |
 |---|---|
-| under 10 % | nothing new starts |
-| under 5 % | the newest run of the lowest priority is frozen |
-| under 3 % | that run is ended and queued again |
+| Up to 90% | Normal scheduling |
+| Above 90% | Hold new starts on this computer |
+| Above 95% | Also freeze one job currently over its RAM booking |
+| Above 97% | Stop one over-budget attempt and check whether it can retry |
 
-- **Windows has two limits:** the RAM, and the memory it can still *reserve*. It reserves what a program
-  asks for before it is used, and refuses when RAM and page files are full, 76.7 GB on this PC. Here this
-  limit came first: 34.5 GB of RAM were free, but only 29.1 could be reserved. The engine keeps both
-  numbers for each run, and both have to fit. People see RAM. If the other one is short, the
-  sentence says so.
-- **Page files are not counted on to grow.** Windows enlarges them, but not within the 40 seconds of the
-  test.
-- **The Mac has no caps** for a group of programs. There the engine looks every second, freezes, and
-  ends a run itself, also one that fills the free room in its first solve. This is not tried out yet
-  (M3).
+Choose the newest eligible job at the lowest priority. Resume a frozen job when either condition
+clears. Never use a stale reading, historical peak or Windows Commit to authorize a memory stop.
+The worker confirms the end before the scheduler reuses the booking.
+
+The RAM budget sets how much the runner can book in total. Its slider ends at installed RAM.
+Typing a larger value, such as 70 GB on a 64 GB computer, allows peaks at different times.
+Overbooking counts active bookings against the budget and current Commit against Windows
+headroom. A spike can still cause paging or an allocation failure.
+
+Windows checks system Commit separately for new starts and keeps 4 GiB in reserve. At ordinary
+budgets the scheduler also checks projected Commit needs. Ordinary solves have no runner-imposed
+Commit cap. Mesh probes keep their own limit. A failed allocation can supply a retry estimate.
 
 ### Memory recording
 
 Queen and Settings show system RAM used, total RAM and memory pressure for each computer.
 RAM bars use physical RAM pressure. Settings also shows remaining Windows Commit and
-its own pressure. Either can trigger protection. Saved readings from older versions retain
+its own pressure. Only RAM can cause a memory freeze or stop. Saved readings from older versions retain
 their original combined pressure code.
 
 The queue saves readings every 5 seconds by default. The owner can choose 2, 5 or 10 seconds
@@ -434,7 +429,7 @@ and for eigenfrequencies. The 32 results lie in [`memory-cases.csv`](../backend/
 |---|---|---|
 | what the computer has: cores, memory, GPU | at every start | upper end of the limits |
 | processor, COMSOL and other programs apart | 5 s | live planning, checks, the bars in the settings, `usage.csv` of each run |
-| memory of each run and of the whole computer, used and reserved | 1 s; a run in its first solve 4 times a second | what its solver asks for, caps, freezing, live planning, later estimates |
+| memory of each run and of the whole computer, used and reserved | 1 s; a run in its first solve 4 times a second | what its solver asks for, warnings, freezing, live planning, later estimates |
 | GPU load and GPU memory (Windows) | 5 s | live planning, the GPU check |
 | free disk | 1 min | no new job below what the owner wants to keep |
 | COMSOL's log and the script's output | each new line | steps, iterations, unknowns, memory, GPU solver, a solver on the disk |
@@ -516,7 +511,7 @@ connection is delivered when it is back.
   kill leaves no child behind.
 - **A run is found again** by process number and exact start time. A number alone could belong to
   another program by then. On Windows COMSOL itself holds a handle to its job object. That keeps the
-  name of the object alive, so the next engine can change the run's memory cap or end it.
+  name of the object alive, so the next engine can monitor, resume or end the run.
 - **Installing:** `comsolq engine install` copies the programs to `~/.comsol-runner/bin/`, makes `comsolq`
   known to the terminal, puts the window into the start menu and starts the engine. An update does the
   same. Not into AppData: Windows keeps what packaged apps write there in a private copy, and the apps of

@@ -1,86 +1,17 @@
 //! Decisions only. The engine owns the processes and records the evidence.
 
-use super::booking;
-use comsolq_shared::queue::Job;
+use comsolq_shared::settings::Thresholds;
 use std::collections::VecDeque;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decision {
-    Book(u32),
-    Freeze(u32),
-    Retry { gb: u32, alone: bool },
-    TooLarge,
-}
-
-/// All room figures include this run's share. Only observed need can rule out a computer.
-#[derive(Clone, Copy, Debug)]
-pub struct Room {
-    pub here: u32,
-    pub largest: u32,
-    pub starts_here: u32,
-    pub floor: u32,
-}
-
-impl Room {
-    /// Use the working-set peak when the first solve ends.
-    pub fn measured(self, gb: f64, ram_only: bool) -> Decision {
-        let target = if ram_only { (gb * 1.7).ceil().max(1.) as u32 } else { booking(gb) };
-        if gb > f64::from(self.largest) {
-            Decision::TooLarge
-        } else if gb > f64::from(self.here) || self.floor > self.here {
-            Decision::Retry { gb: target.max(self.floor), alone: self.starts_here >= 2 }
-        } else {
-            Decision::Book(target.max(self.floor).min(self.here))
-        }
-    }
-
-    /// After the first solve keep up with actual use, even if no request was seen.
-    pub fn watching(self, booked: u32, used: f64, ram_room: f64, others_running: bool) -> Decision {
-        if used > f64::from(self.largest) {
-            Decision::TooLarge
-        } else if others_running && used >= ram_room * 0.9 && used > f64::from(booked) {
-            Decision::Freeze(booking(used).max(booked))
-        } else if used > f64::from(self.here) {
-            Decision::Retry { gb: booking(used), alone: self.starts_here >= 2 }
-        } else {
-            Decision::Book(booked.max(used.ceil() as u32))
-        }
-    }
-}
 
 /// Allow a single retry after a late allocation failure.
 pub fn after_out_of_memory(booked: u32, retried: bool) -> Option<u32> {
     (!retried).then(|| booked.saturating_add(booked.div_ceil(2)))
 }
 
-/// Caps in MB. If even the bookings no longer fit, first freeze or stop a run.
-pub fn caps(available_mb: u64, booked_mb: &[u64]) -> Option<Vec<u64>> {
-    if booked_mb.is_empty() {
-        return Some(vec![]);
-    }
-    let free = booked_mb.iter().try_fold(available_mb, |left, &mb| left.checked_sub(mb))?;
-    let share = free / booked_mb.len() as u64;
-    Some(booked_mb.iter().map(|mb| mb + share).collect())
-}
-
 pub use comsolq_shared::settings::Pressure;
 
 pub fn pressure(free_gb: f64, total_gb: f64) -> Pressure {
-    if free_gb < total_gb * 0.03 {
-        Pressure::Stop
-    } else if free_gb < total_gb * 0.05 {
-        Pressure::Freeze
-    } else if free_gb < total_gb * 0.10 {
-        Pressure::Hold
-    } else {
-        Pressure::Normal
-    }
-}
-
-pub fn newest_low_priority<'a>(jobs: &'a [Job], machine: &str) -> Option<&'a Job> {
-    jobs.iter().filter(|j| j.is_active() && j.machine.as_deref() == Some(machine)).max_by(|a, b| {
-        a.priority.cmp(&b.priority).then_with(|| a.start.unwrap_or_default().total_cmp(&b.start.unwrap_or_default()))
-    })
+    Thresholds::default().pressure(total_gb - free_gb, total_gb)
 }
 
 /// Start sampling after the mesh is known. Read the request one second after a large jump.

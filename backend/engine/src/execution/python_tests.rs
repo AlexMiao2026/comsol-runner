@@ -35,7 +35,7 @@ fn python_recovery_keeps_the_same_inputs_process_and_stop_request() -> Result<()
     assert_eq!(spec.python_originals[1].sha256, "0".repeat(64));
     assert_eq!(python.outputs, spec.patterns);
     assert!(!spec.keep_model && !spec.java_io && !spec.gpu);
-    assert!(run.monitor.share_memory());
+    assert_eq!(run.monitor.budget_mb, u64::from(start().memory) * 1024);
     let attempt = run.attempt;
     events::save(&mut db, attempt, &Update::Event(Event::Started { pid: 125, created: 987654 }))?;
     db.execute_batch("UPDATE job SET state='stopping' WHERE id='J2.3'")?;
