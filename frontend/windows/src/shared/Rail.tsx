@@ -35,6 +35,7 @@ export const Rail = memo(function Rail({ data, tabs, live, example }: { data: Si
     </svg><h1>COMSOL runner</h1>
     <button type="button" title={folded ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!folded}
       onClick={() => fold(!folded)}><Icon shape="fold" /></button></div>
+    <Chart data={data} />
     <div className="rail-content">
       <small>Workspace</small>
       <nav aria-label="Pages">{tabs.map(({page, choice}) =>
@@ -50,7 +51,6 @@ export const Rail = memo(function Rail({ data, tabs, live, example }: { data: Si
           <Icon shape={system}/><span>{name}</span><small>{connection}</small><i className={online ? "online" : "offline"}/>
         </button>)}
     </div>
-    <Chart data={data} />
     <footer>{example ? "Preview · Sample data" : live}</footer>
   </header>;
 });

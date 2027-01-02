@@ -72,7 +72,7 @@
     }
     plots = data;
     minimum = plots.map(({ rows }) => Math.max(64, rows * 4));
-    const defaults = plots.map(({ rows }) => Math.max(72, rows * (innerHeight <= 925 ? 4 : 4.8)));
+    const defaults = plots.map(({ rows }) => Math.max(80, rows * 6));
     // On small screens the page grows with its contents. Use the viewport in both layouts.
     const top = lanes.getBoundingClientRect().top + scrollY + $("page-queue").scrollTop;
     const controls = $("tools").offsetHeight + $("bulk").offsetHeight;

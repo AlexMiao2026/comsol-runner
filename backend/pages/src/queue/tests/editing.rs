@@ -231,6 +231,7 @@ fn next_up_links_to_visible_rows_and_keeps_the_selected_run_when_a_batch_splits(
     assert_eq!(picked.run, "J142.15");
     let mut selected = initial[2].clone();
     selected.picked = true;
+    selected.top = 0;
     assert_eq!(clips(grouped), [selected.clone()]);
 
     state.jobs.iter_mut().find(|job| job.id == "J142.15").unwrap().priority = queue::Priority::High;

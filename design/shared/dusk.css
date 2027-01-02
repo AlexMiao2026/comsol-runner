@@ -101,7 +101,7 @@ nav, #computers { display:grid; gap:3px; }
   #fold { display:none; }
 }
 @container (max-width:110px) {
-  .rail .rail-title,.rail .side-item small,.rail button span,.rail h1,.rail-end,.rail-group { display:none; }
+  .rail .rail-title,.rail .side-item small,.rail button span,.rail h1,.rail-end,#memory-settings,.rail-group { display:none; }
   .rail .brand { flex-direction:column; padding:6px 0 0; gap:17px; }
   .rail .rail-scroll button { justify-content:center; }
   .rail #fold { margin:0; }
@@ -111,7 +111,7 @@ nav, #computers { display:grid; gap:3px; }
   .rail { flex-direction:row; padding:6px 10px; align-items:center; border:0; border-bottom:1px solid var(--line); }
   .rail-scroll nav { display:flex; justify-content:end; gap:3px; }
   .rail-scroll nav button { min-height:34px; gap:7px; }
-  #fold,.rail-group,.rail-title,.rail-end { display:none; }
+  #fold,.rail-group,.rail-title,.rail-end,#memory-settings { display:none; }
   .workspace { padding:8px; }
   .brand { min-height:36px; padding:0; }
   .page { height:100%; }

@@ -53,7 +53,7 @@ fn resizing_follows_computer_ids_without_moving_jobs_or_changing_time() {
     state.machines[0].core_limit = 24;
     state.machines.swap(0, 1);
     let changed = view(&mut page, &state);
-    assert_eq!((changed.lanes[0].plot_height, changed.lanes[1].plot_height), (132, 96));
+    assert_eq!((changed.lanes[0].plot_height, changed.lanes[1].plot_height), (132, 88));
     state.machines[1].core_limit = 16;
     assert_eq!(view(&mut page, &state).lanes[1].plot_height, 74);
     page.act(QueueIntent::ResizeLanes { heights: vec![] }, &state);

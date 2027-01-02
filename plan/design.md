@@ -739,10 +739,11 @@ Projects. Every page has a plain dark header without artwork.
 - **Project** shows the name given at submission with `--project`, or the project folder name by
   default. Choosing a project filters the counts, timeline and rows together. Ownership still
   follows the original project folder and computer.
-- **Job queue** groups status counts, project selection, search and pause. The Status column shows
+- **Job queue** puts counts in the state filter beside the project picker. The Status column shows
   progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
 - **History** uses one numbered slot per core on each computer, top to bottom. The configured core
   limit crops the visible slots after assignment. Raising it reveals the hidden slots in place.
+  Empty slots fold away across history, progress and visible Next up. Labels retain physical slot numbers.
   Narrow bars keep the job ID even when the name no longer fits.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.

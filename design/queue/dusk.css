@@ -1,7 +1,9 @@
 /* Project and job state filters sit above both views they affect. */
 #page-queue { container-type:inline-size; }
 #page-queue h2 { font-size:17px; font-weight:600; letter-spacing:-.35px; }
-.intro { display:flex; align-items:center; gap:18px; }
+.intro { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#page-queue .mast { flex-wrap:wrap; padding-bottom:5px; }
+#counts { height:34px; padding-inline:10px; border-radius:20px; font-size:13px; }
 #projects,#pause-queue,#find { font-size:13px; height:34px; }
 #pause-queue { background:#f8f8fa; color:#151516; border-radius:22px; border:0; gap:7px; padding:0 15px; }
 #pause-queue:hover { background:#ffdac6; }
@@ -14,28 +16,13 @@
 #pause-queue { order:0; margin-left:auto; }
 .project-picker:after { content:""; position:absolute; right:14px; top:12px; width:6px; height:6px; transform:rotate(45deg); border:solid white; border-width:0 1.5px 1.5px 0; pointer-events:none; }
 #projects:hover { background:#252527; }
-#counts { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:11px; padding:0; margin:0; }
 #page-queue .running { --state:#70e3ad; }
 #page-queue .waiting { --state:#abbfff; }
 #page-queue .done { --state:#d3d4d9; }
 #page-queue .stopped { --state:#b3b3bb; }
-#counts .count {
-  display:grid; grid-template-columns:1fr auto; gap:5px 2px; min-width:0; min-height:85px; align-content:center;
-  text-align:left; padding:12px 16px; border-radius:13px; background:var(--panel); border:1px solid #ffffff0c; color:#d0d0d5;
-}
-#counts .count:hover { background:#222225; border-color:#ffffff1a; }
-#counts .count[aria-pressed="true"] { background:#222226; border-color:var(--state); }
-.count-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500; }
-#counts .count .icon { width:16px; height:16px; border:none; fill:none; stroke-width:1.5; }
-.count b { font-size:29px; font-weight:600; line-height:1.12; letter-spacing:-.75px; }
-.matrix { grid-column:2; grid-row:1/3; display:grid; grid-template-columns:repeat(5,1fr); gap:3px; }
-.matrix i { width:clamp(8px,.76cqw,11px); aspect-ratio:1; background:#303034; border-radius:2.5px; }
-.matrix i.filled { background:var(--state); box-shadow:0 0 7px color-mix(in srgb,var(--state) 11%,transparent); }
-.matrix:has(:nth-child(16)) { grid-template-columns:repeat(6,1fr); gap:2px; }
-.matrix:has(:nth-child(16)) i { width:6px; }
+
 @media (min-width:1356px) {
-  #counts .count { padding:14px 18px; }
-  .count-title { font-size:14px; }
+
   .timeline-top h2, #page-queue #tools h2 { font-size:18px; }
   #tracks .lane-name h3 { font-size:15px; }
   #tracks .clip:not(.id-only,.progress,.callout) { font-size:13px; }
@@ -128,7 +115,7 @@
 @container (max-width:1180px) {
   #page-queue .cells { grid-template-columns:16px 14px 96px minmax(106px,1.25fr) minmax(83px,1fr) 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:6px; font-size:12px; }
   #tracks { --label:132px; --gap:10px; }
-  #counts .count { padding:11px 13px; }
+
   .plot .clip.next small { display:none; }
   .plot .clip.next .priority-mark { margin-left:auto; }
 }
@@ -136,10 +123,6 @@
   #page-queue .cells { grid-template-columns:14px 14px 84px minmax(96px,1.35fr) minmax(76px,1fr) 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:4px; font-size:12px; }
   .c-machine .icon,.clip-cores { display:none; }
   #page-queue .elapsed { display:block; }
-  #counts { gap:7px; }
-  .count-title { font-size:12px; gap:6px; }
-  .matrix { gap:2px; }
-  .matrix i { width:7px; }
   .plot .clip:not(.id-only,.progress,.callout) { padding-inline:7px; }
 }
 @container (max-width:905px) {
@@ -179,8 +162,7 @@
   .job-preview span { white-space:normal; overflow-wrap:anywhere; }
   #list .row { scroll-margin-top:35px; }
   #page-queue #list { flex:1 0 285px; }
-  .matrix { display:none; }
-  #counts .count { min-height:68px; padding:9px 12px; }
+
   #tracks { --label:116px; --slots:24px; --progress:41px; --gap:9px; }
   #history { width:auto; }
   .ram-label,.ram-strip { font-size:11px; }
@@ -191,11 +173,7 @@
   #history { gap:6px; }
   #history button,#history #live-time,#history .segments button { font-size:12px; padding-inline:6px; }
   #history .segments { padding:2px; }
-  #counts { gap:5px; padding:0; }
-  #counts .count { padding:8px 4px; grid-template-columns:1fr; justify-items:center; gap:3px; min-height:0; border-radius:10px; }
-  .count .count-title { font-size:11.5px; }
-  #counts .count .icon { display:none; }
-  .count b { font-size:22px; }
+
   #pause-queue,#projects { font-size:12px; }
   #page-queue .tools { gap:6px; }
   #find { width:100%; }
@@ -243,16 +221,13 @@
   .plot .clip.next:not(.id-only) { padding-inline:3px; }
 }
 @media (max-height:925px) {
-  .count b { font-size:25px; }
-  #counts .count { min-height:69px; padding-block:9px; }
+
   .timeline-top,#tools { padding-block:10px; }
   .lane { padding-block:7px; }
   #page-queue .row>.cells { min-height:37px; padding-block:3px; }
 }
 @media (min-width:861px) and (max-height:790px) {
-  #counts .count { padding-block:8px; min-height:60px; gap:2px; }
-  #counts .count .count-title { font-size:12px; }
-  #counts .count b { font-size:23px; }
+
   .timeline-top,#tools { padding-block:7px; }
   #axis { height:26px; }
   .scale b { top:1px; }
@@ -261,11 +236,7 @@
   #page-queue .table>.head { min-height:31px; }
   #page-queue .row>.cells { min-height:35px; }
 }
-@media (max-height:680px) and (min-width:661px) {
-  #counts .matrix { display:none; }
-  #counts .count { display:flex; min-height:36px; padding:4px 10px; justify-content:space-between; }
-  .count b { font-size:18px; }
-}
+
 
 @media(max-width:535px) {
   #page-queue .mast { gap:6px; padding-inline:1px; }

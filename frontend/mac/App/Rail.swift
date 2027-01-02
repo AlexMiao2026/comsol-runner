@@ -38,6 +38,15 @@ struct Rail: View, Equatable {
                     Image(systemName: "square.3.layers.3d").foregroundStyle(Palette.accent)
                 }
             }.frame(maxWidth: .infinity).padding(.horizontal, compact ? 0 : 6)
+            Button { send(.preferences(machine: nil)) } label: {
+                if compact {
+                    Image(systemName: "memorychip").frame(maxWidth: .infinity).frame(height: 36).contentShape(.rect)
+                } else {
+                    MiniChart(data: view.sidebar).equatable()
+                }
+            }
+            .help("Memory recording settings")
+            .accessibilityLabel("Memory recording settings")
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     caption("Workspace")
@@ -54,15 +63,6 @@ struct Rail: View, Equatable {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            Button { send(.preferences(machine: nil)) } label: {
-                if compact {
-                    Image(systemName: "memorychip").frame(maxWidth: .infinity).frame(height: 36).contentShape(.rect)
-                } else {
-                    MiniChart(data: view.sidebar).equatable()
-                }
-            }
-            .help("Memory recording settings")
-            .accessibilityLabel("Memory recording settings")
             if !compact {
                 HStack(spacing: 6) {
                     Circle().fill(view.lost == nil ? Palette.ok : Palette.bad).frame(width: 7, height: 7)

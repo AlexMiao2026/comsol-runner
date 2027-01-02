@@ -1,7 +1,7 @@
 //! A slot holds disjoint half-open time intervals. Restore all known pieces first
 //! so that loading earlier pages cannot move a run already on the screen.
 
-use super::{Look, Run, SlotMark, Track};
+use super::{Lane, Look, Run, SlotMark, Track};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -166,9 +166,30 @@ pub(super) fn label(bands: &Bands) -> String {
     format!("{word} {}", parts.join(", "))
 }
 
-pub(super) fn marks(rows: u32) -> Vec<SlotMark> {
-    let last = rows - 1;
-    let mark = |row| SlotMark { row, text: (row + 1).to_string() };
-    // The window checks room above the last number at the current drag height.
-    (0..last).step_by(4).chain([last]).map(mark).collect()
+/// Collapse gaps only after clipping. Reservations and the slot numbers in tooltips stay physical.
+pub(super) fn compact(lane: &mut Lane) {
+    let mut used = vec![false; lane.rows as usize];
+    for clip in lane.clips.iter().chain(&lane.progress).chain(&lane.next_up) {
+        used[clip.top as usize..(clip.top + clip.rows) as usize].fill(true);
+    }
+    let mut positions = Vec::with_capacity(used.len());
+    let mut numbers = Vec::new();
+    for (slot, occupied) in used.into_iter().enumerate() {
+        positions.push(numbers.len() as u32);
+        if occupied {
+            numbers.push(slot + 1);
+        }
+    }
+    for clip in lane.clips.iter_mut().chain(&mut lane.progress).chain(&mut lane.next_up) {
+        clip.top = positions[clip.top as usize];
+    }
+    lane.rows = numbers.len().max(1) as u32;
+    if !numbers.is_empty() {
+        let last = lane.rows - 1;
+        lane.slots = (0..last)
+            .step_by(4)
+            .chain([last])
+            .map(|row| SlotMark { row, text: numbers[row as usize].to_string() })
+            .collect();
+    }
 }

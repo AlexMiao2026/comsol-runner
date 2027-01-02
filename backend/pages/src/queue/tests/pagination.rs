@@ -75,7 +75,12 @@ fn project_choice_switches_and_resets_the_same_jobs_in_counts_rows_and_slots() {
                 let expected = source
                     .iter()
                     .filter(|clip| state.jobs.iter().any(|job| job.project == project && job.id == clip.job));
-                assert!(visible.iter().eq(expected));
+                let mut expected = expected.cloned().collect::<Vec<_>>();
+                for (clip, before) in visible.iter().zip(&mut expected) {
+                    assert!(clip.top <= before.top && clip.top + clip.rows <= lane.rows);
+                    before.top = clip.top;
+                }
+                assert_eq!(visible, &expected);
             }
         }
     }

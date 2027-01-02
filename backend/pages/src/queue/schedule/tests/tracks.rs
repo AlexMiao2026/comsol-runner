@@ -21,7 +21,7 @@ fn milliseconds_and_archive_keys_are_shared_across_tracks() {
     assert_eq!(all.lanes.len(), 2);
     let desktop = &all.lanes[0];
     let laptop = &all.lanes[1];
-    assert_eq!((desktop.rows, laptop.rows), (7, 12));
+    assert_eq!((desktop.rows, laptop.rows), (7, 3));
     assert_eq!(laptop.system, System::Mac);
     assert_eq!((desktop.clips.len(), laptop.clips.len()), (3, 1));
     let a = &desktop.clips[0];
@@ -52,7 +52,10 @@ fn split_runs_keep_every_slot_through_filtering_and_loading_an_older_page() {
     page.act(QueueIntent::Find { text: "J4".into() }, &state);
     let filtered = view(&mut page, &state);
     assert_eq!(filtered.lanes[0].clips.len(), 2);
-    assert_eq!(bands(&filtered, "0:J4"), split);
+    assert_eq!(bands(&filtered, "0:J4"), [(0, 2), (2, 2)]);
+    assert_eq!(filtered.lanes[0].rows, 4);
+    assert_eq!(filtered.lanes[0].slots.last().unwrap().text, "6");
+    assert!(filtered.lanes[0].clips[1].about.contains("Slots 1–2, 5–6"));
     page.act(QueueIntent::Find { text: String::new() }, &state);
     state.timeline.runs.push(record("J5", -5, 15, 3));
     state.timeline.total += 1;
@@ -193,7 +196,9 @@ fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() 
     let key = timeline::job_key(&attempt);
     interrupted.timeline = history(vec![attempt]).timeline;
     let stopped = view(&mut page, &interrupted);
-    assert_eq!(bands(&stopped, &key), [(3, 3)]);
+    assert_eq!(bands(&stopped, &key), [(0, 3)]);
+    let attempt_lane = stopped.lanes.iter().find(|lane| lane.clips.iter().any(|c| c.job == key)).unwrap();
+    assert_eq!(attempt_lane.slots[0].text, "4");
     assert!(bands(&stopped, "J2").is_empty());
     state.jobs[0].state = JobState::Done;
     state.jobs[0].ended_at = Some(state.now);
@@ -210,7 +215,8 @@ fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() 
     assert!(b.left + b.width < 0.0001);
     assert!((a.width * 2.0 - b.width).abs() < 1e-8);
     state.jobs.remove(0);
-    assert_eq!(bands(&view(&mut page, &state), "0:J2"), [(3, 3)]);
+    let archived = view(&mut page, &state);
+    assert_eq!(bands(&archived, "0:J2"), [(3, 3)]);
 }
 
 #[test]
@@ -286,6 +292,11 @@ fn progress_uses_the_largest_piece_and_next_up_stacks_separately_before_filterin
     assert_eq!(shown.resources, lane.resources);
     assert_eq!(shown.plot_height, lane.plot_height);
     assert!(shown.progress.is_empty() && shown.clips.is_empty());
-    assert_eq!(shown.next_up, [Clip { picked: true, ..second.clone() }]);
+    assert_eq!(shown.next_up, [Clip { top: 0, picked: true, ..second.clone() }]);
     assert_eq!(filtered.detail, second.about);
+    page.act(QueueIntent::ShowNext { enabled: false }, &state);
+    let hidden = view(&mut page, &state);
+    let idle = &hidden.lanes[0];
+    assert!(idle.next_up.is_empty() && idle.slots.is_empty());
+    assert_eq!(idle.rows, 1);
 }

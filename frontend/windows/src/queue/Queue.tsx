@@ -1,5 +1,5 @@
 import { memo, useEffect } from "react";
-import type { Count, QueueView, TimelineOptions } from "../shared/contract";
+import type { QueueView, TimelineOptions } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { Search } from "../shared/Search";
 import { act } from "../shared/jobAction";
@@ -52,39 +52,35 @@ export function Queue({ view, options }: { view: QueueView; options: TimelineOpt
   );
 }
 
-function CountButton({ count: { look, jobs, word, picked } }: { count: Count }) {
-  return (
-    <button type="button" className={`count ${look}`} aria-pressed={picked} title={picked ? "Clear filter" : `Show ${word} jobs`} onClick={() => act({ look: { look } })}>
-      <Icon shape={look} />
-      <span>{word}</span><b>{jobs}</b>
-    </button>
-  );
-}
-
 const Summary = memo(function Summary({ projects, paused, finish, counts }: Pick<QueueView, "projects" | "paused" | "finish" | "counts">) {
+  const picked = counts.find(count => count.picked);
   const project = projects.find(item => item.choice.picked)?.choice.name ?? "";
   return (
-    <>
-      <div className="queue-heading tools">
-        <h2>Queen</h2>
-        <label className="projects">
-          <Icon shape="folder" />
-          <select aria-label="Project" title={project || "All projects"} value={project}
-            onChange={event => act({ project: { name: event.currentTarget.value } })}>
-            <option value="">All projects</option>
-            {projects.map(({ choice }) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
-          </select>
-        </label>
-        <button type="button" className="pause" aria-pressed={paused}
-          title={[finish, paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
-          onClick={() => act({ pause: { paused: !paused } })}>
-          <Icon shape={paused ? "running" : "paused"} />
-          {paused ? "Resume queue" : "Pause queue"}
-        </button>
-      </div>
-      <div id="counts" role="group" aria-label="Jobs by state">
-        {counts.map(count => <CountButton key={count.look} count={count} />)}
-      </div>
-    </>
+    <div className="queue-heading tools">
+      <h2>Queen</h2>
+      <label className="projects">
+        <Icon shape="folder" />
+        <select aria-label="Project" title={project || "All projects"} value={project}
+          onChange={event => act({ project: { name: event.currentTarget.value } })}>
+          <option value="">All projects</option>
+          {projects.map(({ choice }) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
+        </select>
+      </label>
+      <select id="counts" aria-label="Jobs by state" value={picked?.look ?? ""}
+        onChange={event => {
+          const choice = counts.find(count => count.look === event.currentTarget.value) ?? picked;
+          if (choice) act({ look: { look: choice.look } });
+        }}>
+        <option value="">All states</option>
+        {counts.map(({ look, word, jobs }) =>
+          <option key={look} value={look}>{word[0]!.toUpperCase() + word.slice(1)} ({jobs})</option>)}
+      </select>
+      <button type="button" className="pause" aria-pressed={paused}
+        title={[finish, paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
+        onClick={() => act({ pause: { paused: !paused } })}>
+        <Icon shape={paused ? "running" : "paused"} />
+        {paused ? "Resume queue" : "Pause queue"}
+      </button>
+    </div>
   );
 });

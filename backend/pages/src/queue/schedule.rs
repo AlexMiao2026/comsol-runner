@@ -76,7 +76,7 @@ pub struct Lane {
     pub resources: ResourceUsage,
     pub ram: RamReading,
     pub bars: Vec<RamBar>,
-    /// One visible row per configured core. Unregistered computers use their recorded capacity.
+    /// Occupied rows in the visible columns, or one empty row for an idle computer.
     pub rows: u32,
     /// Plot heights in pixels, excluding the RAM strip and separator.
     pub plot_height: u32,
@@ -162,7 +162,6 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
         if lane.rows == 0 {
             continue;
         }
-        memory.lane_heights.apply(&mut lane);
         // The engine orders candidates by priority. Hidden jobs still keep their place.
         let mut top = 0;
         for (item, job) in next {
@@ -183,7 +182,6 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
                 lane.next_up.push(clip);
             }
         }
-        lane.slots = slots::marks(lane.rows);
         if !memory.hide_ram {
             lane.bars = memory::bars(window, state.memory_history.get(&lane.id).map_or(&[], Vec::as_slice));
         }
@@ -228,6 +226,8 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
                 });
             }
         }
+        slots::compact(&mut lane);
+        memory.lane_heights.apply(&mut lane);
         schedule.lanes.push(lane);
     }
     memory.axis = axis;
@@ -309,7 +309,8 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
     }
     let local: HashMap<_, _> = memory.jobs(state).map(|j| (j.id.as_str(), j)).collect();
     for item in &state.next_up {
-        if let Some(job) = local.get(item.id.as_str())
+        if !memory.hide_next
+            && let Some(job) = local.get(item.id.as_str())
             && job.is_waiting()
             && let Some(machine) = state.machine(&item.machine)
         {

@@ -89,7 +89,16 @@
       const about = ["Next up", panel.jobHint(job), job.name, PRIORITY[job.priority], lane.name, plural(cores, "core")].join(" · ");
       if (show(job)) lane.clips.push({ top, rows, job, about, kind: "next" });
     }
-    return [...lanes.values()].map((lane) => ({ ...lane, rows: lane.coreLimit ?? Math.max(lane.cores, lane.slots.length) }));
+    for (const lane of lanes.values()) {
+      const used = new Set();
+      for (const { top, rows } of lane.clips) {
+        for (let i = top; i < top + rows; i++) used.add(i);
+      }
+      lane.numbers = [...used].sort((a, b) => a - b);
+      lane.rows = Math.max(1, lane.numbers.length);
+      for (const clip of lane.clips) clip.top = lane.numbers.indexOf(clip.top);
+    }
+    return [...lanes.values()];
   }
 
   function drawTracks() {
@@ -170,10 +179,10 @@
         const lane = { ...data, core: height / Math.max(1, data.rows), clips: [...data.clips] };
         plot.style.setProperty("--core", lane.core + "px");
         slots.style.setProperty("--core", lane.core + "px");
-        redraw(slots, [lane.rows, lane.core], () => {
+        redraw(slots, [lane.numbers, lane.core], () => {
           const marks = [];
-          for (let i = 0; i + 1 < lane.rows && (lane.rows - i) * lane.core >= 24; i += 4) marks.push(el("span", { style: `--row:${i}` }, String(i + 1)));
-          marks.push(el("span", { class: "last" }, String(lane.rows)));
+          for (let i = 0; i + 1 < lane.rows && (lane.rows - i) * lane.core >= 24; i += 4) marks.push(el("span", { style: `--row:${i}` }, String(lane.numbers[i] + 1)));
+          if (lane.numbers.length) marks.push(el("span", { class: "last" }, String(lane.numbers.at(-1) + 1)));
           return marks;
         });
         for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;

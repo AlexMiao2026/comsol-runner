@@ -181,7 +181,7 @@ export type Lane = { id: string, name: string, system: System, closed: string, c
  */
 settings: string | null, resources: ResourceUsage, ram: RamReading, bars: Array<RamBar>,
 /**
- * One visible row per configured core. Unregistered computers use their recorded capacity.
+ * Occupied rows in the visible columns, or one empty row for an idle computer.
  */
 rows: number,
 /**

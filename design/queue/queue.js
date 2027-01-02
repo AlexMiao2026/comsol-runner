@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const { $, el, button, redraw, isActive, isWaiting, icon, send } = panel;
+  const { $, redraw, isActive, isWaiting, icon, send } = panel;
   const STATES = [["running", "running", runningNow], ["waiting", "queued", isWaiting], ["done", "done", (j) => j.state === "done"], ["failed", "failed", (j) => j.state === "failed"], ["stopped", "stopped", (j) => j.state === "stopped"]];
 
   const queue = panel.page("queue");
@@ -35,23 +35,9 @@
     $("projects").value = view.project;
     const jobs = view.project ? all.filter((job) => job.project === view.project) : all;
     const counts = STATES.map(([state, word, test]) => [state, word, (!view.project ? runCounts[state] : undefined) ?? jobs.filter(test).length]);
-    redraw($("counts"), [counts, view.state], () => counts.map(([state, word, n]) => {
-      const node = button("", `count ${state}`, () => {
-        view.state = view.state === state ? "" : state;
-        if (["done", "failed", "stopped"].includes(view.state)) view.collapsed = false;
-        panel.draw();
-      });
-      const total = counts.reduce((sum, item) => sum + item[2], 0);
-      const bins = Math.min(30, total);
-      const lit = total ? Math.round(n * bins / total) : 0;
-      const title = word.charAt(0).toUpperCase() + word.slice(1);
-      const grid = el("span", { class: "matrix", "aria-hidden": "true" });
-      for (let i = 0; i < bins; i++) grid.append(el("i", { class: i < lit ? "filled" : "" }));
-      node.append(el("span", { class: "count-title" }, icon("stat" + state), title), el("b", null, String(n)), grid);
-      node.title = n + " of " + total + " jobs " + word + ". " + (view.state === state ? "Show all states" : "Filter by state");
-      node.setAttribute("aria-pressed", String(view.state === state));
-      return node;
-    }));
+    redraw($("counts"), counts, () => [new Option("All states", ""),
+      ...counts.map(([state, word, n]) => new Option(word[0].toUpperCase() + word.slice(1) + " (" + n + ")", state))]);
+    $("counts").value = view.state;
     redraw($("pause-queue"), paused, () => [icon(paused ? "running" : "paused"), paused ? "Resume queue" : "Pause queue"]);
     $("pause-queue").title = paused ? "Let the queue go on" : "Start nothing new. Running jobs go on.";
     $("reset-filter").hidden = !view.state;
@@ -70,6 +56,11 @@
   $("projects").before(icon("folder"));
   $("find").before(icon("search"));
   $("compress-idle").prepend(icon("compress"));
+  $("counts").addEventListener("change", (event) => {
+    view.state = event.target.value;
+    if (["done", "failed", "stopped"].includes(view.state)) view.collapsed = false;
+    panel.draw();
+  });
   $("projects").addEventListener("change", (e) => { view.project = e.target.value; panel.draw(); });
   $("toggle-finished").addEventListener("click", () => {
     view.collapsed = !view.collapsed;

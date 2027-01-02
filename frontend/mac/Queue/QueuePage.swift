@@ -40,6 +40,21 @@ public struct QueuePage: View {
                         HStack {
                             Text("Queen").font(.system(size: 24, weight: .semibold))
                             projects.frame(width: 162)
+                            let picked = view.counts.first(where: \.picked)
+                            Menu {
+                                Button("All states") {
+                                    if let picked { act(.look(look: picked.look)) }
+                                }
+                                ForEach(view.counts, id: \.look) { count in
+                                    Button("\(count.word.capitalized) (\(count.jobs))") {
+                                        if !count.picked { act(.look(look: count.look)) }
+                                    }
+                                }
+                            } label: {
+                                Text(picked.map { "\($0.word.capitalized) (\($0.jobs))" } ?? "All states")
+                            }
+                            .fixedSize()
+                            .accessibilityLabel("Jobs by state")
                             Spacer()
                             Button(view.paused ? "Resume queue" : "Pause queue",
                                    systemImage: view.paused ? "play.fill" : "pause.fill") {
@@ -49,7 +64,6 @@ public struct QueuePage: View {
                             .foregroundStyle(view.paused ? Palette.warn : Palette.text)
                             .help(view.paused ? view.finish : "Start nothing new. Running jobs go on.")
                         }
-                        StatusCards(counts: view.counts, compact: area.size.height < 740, act: act).equatable()
                         HStack {
                             Text("Run timeline").font(.system(size: 15, weight: .semibold))
                             Spacer()
@@ -145,43 +159,6 @@ extension Look {
         case .done: Palette.ok
         case .failed: Palette.bad
         case .stopped: Palette.dim
-        }
-    }
-}
-
-private struct StatusCards: View, Equatable {
-    let counts: [Count]
-    let compact: Bool
-    let act: Act
-
-    nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.compact == b.compact && a.counts == b.counts
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ForEach(counts, id: \.look) { count in
-                Button { act(.look(look: count.look)) } label: {
-                    let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    layout {
-                        HStack {
-                            Text(count.word.capitalized).foregroundStyle(Palette.dim)
-                            Spacer()
-                            Image(systemName: count.look.queueSymbol).foregroundStyle(count.look.queueColor)
-                        }
-                        Text("\(count.jobs)").font(.system(size: compact ? 16 : 23, weight: .semibold).monospacedDigit())
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, 14).padding(.vertical, compact ? 6 : 10)
-                    .frame(maxWidth: .infinity)
-                    .background(count.picked ? Palette.raised : Palette.panel, in: .rect(cornerRadius: 13))
-                    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(count.picked ? Palette.accent : .clear))
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .help(count.picked ? "Clear status filter" : "Show only what is \(count.word)")
-                .accessibilityAddTraits(count.picked ? .isSelected : [])
-            }
         }
     }
 }
