@@ -27,16 +27,6 @@
 .timeline-card { margin-bottom:var(--gap-page); background:var(--panel); border-radius:var(--radius); padding:0 var(--side) 8px; }
 .timeline-title { display:flex; align-items:center; gap:9px; }
 .timeline-top { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:14px 0 11px; }
-#history { gap:8px; margin-left:auto; }
-#history button,#zoom { background:transparent; color:#d0d0d6; border:0; border-radius:18px; font-size:12.5px; min-height:27px; }
-#history .segments { background:#202023; padding:3px; border-radius:20px; gap:1px; }
-#history .segments button { padding:0 8px; font-size:15px; }
-#history #live-time { font-size:12.5px; font-weight:600; padding:0 11px; }
-#history #live-time[aria-pressed="true"] { background:#f2f2f3; color:#181819; }
-#history #live-time[aria-pressed="true"]:before { background:#1c975f; }
-#history button:enabled:hover,#zoom:hover { background:var(--hover); }
-#history button:disabled { color:#a0a0a6; }
-#zoom { padding:0 3px; margin:0; min-width:72px; text-align:center; color:var(--text); }
 #tracks { margin:0; --inset:171px; --progress:50px; --gap:13px; }
 #tracks.show-now { --divider:#ebebf0; }
 #axis { height:30px; }
@@ -161,15 +151,13 @@
   #page-queue #list { flex:1 0 285px; }
 
   #tracks { --inset:150px; --progress:41px; --gap:9px; }
-  #history { width:auto; }
   .ram-label,.ram-strip { font-size:11px; }
   .ram-label b { margin-left:0; }
 }
 @container (max-width:685px) {
   .timeline-top { gap:8px; }
   #history { gap:6px; }
-  #history button,#history #live-time,#history .segments button { font-size:12px; padding-inline:6px; }
-  #history .segments { padding:2px; }
+  #history button,#history #live-time { font-size:12px; padding-inline:6px; }
 
   .project-picker select { font-size:12px; }
   #page-queue .tools { gap:6px; }
@@ -213,7 +201,6 @@
   #page-queue .search-jobs { flex:1; }
   #page-queue #tools h2 { font-size:15px; }
   #compress-idle .icon { display:none; }
-  #zoom { min-width:65px; }
   .plot .clip.next:not(.id-only) { padding-inline:3px; }
 }
 @media (max-height:925px) {

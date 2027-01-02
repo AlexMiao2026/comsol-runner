@@ -43,11 +43,11 @@
   #page-queue .running { --state: var(--ok); }
   #page-queue .waiting { --state: var(--priority-mid); }
   #page-queue :is(.done,.stopped) { --state: var(--dim); }
-  #history button, #zoom, .next-heading, .lane-name h3 .icon, .clip-cores,
+  #history button, .next-heading, .lane-name h3 .icon, .clip-cores,
   .ram-strip > b, .c-machine, .c-time { color: var(--text); }
-  #history .segments, .history-grid, .progress-grid,
+  .history-grid, .progress-grid,
   #list .row.lit:not(.opened) > .cells, #list .row:hover > .cells, #list .row.opened { background: var(--raised); }
-  #history button:disabled, .ram-history i.good, .grip { color: var(--dim); }
+  .ram-history i.good, .grip { color: var(--dim); }
   #list .row { border-color: var(--line); }
   #page-queue .table > .head { background: var(--raised); color: var(--dim); }
   #tracks.show-now { --divider: var(--text); }

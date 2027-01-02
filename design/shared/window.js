@@ -12,7 +12,7 @@
   let heardAt = 0;
   let noteTimer = 0;
 
-  // The toolbar and Settings edit the same time scale.
+  // Queen and Settings share the same time scale.
   const query = new URLSearchParams(location.hash.slice(1));
   const timeline = {
     minutes: query.get("scene") === "cutoff" ? 5 : 15,
@@ -75,14 +75,6 @@
     const running = [...panel.jobs.values()].filter((job) => isActive(job) && !job.lastSeen).length;
     const waiting = panel.state.jobs.filter(isWaiting).length;
     document.title = "COMSOL runner · Sample data · " + running + " running, " + waiting + " waiting";
-    $("history").hidden = shown !== "queue";
-    if (shown === "queue") {
-      const { customSpan, spans } = timelineOptions();
-      panel.redraw($("zoom"), [customSpan, spans], () => [
-        customSpan && el("option", { disabled: true, selected: true, value: "" }, customSpan),
-        ...spans.map(({ minutes, choice }) => new Option(choice.name, String(minutes), false, choice.picked)),
-      ]);
-    }
     pages.get(shown).draw();
     panel.drawRail();
   }
@@ -115,7 +107,6 @@
   function start(first) {
     const target = query.get("page");
     shown = pages.has(target) ? target : first;
-    $("zoom").addEventListener("change", () => changeTimeline({ minutes: Number($("zoom").value) }));
     $("start-engine").addEventListener("click", () => send({ action: "engine" }));
     addEventListener("resize", draw);
     window.sampleEngine.subscribe((state) => {

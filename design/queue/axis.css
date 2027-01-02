@@ -1,28 +1,19 @@
-/* Timeline controls */
-#history { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-#history button { color: var(--dim); font-size: 12px; padding: 2px 9px; min-height: 29px; }
-#history #compress-idle { display: flex; align-items: center; gap: 6px; border-color: transparent; background: none; }
-#history #compress-idle:hover { background: var(--hover); }
-#history .icon { width: 13px; }
-.segments { display: flex; }
-.segments button { border-radius: 0; margin-left: -1px; }
-.segments button:first-child { border-radius: 7px 0 0 7px; }
-.segments button:last-child { border-radius: 0 7px 7px 0; }
-#zoom { border: 1px solid var(--line); border-radius: 0; margin-left: -1px; background: var(--raised);
-  font-size: 12px; font-weight: 600; min-width: 84px; cursor: pointer; }
-#history :is(#compress-idle, #live-time)[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--ok) 12%, var(--panel)); color: var(--ok);
+/* Live reports the position. Only a view into the past needs a return action. */
+#history { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#history button { display: flex; align-items: center; gap: 6px; padding: 2px 9px; color: var(--dim);
+  font-size: 12.5px; min-height: 28px; border: 0; background: none; white-space: nowrap; }
+#history button:hover:enabled { background: var(--hover); color: var(--text); }
+#history .icon { width: 14px; }
+#history #live-time { padding-inline: 11px; font-weight: 600; background: var(--raised); }
+#history #live-time:enabled:hover { background: var(--hover); }
+#live-time::before { content: ""; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
+#live-time:disabled::before { background: currentColor; }
+#history #compress-idle[aria-pressed="true"], #history #live-time:disabled {
+  background: color-mix(in srgb, var(--ok) 12%, var(--panel)); color: var(--ok);
 }
-#live-time::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; }
-@media (max-width: 910px) {
-  .top { flex-wrap: wrap; gap: 6px; }
-  #history { width: 100%; justify-content: space-between; }
-}
-@media (max-width: 470px) {
-  #history { gap: 4px; }
-  #history button { padding-inline: 6px; }
-  #compress-idle .icon { display: none; }
-}
+#axis, .history-grid, .clip.actual, .ram-history { user-select: none; touch-action: pan-y; }
+#axis, .history-grid { cursor: grab; }
+#tracks.panning, #tracks.panning * { cursor: grabbing; }
 
 /* All lanes and the scale above them share the same left inset. */
 #tracks {
@@ -36,9 +27,7 @@
 .scale { position: relative; margin-left: var(--inset); }
 #axis {
   position: relative; display: block; height: 26px; min-height: 0; width: var(--now);
-  background: none; border: none; padding: 0; cursor: zoom-in;
 }
-#axis:hover { background: var(--panel); }
 #axis span, .scale b { position: absolute; white-space: nowrap; font-size: 12px; top: 4px; color: var(--dim); transform: translateX(-50%); }
 .scale b {
   pointer-events: none; top: 3px; left: var(--now); width: max-content; background: var(--text); color: var(--page);

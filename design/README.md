@@ -26,6 +26,10 @@ Each folder contains one current HTML layout. Open a page directly to start the 
 Edit it in place. Use Git for earlier versions and [test/](test/README.md) for active experiments.
 The app loads only the five pages listed in [shared/start.js](shared/start.js).
 In Queen, choose **Pause** or **Resume** beside **Run timeline** to control new starts. Running jobs continue.
+Scroll or pinch to zoom. While **Live** is green, the right edge follows the clock at every zoom level.
+Drag the ruler or a run to the right to see earlier work. In history, zoom around the pointer.
+Drag left to the latest time or click **Live** to follow again. Clicking a run still opens its details.
+With the ruler focused, use the arrow keys to move, + or − to zoom and End to return to now.
 Hover or focus a computer for its hardware and job limits. Select it to open
 Resources, Memory or Connection. Memory shows the machine booking budget, booked and available
 GB, physical RAM protection thresholds and recording settings. Resources shows Windows Commit

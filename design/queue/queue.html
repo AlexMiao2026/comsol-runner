@@ -20,22 +20,13 @@
         <label class="search-jobs"><input type="search" id="timeline-find" placeholder="Find runs" aria-label="Timeline search"></label>
         <div id="history">
           <button id="compress-idle" type="button" aria-pressed="false">Compress idle</button>
-          <div class="segments" role="group" aria-label="Zoom">
-            <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-            <select id="zoom" aria-label="Timeline range"></select>
-            <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
-          </div>
-          <div class="segments">
-            <button type="button" id="earlier" title="Earlier" aria-label="Earlier">←</button>
-            <button type="button" id="later" title="Later" aria-label="Later">→</button>
-            <button type="button" id="live-time">Live</button>
-          </div>
+          <button type="button" id="live-time" disabled>Live</button>
         </div>
       </div>
       <div id="tracks" role="group" aria-label="Run timeline">
         <div class="scale">
           <span class="computer-heading">Computer</span>
-          <button type="button" id="axis" aria-label="Zoom in on the time axis"></button>
+          <div id="axis" tabindex="0" role="group" aria-label="Time axis" aria-keyshortcuts="ArrowLeft ArrowRight End + -"></div>
           <b id="now"></b><span class="next-heading" id="next-heading">Next up</span>
         </div>
         <div id="lanes"></div>

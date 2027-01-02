@@ -8,28 +8,34 @@
   const { selection, rounded, range, time, MIN_SECONDS } = queue;
   let scale;
 
-  $("tracks").title = "Scroll anywhere on the timeline to zoom. Hold Shift to scroll instead.";
-  $("axis").title = "Click to focus on a time. Scroll to zoom in or out.";
+  const tracks = $("tracks");
+  const axis = $("axis");
+  const live = $("live-time");
+  tracks.title = "Scroll to zoom. Drag left or right to move through time. Hold Shift to scroll vertically.";
+  axis.title = "Drag to move through time. Scroll to zoom. Press End to return to now.";
   $("compress-idle").title = "Shorten idle time to thin bands where no computer was running a job.";
 
   function drawAxis() {
     const { duration, ticks, now } = scale;
     const fine = duration < 60;
-    $("earlier").disabled = !scale.earlier;
-    $("later").disabled = !scale.later;
-    $("zoom-in").disabled = duration <= MIN_SECONDS;
-    $("zoom-out").disabled = duration >= scale.limit;
+    if (!scale.later) view.focus = null;
+    live.disabled = !scale.later;
+    live.title = scale.later ? "Return to now and follow new runs" : "Following the latest runs";
+    live.setAttribute("aria-label", scale.later ? "Live, return to now" : "Live, following the latest runs");
     $("compress-idle").setAttribute("aria-pressed", String(view.compressIdle));
-    $("live-time").setAttribute("aria-pressed", String(!view.focus));
-    $("tracks").classList.toggle("show-now", !scale.later);
+    tracks.classList.toggle("show-now", !scale.later);
     $("next-heading").hidden = !view.showNext;
     setText($("now"), innerWidth < 820 ? "Now" : "Now " + time(now, fine));
     $("now").title = time(now, fine);
-    redraw($("axis"), ticks, () => ticks.map(({ left, text, end }) =>
+    redraw(axis, ticks, () => ticks.map(({ left, text, end }) =>
       el("span", { class: end ? "history-end" : "", style: "left:" + left + "px" }, text)));
   }
 
+  // The sample engine replaces the job map on each update. Gestures only change the window.
+  let source, recorded;
   function recordedRuns(now) {
+    if (source === panel.jobs) return recorded;
+    source = panel.jobs;
     const runs = [];
     for (const job of panel.jobs.values()) {
       if (job.start != null && job.cores && job.machine) {
@@ -37,15 +43,17 @@
       }
     }
     // The original ID preserves the order of attempts even if another job has the same start.
-    return runs.sort((a, b) => a.start - b.start
+    recorded = runs.sort((a, b) => a.start - b.start
       || (a.job.originalId || a.job.id).localeCompare(b.job.originalId || b.job.id));
+    return recorded;
   }
 
   function allocate(runs, items) {
     const laneOf = (machine) => ({ ...machine, slots: [], ends: [], clips: [], next: 0, booked: 0, waiting: 0 });
     const lanes = new Map(panel.state.machines.map((machine) => [machine.id, laneOf(machine)]));
     const show = (job) => queue.matches({ ...job, jobs: [job] }, queue.timelineFilters);
-    for (const { job, start, end } of runs) {
+    for (const run of runs) {
+      const { job, start, end } = run;
       const { machine, cores } = job;
       if (!lanes.has(machine)) lanes.set(machine, laneOf({ id: machine, name: job.machineName, system: job.system, cores: job.machineCores || 0 }));
       const lane = lanes.get(machine);
@@ -61,16 +69,19 @@
         if (prev && prev.top + prev.rows === i) prev.rows++;
         else pieces.push({ top: i, rows: 1 });
       }
-      const numbers = pieces.map(({ top, rows }) => rows > 1 ? `${top + 1}–${top + rows}` : top + 1);
-      // Crop only after assigning every slot, including those above the new limit.
-      if (!pieces.some(band => band.top < (lane.coreLimit ?? Infinity))) continue;
-      const times = `${time(start, true)} – ${running && !job.lastSeen ? "now" : time(end, true)}`;
-      const about = [panel.jobHint(job), job.name, job.project, panel.runtime(job), job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
-        "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start, end)].filter(Boolean).join(" · ");
-      if (!show(job)) continue;
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;
       const progress = running && !job.lastSeen;
       if (!visible && !progress) continue;
+      // Crop only after assigning every slot, including those above the new limit.
+      if (!pieces.some(band => band.top < (lane.coreLimit ?? Infinity)) || !show(job)) continue;
+      if (!run.about) {
+        const numbers = pieces.map(({ top, rows }) => rows > 1 ? `${top + 1}–${top + rows}` : top + 1);
+        const times = `${time(start, true)} – ${progress ? "now" : time(end, true)}`;
+        run.about = [panel.jobHint(job), job.name, job.project, panel.runtime(job), job.lastSeen ? "Last seen" : job.state,
+          PRIORITY[job.priority], lane.name, "Slots " + numbers.join(", "), plural(cores, "core"), times,
+          running && elapsed(start, end)].filter(Boolean).join(" · ");
+      }
+      const { about } = run;
       let top = lane.ends.findIndex(until => until <= start);
       if (top < 0) top = lane.ends.length;
       lane.ends[top] = running ? Infinity : Math.max(start + 0.001, end);
@@ -95,7 +106,7 @@
   }
 
   function drawTracks() {
-    $("tracks").dataset.next = String(view.showNext);
+    tracks.dataset.next = String(view.showNext);
     const items = view.showNext ? panel.nextUp.values() : [];
     const now = rounded(panel.state.now);
     const runs = recordedRuns(now);
@@ -266,7 +277,7 @@
         width: unit * size / 12, height: size * 1.12, preserveAspectRatio: "none" },
         panel.svg("text", { x: "50%", y: 11, "text-anchor": "middle", textLength: unit - 1,
           lengthAdjust: "spacingAndGlyphs" }, number)),
-      el("span", null, name), full && (width > 225 || kind === "next") && el("small", { class: "clip-cores" },
+      full && el("span", null, name), full && (width > 225 || kind === "next") && el("small", { class: "clip-cores" },
         plural(kind === "next" ? panel.nextUp.get(job.id).cores : job.cores, "core")), kind === "next" && panel.priorityMark(job.priority),
     ]);
   }
@@ -274,6 +285,7 @@
   function makeClip({ job: { id } }) {
     const node = panel.button("", "clip", () => queue.open(id));
     node.dataset.id = id;
+    let classes;
     node.addEventListener("pointerenter", () => queue.light(id));
     node.addEventListener("pointerleave", () => queue.light(null));
     return {
@@ -281,10 +293,14 @@
       update({ job, left, width = Infinity, top, rows, about, height, kind }) {
         const selected = (selection.run || selection.open) === id;
         const state = job.lastSeen ? "last-seen" : isActive(job) ? "running" : job.state;
-        node.className = ["clip", hueOf(job), state, kind, job.warning && "warned", selected && "picked", queue.isLit(job) && "lit"].filter(Boolean).join(" ");
-        node.style.cssText = `--top:${top};--high:${rows}`;
-        node.title = about;
-        node.setAttribute("aria-label", about);
+        const next = ["clip", hueOf(job), state, kind, job.warning && "warned", selected && "picked", queue.isLit(job) && "lit"].filter(Boolean).join(" ");
+        if (classes !== next) node.className = classes = next;
+        node.style.setProperty("--top", top);
+        node.style.setProperty("--high", rows);
+        if (node.title !== about) {
+          node.title = about;
+          node.setAttribute("aria-label", about);
+        }
         node.setAttribute("aria-pressed", String(selected));
         if (kind === "progress") {
           redraw(node, job.percent, () => el("b", null, job.percent + "%"));
@@ -299,14 +315,9 @@
     };
   }
 
-  function pan(direction) {
-    view.focus = { time: scale.at((1 + direction) / 2), at: 0.5 };
-    panel.draw();
-  }
-
-  function position(event) {
-    const left = $("axis").getBoundingClientRect().left;
-    return (event.clientX - left) / scale.width;
+  function follow() {
+    view.focus = null;
+    drawTracks();
   }
 
   function zoomBy(factor, at) {
@@ -319,24 +330,72 @@
     if (all) {
       view.focus = null;
       view.preset = 0;
-    } else if (view.focus || (at !== undefined && at !== 1)) view.focus = { time: scale.at(at ?? 0.5), at: at ?? 0.5 };
+    } else if (view.focus) {
+      view.focus = { time: scale.at(at), at };
+    }
     view.minutes = all ? 0 : next / 60;
-    panel.draw();
+    drawTracks();
   }
 
-  $("zoom-out").addEventListener("click", () => zoomBy(2));
-  $("zoom-in").addEventListener("click", () => zoomBy(0.5));
-  $("earlier").addEventListener("click", () => pan(-1));
-  $("later").addEventListener("click", () => pan(1));
-  $("live-time").addEventListener("click", () => { view.focus = null; panel.draw(); });
+  live.addEventListener("click", follow);
   $("compress-idle").addEventListener("click", () => panel.changeTimeline({ compressIdle: !view.compressIdle }));
-  $("axis").addEventListener("click", (event) => {
-    const at = event.detail || event.clientX ? position(event) : 0.5;
-    if (at < 0 || at > 1 || scale.duration <= MIN_SECONDS) return;
-    view.focus = { time: scale.at(at), at: 0.5 };
-    view.minutes = Math.max(MIN_SECONDS, rounded(scale.duration / 4)) / 60;
-    panel.draw();
+  axis.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    switch (event.key) {
+      case "End": follow(); break;
+      case "+": case "=": zoomBy(0.5, 0.5); break;
+      case "-": zoomBy(2, 0.5); break;
+      case "ArrowLeft": case "ArrowRight":
+        view.focus = { time: scale.at(event.key === "ArrowLeft" ? 0.25 : 0.75), at: 0.5 };
+        drawTracks();
+        break;
+      default: return;
+    }
+    event.preventDefault();
   });
+
+  // Capture on the stable chart only after a drag. A click on a run still opens it.
+  let drag = null;
+  function pan() {
+    drag.frame = 0;
+    const delta = drag.x - drag.start;
+    view.focus = drag.fromLive && delta <= 0 ? null : { time: drag.time, at: drag.at + delta / scale.width };
+    drawTracks();
+  }
+  tracks.addEventListener("pointerdown", (event) => {
+    if (drag || event.button !== 0 || !event.isPrimary || !event.target.closest("#axis, .history-grid, .clip.actual, .ram-history")) return;
+    const at = (event.clientX - axis.getBoundingClientRect().left) / scale.width;
+    drag = { pointer: event.pointerId, start: event.clientX, x: event.clientX,
+      at, time: scale.at(at), fromLive: !scale.later, moved: false, frame: 0 };
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== drag?.pointer || event.clientX === drag.x) return;
+    if (!drag.moved) {
+      if (Math.abs(event.clientX - drag.start) < 4) return;
+      tracks.setPointerCapture(event.pointerId);
+      tracks.classList.add("panning");
+      drag.moved = true;
+    }
+    drag.x = event.clientX;
+    if (!drag.frame) drag.frame = requestAnimationFrame(pan);
+  });
+  function release(event) {
+    if (!drag || (event.pointerId != null && event.pointerId !== drag.pointer)) return;
+    if (drag.frame) {
+      cancelAnimationFrame(drag.frame);
+      if (event.type === "pointerup") pan();
+    }
+    const { pointer } = drag;
+    drag = null;
+    tracks.classList.remove("panning");
+    if (tracks.hasPointerCapture(pointer)) tracks.releasePointerCapture(pointer);
+  }
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
+  tracks.addEventListener("lostpointercapture", release);
+  window.addEventListener("blur", release);
+  window.addEventListener("pagechange", release);
+
   // Chromium reports a pinch as a pixel wheel event with a synthetic Control modifier.
   let controlDown = false;
   window.addEventListener("keydown", (event) => { controlDown = event.ctrlKey; });
@@ -344,8 +403,8 @@
   window.addEventListener("blur", () => { controlDown = false; });
   let pixels = 0;
   let last = 0;
-  $("tracks").addEventListener("wheel", (event) => {
-    if (!event.deltaY || event.shiftKey || event.altKey || event.metaKey) return;
+  tracks.addEventListener("wheel", (event) => {
+    if (drag || !event.deltaY || event.shiftKey || event.altKey || event.metaKey) return;
     const pixelWheel = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
     if (event.ctrlKey && (controlDown || !pixelWheel)) return;
     event.preventDefault();
@@ -354,7 +413,8 @@
     pixels += event.deltaY;
     if (pixelWheel && Math.abs(pixels) < (event.ctrlKey ? 15 : 60)) return;
     pixels = 0;
-    zoomBy(event.deltaY < 0 ? 0.5 : 2, Math.max(0, Math.min(1, position(event))));
+    const at = view.focus ? (event.clientX - axis.getBoundingClientRect().left) / scale.width : 1;
+    zoomBy(event.deltaY < 0 ? 0.5 : 2, Math.max(0, Math.min(1, at)));
   }, { passive: false });
   queue.drawTracks = drawTracks;
 })();

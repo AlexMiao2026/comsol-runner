@@ -91,7 +91,9 @@
     const latest = duration === fit ? Math.min(0, remaining) : remaining;
     const earliest = Math.min(0, latest);
     const { focus } = view;
-    const origin = focus ? Math.min(latest, Math.max(earliest, project(focus.time) - duration * focus.at)) : latest;
+    // Snap the last pixel to Now so a round trip through rounded timestamps restores follow.
+    const desired = focus ? project(focus.time) - duration * focus.at : latest;
+    const origin = latest - desired <= duration / width ? latest : Math.max(earliest, desired);
     const at = (fraction) => restore(origin + fraction * duration);
     const start = at(0);
     const end = origin === latest ? now : at(1);
@@ -100,8 +102,7 @@
       ...gap, left: x(gap.start), right: x(gap.end),
     }));
     const ticks = tickMarks(start, end, x, width, duration, bands, origin < latest);
-    return { start, end, x, at, width, fit, duration, limit, ticks, bands, now,
-      earlier: origin > earliest, later: origin < latest };
+    return { start, end, x, at, width, fit, duration, limit, ticks, bands, now, later: origin < latest };
   }
 
   function tickMarks(start, end, x, width, duration, bands, detached) {
