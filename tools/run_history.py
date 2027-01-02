@@ -154,6 +154,8 @@ def _valid(key, value):
             k in ("commit", "dirty", "inputFingerprint") and
             (v is None or (type(v) is bool if k == "dirty" else _matches(DIGEST, v)))
             for k, v in value.items())
+    if key == "modeDecision":
+        return mode_decision(value)
     if key == "steps":
         return isinstance(value, list) and all(
             isinstance(step, dict) and _valid("name", step.get("name")) and
@@ -163,6 +165,38 @@ def _valid(key, value):
                 (k in ("durationMs", "resources", "results", "reusedFrom") and _valid(k, v))
                 for k, v in step.items()) for step in value)
     return False
+
+
+def _fields(value, rules):
+    return isinstance(value, dict) and value.keys() == rules.keys() and all(
+        rules[key](item) for key, item in value.items())
+
+
+def _choice(*allowed):
+    return lambda value: (value is None and None in allowed) or (isinstance(value, str) and value in allowed)
+
+
+def unreadable(character):
+    """Rust char::is_control and lone surrogates, which UTF-8 cannot carry."""
+    code = ord(character)
+    return code < 0x20 or 0x7f <= code <= 0x9f or 0xd800 <= code <= 0xdfff
+
+
+def _reasons(value):
+    return isinstance(value, list) and 1 <= len(value) <= 16 and all(
+        isinstance(text, str) and not any(map(unreadable, text)) and 1 <= len(text.encode()) <= 1024
+        for text in value)
+
+
+def mode_decision(value):
+    """Builder's reader applies the same rule in src/workflow/mode.rs and refuses a run that breaks it."""
+    return _fields(value, dict(
+        requested=_choice(None, "standard", "quick", "direct"),
+        suggested=lambda v: _fields(v, dict(mode=_choice("standard", "quick"), reasons=_reasons)),
+        actual=_choice("standard", "quick", "direct"),
+        difference=_choice(None, "requested", "queue worker", "CI", "no Builder queue"),
+        category=_choice(None, "debug", "toolchain", "offline", "other"),
+        quick=lambda v: _fields(v, dict(eligible=lambda n: type(n) is bool, reasons=_reasons))))
 
 
 def _metadata(fields):
