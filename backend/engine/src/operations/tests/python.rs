@@ -27,9 +27,12 @@ fn python_keeps_parameters_and_environment_across_reports_and_timeline() -> Resu
         assert_eq!(job["id"], "J2.1");
         assert_eq!(job["runtime"], "python");
         assert_eq!(job["params"]["seed_id"], "trial[1]");
-        assert_eq!(job["python"], json!({
-            "environment":"science", "requires":["numpy"], "inputs":["values.csv"], "outputs":["force.csv"]
-        }));
+        assert_eq!(
+            job["python"],
+            json!({
+                "environment":"science", "requires":["numpy"], "inputs":["values.csv"], "outputs":["force.csv"]
+            })
+        );
     }
     let timeline = crate::queue::timeline::page(&db, 0)?;
     assert!(timeline.runs.iter().find(|run| run.id == "J2.1").unwrap().python);
@@ -50,9 +53,10 @@ fn python_refuses_model_edits_and_stops_without_waiting_for_solved_steps() -> Re
         assert!(refused_edit(&mut db, edit).contains("Keep model applies only to COMSOL"));
     }
     assert_eq!(number(&db, "SELECT count(*) FROM event"), 0);
-    let report = ask(&mut db, Action::Stop {
-        jobs: vec!["J2".into()], mine: false, waiting_only: false, keep: true, note: None,
-    });
+    let report = ask(
+        &mut db,
+        Action::Stop { jobs: vec!["J2".into()], mine: false, waiting_only: false, keep: true, note: None },
+    );
     assert!(!report.message.contains("solved steps"));
     assert_eq!(number(&db, "SELECT force_stop FROM job_input WHERE job_id='J2.2'"), 1);
     assert_eq!(waiting(&mut db, &["J2.3"]).code, 3);

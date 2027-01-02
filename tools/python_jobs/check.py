@@ -94,7 +94,8 @@ class Lab:
 
     def completed(self, job, state="done", timeout=TIMEOUT):
         item, = self.runner.completed(job, timeout=timeout)
-        check(item["id"] == job and item["state"] == state, self.runner.query(job, log=True))
+        if item["id"] != job or item["state"] != state:
+            raise AssertionError(self.runner.query(job, log=True))
         row, = self.runner.query(job)
         check(row["id"] == job and row["state"] == state, row)
         return row
@@ -108,9 +109,11 @@ class Lab:
     def check_probe(self, job, seed, machine):
         row, = self.runner.query(job)
         check(row["machine"] == machine and row["params"]["seed_id"] == seed, row)
+        check(row["runtime"] == "python" and row["python"]["environment"] == "default", row)
         folder = self.fetch(job)
         report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
         check(report["platform"] == self.platforms[machine] and report["seed_id"] == seed, report)
+        check(report["cores"] == report["threads"] == str(row["cores"]) == "1", report)
         check(report["input"] == digest(DATA), report)
         check(report["output"] == digest(seed.encode() + DATA[::-1]) == digest((folder / "reply.bin").read_bytes()),
               report)
@@ -149,11 +152,14 @@ class Lab:
             overlap = min(a["end"], b["end"]) - max(a["start"], b["start"])
             check(overlap > 0, (a, b))
             print(f"{batch} {machine} worker overlap {overlap / 1e9:.3f} s", flush=True)
-            return batch
+            return slow
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             local, remote = pool.map(client, (self.local, self.remote))
-        check(local != remote, (local, remote))
+        # The Queen records both attempts on one clock.
+        runs = self.runner.query([local, remote])
+        check({row["machine"] for row in runs} == {self.local, self.remote}, runs)
+        check(max(row["start"] for row in runs) < min(row["endedAt"] for row in runs), runs)
 
     def auto_replay(self):
         with closing(self.runner.watch(timeout=15)) as stream:
@@ -186,6 +192,7 @@ class Lab:
                 check(not any(j["endedAt"] is not None for j in frame["jobs"]), frame)
         self.runner.cancel(job, note="Test cancellation")
         self.completed(job, "stopped")
+        check(self.runner.wait(job, timeout=0)["code"] == 3, job)
         # A retry must use the immutable input, even after a local edit.
         (self.project / "input.bin").write_bytes(b"changed")
         try:
@@ -196,3 +203,128 @@ class Lab:
         finally:
             (self.project / "input.bin").write_bytes(DATA)
         print(f"{job} stopped and retried as {replacement}", flush=True)
+
+    def failures(self):
+        missing = "comsolq-missing-distribution"
+        before = self.command("progress")["total"]
+        for machine in (self.local, self.remote):
+            rejected(lambda: self.runner.submit("probe.py", dict(seed_id="missing", seconds=0),
+                                                machine=machine, requires=[missing], **PROBE), missing)
+        check(self.command("progress")["total"] == before, "A missing package left a job in the queue")
+        params = dict(seed_id="failure", seconds=0)
+        job = self.track(self.runner.submit("probe.py", params, machine=self.remote, **PROBE))
+        self.completed(job, "failed")
+        failure, = self.runner.query(job, log=True)
+        check(self.runner.wait(job, timeout=0)["code"] == 1, job)
+        check("deliberate worker failure" in "\n".join(failure["log"]), failure)
+        print(f"{job} failed as expected, both computers refused a missing package", flush=True)
+
+    def lost_reply(self):
+        key = uuid4().hex
+        before = self.command("progress")["total"]
+        # Discard stdout at the transport boundary. --again disables ordinary job deduplication.
+        self.command("submit", "probe.py", "seconds=0", "seed_id=lost", "--python", "default",
+                     "--input", "input.bin", "--output", "reply.bin", "--output", "report.json",
+                     "--request-id", key, "--machine", self.local, "--cores", "1", "--memory", "1",
+                     "--again", discard=True)
+        check(self.command("progress")["total"] == before + 1, "First request was not committed")
+        options = dict(request_id=key, machine=self.local, force=True, **PROBE)
+        recovered = self.runner.submit("probe.py", dict(seed_id="lost", seconds=0), **options)
+        job = self.track(recovered)
+        check(recovered["requestId"] == key, recovered)
+        rejected(lambda: self.runner.submit("probe.py", dict(seed_id="changed", seconds=0), **options), key)
+        check(self.command("progress")["total"] == before + 1, "Request replay allocated another job")
+        self.completed(job)
+        self.check_probe(job, "lost", self.local)
+        print(f"{job} recovered after a lost reply, conflicting request refused", flush=True)
+
+    def fem(self):
+        x, y, n = 0.26, 0.61, 24
+        reference = solve(x, y, n)
+        peaks = []
+        for machine in (self.local, self.remote):
+            params = dict(seed_id="mesh-" + machine, x=x, y=y, n=n)
+            job = self.track(self.runner.submit("fem.py", params, machine=machine,
+                                                cores=1, memory=1, outputs=["result.json"]))
+            row = self.completed(job)
+            check(row["machine"] == machine, row)
+            result = json.loads((self.fetch(job) / "result.json").read_text(encoding="utf-8"))
+            check(all(result[k] == v for k, v in params.items()), result)
+            check(0 <= result["residual"] <= 1e-10 and result["value"] > 0, result)
+            check(math.isclose(result["value"], reference["value"], rel_tol=1e-10), result)
+            peaks.append(result["value"])
+            print(f"{job} {machine} FEM peak {result['value']:.12g} residual {result['residual']:.3g}", flush=True)
+        check(math.isclose(*peaks, rel_tol=1e-10), peaks)
+
+    def mixed(self):
+        # The local ID was checked against the Queen's address before any submission.
+        shutil.copyfile(ROOT / "docs/agents/TipSweep.java", self.project / "TipSweep.java")
+        java = self.track(self.command("submit", "TipSweep.java", "--machine", self.local,
+                                       "--cores", "2", "--gpu", "off", "--again", timeout=180)["data"])
+        params = dict(seed_id="mixed", seconds=1)
+        python = self.track(self.runner.submit("probe.py", params, machine=self.local, **PROBE))
+        active = {row["id"] for row in self.runner.queue()["jobs"] if row["endedAt"] is None}
+        check({java, python} <= active, f"Expected {java} and {python} together in the queue")
+        rows = list(self.runner.completed([java, python], timeout=360))
+        check({r["id"] for r in rows if r["state"] == "done"} == {java, python}, rows)
+        model, = self.runner.query(java)
+        check(model["machine"] == self.local and model["runtime"] == "comsol", model)
+        folder = self.fetch(java)
+        check((folder / "tip.csv").stat().st_size and (folder / "field.png").read_bytes().startswith(b"\x89PNG"),
+              f"Missing COMSOL results for {java}")
+        self.check_probe(python, "mixed", self.local)
+        print(f"Mixed local queue completed {java} and {python}", flush=True)
+
+    def stop_pending(self):
+        if not self.submitted:
+            return
+        active = {row["id"]: row for row in self.runner.queue()["jobs"] if row["endedAt"] is None}
+        pending = set(self.submitted).intersection(active)
+        for job in pending:
+            if active[job]["state"] != "stopping":
+                self.command("stop", job, "--kill")
+        if pending:
+            ended = list(self.runner.completed(sorted(pending), timeout=30))
+            check({row["id"] for row in ended} == pending, ended)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--cli", type=Path, required=True, help="Path to the test comsolq executable")
+    parser.add_argument("--root", type=Path, required=True, help="Scratch parent outside COMSOLQ_HOME")
+    parser.add_argument("--local", required=True, help="Queen computer ID")
+    parser.add_argument("--remote", required=True, help="Connected helper computer ID")
+    parser.add_argument("--with-local-comsol", action="store_true",
+                        help="Also submit a real CPU solve with TipSweep.java to the Queen computer only")
+    args = parser.parse_args()
+    with standalone("python-jobs"):
+        home = Path(os.environ["COMSOLQ_HOME"])
+        check(home.is_absolute() and home.is_dir() and home.resolve() != (Path.home() / ".comsol-runner").resolve(),
+              "Set COMSOLQ_HOME to a running private Queen")
+        root = args.root.resolve()
+        check(not root.is_relative_to(home.resolve()), "Keep test projects outside COMSOLQ_HOME")
+        root.mkdir(parents=True, exist_ok=True)
+        project = Path(tempfile.mkdtemp(prefix="py-", dir=root)) / "fan-noise"
+        project.mkdir()
+        print(f"Python job evidence in {project}", flush=True)
+        lab = Lab(args, project)
+        lab.prepare(home)
+        try:
+            lab.singles()
+            lab.parallel()
+            lab.auto_replay()
+            lab.cancel_retry()
+            lab.failures()
+            lab.lost_reply()
+            lab.fem()
+            if args.with_local_comsol:
+                lab.mixed()
+            check(lab.command("progress")["remaining"] == 0, "Unexpected work remains")
+        except BaseException:
+            lab.stop_pending()
+            raise
+        print(f"Verified {len(lab.submitted)} runs, local COMSOL {'included' if args.with_local_comsol else 'skipped'}")
+
+
+if __name__ == "__main__":
+    main()

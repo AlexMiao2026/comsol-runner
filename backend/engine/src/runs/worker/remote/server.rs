@@ -219,7 +219,9 @@ impl Helper {
         if identity.is_some() && state.journal.lock().unwrap().identity != identity {
             return Err(io::Error::other("The saved process does not match this attempt."));
         }
-        if state.saved.serial == 0 && !spec.folder.try_exists()? && state.upload.is_none()
+        if state.saved.serial == 0
+            && !spec.folder.try_exists()?
+            && state.upload.is_none()
             && !self.reuse_inputs(&order, &spec.folder)?
         {
             state.upload = Some(self.transfers.incoming(&spec.folder, order.inputs).map_err(io::Error::other)?);

@@ -172,7 +172,8 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
             if let Some(entry) = entry
                 && memory.matches_job(state, job)
             {
-                let clip = candidate(data, item, job, entry, &lane.name, lane.next_up.len() as u32, selected == Some(&job.id));
+                let clip =
+                    candidate(data, item, job, entry, &lane.name, lane.next_up.len() as u32, selected == Some(&job.id));
                 if clip.picked {
                     schedule.detail.clone_from(&clip.about);
                 }
@@ -429,10 +430,13 @@ impl Run<'_> {
 
     fn about(&self, machine: &str) -> String {
         let (id, name, project) = self.labels();
-        let source = self.record.map_or_else(String::new, |r| {
-            let solver = if r.replay { "Replay" } else { "COMSOL" };
-            if r.source.is_empty() { solver.into() } else { format!("{} · {solver}", r.source) }
-        });
+        let source = self.record.map_or_else(
+            || self.job.map_or_else(String::new, |job| super::runtime(job.is_python()).into()),
+            |r| {
+                let runtime = super::recorded_runtime(r);
+                if r.source.is_empty() { runtime.into() } else { format!("{} · {runtime}", r.source) }
+            },
+        );
         let when = axis::range(self.start, self.end, true);
         let duration = timeline::duration(self.end - self.start);
         let cores = words::plural(self.cores, "core");

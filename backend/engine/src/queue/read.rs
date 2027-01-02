@@ -84,11 +84,15 @@ fn job(row: &Row) -> Result<Job> {
     let error = [text("error_title")?, detail.unwrap_or_default()].join(" ");
     let file: String = row.get("script")?;
     let python = comsolq_shared::python::is_script(&file);
-    let word = if python { "" } else { one_of(
-        row,
-        "kind",
-        &[("sweep", "Frequency"), ("eigen", "Eigenvalue"), ("load", "Load step"), ("images", "Image")],
-    )? };
+    let word = if python {
+        ""
+    } else {
+        one_of(
+            row,
+            "kind",
+            &[("sweep", "Frequency"), ("eigen", "Eigenvalue"), ("load", "Load step"), ("images", "Image")],
+        )?
+    };
     Ok(Job {
         experiment: crate::experiments::from_row(row)?,
         id: row.get("id")?,
@@ -157,12 +161,10 @@ fn params(row: &Row, python: bool) -> rusqlite::Result<Vec<Param>> {
     let text: String = row.get("params")?;
     let values: Map<String, Value> =
         serde_json::from_str(&text).map_err(|error| Error::FromSqlConversionFailure(0, Type::Text, error.into()))?;
-    let plain = |value: &Value| {
-        match value.as_str() {
-            Some(text) if python => text.to_owned(),
-            Some(text) => text.replace('[', " ").replace(']', ""),
-            None => value.to_string(),
-        }
+    let plain = |value: &Value| match value.as_str() {
+        Some(text) if python => text.to_owned(),
+        Some(text) => text.replace('[', " ").replace(']', ""),
+        None => value.to_string(),
     };
     Ok(values.iter().map(|(name, value)| (name.clone(), plain(value))).collect())
 }

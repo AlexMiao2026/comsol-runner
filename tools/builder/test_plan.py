@@ -64,6 +64,11 @@ class Declarations(unittest.TestCase):
             "design/jobs/example.css": ["pages-apart"],
             "tools/test_check_history.py": ["history"],
             "tools/test_scenarios.py": ["scenarios"],
+            "backend/shared/src/python.rs": ["cli", "pages", "shared", "whole-way", "window"],
+            "backend/engine/src/runs/python.rs": ["runs"],
+            "sdk/python/comsol_runner/client.py": ["python-sdk"],
+            "sdk/python/tests/test_runner.py": ["python-sdk"],
+            "examples/async_optimization/fem.py": ["python-example"],
             "tools/scenarios/remote.py": ["bridge-folders", "history", "scenarios"],
             "tools/scenarios/node.py": ["bridge-folders", "history", "scenarios"],
             "backend/engine/src/files/clean/recovery.rs": ["regression"],
@@ -192,7 +197,9 @@ class Selection(unittest.TestCase):
 
     def test_manual_or_new_inputs_block_even_with_known_consumers_and_overrides(self):
         manual = ["backend/engine/src/restart_probe.rs", "tools/desktop/sample.ps1",
-                  "research/memory_cases.py", "research/measure_history.py"]
+                  "research/memory_cases.py", "research/measure_history.py",
+                  "tools/python_jobs/check.py", "tools/python_jobs/dual.py", "tools/python_jobs/probe.py",
+                  "tools/python_bench/run.py", "tools/python_bench/workload.py"]
         unknown = ["research/new.py", "tools/desktop/new.m"]
         selection = plan([*manual, *unknown, "tools/builder/plan.py"])
         self.assertEqual(selection["checks"], ["workflow"])
@@ -225,6 +232,17 @@ class Selection(unittest.TestCase):
                      "tools/builder/lab.py", "tools/builder/checks.py", "tools/builder/test.py"):
             self.assertEqual(plan([path])["checks"], ["history", "workflow"], path)
 
+    def test_python_checks_discover_only_offline_suites(self):
+        for name, folder in (("python-sdk", "sdk/python/tests"), ("python-example", "examples/async_optimization")):
+            history = Mock()
+            test.execute(history, name, [])
+            history.run.assert_called_once()
+            args, kwargs = history.run.call_args
+            self.assertEqual(args, (name, name, sys.executable, "-B", "-m", "unittest", "discover", "-s", folder))
+            self.assertIs(kwargs["validate"], host.python_cases)
+            env = kwargs["env"]
+            self.assertEqual(Path(env["COMSOLQ_HOME"]).parent, Path(env["TMPDIR"]))
+
     def test_regression_uses_replay_only_after_a_successful_build(self):
         for replay in (False, True):
             history = Mock()
@@ -235,6 +253,8 @@ class Selection(unittest.TestCase):
             steps = [call.args[0] for call in history.run.call_args_list]
             self.assertIn("programs", steps)
             self.assertIn("database", steps)
+            self.assertIn("python-sdk", steps)
+            self.assertIn("python-example", steps)
             self.assertEqual(worker.called, replay)
             self.assertEqual(pages.called, replay)
             self.assertEqual("jobs" in steps, replay)

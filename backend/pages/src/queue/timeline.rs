@@ -227,8 +227,7 @@ fn card(run: &RunRecord) -> RunCard {
         None => (format!("{end} · No start"), format!("Never started. Ended {end}.")),
     };
     let cores = run.cores.map(|n| format!(" · {}", words::plural(n, "core"))).unwrap_or_default();
-    let solver = if run.replay { "Replay" } else { "COMSOL" };
-    let detail = format!("{}{cores} · {solver}", look.word());
+    let detail = format!("{}{cores} · {}", look.word(), super::recorded_runtime(run));
     let about = format!("{title} · {} · {}. {detail}. {when}", run.project, run.machine_name);
     RunCard { key: job_key(run), title, time, detail, about, look, hue: job_hue(&run.id) }
 }

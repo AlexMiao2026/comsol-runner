@@ -119,6 +119,15 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
             fact("Memory", job.memory.map_or("—".into(), memory))
         },
     ];
+    if let Some(python) = details.and_then(|d| d.python.as_ref()) {
+        run.push(fact("Environment", python.environment.clone()));
+        for (name, values) in [("Requires", &python.requires), ("Inputs", &python.inputs), ("Outputs", &python.outputs)]
+        {
+            if !values.is_empty() {
+                run.push(fact(name, values.join(", ")));
+            }
+        }
+    }
     if let Some(experiment) = &job.experiment {
         run.push(fact("Experiment", experiment.display_id.clone()));
         run.push(fact("Job", job.id.clone()));

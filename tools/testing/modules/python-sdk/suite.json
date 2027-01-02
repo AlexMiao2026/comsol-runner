@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "python-sdk",
+  "paths": [
+    "sdk/python/**"
+  ],
+  "checks": [
+    "python-sdk"
+  ],
+  "tier": 1
+}

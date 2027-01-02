@@ -3,9 +3,6 @@
 use super::{Action, Batch, OptionalExtension, Report, Request, Result, Transaction, params};
 use crate::submission::stage::digest;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) struct Receipt<'a> {
     root: &'a str,
     key: &'a str,
@@ -74,3 +71,6 @@ impl<'a> Receipt<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

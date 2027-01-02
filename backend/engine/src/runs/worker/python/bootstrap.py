@@ -1,5 +1,6 @@
 """Start a staged script in the interpreter managed by the worker."""
 import os
+import site
 import sys
 
 _, cores, params, environment, requires, script = sys.argv
@@ -17,6 +18,9 @@ for key in (
     "BLIS_NUM_THREADS",
 ):
     os.environ[key] = cores
+
+# -S delays the environment's .pth files and site hooks until the limits are set.
+site.main()
 
 import json
 import runpy

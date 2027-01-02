@@ -320,3 +320,37 @@ fn replay_fetch_protects_results_until_receiver_acknowledges() -> Result<()> {
     assert_eq!(fs::read_to_string(out.join("runs.csv"))?.lines().count(), 2);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs a private replay home; run by host regression"]
+fn replay_python_helper_transfers_the_captured_header_and_cli_inputs() -> Result<()> {
+    let temp = tempfile::tempdir_in(required_replay_home()?)?;
+    let root = temp.path().canonicalize()?;
+    let project = root.join("fan-noise");
+    fs::create_dir(&project)?;
+    let script = project.join("fan.py");
+    let data = project.join("sample.txt");
+    let module = project.join("helper.py");
+    fs::write(&script, "#RUN in helper.py\n#RUN out result.json\nimport helper\n")?;
+    fs::write(&data, "captured")?;
+    fs::write(&module, "value = 1")?;
+    let mut submit = submission::tests::submit(&script);
+    submit.python =
+        Some(Box::new(comsolq_shared::python::PythonJob { inputs: vec!["sample.txt".into()], ..Default::default() }));
+    let context = Context { project: project.display().to_string(), ..Context::owner() };
+    let request = work::Request { action: Action::Submit(submit), context };
+    let mut call = Call { who: "test".into(), command: None, request: request.into() };
+    let intake = capture(&mut call)?;
+    fs::write(&script, "#RUN in other.txt")?;
+    fs::write(&data, "changed")?;
+    fs::remove_file(&module)?;
+    let jobs = root.join("jobs");
+    let pair = Pair::new(&jobs)?;
+    let Answer::Report(report) = forward(&pair.peer, &pair.transfers, call, intake)? else {
+        panic!("Expected a report")
+    };
+    assert_eq!(report.data["id"], "J3");
+    assert_eq!(fs::read_to_string(jobs.join("J3/original/sample.txt"))?, "captured");
+    assert_eq!(fs::read_to_string(jobs.join("J3/original/helper.py"))?, "value = 1");
+    Ok(())
+}

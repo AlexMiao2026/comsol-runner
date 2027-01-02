@@ -516,7 +516,7 @@ ALTER TABLE job ADD COLUMN python TEXT CHECK (
 -- An accepted request can refer entirely to existing work, even across several submissions.
 CREATE TABLE submission_receipt (
   root        TEXT NOT NULL,                           -- same ownership boundary as submission_source
-  request_id  TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 128),
+  request_id  TEXT NOT NULL CHECK (length(CAST(request_id AS BLOB)) BETWEEN 1 AND 128),
   signature   TEXT NOT NULL CHECK (length(signature)=64),
   report      TEXT NOT NULL CHECK (json_valid(report) AND json_type(report)='object'),
   PRIMARY KEY (root, request_id)

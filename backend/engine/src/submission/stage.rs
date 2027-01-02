@@ -7,6 +7,7 @@ use crate::shared::Result;
 use comsolq_engine::runs::{
     command::{Comsol, Invocation, RUN_MODEL, SCRIPT_LOG},
     logs::{Logs, Model},
+    transfer,
     worker::{check_folder, ensure_folder, open_regular},
 };
 use comsolq_shared::{experiment::ExperimentSpec, python::PythonJob, settings::Machine};
@@ -318,7 +319,10 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
                 index
             }
         } else {
-            compiler.as_mut().ok_or("Missing COMSOL compiler.")?.load(&mut batch, &item, intake)
+            compiler
+                .as_mut()
+                .ok_or("Missing COMSOL compiler.")?
+                .load(&mut batch, &item, intake)
                 .map_err(|e| format!("{}: {e}", item.file.display()))?
         };
         let script = &batch.scripts[index];
@@ -367,6 +371,9 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
             experiment,
             target: item.target,
         });
+    }
+    if !python_scripts.is_empty() {
+        transfer::names(batch.originals.values().map(|file| file.name.as_str()))?;
     }
     for script in &batch.scripts {
         for name in &script.settings.outputs {

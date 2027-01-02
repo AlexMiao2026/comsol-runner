@@ -52,7 +52,8 @@ impl<'a> Computer<'a> {
     pub fn probe_fits(&mut self) -> bool {
         self.count_live_use();
         let needed = Resources { gpu: 0, ..self.active };
-        self.comsol && self.stopping.is_empty()
+        self.comsol
+            && self.stopping.is_empty()
             && self.closed.is_none()
             && self.capacity.shortage(Resources::default(), needed).is_none()
     }

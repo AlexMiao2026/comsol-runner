@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "cutoff_tests.rs"]
 mod cutoff_tests;
+#[path = "python_tests.rs"]
+mod python_tests;
 #[path = "remote_tests.rs"]
 mod remote_tests;
 use crate::shared::example;

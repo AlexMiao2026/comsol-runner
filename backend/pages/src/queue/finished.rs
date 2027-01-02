@@ -48,12 +48,12 @@ fn recorded_system(run: &RunRecord) -> Option<System> {
 fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
     let id = timeline::job_key(run);
     let look = Look::from_state(run.state);
-    let solver = if run.replay { "Replay" } else { "COMSOL" };
+    let runtime = super::recorded_runtime(run);
     let about = run
         .experiment
         .iter()
         .map(|e| e.display_id.as_str())
-        .chain([run.id.as_str(), &run.source, &run.project, solver])
+        .chain([run.id.as_str(), &run.source, &run.project, runtime])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
@@ -99,7 +99,7 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         display_id: run.display_id().into(),
         experiment_group: super::experiment_group(run.experiment.as_ref()),
         project: run.project.clone(),
-        subtitle: if run.source.is_empty() { run.project.clone() } else { run.source.clone() },
+        subtitle: format!("{runtime} · {}", if run.source.is_empty() { &run.project } else { &run.source }),
         name: run.name.clone(),
         about,
         hue: job_hue(&run.id),

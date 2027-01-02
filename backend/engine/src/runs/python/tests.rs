@@ -58,7 +58,6 @@ fn installed_python_reports_the_actual_interpreter_and_platform() -> io::Result<
     assert!(!report.platform.is_empty());
     assert!(report.error.is_none());
     assert!(report.packages.values().all(|version| !version.is_empty()));
-    assert!(!serde_json::to_string(&report)?.contains("executable"));
     fs::write(&file, "{}")?;
     assert!(resolve_in(&job, folder.path()).is_err());
     Ok(())

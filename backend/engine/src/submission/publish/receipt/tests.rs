@@ -86,9 +86,15 @@ fn duplicate_receipt_survives_replacement_and_a_failed_save_leaves_no_jobs() -> 
         context: Context { project: home.path().display().to_string(), ..Context::owner() },
         action: Action::Submit(s.clone()),
     };
+    for key in [String::new(), "a b".into(), "a\nb".into(), "x".repeat(129)] {
+        let mut invalid = request.clone();
+        let Action::Submit(submit) = &mut invalid.action else { unreachable!() };
+        submit.request_id = Some(key);
+        assert!(perform(&mut db, &machine, &invalid).unwrap_err().to_string().contains("--request-id"));
+    }
     db.execute_batch(
         "CREATE TEMP TRIGGER reject BEFORE INSERT ON submission_receipt
-                      BEGIN SELECT RAISE(ABORT, 'failed save'); END;",
+         BEGIN SELECT RAISE(ABORT, 'failed save'); END;",
     )?;
     assert!(perform(&mut db, &machine, &request).unwrap_err().to_string().contains("failed save"));
     assert!(!db.prepare("SELECT 1 FROM job WHERE id='J3'")?.exists([])?);
@@ -101,7 +107,7 @@ fn duplicate_receipt_survives_replacement_and_a_failed_save_leaves_no_jobs() -> 
     assert_eq!(duplicate.data["duplicates"], json!(["J3"]));
     db.execute_batch(
         "UPDATE job SET state='running' WHERE id='J3';
-                      UPDATE job SET state='done', ended_at=100000 WHERE id='J3';",
+         UPDATE job SET state='done', ended_at=100000 WHERE id='J3';",
     )?;
     let mut again = request.clone();
     s.request_id = Some("repeat".into());
@@ -111,7 +117,7 @@ fn duplicate_receipt_survives_replacement_and_a_failed_save_leaves_no_jobs() -> 
     assert_eq!(replacement.data["id"], "J4");
     db.execute_batch(
         "UPDATE job SET state='running' WHERE id='J4';
-                      UPDATE job SET state='done', ended_at=110000 WHERE id='J4';",
+         UPDATE job SET state='done', ended_at=110000 WHERE id='J4';",
     )?;
     assert_eq!(perform(&mut db, &machine, &again)?, replacement);
     assert_eq!(perform(&mut db, &machine, &request)?, duplicate);

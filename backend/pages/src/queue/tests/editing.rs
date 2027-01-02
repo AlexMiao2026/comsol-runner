@@ -33,6 +33,49 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
 }
 
 #[test]
+fn python_runs_show_script_settings_and_stop_without_a_solved_model() {
+    let mut state = Example::load().state;
+    let job = state.jobs.iter_mut().find(|job| job.id == "J141").unwrap();
+    job.file = "fit.py".into();
+    job.params = vec![("seed_id".into(), "2".into())];
+    job.stage = "Fitting".into();
+    job.can_use_gpu = false;
+    job.gpu = false;
+    job.keep_model = None;
+    let mut page = Memory::default();
+    page.act(QueueIntent::Find { text: "python seed_id".into() }, &state);
+    let show = request(page.act(QueueIntent::Open { id: "J141".into() }, &state));
+    let data = json!({"jobs":[{"id":"J141","log":["Fitting"],"python":{
+        "environment":"science", "requires":["numpy"], "inputs":["response.csv"], "outputs":["fit.json"]
+    }}]});
+    assert!(page.answered(&show, &report(data)));
+    let view = page.view(&state);
+    let [row] = view.active.as_slice() else { panic!() };
+    assert_eq!(row.subtitle, "Python · fit.py");
+    assert_eq!(row.gpu_text, "—");
+    assert_eq!(value(row, "Runtime"), Some("Python"));
+    assert_eq!(value(row, "Progress"), Some("Fitting"));
+    let detail = row.detail.as_ref().unwrap();
+    assert!(detail.controls.keep.is_none());
+    let facts = detail.facts.as_ref().unwrap();
+    assert_eq!(facts.log, "Fitting");
+    assert!(facts.solver.is_none());
+    for (name, value) in
+        [("Environment", "science"), ("Requires", "numpy"), ("Inputs", "response.csv"), ("Outputs", "fit.json")]
+    {
+        assert!(facts.run.iter().any(|fact| fact.name == name && fact.value == value));
+    }
+    assert_eq!(
+        page.act(QueueIntent::Files { job: row.id.clone() }, &state),
+        Next::Show(PageName::Files, "J141".into())
+    );
+    page.act(command("J141", QueueCommand::Stop), &state);
+    assert!(!page.view(&state).stop.unwrap().can_keep);
+    let confirm = QueueIntent::ConfirmStop { keep: false, note: String::new() };
+    assert!(matches!(action(page.act(confirm, &state), false), Action::Stop { keep: false, .. }));
+}
+
+#[test]
 fn editing_a_waiting_selection_refreshes_events_once_per_change() {
     let mut state = Example::load().state;
     let mut page = Memory::default();
@@ -370,6 +413,7 @@ fn stopping_needs_a_fresh_confirmation_with_the_same_jobs() {
     assert_eq!(page.act(ask.clone(), &state), Next::Draw);
     let stop = page.view(&state).stop.unwrap();
     assert_eq!(stop.title, "Stop 12 runs?");
+    assert!(stop.can_keep);
     assert!(stop.text.contains("11 waiting"));
     page.act(QueueIntent::CancelStop, &state);
     assert_eq!(page.act(confirm.clone(), &state), Next::Draw);

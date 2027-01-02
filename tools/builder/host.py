@@ -268,6 +268,18 @@ def workflow(run):
         "tools/builder/test_execution.py", validate=python_cases)
 
 
+PYTHON_SUITES = {
+    "python-sdk": "sdk/python/tests",
+    "python-example": "examples/async_optimization",
+}
+
+
+def python_tests(run, name):
+    with scratch("comsol-runner", "python-") as directory:
+        run(name, name, sys.executable, "-B", "-m", "unittest", "discover", "-s", PYTHON_SUITES[name],
+            env=test_env(directory), validate=python_cases)
+
+
 def by_command():
     """The engine, started, used and ended by command, in a folder of its own."""
     found = []
@@ -324,6 +336,8 @@ def project(history, rules_only):
     run = history.run
     run("package-helper", "Mac helper package", sys.executable, "-B", "tools/test_package_helper.py")
     run("scenarios", "scenario timing, solver tolerances and SSH routes", sys.executable, "-B", "tools/test_scenarios.py", validate=python_cases)
+    for name in PYTHON_SUITES:
+        python_tests(run, name)
     workflow(run)
     run("history", "check history", sys.executable, "-B", "tools/test_check_history.py", validate=python_cases)
     if WINDOWS:

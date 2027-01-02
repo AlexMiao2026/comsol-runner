@@ -2,7 +2,11 @@
 
 use crate::shared::Result;
 use comsolq_engine::runs::{logs::Model, outputs, transfer, worker};
-use comsolq_shared::{State, python::{PythonJob, package_key}, queue::Param};
+use comsolq_shared::{
+    State,
+    python::{PythonJob, package_key},
+    queue::Param,
+};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -139,9 +143,11 @@ pub fn python(source: &str, script: &str, options: &PythonJob) -> Result<Setting
         outputs::pattern(output)?;
     }
     // Use the same portable paths and alias checks as the helper transfer.
-    transfer::names(std::iter::once(script).chain(job.inputs.iter().map(String::as_str)).chain(
-        job.outputs.iter().filter(|name| !name.contains(['*', '?', '['])).map(String::as_str),
-    ))?;
+    transfer::names(
+        std::iter::once(script)
+            .chain(job.inputs.iter().map(String::as_str))
+            .chain(job.outputs.iter().filter(|name| !name.contains(['*', '?', '['])).map(String::as_str)),
+    )?;
     Ok(Settings {
         kind: "sweep".into(),
         inputs: job.inputs.clone(),

@@ -56,7 +56,7 @@ struct LimitBar: View {
                 if direction == .right, gauge.value < gauge.most { drop(gauge.value + 1) }
             }
             .accessibilityElement()
-            .accessibilityLabel("Most \(gauge.name.lowercased()) for COMSOL")
+            .accessibilityLabel("Most \(gauge.name.lowercased()) for jobs")
             .accessibilityValue(gauge.text)
             .accessibilityAdjustableAction { direction in
                 if direction == .decrement, gauge.value > 1 { drop(gauge.value - 1) }

@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 
 const SAMPLE: &str = include_str!("../../../../docs/agents/TipSweep.java");
 
-pub(super) fn submit(file: &Path) -> Submit {
+pub(crate) fn submit(file: &Path) -> Submit {
     Submit {
         experiment: None,
         python: None,
@@ -536,10 +536,23 @@ fn python_header_and_cli_share_one_portable_input_contract() -> Result<()> {
     assert!(check::python("", "fan.py", &PythonJob::default()).is_err());
     assert!(check::python("", "-c.py", &options).is_err());
     for line in [
-        "#RUN in ../x", "#RUN in a/b", "#RUN in C:x", "#RUN in a\\b", "#RUN in FAN.py",
-        "#RUN in AUX.csv", "#RUN in .process.json", "#RUN in DATA.csv data.csv", "#RUN in *.csv",
-        "#RUN in e\u{301}.txt \u{e9}.txt", "#RUN out SHAPE.csv", "#RUN out ../x", "#RUN out [",
-        "#RUN requires --upgrade", "#RUN in", "#RUN pip install", "#RUN out runner.log",
+        "#RUN in ../x",
+        "#RUN in a/b",
+        "#RUN in C:x",
+        "#RUN in a\\b",
+        "#RUN in FAN.py",
+        "#RUN in AUX.csv",
+        "#RUN in .process.json",
+        "#RUN in DATA.csv data.csv",
+        "#RUN in *.csv",
+        "#RUN in e\u{301}.txt \u{e9}.txt",
+        "#RUN out SHAPE.csv",
+        "#RUN out ../x",
+        "#RUN out [",
+        "#RUN requires --upgrade",
+        "#RUN in",
+        "#RUN pip install",
+        "#RUN out runner.log",
     ] {
         assert!(check::python(line, "fan.py", &options).is_err(), "{line}");
     }
@@ -607,10 +620,8 @@ fn replay_python_reruns_freeze_inputs_and_ignore_the_comsol_version() -> Result<
     s.python.as_mut().unwrap().environment = "science".into();
     fs::write(&helper, "value = 2")?;
     assert_eq!(perform(&mut db, &machine, &request(&s))?.data["id"], "J5");
-    let again = work::Request {
-        context,
-        action: Action::Again { jobs: vec!["J3".into()], change: Default::default() },
-    };
+    let again =
+        work::Request { context, action: Action::Again { jobs: vec!["J3".into()], change: Default::default() } };
     assert_eq!(perform(&mut db, &machine, &again)?.data["id"], "J6");
     assert_eq!(fs::read_to_string(jobs.join("J6/original/helper.py"))?, "value = 1");
     assert_eq!(fs::read_dir(jobs.join("J6/other"))?.count(), 0);
@@ -618,7 +629,8 @@ fn replay_python_reruns_freeze_inputs_and_ignore_the_comsol_version() -> Result<
         "SELECT j.python=k.python AND j.fingerprint=k.fingerprint AND json_extract(j.params,'$.seed_id')='007'
          AND json_extract(j.python,'$.environment')='science' AND i.class='fan.py' AND i.java_io=0
          FROM job j JOIN job k ON k.id=j.again_of JOIN job_input i ON i.job_id=j.id WHERE j.id='J6'",
-        [], |r| r.get::<_, bool>(0),
+        [],
+        |r| r.get::<_, bool>(0),
     )?);
     Ok(())
 }
