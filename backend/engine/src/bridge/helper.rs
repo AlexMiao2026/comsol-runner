@@ -327,7 +327,7 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
                     thread::Builder::new().spawn(forward)?;
                 }
             }
-            Order::Watch { states } => watch.send((peer, states))?,
+            Order::Watch { states } | Order::Notify { states } => watch.send((peer, states))?,
             _ => unreachable!(),
         }
     }

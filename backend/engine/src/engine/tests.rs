@@ -8,6 +8,45 @@ use comsolq_shared::work::{Context, Measure, ModelKind};
 use std::sync::mpsc::{Receiver, TryRecvError, channel, sync_channel};
 use std::time::Duration;
 
+#[test]
+fn worker_bursts_keep_repeated_samples_and_commands_in_order() {
+    use comsolq_engine::runs::worker::{Event, Sample};
+    let (tx, rx) = channel();
+    let pool = Pool::new(tx.clone());
+    let post = pool.receiver();
+    let send = |id, memory_mb| {
+        let sample = Sample { memory_mb, ..Sample::default() };
+        let update = execution::Update::Event(Event::Usage(sample));
+        assert!(post(execution::Notice::local(id, update)));
+    };
+    for n in 1..=114 {
+        send(1, n);
+    }
+    for id in 2..=12 {
+        send(id, 1);
+    }
+    let (states, _news) = sync_channel(1);
+    tx.send(Order::Watch { states }).unwrap();
+    let mut seen = vec![];
+    let mut buffered = rx.try_recv().ok();
+    while let Some(id) = next_run(&mut buffered, &seen) {
+        seen.push(id);
+        assert_eq!(pool.take_run(id).attempt, id);
+        buffered = rx.try_recv().ok();
+    }
+    assert_eq!(seen, (1..=12).collect::<Vec<_>>());
+    assert!(matches!(buffered, Some(Order::Watch { .. })));
+    buffered = rx.try_recv().ok();
+    assert!(next_run(&mut buffered, &seen).is_none());
+    for n in 2..=114 {
+        assert_eq!(next_run(&mut buffered, &[]), Some(1));
+        let execution::Update::Event(Event::Usage(sample)) = pool.take_run(1).update else { panic!() };
+        assert_eq!(sample.memory_mb, n);
+        buffered = rx.try_recv().ok();
+    }
+    assert!(buffered.is_none());
+}
+
 fn ask(engine: &mut Engine, request: impl Into<Request>) -> Answer {
     let answer = engine.answer(Call { who: "owner".into(), command: None, request: request.into() }).unwrap();
     engine.tell_changes().unwrap();
@@ -29,6 +68,37 @@ fn observer(news: &Receiver<Answer>) -> impl FnMut() -> Box<State> {
         }
         current.clone()
     }
+}
+
+#[test]
+fn resource_updates_reach_windows_without_requerying_waiters() -> Result<()> {
+    let mut engine = Engine::load(example::database(), Computer::read()?)?;
+    let home = tempfile::tempdir()?;
+    let log = Log::of(home.path());
+    let pool = Pool::new(channel().0);
+    let (states, window) = sync_channel(1);
+    engine.watch(states)?;
+    let _ = window.try_recv()?;
+    engine.tell()?;
+    let _ = window.try_recv()?;
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        let (states, inbox) = sync_channel(1);
+        engine.handle(Order::Notify { states }, &pool, &log, |_| None)?;
+        assert!(matches!(inbox.try_recv()?, Answer::Notice));
+        clients.push(inbox);
+    }
+    for _ in 0..12 {
+        engine.changed.usage = true;
+        engine.tell()?;
+        assert!(matches!(window.try_recv()?, Answer::Pulse(_)));
+        assert!(clients.iter().all(|c| matches!(c.try_recv(), Err(TryRecvError::Empty))));
+    }
+    ask(&mut engine, Pause { paused: true });
+    assert!(clients.iter().all(|c| matches!(c.try_recv(), Ok(Answer::Notice))));
+    engine.pulse()?;
+    assert!(clients.iter().all(|c| matches!(c.try_recv(), Ok(Answer::Notice))));
+    Ok(())
 }
 
 #[test]
@@ -339,7 +409,7 @@ fn check_preparation_burst(count: u64) {
     let submit = |engine: &mut Engine, request| {
         let (answer, reply) = channel();
         let call = Call { who: "owner".into(), command: None, request };
-        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log).unwrap();
+        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log, |_| None).unwrap();
         reply
     };
     let measure = |unknowns| work(Action::Measure(Measure::Unknowns { unknowns, kind: ModelKind::Sweep })).into();
@@ -356,7 +426,7 @@ fn check_preparation_burst(count: u64) {
     }
     let complete = |engine: &mut Engine, unknowns: u64, reply: Receiver<Answer>| {
         let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
-        engine.handle(completed, &pool, &log).unwrap();
+        engine.handle(completed, &pool, &log, |_| None).unwrap();
         let Answer::Report(report) = reply.try_recv().unwrap() else { panic!("no estimate") };
         assert_eq!(report.data["unknowns"], unknowns);
     };
@@ -423,10 +493,10 @@ fn machine_edits_reach_watchers_only_after_the_worker_finishes() {
         request.context.dry_run = dry_run;
         let call = Call { who: "owner".into(), command: None, request: request.into() };
         let (answer, reply) = channel();
-        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log).unwrap();
+        engine.handle(Order::Ask { call, answer, intake: Default::default() }, &pool, &log, |_| None).unwrap();
         assert_eq!(news.try_recv(), Err(TryRecvError::Empty));
         let completed = inbox.recv_timeout(Duration::from_secs(5)).unwrap();
-        engine.handle(completed, &pool, &log).unwrap();
+        engine.handle(completed, &pool, &log, |_| None).unwrap();
         let result = reply.try_recv().unwrap();
         assert!(matches!(result, Answer::Report(_)), "{result:?}");
         if dry_run {

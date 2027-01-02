@@ -100,7 +100,7 @@ pub struct Notice {
 }
 
 impl Notice {
-    fn local(attempt: i64, update: Update) -> Self {
+    pub(crate) fn local(attempt: i64, update: Update) -> Self {
         Self { attempt, update, observed_at: now(), cursor: None }
     }
 

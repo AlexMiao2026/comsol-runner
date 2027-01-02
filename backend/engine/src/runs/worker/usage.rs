@@ -136,7 +136,8 @@ impl Monitor {
         {
             self.record(at, cpu);
         }
-        if self.sample.warning.is_some() && !send(Event::Usage(self.sample.clone())) {
+        let pending_cap = self.sent.as_ref().is_some_and(|(_, last)| last.cap_mb != self.sample.cap_mb);
+        if (pending_cap || self.sample.warning.is_some()) && !send(Event::Usage(self.sample.clone())) {
             return Err(detached());
         }
         Ok(())
@@ -191,8 +192,11 @@ impl Monitor {
 fn changed(a: &Sample, b: &Sample) -> bool {
     let near_limit =
         |s: &Sample| s.cap_mb.is_some_and(|limit| s.memory_mb.max(s.reserved_mb.unwrap_or(0)) >= limit - limit / 10);
+    // Echoing every small cap adjustment makes one reading trigger another round of
+    // adjustments on all workers. Away from pressure the heartbeat reports the new cap.
+    let urgent_cap = b.frozen || near_limit(a) || near_limit(b) || a.cap_mb.is_none() || b.cap_mb.is_none();
     a.frozen != b.frozen
-        || a.cap_mb != b.cap_mb
+        || (a.cap_mb != b.cap_mb && urgent_cap)
         || a.warning != b.warning
         || a.request_mb != b.request_mb
         || near_limit(a) != near_limit(b)
@@ -220,6 +224,28 @@ fn write_sample(file: &mut File, s: &Sample, at: Instant, cores: Option<f64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cap_echoes_wait_for_the_heartbeat_only_away_from_pressure() {
+        let mut a = Sample { memory_mb: 1024, reserved_mb: Some(2048), cap_mb: Some(6000), ..Default::default() };
+        let mut b = Sample { cap_mb: Some(5000), ..a.clone() };
+        assert!(!changed(&a, &b));
+        let mut m = Monitor { sent: Some((Instant::now(), a.clone())), sample: b.clone(), ..Default::default() };
+        let mut last = None;
+        m.finish(&mut |event| {
+            last = Some(event);
+            true
+        })
+        .unwrap();
+        assert!(matches!(last, Some(Event::Usage(Sample { cap_mb: Some(5000), .. }))));
+        b.cap_mb = Some(2200);
+        assert!(changed(&a, &b));
+        assert!(changed(&b, &a));
+        b.cap_mb = Some(5000);
+        a.frozen = true;
+        b.frozen = true;
+        assert!(changed(&a, &b));
+    }
 
     #[test]
     fn short_run_writes_the_last_interval_and_leaves_unknown_fields_empty() -> io::Result<()> {

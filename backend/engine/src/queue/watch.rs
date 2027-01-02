@@ -31,14 +31,14 @@ struct Entry<'a> {
 }
 
 impl Journal {
-    pub fn record(&mut self, db: &mut Connection, state: &State) -> Result<()> {
+    pub fn record(&mut self, db: &mut Connection, state: &State) -> Result<bool> {
         let before = self.previous.as_ref();
         let Delta { same_order, changed, removed } = changes(before, state, None);
         let all = before.is_none_or(|old| old.paused != state.paused);
         let history =
             before.is_none_or(|old| old.run_counts != state.run_counts || old.project_counts != state.project_counts);
         if !all && !history && changed.is_empty() && removed.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
 
         let mut groups = BTreeMap::new();
@@ -108,7 +108,7 @@ impl Journal {
         if history {
             old.project_counts.clone_from(&state.project_counts);
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn read(&self, db: &Connection, state: &State, project: Option<&str>, after: Option<&str>) -> Result<Answer> {

@@ -63,6 +63,8 @@ pub struct Engine {
     saving: bool,
     changed: Changes,
     watchers: Vec<(SyncSender<Answer>, bool)>,
+    listeners: Vec<SyncSender<Answer>>,
+    notice_due: bool,
     broadcast: Option<Box<State>>,
 }
 
@@ -117,6 +119,8 @@ impl Engine {
             saving: false,
             changed: Changes { jobs: true, machines: true, ..Changes::default() },
             watchers: Vec::new(),
+            listeners: Vec::new(),
+            notice_due: false,
             broadcast: None,
         };
         engine.refresh()?;
@@ -138,6 +142,7 @@ impl Engine {
         }
         let mut expiry = Instant::now();
         let mut next_look = Instant::now() + PULSE;
+        let mut buffered = None;
         loop {
             let wait = next_look.saturating_duration_since(Instant::now());
             if wait.is_zero() {
@@ -168,7 +173,7 @@ impl Engine {
                 next_look = Instant::now() + self.recorder.delay(&self.state, pulse);
                 continue;
             }
-            let result = match orders.recv_timeout(wait) {
+            let result = match buffered.take().map_or_else(|| orders.recv_timeout(wait), Ok) {
                 Ok(Order::Ask { call, answer, .. }) if call.request == Request::Quit => {
                     log.stopped_by(&call.who);
                     if let Err(error) = self.recorder.flush(&mut self.db, now()) {
@@ -177,7 +182,10 @@ impl Engine {
                     reply(answer, self.answer(call), log);
                     return Ok(());
                 }
-                Ok(order) => self.handle(order, &pool, log),
+                Ok(order) => self.handle(order, &pool, log, |seen| {
+                    buffered = orders.try_recv().ok();
+                    next_run(&mut buffered, seen)
+                }),
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return self.recorder.flush(&mut self.db, now()),
             };
@@ -197,7 +205,13 @@ impl Engine {
         Ok(())
     }
 
-    fn handle(&mut self, order: Order<Finished>, pool: &Pool, log: &Log) -> Result<()> {
+    fn handle(
+        &mut self,
+        order: Order<Finished>,
+        pool: &Pool,
+        log: &Log,
+        mut more: impl FnMut(&[i64]) -> Option<i64>,
+    ) -> Result<()> {
         match order {
             Order::Ask { call: Call { who, command, request: Request::Work(request) }, answer, intake }
                 if crate::shared::preparation::needed(&request.action) =>
@@ -219,7 +233,21 @@ impl Engine {
                     let answer = submission.answer.clone();
                     reply(answer, self.publish(submission, result), log);
                 }
-                Finished::Run(notice) => self.observe(notice)?,
+                Finished::Run(mut id) => {
+                    // Keep every commit and remote acknowledgement. Share the scheduling pass
+                    // only across distinct attempts, so protection sees each worker's sample.
+                    let start = Instant::now();
+                    let mut seen = [0; 32];
+                    for i in 0..seen.len() {
+                        seen[i] = id;
+                        self.observe(pool.take_run(id))?;
+                        if self.changed.jobs || i + 1 == seen.len() || start.elapsed() >= Duration::from_millis(10) {
+                            break;
+                        }
+                        let Some(next) = more(&seen[..=i]) else { break };
+                        id = next;
+                    }
+                }
                 Finished::Size(result) => self.sized(*result, pool)?,
                 Finished::Wake(sent) => {
                     self.delivery.finish(&self.db, sent)?;
@@ -237,6 +265,12 @@ impl Engine {
             },
             Order::Ask { call, answer, .. } => reply(answer, self.answer(call), log),
             Order::Watch { states } => return self.watch(states),
+            Order::Notify { states } => {
+                if states.try_send(Answer::Notice).is_ok() {
+                    self.listeners.push(states);
+                }
+                return Ok(());
+            }
         }
         if self.changed.any() {
             self.dispatch(pool)?;
@@ -327,7 +361,7 @@ impl Engine {
                 let (answer, page) = queue::timeline::import(&mut self.db, by, source, timeline)?;
                 if let Some(page) = page {
                     self.update_history(page)?;
-                    self.journal.record(&mut self.db, &self.state)?;
+                    self.notice_due |= self.journal.record(&mut self.db, &self.state)?;
                     self.tell()?;
                 }
                 return Ok(answer);
@@ -451,7 +485,8 @@ impl Engine {
             self.workers.account(&mut self.state, &mut self.inputs, &self.computer);
             self.recorder.observe(&mut self.state);
             self.plan_with_sizing();
-            self.journal.record(&mut self.db, &self.state)?;
+            let recorded = self.journal.record(&mut self.db, &self.state)?;
+            self.notice_due |= recorded || self.changed.jobs || self.changed.folders;
             self.changed = Changes::default();
         }
         Ok(())
@@ -462,6 +497,7 @@ impl Engine {
         self.computer.look();
         settings::update_usage(&mut self.state.machines, &self.computer);
         self.changed.usage = true;
+        self.notice_due = true;
         self.tell()
     }
 
@@ -484,8 +520,15 @@ impl Engine {
 
     /// A watcher that has not taken the last state yet is left out this time.
     fn tell(&mut self) -> Result<()> {
-        if !self.watchers.is_empty() {
+        if !self.watchers.is_empty() || !self.listeners.is_empty() {
             self.refresh()?;
+        }
+        // Each notice makes a waiting client issue a fresh query. Resource-only changes
+        // go to windows immediately, while listeners still get the regular pulse.
+        if std::mem::take(&mut self.notice_due) {
+            self.listeners.retain(|tx| !matches!(tx.try_send(Answer::Notice), Err(TrySendError::Disconnected(_))));
+        }
+        if !self.watchers.is_empty() {
             let previous = self.broadcast.as_mut().expect("the first reader saved a snapshot");
             let pulse = comsolq_shared::updates::Pulse::between(previous, &self.state);
             self.watchers.retain_mut(|(watcher, reset)| {
@@ -510,6 +553,17 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+// Leave commands and repeated attempts at the head of the queue.
+fn next_run(buffered: &mut Option<Order<Finished>>, seen: &[i64]) -> Option<i64> {
+    let Order::Finished(item) = buffered.as_ref()? else { return None };
+    let Finished::Run(id) = **item else { return None };
+    if seen.contains(&id) {
+        return None;
+    }
+    *buffered = None;
+    Some(id)
 }
 
 fn reply(answer: Sender<Answer>, result: Result<Answer>, log: &Log) {

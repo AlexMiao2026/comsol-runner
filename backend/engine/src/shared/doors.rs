@@ -19,6 +19,9 @@ pub enum Order<T> {
     Watch {
         states: SyncSender<Answer>,
     },
+    Notify {
+        states: SyncSender<Answer>,
+    },
     /// Work outside the engine finished. The engine decides what to save.
     Finished(Box<T>),
     Remote(Box<crate::bridge::Update>),
@@ -63,7 +66,9 @@ fn serve<T, G>(
     while let Some(mut call) = connection.receive::<Call>()? {
         if matches!(call.request, Request::Watch | Request::Notify) {
             let (states, news) = mpsc::sync_channel(1);
-            if orders.send(Order::Watch { states }).is_err() {
+            let order =
+                if call.request == Request::Notify { Order::Notify { states } } else { Order::Watch { states } };
+            if orders.send(order).is_err() {
                 break;
             }
             for state in news {
