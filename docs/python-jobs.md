@@ -162,3 +162,7 @@ end-to-end throughput separately. Include live and historical view costs with la
 batches. A persistent worker would need an explicit reset contract for modules, native
 library state, files, memory and cancellation, plus a crash boundary for each candidate.
 The current launch path keeps a process boundary per attempt.
+
+See the [two-host measurements](python-performance.md) for throughput, memory,
+thread use, interpreter reuse and the cost of viewing long histories. Use the
+[verification guide](../tools/python_jobs/README.md) to repeat the checks.
