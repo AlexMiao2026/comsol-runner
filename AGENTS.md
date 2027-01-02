@@ -6,6 +6,8 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
   [README.md](README.md#build-and-run) has the commands to build and run.
 - Use the `builder-workflow` skill and [Builder](README.md#with-builder) for builds. Check `./builder catalog --json`
   in `Rust_Tauri/builder_app` first (`.\builder.cmd` on Windows). Recipes live in `tools/builder/src`.
+- On a Mac, Builder can place Cargo output on another volume. Before running Cargo by hand, export `CARGO_TARGET_DIR`
+  as the output of `builder target-dir comsolrunner --root "$PWD" --default target`, run from `builder_app`'s launcher.
 - What is wanted is in [plan/requirements.md](plan/requirements.md) in the owner's own words, how it should
   work in [plan/design.md](plan/design.md). The [roadmap](plan/roadmap.md) says what comes next and how each
   step is checked.

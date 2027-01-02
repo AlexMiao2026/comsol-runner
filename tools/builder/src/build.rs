@@ -65,9 +65,9 @@ pub(crate) fn app_self(rt: &Runtime, args: &[String]) -> BuildResult<()> {
     project::launch(rt, &installed)
 }
 
-fn environment(root: &Path, host: Host, tier: Option<BuildTier>) -> Vec<(String, Option<String>)> {
+fn environment(target: &Path, host: Host, tier: Option<BuildTier>) -> Vec<(String, Option<String>)> {
     let mut env = tier.map(|t| t.release_environment(host)).unwrap_or_default();
-    env.push(("CARGO_TARGET_DIR".into(), Some(root.join("target").display().to_string())));
+    env.push(("CARGO_TARGET_DIR".into(), Some(target.display().to_string())));
     if host == Host::Macos {
         // build.sh runs the debug binding generator even for a release app.
         env.push(("CARGO_PROFILE_DEV_STRIP".into(), Some("none".into())));
@@ -92,8 +92,9 @@ fn cargo_args(host: Host, release: bool) -> Vec<&'static str> {
 fn compile(rt: &Runtime, tier: Option<BuildTier>) -> BuildResult<PathBuf> {
     let release = tier.is_some();
     let profile = if release { "release" } else { "debug" };
-    let target = rt.path("target").join(profile);
-    let env = environment(rt.root(), rt.host(), tier);
+    let root = project::claim_target_root(rt)?;
+    let target = root.join(profile);
+    let env = environment(&root, rt.host(), tier);
     project::prepare_build(rt, release)?;
     if rt.host() == Host::Windows {
         rt.run("npm", ["run", "vite:build"], &rt.path(WINDOWS), &[])?;
@@ -286,12 +287,12 @@ mod tests {
 
     #[test]
     fn tier_settings_also_reach_swift_binding_generation() {
-        let root = Path::new("project with spaces");
+        let target = Path::new("project with spaces/target");
         for host in [Host::Macos, Host::Windows] {
             for tier in [None, Some(BuildTier::Dist), Some(BuildTier::Max), Some(BuildTier::Release)] {
-                let env = environment(root, host, tier);
+                let env = environment(target, host, tier);
                 let value = |key: &str| env.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.as_deref());
-                assert_eq!(value("CARGO_TARGET_DIR").map(Path::new), Some(root.join("target").as_path()));
+                assert_eq!(value("CARGO_TARGET_DIR").map(Path::new), Some(target));
                 assert_eq!(value("CARGO_PROFILE_DEV_STRIP"), (host == Host::Macos).then_some("none"));
                 assert_eq!(value("RUSTFLAGS"), tier.and_then(|t| t.rustflags(host)));
             }

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub(crate) const APP: &str = "COMSOL runner.app";
 pub(crate) const BUNDLE_ID: &str = "io.github.alexmiao2026.comsol-runner";
 const DEBUG: &str = "target/debug/comsol-runner.exe";
+/// Cargo's default for the workspace. Builder can place it on another volume on a Mac.
+const WORKSPACE_TARGET: &str = "target";
 const TIERS: [BuildTier; 3] = [BuildTier::Dist, BuildTier::Max, BuildTier::Release];
 
 pub(crate) fn tier_path(host: Host, tier: BuildTier) -> PathBuf {
@@ -14,6 +16,15 @@ pub(crate) fn tier_path(host: Host, tier: BuildTier) -> PathBuf {
         Host::Macos => "app",
     };
     Path::new("tiers").join(tier.key()).join(format!("COMSOL runner-{}.{suffix}", tier.output_label()))
+}
+
+pub(crate) fn target_root(rt: &Runtime) -> BuildResult<PathBuf> {
+    rt.cargo_target_directory(ID, WORKSPACE_TARGET)
+}
+
+/// Same folder, recorded as this checkout's before Cargo writes.
+pub(crate) fn claim_target_root(rt: &Runtime) -> BuildResult<PathBuf> {
+    rt.claim_cargo_target_directory(ID, WORKSPACE_TARGET)
 }
 
 pub(crate) fn output_root(rt: &Runtime) -> BuildResult<PathBuf> {
@@ -175,7 +186,7 @@ pub(crate) fn prepare_build(rt: &Runtime, release: bool) -> BuildResult<()> {
 
 pub(crate) fn prepare_inputs(rt: &Runtime, release: bool) -> BuildResult<()> {
     let profile = if release { "release" } else { "debug" };
-    let mut roots = vec![rt.path("target").join(profile)];
+    let mut roots = vec![target_root(rt)?.join(profile)];
     if rt.host() == Host::Macos {
         roots.push(rt.path("frontend/mac/.generated"));
         roots.push(rt.path("frontend/mac/.build"));

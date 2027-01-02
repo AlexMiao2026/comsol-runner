@@ -60,7 +60,7 @@ host = "macos"
 
 [[targets]]
 id = "mac-staging"
-label = "Mac app and disk image staging"
+label = "Mac staging and build root Cargo outputs"
 base = "build-cache"
 path = "."
 level = "build"

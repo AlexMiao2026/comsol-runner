@@ -43,7 +43,7 @@ pub(crate) fn test(rt: &Runtime, full: bool) -> BuildResult<()> {
         args.push("--full");
     }
     let env = [
-        ("CARGO_TARGET_DIR".into(), Some(rt.path("target").display().to_string())),
+        ("CARGO_TARGET_DIR".into(), Some(project::claim_target_root(rt)?.display().to_string())),
         ("PYTHONUTF8".into(), Some("1".into())),
     ];
     match rt.host() {
