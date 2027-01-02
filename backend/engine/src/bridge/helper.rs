@@ -1,13 +1,13 @@
 //! The two listeners have different protocols. The public one keeps answering even without a queue.
 
-use super::{COMMAND, GpuLoad, Helper, Pin, Sample, TIMEOUT};
-use crate::settings::{Computer, probe};
+use super::{COMMAND, GpuLoad, Helper, Pin, Report, Sample, TIMEOUT};
+use crate::settings::{Computer, probe, python::Advertisement};
 use crate::shared::doors::{self, Order};
 use crate::shared::preparation::{self, PreparationQueue};
 use crate::shared::{Result, job_folder, log::Log};
 use comsolq_engine::relay::Peer;
 use comsolq_engine::runs::{
-    command,
+    command, python,
     transfer::Transfers,
     worker::{self, remote::Server},
 };
@@ -128,6 +128,12 @@ impl Commands {
     }
 }
 
+#[derive(Default)]
+struct Session {
+    attached: AtomicBool,
+    python: Mutex<Advertisement>,
+}
+
 struct Service {
     queue: Queue,
     commands: Arc<Mutex<Commands>>,
@@ -176,19 +182,15 @@ impl Service {
         }
     }
 
-    fn usage(&self) -> std::result::Result<Value, String> {
+    fn usage(&self, session: &Session) -> std::result::Result<Value, String> {
         let (reply, sample) = mpsc::sync_channel(1);
         self.orders.send(Order::Finished(Box::new(reply))).map_err(|_| "The helper stopped.")?;
-        Ok(json!(sample.recv_timeout(TIMEOUT).map_err(|_| "No usage reading.")?))
+        let sample = sample.recv_timeout(TIMEOUT).map_err(|_| "No usage reading.")?;
+        let python_environments = session.python.lock().unwrap().update(python::cached_environments());
+        Ok(json!(Report { sample, python_environments }))
     }
 
-    fn handle(
-        &self,
-        attached: &AtomicBool,
-        peer: &Peer,
-        method: &str,
-        body: Value,
-    ) -> std::result::Result<Value, String> {
+    fn handle(&self, session: &Session, peer: &Peer, method: &str, body: Value) -> std::result::Result<Value, String> {
         match method {
             "helper.info" => Ok(json!(self.helper)),
             "helper.attach" => {
@@ -202,12 +204,14 @@ impl Service {
                 }
                 self.commands.lock().unwrap().stop = None;
                 *queue = Some(peer.clone());
-                attached.store(true, Ordering::Release);
+                session.attached.store(true, Ordering::Release);
                 drop(queue);
-                self.usage()
+                self.usage(session)
             }
-            _ if !attached.load(Ordering::Acquire) || !peer.alive() => Err("The queue has not connected.".into()),
-            "helper.sample" => self.usage(),
+            _ if !session.attached.load(Ordering::Acquire) || !peer.alive() => {
+                Err("The queue has not connected.".into())
+            }
+            "helper.sample" => self.usage(session),
             "helper.prepareStop" => {
                 let mut commands = self.commands.lock().unwrap();
                 if !self.server.idle() {
@@ -232,9 +236,9 @@ impl Service {
                 continue;
             }
             let service = self.clone();
-            let attached = AtomicBool::new(false);
+            let session = Session::default();
             if let Ok(peer) = Peer::accept(connection, self.helper.pin.replay, move |peer, method, body| {
-                service.handle(&attached, peer, method, body)
+                service.handle(&session, peer, method, body)
             }) {
                 connections.push(peer);
             }

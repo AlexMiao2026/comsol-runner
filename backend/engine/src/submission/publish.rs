@@ -1,5 +1,7 @@
 //! The engine checks for duplicates after compilation. Another submission may have finished meanwhile.
 
+mod receipt;
+
 use super::stage::{Batch, Run};
 use crate::{
     engine, experiments, operations,
@@ -185,8 +187,8 @@ fn insert(
     }
     tx.execute(
         "INSERT INTO job (id,submission_id,run,name,script,study,kind,gpu_able,params,setup,fingerprint,
-                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model,experiment_id)
-         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
+                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model,experiment_id,python)
+         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
         params![
             id,
             number,
@@ -207,6 +209,7 @@ fn insert(
             fixed.gpu.map(|g| g == Gpu::On),
             run.keep,
             job.experiment_id,
+            settings.python.as_ref().map(serde_json::to_string).transpose()?,
             number
         ],
     )?;
@@ -300,7 +303,7 @@ fn title(batch: &Batch, jobs: &[Job]) -> Result<String> {
     if count > 1 {
         return Ok(format!("{first} and {} more", count - 1));
     }
-    let mut name = first.strip_suffix(".java").unwrap_or(first).to_owned();
+    let mut name = first.strip_suffix(".java").or_else(|| first.strip_suffix(".py")).unwrap_or(first).to_owned();
     if jobs.len() == 1 {
         for (key, value) in serde_json::from_str::<serde_json::Map<_, _>>(&run.params)? {
             name.push_str(&format!(" {key}={}", value.as_str().ok_or("Invalid parameter.")?));
@@ -362,7 +365,14 @@ pub fn publish(
         Tell::First => "first",
     };
     let project = batch.project.display_name();
+    let dry = request.context.dry_run;
+    let receipt = receipt::Receipt::new(request, &batch)?;
     let tx = db.transaction()?;
+    if let Some(receipt) = &receipt
+        && let Some(report) = receipt.lookup(&tx, dry)?
+    {
+        return Ok(report);
+    }
     let (jobs, duplicates) = choose(&tx, &batch, change, again)?;
     let mut repeated =
         if duplicates.is_empty() { String::new() } else { format!("Already submitted as {}.", duplicates.join(", ")) };
@@ -370,7 +380,18 @@ pub fn publish(
         let id = repeated_id(&tx, &duplicates)?;
         let mut data = json!({"id":id,"jobs":[],"duplicates":duplicates});
         describe(&tx, &[], &duplicates, &mut repeated, &mut data)?;
-        return Ok(Report { message: repeated, data, code: 0, undo: None });
+        let mut report = Report { message: repeated, data, code: 0, undo: None };
+        if let Some(receipt) = receipt {
+            receipt.record(&tx, &mut report, dry)?;
+            if !dry {
+                tx.commit()?;
+            }
+        }
+        return Ok(report);
+    }
+    for job in &jobs {
+        let script = &batch.scripts[batch.runs[job.index].script];
+        super::check::target(&script.settings, job.fixed.machine.as_deref(), state)?;
     }
     let name = match name {
         Some(name) if name.trim().is_empty() || name.chars().any(char::is_control) => {
@@ -383,7 +404,6 @@ pub fn publish(
     let id = format!("J{number}");
     let count = jobs.len();
     let ids: Vec<_> = (1..=count).map(|n| if count == 1 { id.clone() } else { format!("{id}.{n}") }).collect();
-    let dry = request.context.dry_run;
     let verb = if dry { "would be submitted" } else { "submitted" };
     let many = if count == 1 { "run" } else { "runs" };
     let mut message = format!("{id} {verb}: {name}, {count} {many}, project {project}.");
@@ -415,6 +435,18 @@ pub fn publish(
     }
     if dry {
         engine::preview(&tx, state, inputs, &mut data, &mut message, &ids)?;
+    } else {
+        message.push_str(&format!("\nnext: comsolq wait {id}"));
+        for duplicate in &duplicates {
+            message.push(' ');
+            message.push_str(duplicate);
+        }
+    }
+    let mut report = Report { message, data, code: 0, undo: None };
+    if let Some(receipt) = receipt {
+        receipt.record(&tx, &mut report, dry)?;
+    }
+    if dry {
         tx.rollback()?;
     } else {
         let ready = batch.folder.path().join("ready");
@@ -423,13 +455,8 @@ pub fn publish(
             fs::rename(&folder, &ready)?;
             return Err(e.into());
         }
-        message.push_str(&format!("\nnext: comsolq wait {id}"));
-        for duplicate in &duplicates {
-            message.push(' ');
-            message.push_str(duplicate);
-        }
     }
-    Ok(Report { message, data, code: 0, undo: None })
+    Ok(report)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 9;
+const VERSION: i64 = 10;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -18,6 +18,7 @@ const FROM_FIVE: &str = "-- Upgrade from version 5";
 const FROM_SIX: &str = "-- Upgrade from version 6";
 const FROM_SEVEN: &str = "-- Upgrade from version 7";
 const FROM_EIGHT: &str = "-- Upgrade from version 8";
+const FROM_NINE: &str = "-- Upgrade from version 9";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -67,7 +68,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=8 => {
+        old @ 1..=9 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -78,7 +79,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 5 => FROM_FIVE,
                 6 => FROM_SIX,
                 7 => FROM_SEVEN,
-                _ => FROM_EIGHT,
+                8 => FROM_EIGHT,
+                _ => FROM_NINE,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -425,6 +427,38 @@ mod tests {
         let backup = Connection::open(file)?;
         assert_eq!(version(&backup), 8);
         assert_eq!(rows(&backup)?, old);
+        Ok(())
+    }
+
+    #[test]
+    fn version_nine_keeps_existing_jobs_and_backs_up_the_queue_once() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_NINE).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        db.execute_batch(
+            "INSERT INTO project_registry VALUES (1,'FN','fan-noise');
+             INSERT INTO experiment VALUES (1,1,2,3,4,NULL,NULL,'test');
+             UPDATE job SET experiment_id=1 WHERE id='J1';",
+        )?;
+        drop(db);
+        for _ in 0..2 {
+            let db = open(home.path())?;
+            assert_eq!(version(&db), VERSION);
+            assert_eq!(db.query_row("SELECT count(*) FROM job WHERE python IS NULL", [], |r| r.get::<_, u32>(0))?, 4);
+            assert_eq!(db.query_row("SELECT experiment_id FROM job WHERE id='J1'", [], |r| r.get::<_, i64>(0))?, 1);
+            assert!(!db.prepare("SELECT 1 FROM submission_receipt")?.exists([])?);
+            for invalid in ["bad", "null", "[]"] {
+                assert!(db.execute("UPDATE job SET python=? WHERE id='J1'", [invalid]).is_err());
+            }
+        }
+        let mut copies = fs::read_dir(backups(home.path())?)?;
+        let old = Connection::open(copies.next().unwrap()?.path())?;
+        assert!(copies.next().is_none());
+        assert_eq!(version(&old), 9);
+        assert_eq!(old.query_row("SELECT experiment_id FROM job WHERE id='J1'", [], |r| r.get::<_, i64>(0))?, 1);
+        assert!(old.prepare("SELECT python FROM job").is_err());
+        assert!(old.prepare("SELECT 1 FROM submission_receipt").is_err());
         Ok(())
     }
 

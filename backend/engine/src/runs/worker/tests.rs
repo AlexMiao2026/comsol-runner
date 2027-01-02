@@ -31,6 +31,7 @@ pub(super) fn fixture(root: &Path, batch: bool, case: &str) -> Result<Spec> {
         number: 1,
         group: format!("comsolq-worker-{}-{}", std::process::id(), root.file_name().unwrap().to_string_lossy()),
         comsol: PathBuf::new(),
+        python: None,
         class: "Tip.class".into(),
         script: "Tip.java".into(),
         kind: "sweep".into(),

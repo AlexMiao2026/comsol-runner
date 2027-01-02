@@ -96,6 +96,9 @@ impl Probe {
         )?;
         let mut rows = query.query([id])?;
         let r = rows.next()?.ok_or("The job is no longer waiting.")?;
+        if r.get::<_, Option<String>>("python")?.is_some() {
+            return Err("Python jobs have no mesh to measure.".into());
+        }
         let folder = PathBuf::from(r.get::<_, String>("folder")?);
         let mut compiled = folder.join("other");
         if r.get::<_, u32>("run")? > 0 {

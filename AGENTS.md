@@ -4,6 +4,8 @@ For agents that change this project. How to *use* the runner is in [docs/agents/
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) first: three blocks, one folder for each page, who may use whom.
   [README.md](README.md#build-and-run) has the commands to build and run.
+- For Python jobs, read the [execution path](docs/python-jobs.md) and [client guide](docs/agents/python.md).
+  Keep optimization strategies outside the engine.
 - Use the `builder-workflow` skill and [Builder](README.md#with-builder) for builds. Check `./builder catalog --json`
   in `Rust_Tauri/builder_app` first (`.\builder.cmd` on Windows). Recipes live in `tools/builder/src`.
 - On a Mac, Builder can place Cargo output on another volume. Before running Cargo by hand, export `CARGO_TARGET_DIR`

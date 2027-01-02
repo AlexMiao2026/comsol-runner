@@ -17,6 +17,7 @@ pub use hub::{Hub, Update};
 use crate::settings::probe::{self, Description};
 use crate::shared::Result;
 use comsolq_engine::relay::Peer;
+use comsolq_shared::python::PythonEnvironment;
 use comsolq_shared::settings::{Usage, Utilization};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,15 @@ pub struct Sample {
     gpu_load: Option<GpuLoad>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Report {
+    #[serde(flatten)]
+    sample: Sample,
+    /// Omission means no change on this connection. An empty list withdraws all environments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    python_environments: Option<Vec<PythonEnvironment>>,
+}
+
 /// Send the age of the last GPU refresh so the computers need no shared clock.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct GpuLoad {
@@ -67,9 +77,12 @@ impl Sample {
         let load = self.gpu_load?;
         Some(Utilization { at_ms: received_at.saturating_sub(i64::from(load.age_ms)), percent: load.percent })
     }
+}
 
+impl Report {
     fn read(body: Value) -> Result<Self> {
-        let sample: Self = serde_json::from_value(body)?;
+        let report: Self = serde_json::from_value(body)?;
+        let sample = report.sample;
         let sizes = [sample.commit_free_mb, sample.commit_total_mb, sample.gpu_used_mb, sample.gpu_free_mb];
         if sizes.into_iter().flatten().any(|mb| mb > u64::from(u32::MAX))
             || sample.commit_free_mb.zip(sample.commit_total_mb).is_some_and(|(free, total)| free > total)
@@ -80,7 +93,7 @@ impl Sample {
         {
             return Err("Invalid helper usage readings.".into());
         }
-        Ok(sample)
+        Ok(report)
     }
 }
 

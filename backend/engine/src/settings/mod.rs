@@ -2,6 +2,7 @@ mod computer;
 mod manage;
 mod paths;
 pub(crate) mod probe;
+pub(crate) mod python;
 mod record;
 pub mod recording;
 

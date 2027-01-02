@@ -118,8 +118,8 @@ export function Stop({ prompt }: { prompt: StopPrompt }) {
       <label>{prompt.label}<input type="text" ref={note} maxLength={200} placeholder="Optional note" /></label>
       <div className="buttons">
         <button type="button" onClick={() => act("cancelStop")}>Cancel</button>
-        <button type="button" className="danger" onClick={() => stop(false)}>Stop, keep nothing</button>
-        <button type="button" className="danger solid" onClick={() => stop(true)}>Stop, keep the solved steps</button>
+        <button type="button" className="danger" onClick={() => stop(false)}>{prompt.can_keep ? "Stop, keep nothing" : "Stop"}</button>
+        {prompt.can_keep && <button type="button" className="danger solid" onClick={() => stop(true)}>Stop, keep the solved steps</button>}
       </div>
     </dialog>
   );

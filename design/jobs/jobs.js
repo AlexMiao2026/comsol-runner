@@ -32,7 +32,7 @@
         const { machine, cores } = resources(entry);
         const progress = entry.active.length ? entry.percent + "%" : times(entry).elapsed;
         node.className = "job-choice " + hueOf(entry.jobs[0]);
-        node.title = [panel.jobHint(entry), name, entry.file, entry.project, entry.agent].filter(Boolean).join(" · ");
+        node.title = [panel.jobHint(entry), name, panel.runtime(entry), entry.file, entry.project, entry.agent].filter(Boolean).join(" · ");
         node.setAttribute("aria-pressed", String(id === selection.open));
         redraw(node, [panel.displayId(entry), name, state, machine, cores, priority, progress], () => [
           el("span", { class: "job-tile" }, panel.displayId(entry)),
@@ -66,13 +66,13 @@
         redraw(heading, [panel.jobHint(item), name, status, file, machine], () => [
           el("span", { class: "job-tile", title: panel.jobHint(item) }, panel.displayId(item)),
           el("div", null, el("h2", null, name, " ", el("small", { class: state }, status)),
-            el("small", null, [item.experiment && (item.originalId || item.id), file || item.label, project, machine].filter(Boolean).join(" · "))),
+            el("small", null, [item.experiment && (item.originalId || item.id), panel.runtime(item), file || item.label, project, machine].filter(Boolean).join(" · "))),
           button("Timeline ↗", "small", () => panel.show("queue")),
         ]);
         redraw(metrics, [hint, elapsed, cores, memory, machine, gpu, progress, stage, priority], () => [
           metric("Elapsed", elapsed, start + " – " + end, hint),
           metric("CPU", cores, machine),
-          metric("Memory", memory, "GPU " + gpu),
+          metric("Memory", memory, gpu === "—" ? "" : "GPU " + gpu),
           metric("Progress", progress, stage),
           metric("Priority", priorityLabel(priority), ""),
         ]);

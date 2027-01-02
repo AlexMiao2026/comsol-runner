@@ -78,24 +78,71 @@ fn history_links_and_controls_require_exact_job_ids() {
 }
 
 #[test]
-fn old_engines_cannot_silently_submit_a_numbered_job() {
+fn old_engines_cannot_silently_ignore_submission_options() {
     let mut runner = Runner::new(&mut args("--as owner"), &[], true).unwrap();
     runner.home = env::temp_dir().join(format!("cq-{}-old-engine", std::process::id()));
     fs::create_dir(&runner.home).unwrap();
     runner.context.project = runner.home.to_str().unwrap().to_owned();
     let listener = Listener::bind(&runner.home).unwrap();
+    let cases = ["Fan.java --experiment FN8.2.1 --machines win,mac", "fan.py", "Fan.java --request-id first"];
     let engine = thread::spawn(move || {
-        let mut stream = listener.accept().unwrap();
-        assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::State);
-        stream.send(&Answer::State(Box::default())).unwrap();
+        for _ in cases {
+            let mut stream = listener.accept().unwrap();
+            assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::State);
+            stream.send(&Answer::State(Box::default())).unwrap();
+        }
     });
-    let error = queue::submit(&runner, args("Fan.java --experiment FN8.2.1 --machines win,mac")).unwrap_err();
-    assert!(error.text.contains("Nothing was submitted"));
+    for case in cases {
+        let error = queue::submit(&runner, args(case)).unwrap_err();
+        assert!(error.text.contains("Nothing was submitted"), "{case}");
+    }
     engine.join().unwrap();
     for file in ["engine.sock", "engine.lock"] {
         fs::remove_file(runner.home.join(file)).unwrap();
     }
     fs::remove_dir(runner.home).unwrap();
+}
+
+#[test]
+fn python_submissions_preserve_declared_files_and_use_named_environments() {
+    let plain = queue::submission(".", args("fan.py")).unwrap();
+    assert_eq!(plain.python, Some(Box::default()));
+    assert_eq!(plain.request_id, None);
+    let submit = queue::submission(
+        ".",
+        args(
+            "fan.py seed_id=002 --python science --input data.csv --requires numpy,scipy --input helpers.py \
+             --output *.csv --output final.json --request-id fan-2 --again --each gap=1,2",
+        ),
+    )
+    .unwrap();
+    assert_eq!(submit.files.len(), 1);
+    assert!(Path::new(&submit.files[0]).is_absolute());
+    assert_eq!(submit.params, [("seed_id".to_owned(), "002".to_owned())]);
+    assert_eq!(submit.each[0].1, ["1", "2"]);
+    assert!(submit.again);
+    assert_eq!(json!(submit)["requestId"], "fan-2");
+    let python = submit.python.unwrap();
+    assert_eq!(python.environment, "science");
+    assert_eq!(python.requires, ["numpy", "scipy"]);
+    assert_eq!(python.inputs, ["data.csv", "helpers.py"]);
+    assert_eq!(python.outputs, ["*.csv", "final.json"]);
+    assert!(queue::submission(".", args("Fan.java --request-id first")).unwrap().python.is_none());
+    for bad in [
+        "Fan.java --python default",
+        "Fan.mph --input data.csv",
+        "fan.py Fan.java",
+        "fan.py --study std1",
+        "fan.py --keep-model",
+        "fan.py --requires numpy,,scipy",
+        "fan.py --python /bin/python",
+        "fan.py --input --output *.csv",
+        "fan.py --request-id",
+        "fan.py --request-id first --request-id second",
+    ] {
+        assert!(parse_submit(args(bad)).is_err(), "{bad}");
+    }
+    assert!(queue::measure(args("fan.py")).is_err());
 }
 
 #[test]
@@ -389,6 +436,7 @@ fn help_is_available_without_the_engine() {
         "fetch",
         "clean",
         "machine",
+        "python",
         "recording",
         "engine",
         "agent",

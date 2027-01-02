@@ -3,6 +3,7 @@ use super::selection::{experiment_ids, inspect};
 use crate::shared::{Result, now, seconds};
 use comsolq_engine::runs::command::{BATCH_LOG, SCRIPT_LOG};
 use comsolq_engine::runs::worker::{check_folder, open_regular};
+use comsolq_shared::python::{PythonJob, runtime};
 use comsolq_shared::work::{Context, Report};
 use comsolq_shared::{State, words};
 use rusqlite::{Connection, Row, params};
@@ -20,17 +21,21 @@ pub fn mine(db: &Connection, ctx: &Context) -> Result<Report> {
 
 fn details(r: &Row) -> Result<Value> {
     let priority = crate::shared::database::priority(r)?;
+    let file: String = r.get("script")?;
     let params: Value = serde_json::from_str(&r.get::<_, String>("params")?)?;
     let text = |name: &str| r.get::<_, Option<String>>(name);
     let time = |name: &str| r.get::<_, Option<i64>>(name).map(|v| v.map(seconds));
     let number = |name: &str| r.get::<_, Option<i64>>(name);
     let mut job = json!({
-        "id":text("id")?, "name":text("name")?, "project":text("project")?, "file":text("script")?,
+        "id":text("id")?, "name":text("name")?, "project":text("project")?, "file":file, "runtime":runtime(&file),
         "agent":text("agent")?, "state":text("state")?, "priority":priority, "params":params, "endedAt":time("ended_at")?,
         "error":text("error_title")?, "detail":text("error_detail")?.and_then(super::error_stage), "note":text("note")?,
         "machine":text("machine_id")?, "start":time("started_at")?, "cores":number("cores")?,
         "memory":number("memory_mb")?.map(|mb|mb as f64/1024.0), "peakMemory":number("peak_memory_mb")?.map(|mb|mb as f64/1024.0),
     });
+    if let Some(python) = text("python")? {
+        job["python"] = serde_json::to_value(serde_json::from_str::<PythonJob>(&python)?)?;
+    }
     if let Some(experiment) = crate::experiments::from_row(r)? {
         job["displayId"] = json!(experiment.display_id);
         job["machineCode"] = json!(experiment.machine_code);
@@ -57,6 +62,9 @@ fn description(job: &Value) -> String {
         job["file"].as_str().unwrap_or_default(),
         job["params"]
     );
+    if let Some(environment) = job["python"]["environment"].as_str() {
+        text.push_str(&format!("  Python environment {environment}"));
+    }
     for key in ["error", "detail", "note"] {
         if let Some(line) = job[key].as_str() {
             text.push_str(&format!(" {line:?}"));

@@ -9,7 +9,7 @@ pub use progress::progress;
 pub use timeline::timeline;
 pub use watch::watch;
 
-use crate::shared::{Args, Failure, Output, Runner, fields, table};
+use crate::shared::{Args, Failure, Output, Runner, table};
 use comsolq_pages::queue::{Look, Memory, QueueIntent, QueueView, Row};
 use comsolq_shared::State;
 use comsolq_shared::work::Action;
@@ -77,7 +77,18 @@ fn as_json(mut state: State, filters: Vec<QueueIntent>) -> String {
     // --mine may already have narrowed the queue before the other filters.
     let ids: HashSet<_> = state.jobs.iter().map(|job| &job.id).collect();
     state.next_up.retain(|next| ids.contains(&next.id));
-    fields(&state, &["now", "paused", "projects", "batches", "jobs", "nextUp"])
+    #[derive(serde::Serialize)]
+    struct ListedJob<'a> {
+        #[serde(flatten)]
+        job: &'a comsolq_shared::queue::Job,
+        runtime: &'static str,
+    }
+    let jobs: Vec<_> = state.jobs.iter().map(|job| ListedJob { job, runtime: job.runtime() }).collect();
+    serde_json::json!({
+        "now": state.now, "paused": state.paused, "projects": state.projects,
+        "batches": state.batches, "jobs": jobs, "nextUp": state.next_up,
+    })
+    .to_string()
 }
 
 fn view(state: &State, filters: Vec<QueueIntent>) -> QueueView {
@@ -286,8 +297,15 @@ mod tests {
 
     #[test]
     fn unfiltered_json_keeps_the_whole_queue() {
-        let state = example();
-        let result: Value = serde_json::from_str(&as_json(state.clone(), vec![])).unwrap();
+        let mut state = example();
+        state.jobs[0].file = "fan.py".into();
+        state.jobs[1].file = "Fan.java".into();
+        let mut result: Value = serde_json::from_str(&as_json(state.clone(), vec![])).unwrap();
+        assert_eq!(result["jobs"][0]["runtime"], "python");
+        assert_eq!(result["jobs"][1]["runtime"], "comsol");
+        for job in result["jobs"].as_array_mut().unwrap() {
+            job.as_object_mut().unwrap().remove("runtime").unwrap();
+        }
         assert_eq!(
             result,
             json!({

@@ -112,6 +112,34 @@ fn observer(news: &Receiver<Answer>) -> impl FnMut() -> Box<State> {
 }
 
 #[test]
+fn python_capacity_requires_a_current_report_from_an_online_helper() -> Result<()> {
+    use comsolq_shared::python::PythonEnvironment;
+    use std::sync::Arc;
+
+    let mut engine = Engine::load(example::database(), Computer::read()?)?;
+    let state = &mut engine.state;
+    assert_eq!(state.python_version, 1);
+    state.machines[0].address = Some("lab".into());
+    let environments = Arc::new(vec![PythonEnvironment { name: "science".into(), ..Default::default() }]);
+    let report = |_: &str| Some(environments.clone());
+    engine.python.refresh(state, report);
+    assert_eq!(state.python_environments["win"], *environments);
+    state.machines[0].online = false;
+    engine.python.refresh(state, |_| panic!("Do not query an expired helper."));
+    assert!(state.python_environments.is_empty());
+    state.machines[0].online = true;
+    engine.python.refresh(state, report);
+    assert_eq!(state.python_environments["win"], *environments);
+    engine.python.refresh(state, |_| None);
+    assert!(state.python_environments.is_empty());
+    engine.python.refresh(state, report);
+    state.machines.clear();
+    engine.python.refresh(state, report);
+    assert!(state.python_environments.is_empty());
+    Ok(())
+}
+
+#[test]
 fn resource_updates_reach_windows_without_requerying_waiters() -> Result<()> {
     let mut engine = Engine::load(example::database(), Computer::read()?)?;
     let home = tempfile::tempdir()?;

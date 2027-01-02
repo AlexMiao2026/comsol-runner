@@ -11,6 +11,7 @@ const HOLD: &str = "The first two runs failed for the same reason.";
 #[serde(rename_all = "camelCase")]
 pub(super) struct Run {
     pub id: String,
+    pub runtime: &'static str,
     pub state: String,
     pub ended_at: Option<f64>,
     pub error: Option<String>,
@@ -27,7 +28,7 @@ pub(super) struct Run {
 
 pub(super) fn runs(db: &Connection, ids: &[String]) -> Result<Vec<Run>> {
     let mut query = db.prepare_cached(
-        "SELECT j.id, state, ended_at, error_title, error_detail, note, paused_by, paused_why, params,
+        "SELECT j.id, j.script, state, ended_at, error_title, error_detail, note, paused_by, paused_why, params,
          (SELECT count(*) FROM file f WHERE f.submission_id=j.submission_id AND f.job_id=j.id
           AND f.category='results' AND f.state='ready') AS files,
          (SELECT json_group_array(w.title) FROM attempt a JOIN warning w ON w.attempt_id=a.id
@@ -38,15 +39,23 @@ pub(super) fn runs(db: &Connection, ids: &[String]) -> Result<Vec<Run>> {
     let mut rows = query.query([serde_json::to_string(ids)?])?;
     let mut result = vec![];
     while let Some(r) = rows.next()? {
+        let runtime = comsolq_shared::python::runtime(r.get::<_, String>("script")?);
+        let python = runtime == "python";
         let reason: Option<String> = r.get("error_title")?;
         let detail: Option<String> = r.get("error_detail")?;
         let saved = detail.as_deref().and_then(super::memory_error::evidence);
         let error = match &saved {
-            Some(saved) => Some(with_stage(saved.stage.as_deref(), &saved.memory.message())),
+            Some(saved) => Some(with_stage(saved.stage.as_deref(), &saved.memory.message_for(python))),
+            None if python => reason.as_deref().map(|error| {
+                let message = comsolq_engine::runs::worker::python::diagnostic(error)
+                    .unwrap_or("Python failed. Check the run log for the cause.");
+                with_stage(detail.as_deref(), message)
+            }),
             None => reason.as_deref().map(|error| failure(error, detail.as_deref())),
         };
         result.push(Run {
             id: r.get("id")?,
+            runtime,
             state: r.get("state")?,
             ended_at: r.get::<_, Option<i64>>("ended_at")?.map(seconds),
             error,

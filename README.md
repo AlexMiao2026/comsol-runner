@@ -1,12 +1,13 @@
 # COMSOL runner
 
-Submit Java scripts or COMSOL model files with `comsolq`. The engine starts each run when it fits,
-watches its logs and checks the output files. Use `wait` to learn how a batch ended and `fetch` to copy
-results into your project. The owner manages the same queue from Queen, Jobs, Projects, Files and Settings.
+Submit COMSOL Java scripts, model files or [Python jobs](docs/agents/python.md) with `comsolq`.
+The engine starts each run when it fits, watches its logs and checks the output files. Use `wait`
+for a batch or `watch` and `fetch` to collect each result as it arrives. The owner manages the same
+queue from Queen, Jobs, Projects, Files and Settings.
 
 ```text
- comsolq or window --> queue engine --> local COMSOL
-                          |       \-- SSH --> optional helper --> COMSOL
+ comsolq or window --> queue engine --> local COMSOL or Python
+                          |       \-- SSH --> optional helper --> COMSOL or Python
                           v
                    database and job folders
 ```
@@ -18,6 +19,9 @@ remote solves, login recovery and daily use still need checks. Ask before runnin
 See the [guide](docs/agents/README.md) for a first job and the [roadmap](plan/roadmap.md) for open checks.
 To integrate another app, use the [comsolq CLI and JSON reference](docs/agents/cli-api.md)
 for command examples, field definitions and a [resumable job subscription](docs/agents/cli-api.md#watch).
+The [Python SDK](sdk/python/) calls this same CLI. The [optimization example](examples/async_optimization/)
+feeds results back to three independent strategies. See the [architecture audit](docs/python-jobs.md)
+for scheduling, recovery and storage.
 
 ## Look at the design
 

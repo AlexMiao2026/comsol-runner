@@ -13,7 +13,7 @@ For another app, see the [JSON reference and working examples](cli-api.md), incl
 | [Jobs](#page-jobs) | [list](#list), [show](#show), [set](#set), [pause and resume](#pause-and-resume), [stop](#stop), [again](#again), [undo](#undo) |
 | [Projects](#page-projects) | [project](#project), [projects](#projects), [progress](#progress) |
 | [Files](#page-files) | [files](#files), [fetch](#fetch), [clean](#clean) |
-| [Settings](#page-settings), for the owner | [recording](#recording), [machine](#machine), [engine](#engine) |
+| [Settings](#page-settings) | [python](#python), [recording](#recording), [machine](#machine), [engine](#engine) |
 
 ## Rules for all commands
 
@@ -47,19 +47,26 @@ For another app, see the [JSON reference and working examples](cli-api.md), incl
 ```text
 comsolq submit SCRIPT.java [name=value ...] [options]
 comsolq submit MODEL.mph   [name=value ...] [--study std1] [options]
+comsolq submit SCRIPT.py   [name=value ...] [--python NAME] [--requires numpy,scipy] [--input FILE] [--output PATTERN] [options]
 comsolq submit A.java B.java plate.mph [name=value ...] [options]
 ```
 
 Several files, or several values with `--each`, are one batch: one number, one folder, and
 [one message](README.md#being-told) after its last run. The runs are numbered in the order you name them,
 file by file. Parameters and options count for every file, and a parameter that one of them does not
-have is refused. `comsolq show J142` says which run is which.
+have is refused for COMSOL. Submit [Python](python.md) and COMSOL files separately.
+`comsolq show J142` says which run is which.
 
 | Option | Meaning |
 |---|---|
 | `name=value` | A parameter of the script or model. Put it in quotes when it has brackets: `"length=60[mm]"`. The Mac's shell refuses it otherwise. |
 | `--each "gap=0.4[mm],0.5[mm]"` | One run per value, numbered in this order. With several `--each`, every combination; the last one changes fastest. |
 | `--runs plan.csv` | One run per line of a table. The first line holds the parameter names. |
+| `--request-id KEY` | Save a submission key in this project. If the reply is lost, repeat the same request with the same key to read the original answer. A changed request needs a new key. [Details](cli-api.md#submit-and-again). |
+| `--python science` | Use the named Python environment. Default is `default`. See `comsolq help python`. |
+| `--requires numpy,scipy` | Require installed Python distributions by name. No version or installation commands. |
+| `--input math_tools.py` | Include a file beside the Python script. Repeat for modules and data. |
+| `--output "result*.json"` | Require matching Python results in the working folder. Repeat for more patterns. Declare at least one here or with `#RUN out`. |
 | `--round 8`, `--new-round`, `--experiment FN8.2.1` | Choose one to [number experiments](#project). Without one of these options the submission keeps only its J numbers. |
 | `--project-code FN` | Select a registered project for a round. Can come from `comsolq.toml`. |
 | `--task 2`, `--set 1` | Choose positive numbers in the round. A full experiment ID already includes both. |
@@ -74,7 +81,8 @@ have is refused. `comsolq show J142` says which run is which.
 | `--keep-model` | Keeps the solved model, up to 1 GB, as `TipSweep-result_store.mph`. Without it the model is deleted when the job is done. Use it only when the owner wants the file. |
 | `--again` | Runs it even if exactly the same work is already done. |
 
-The runner [checks and compiles scripts](script.md#what-submit-checks) and inspects model files.
+The runner [checks and compiles Java scripts](script.md#what-submit-checks) and inspects model files.
+For Python it checks the declarations and inputs. The script runs only when dispatched.
 The local engine or helper copies the script or model, declared inputs and any runs CSV before
 queueing the check. Keep these files unchanged until the command replies. Two workers can check
 or transfer files at once, with room for 128 waiting requests. If the queue is full, retry later.
@@ -97,7 +105,8 @@ comsolq wait J147
 - Work that is already waiting, running or done is not done twice. The answer names the job that has it,
   and a new batch holds only the runs that do not exist yet. `comsolq fetch J142 J151 --to DIR` brings
   both together. Same work means the same contents of script and
-  input files and the same parameters. It runs again if results of the existing job were
+  input files and the same parameters. Python also compares the environment name, required
+  packages and file declarations. It runs again if results of the existing job were
   [deleted](#clean), or if you want the solved model and it was not kept.
 - More cores or GB than COMSOL may use on that computer are refused. `comsolq machine` shows the limits.
 - For numbered jobs, the same experiment can run on different targets. Repeating a target
@@ -494,12 +503,13 @@ Going past jobs of others, or up to `high` or `cutoff`, is for what the owner is
 
 `comsolq pause J146` holds back a waiting job of yours, others pass it. `comsolq resume J146` lets it go on,
 also when the runner itself has paused it. Without a job both mean the whole queue, which is for the owner.
+These commands do not suspend running Python processes.
 
 ### stop
 
 | Command | Effect |
 |---|---|
-| `comsolq stop J141` | Removes a waiting job. Stops a running one and keeps what is solved. |
+| `comsolq stop J141` | Removes a waiting job. Stops running COMSOL and keeps solved steps. Terminates running Python without a checkpoint. |
 | `comsolq stop J141 --waiting-only` | Removes jobs only if all selected runs are still waiting. If one has started or been replaced, nothing changes. |
 | `comsolq stop J141 --kill` | Ends it at once and keeps nothing. |
 | `comsolq stop J141 --note "The gap must be 0.4 mm"` | Tells the agent that handed it in why. |
@@ -634,9 +644,9 @@ Every job has one folder, a batch as well. In it are five kinds of files:
 | Kind | Files |
 |---|---|
 | `original` | the script or model file and its input files, as they were handed in |
-| `results` | the files your script lists, and every other table, picture and animation it wrote |
+| `results` | declared Python outputs, or the listed COMSOL files and other tables, pictures and animations it wrote |
 | `model` | the solved model if it was kept; `partial.mph` of a failed or stopped run |
-| `logs` | the logs of COMSOL and of the runner, and the use of processor and memory |
+| `logs` | the Python or COMSOL log, the runner log and processor and memory readings |
 | `other` | everything else, such as compiled classes and recovery files |
 
 Ask for `--keep-model` if you need a solved model. Use `files` to see what remains after a run.
@@ -719,6 +729,24 @@ with the change number within 10 minutes to restore the files.
 
 Settings belong to the owner. Agents only read them, unless the owner asks for a change. The one exception is
 `comsolq engine start` after [exit code 5](problems.md#the-runner-itself).
+
+### python
+
+`comsolq python [--json]` lists the environments reported by each computer. Check the name,
+Python version, platform, packages and any error before submitting. Only use scripts and
+modules you trust. The owner configures interpreters on each computer in `python.json` in
+the engine home. A job cannot install packages through `--requires`.
+
+```text
+comsolq submit solve.py seed_id=S001 --python science --requires numpy,scipy --input mesh.npz --output result.json --cores 1 --memory 3 --machine auto --request-id fan-S001 --json
+```
+
+The script reads `json.loads(os.environ["COMSOLQ_PARAMS"])` as a dictionary of strings.
+Read and write plain file names in the working folder. The script may print
+`COMSOLQ_PROGRESS 42 Assembling` with flushing. Exit successfully and produce every
+declared result. Check `show ID --log` for failures. Use `watch --reconnect --json`
+and `fetch J142.4 --to results` to read one finished run while others continue.
+See the [Python job guide](python.md) for setup, example code and recovery.
 
 ### recording
 

@@ -1,7 +1,9 @@
 mod engine;
+mod python;
 mod recording;
 pub use engine::engine;
 pub(crate) use engine::wait_for_exit;
+pub use python::python;
 pub use recording::recording;
 
 use crate::shared::{Args, Failure, Output, Runner, fields, table};

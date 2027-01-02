@@ -71,7 +71,7 @@ fn attempt_record(path: &str) -> bool {
     attempt.strip_prefix("attempt-").is_some_and(number)
 }
 
-fn names<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), String> {
+pub fn names<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), String> {
     // Check directory aliases as well as repeated files, even on a case-sensitive sender.
     let mut seen = HashMap::new();
     let mut budget = 4 * 1024 * 1024usize;

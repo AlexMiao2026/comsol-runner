@@ -1,6 +1,7 @@
 //! Work requested by a command or a window. Only the engine expands a batch or chooses where to run it.
 
 use crate::files::Kind;
+use crate::python::{PythonJob, is_script};
 use crate::queue::{Fixed, Gpu, Job, JobState, Param, Priority};
 use crate::settings::Change;
 use serde::{Deserialize, Serialize};
@@ -141,7 +142,13 @@ pub enum Action {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Submit {
+    /// A retry of the same submission can use the same key to recover the original answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python: Option<Box<PythonJob>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<Box<crate::experiment::ExperimentSpec>>,
     /// Absolute paths in command order.
@@ -157,6 +164,27 @@ pub struct Submit {
     pub tell: Tell,
     pub again: bool,
     pub change: Changes,
+}
+
+impl Submit {
+    /// Command parsing and input capture must agree on the runtime before staging any files.
+    pub fn python_options(&self) -> Result<Option<PythonJob>, String> {
+        if !self.files.iter().any(is_script) {
+            if self.python.is_some() {
+                return Err("Use Python options only with a .py script.".into());
+            }
+            return Ok(None);
+        }
+        if !self.files.iter().all(is_script) {
+            return Err("Submit Python scripts and COMSOL work separately.".into());
+        }
+        if self.study.is_some() || self.change.keep_model.is_some() {
+            return Err("Python jobs have no COMSOL study or model to keep.".into());
+        }
+        let job = self.python.as_deref().cloned().unwrap_or_default();
+        job.validate()?;
+        Ok(Some(job))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

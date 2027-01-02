@@ -2,7 +2,7 @@
 use super::journal::Journal;
 use super::{Batch, Control, Order, Prepared, Read, Record, Update, check_key, command, files, paths};
 use crate::relay::Peer;
-use crate::runs::transfer::Transfers;
+use crate::runs::transfer::{self, Transfers};
 use crate::runs::worker::{self, Requests, RunError, check_folder, ensure_folder, open_regular};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -193,7 +193,7 @@ impl Helper {
             if known || identity.is_some() {
                 return Err(io::Error::other("The saved attempt is missing. It will not be started again."));
             }
-            if !self.replay {
+            if !self.replay && spec.python.is_none() {
                 let program = if cfg!(windows) { "bin/win64/comsolbatch.exe" } else { "bin/comsol" };
                 if !self.comsol.is_absolute() || !self.comsol.join(program).is_file() {
                     return Err(io::Error::other("Set the COMSOL installation on this helper before starting a job."));
@@ -219,10 +219,30 @@ impl Helper {
         if identity.is_some() && state.journal.lock().unwrap().identity != identity {
             return Err(io::Error::other("The saved process does not match this attempt."));
         }
-        if state.saved.serial == 0 && !spec.folder.try_exists()? && state.upload.is_none() {
+        if state.saved.serial == 0 && !spec.folder.try_exists()? && state.upload.is_none()
+            && !self.reuse_inputs(&order, &spec.folder)?
+        {
             state.upload = Some(self.transfers.incoming(&spec.folder, order.inputs).map_err(io::Error::other)?);
         }
         Ok(Prepared { upload: state.upload.clone(), serial: state.saved.serial })
+    }
+
+    fn reuse_inputs(&self, order: &Order, destination: &Path) -> io::Result<bool> {
+        if order.python.is_none() {
+            return Ok(false);
+        }
+        let base = paths::base_job(&order.id)?;
+        let sibling = self.attempts.lock().unwrap().values().find_map(|entry| {
+            let attempt = entry.try_lock().ok()?;
+            (attempt.saved.serial > 0
+                && attempt.order.python.is_some()
+                && paths::base_job(&attempt.order.id).ok() == Some(base)
+                && attempt.order.inputs == order.inputs)
+                .then(|| attempt.dir.join(base))
+        });
+        // A receipt may release the source at any time. Fall back to the normal
+        // upload if it disappears or its contents no longer match the manifest.
+        Ok(sibling.is_some_and(|source| transfer::copy_verified(&source, destination, &order.inputs).is_ok()))
     }
 }
 
@@ -283,6 +303,9 @@ impl Attempt {
             let _guard = guard;
             let solve = || {
                 if !resume {
+                    if spec.python.is_some() {
+                        ensure_folder(&spec.category("other")).map_err(|e| RunError::BeforeLaunch(e.to_string()))?;
+                    }
                     for name in ["logs", "results", "model"] {
                         ensure_folder(&spec.folder.join(name)).map_err(|e| RunError::BeforeLaunch(e.to_string()))?;
                     }
@@ -380,4 +403,36 @@ impl Attempt {
         save(&self.dir, "receipt.json", &sequence)?;
         Ok(())
     }
+}
+
+#[test]
+fn matching_python_batch_inputs_are_private_and_a_bad_copy_needs_an_upload() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir_in(command::replay_home()?.unwrap_or_else(std::env::temp_dir))?;
+    let spec = super::tests::python_job(root.path())?;
+    let helper = root.path().canonicalize()?.join("helper");
+    let server = Server::new(helper, PathBuf::new(), Transfers::default())?;
+    let order = Order::from_spec(&spec)?;
+    let key = order.key.clone();
+    assert!(server.0.prepare(order, false, None)?.upload.is_some());
+    let first = server.0.attempt(&key)?;
+    let mut first = first.lock().unwrap();
+    let source = first.dir.join("J2");
+    transfer::copy_verified(&spec.folder, &source, &first.order.inputs)?;
+    first.saved.serial = 1;
+    drop(first);
+    let mut next = Order::from_spec(&spec)?;
+    next.id = "J2.4".into();
+    next.key = "A".repeat(32);
+    let destination = server.0.root.join(&next.key).join("J2");
+    assert!(server.0.prepare(next, false, None)?.upload.is_none());
+    fs::write(source.join("original").join("input.csv"), "000")?;
+    assert_eq!(fs::read_to_string(destination.join("original").join("input.csv"))?, "999");
+
+    let mut third = Order::from_spec(&spec)?;
+    third.id = "J2.5".into();
+    third.key = "B".repeat(32);
+    let pending = server.0.root.join(&third.key).join("J2");
+    assert!(server.0.prepare(third, false, None)?.upload.is_some());
+    assert!(!pending.exists());
+    Ok(())
 }

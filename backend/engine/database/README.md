@@ -23,6 +23,7 @@ the job folders. The other computers have no database.
  memory_sample                                   physical RAM use, capacity and pressure by computer
  setting                                         who paused the queue, recording preferences
  submission_source                               project path for ownership checks
+ submission_receipt                              saved answer to a keyed submission
  job_input                                       checked script and expected files for one job
  run_control                                     process group and folder for one attempt
  mesh                                            measured unknowns for one input fingerprint
@@ -31,7 +32,7 @@ the job folders. The other computers have no database.
 
 | Question | Answered by |
 |---|---|
-| What did the agent ask for? | `submission` (one command, one folder), `job` (one COMSOL run, with its file, parameters, priority and wishes) |
+| What did the agent ask for? | `submission` (one command, one folder), `job` (one run, with its file, parameters, priority and wishes) |
 | What did it get, and what did it need? | `attempt`: computer, cores, memory, GPU, steps, what its solver asked for, peak memory, times |
 | How long will this one take? | earlier `attempt` rows of the same `setup`, then those of the same batch |
 | How much memory will it need? | what the solver asked for and the peaks in `attempt`: of the same `setup`, then of the same script, then of jobs with a similar number of `unknowns` and the same kind |
@@ -85,7 +86,7 @@ The file is `~/.comsol-runner/runner.db`. Once a day the engine writes a copy to
 `~/.comsol-runner/backup/` and keeps the last seven. It must not lie in a synchronised folder
 such as OneDrive, which could copy it half written.
 
-The engine saves a copy of a version 1 through 8 database in `backup/` before applying the remaining
+The engine saves a copy of a version 1 through 9 database in `backup/` before applying the remaining
 parts of `schema.sql` in one transaction. A job without checked inputs has no `job_input` row
 and cannot start. Version 3 records the RAM part of a Windows reservation separately from the
 total request. A refused allocation gives only a lower bound. A waiting job can fail without
@@ -125,6 +126,14 @@ One numbered experiment can run on several computers. Auto has its own scope whi
 For a solve the queue records the assigned computer's code in `attempt.machine_code`.
 Changing `machine.code` later leaves saved attempts unchanged. A display label may occur on
 several runs. File ownership, result transfers and recovery still use job and attempt IDs.
+
+Version 10 adds `job.python`. It holds the checked environment name, required packages, inputs
+and output patterns as JSON. Existing jobs keep NULL. The queue checks a submission's
+`--request-id` within its original project folder, including the helper identity for remote
+projects. It saves the input signature and full reply in `submission_receipt` in the same
+transaction as the jobs, even when every requested run already exists. A retry with the same
+files, parameters, targets and options gets that reply again, including after a restart or
+when using `--again`. A changed request needs a new key. Previews never reserve a key.
 
 ## Tried out on 2026-12-22
 

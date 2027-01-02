@@ -4,6 +4,7 @@ use crate::operations;
 use crate::shared::Result;
 use comsolq_shared::{
     experiment::ExperimentSpec,
+    python::{PythonJob, is_script},
     queue::Param,
     work::{Context, Submit},
 };
@@ -61,6 +62,7 @@ pub struct Item {
     pub experiment: Option<ExperimentSpec>,
     pub target: Option<String>,
     pub file: PathBuf,
+    pub python: Option<Arc<PythonJob>>,
     pub params: Vec<Param>,
     pub study: Option<String>,
     pub previous: Option<String>,
@@ -73,8 +75,8 @@ pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(
     let mut items = Vec::new();
     let mut project = None;
     for job in operations::select_current(db, jobs, context)? {
-        let (number, folder, script, study, values, keep, root, name) = db.query_row(
-            "SELECT j.submission_id, folder, script, study, params, keep_model, x.root, s.project
+        let (number, folder, script, study, values, keep, root, name, python) = db.query_row(
+            "SELECT j.submission_id, folder, script, study, params, keep_model, x.root, s.project, j.python
              FROM job j JOIN submission s ON s.id = j.submission_id
              LEFT JOIN submission_source x ON x.submission_id=s.id WHERE j.id = ?",
             [&job],
@@ -88,6 +90,7 @@ pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(
                     row.get(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )?;
@@ -121,8 +124,13 @@ pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(
             .into_iter()
             .map(|(key, value)| Ok((key, value.as_str().ok_or("A saved parameter is not text.")?.to_owned())))
             .collect::<Result<_>>()?;
+        let python = python.as_deref().map(serde_json::from_str).transpose()?.map(Arc::new);
+        if python.is_some() != is_script(&file) {
+            return Err(format!("{job} has inconsistent Python settings.").into());
+        }
         items.push(Item {
             file,
+            python,
             study,
             params,
             keep,
@@ -157,8 +165,9 @@ fn add(row: &mut Vec<Param>, name: &str, value: &str) -> Result<()> {
 
 pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
     if submit.files.is_empty() {
-        return Err("Name a Java script or model file.".into());
+        return Err("Name a Python or Java script or a model file.".into());
     }
+    let python = submit.python_options()?.map(Arc::new);
     let mut fixed = Vec::new();
     for (key, value) in &submit.params {
         add(&mut fixed, key, value)?;
@@ -245,6 +254,7 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
             }
             let item = |target| Item {
                 file: file.into(),
+                python: python.clone(),
                 study: submit.study.clone(),
                 params: params.clone(),
                 experiment: experiment.clone(),
@@ -264,12 +274,16 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
 }
 
 pub fn single(file: &str, params: &[Param], study: Option<String>) -> Result<Item> {
+    if is_script(file) {
+        return Err("Python jobs have no mesh to measure.".into());
+    }
     let mut row = Vec::new();
     for (key, value) in params {
         add(&mut row, key, value)?;
     }
     Ok(Item {
         file: file.into(),
+        python: None,
         params: row,
         study,
         previous: None,

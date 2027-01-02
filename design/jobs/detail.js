@@ -1,4 +1,4 @@
-/* Batch runs, parameters, controls and the solver log for the selected job. */
+/* Batch runs, parameters, controls and the log for the selected job. */
 (function () {
   "use strict";
 
@@ -157,6 +157,8 @@
     const rows = [
       ["File", job.file],
       ["Project", job.project],
+      ...(job.python ? [["Environment", job.python.environment], ["Requires", job.python.requires.join(", ")],
+        ["Inputs", job.python.inputs.join(", ")], ["Outputs", job.python.outputs.join(", ")]].filter(([, value]) => value) : []),
       ran ? ["Computer", listed([machineOf(job.machine)?.name || job.machine, plural(job.cores, "core"), job.gpu ? "GPU" : ""])]
         : ["Target computer", machineOf(job.set.machine)?.name || "Any computer"],
       ["Priority", PRIORITY[job.priority]],
@@ -181,7 +183,7 @@
         cutoff ? el("p", { class: "warn" }, cutoff) : ""),
       history.length && el("section", null, el("h4", null, "Run history"),
         el("ul", null, history.map(([label, at]) => el("li", null, label, el("small", null, moment(at)))))),
-      el("section", { class: history.length ? "" : "wide" }, el("h4", null, "Solver log"), job.log.length ? el("pre", null, job.log.join("\n")) : el("p", { class: "why" }, "Nothing yet.")),
+      el("section", { class: history.length ? "" : "wide" }, el("h4", null, "Run log"), job.log.length ? el("pre", null, job.log.join("\n")) : el("p", { class: "why" }, "Nothing yet.")),
     ]);
   }
 

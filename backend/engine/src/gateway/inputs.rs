@@ -1,4 +1,4 @@
-//! Resolve script paths only on the submitting host. Compile from the verified flat snapshot.
+//! Resolve script paths only on the submitting host. Stage from the verified flat snapshot.
 
 use super::Origin;
 use crate::{shared::Result, submission};
@@ -102,9 +102,17 @@ fn receipt(project: &str, path: &str, hash: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn capture(action: &mut Action) -> Result<Snapshot> {
-    let (files, runs) = match action {
-        Action::Submit(s) => (&mut s.files[..], s.runs.as_mut()),
-        Action::Measure(Measure::File { file, .. }) => (std::slice::from_mut(file), None),
+    let (files, runs, python) = match action {
+        Action::Submit(s) => {
+            let python = s.python_options()?;
+            (&mut s.files[..], s.runs.as_mut(), python)
+        }
+        Action::Measure(Measure::File { file, .. }) => {
+            if comsolq_shared::python::is_script(&*file) {
+                return Err("Python jobs have no mesh to measure.".into());
+            }
+            (std::slice::from_mut(file), None, None)
+        }
         _ => return Err("Expected script or model files.".into()),
     };
     let folder = tempfile::tempdir_in(connection::home())?;
@@ -115,7 +123,12 @@ pub(super) fn capture(action: &mut Action) -> Result<Snapshot> {
     for file in files {
         let path = local(Path::new(file))?;
         *file = add(&inputs, &mut sources, &path)?;
-        if let Some(class) = file.strip_suffix(".java") {
+        if let Some(options) = &python {
+            let settings = submission::inspect_python(&fs::read_to_string(inputs.join(&*file))?, file, options)?;
+            for input in settings.inputs {
+                add(&inputs, &mut sources, &submission::path_relative_to(&path, &input)?)?;
+            }
+        } else if let Some(class) = file.strip_suffix(".java") {
             for input in submission::inspect_script(&fs::read_to_string(inputs.join(&*file))?, class)?.inputs {
                 add(&inputs, &mut sources, &submission::path_relative_to(&path, &input)?)?;
             }

@@ -2,6 +2,7 @@
 
 mod collect;
 mod paths;
+pub mod python;
 mod recovery;
 pub mod remote;
 pub mod size;
@@ -16,6 +17,7 @@ use super::logs;
 use super::unix::{Identity, Run};
 #[cfg(windows)]
 use super::windows::{Identity, Run};
+use comsolq_shared::python::PythonJob;
 use comsolq_shared::queue::Param;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -35,6 +37,7 @@ pub struct Spec {
     pub group: String,
     pub number: u32,
     pub comsol: PathBuf,
+    pub python: Option<PythonJob>,
     pub class: String,
     pub script: String,
     pub kind: String,
@@ -149,9 +152,12 @@ fn arguments(class: &str, script: &str, study: Option<&str>, params: &[Param]) -
 
 impl Spec {
     fn launch(&self, requests: &mut Requests, launched: &mut bool, usage: &mut usage::Monitor) -> io::Result<Run> {
-        let args = arguments(&self.class, &self.script, self.study.as_deref(), &self.params)?;
-        let call =
-            command::Comsol::new(&self.comsol)?.batch(&self.work, &self.class, self.cores, self.java_io, &args)?;
+        let call = if let Some(job) = &self.python {
+            python::invocation(self, job)?
+        } else {
+            let args = arguments(&self.class, &self.script, self.study.as_deref(), &self.params)?;
+            command::Comsol::new(&self.comsol)?.batch(&self.work, &self.class, self.cores, self.java_io, &args)?
+        };
         let mut journal = File::create_new(self.work.join(paths::JOURNAL))?;
         let run = Run::start_with_cap(
             &call.program,
@@ -267,6 +273,9 @@ fn monitor(
 ) -> io::Result<End> {
     let mut logs = logs::Logs::new(&spec.kind);
     let mut end = End::default();
+    if process.is_none() {
+        end.exit = recovery::restore(spec)?;
+    }
     let start = Instant::now();
     let mut killed = false;
     let mut _awake = None;
@@ -296,9 +305,11 @@ fn monitor(
         // COMSOL may hold its log exclusively for a short time. A final read is mandatory.
         let mut read = || -> io::Result<bool> {
             check_folder(&spec.work)?;
-            for name in [SCRIPT_LOG, BATCH_LOG] {
-                paths::exists(&spec.work.join(name))?;
+            paths::exists(&spec.work.join(SCRIPT_LOG))?;
+            if spec.python.is_some() {
+                return logs.read_python(&spec.work, ended);
             }
+            paths::exists(&spec.work.join(BATCH_LOG))?;
             logs.read(&spec.work, ended)
         };
         let read_logs = read();
@@ -318,14 +329,17 @@ fn monitor(
                 }
                 last = percent;
             }
-            Err(e) if ended => end.error = Some(format!("Cannot read the COMSOL logs. {e}")),
+            Err(e) if ended => {
+                let runtime = if spec.python.is_some() { "Python" } else { "COMSOL" };
+                end.error = Some(format!("Cannot read the {runtime} logs. {e}"));
+            }
             Err(_) => {}
         }
         if ended {
             usage.finish(send)?;
             break;
         }
-        if requests.kill && !killed {
+        if (requests.kill || requests.stop && spec.python.is_some()) && !killed {
             if let Some(child) = &process {
                 child.terminate()?;
                 #[cfg(feature = "test-lab")]
@@ -348,7 +362,11 @@ fn monitor(
     }
     end.stopped = requests.stopped();
     if !end.stopped && end.error.is_none() {
-        end.error = logs.success(&spec.params).err();
+        end.error = if spec.python.is_some() {
+            python::failure(&logs.progress, end.exit, spec.resume.is_some())
+        } else {
+            logs.success(&spec.params).err()
+        };
         if end.error.is_none() && !send(Event::Collecting) {
             return Err(detached());
         }
@@ -454,9 +472,7 @@ fn execute(
             Some(spec.launch(&mut requests, launched, &mut usage)?)
         }
     };
-    let exit = if process.is_none() { recovery::restore(spec)? } else { None };
     let mut end = monitor(spec, process, usage, &mut requests, controls, send)?;
-    end.exit = end.exit.or(exit);
     if let Err(e) = collect::finish(spec, &inputs, &mut end, &mut requests, controls) {
         end.error = Some(format!("Cannot collect {}. {e}", spec.id));
     }

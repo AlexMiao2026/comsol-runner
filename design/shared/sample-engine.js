@@ -301,7 +301,7 @@
     if (!job.interrupted) sim.history.push({
       source: job.blocker && job.run ? "Attempt " + job.attempt : "", id: job.id, name: job.name, project: job.project, machine, machineName: machineOf(machine)?.name ?? "Unassigned",
       experiment: experimentOf(job), priority: job.priority, machineCores: machineOf(machine)?.cores, system: machineOf(machine)?.system,
-      cores: job.run?.cores ?? null, startMs: job.run ? Math.round(job.run.start * 1000) : null, endMs: Math.round(at * 1000), state, replay: false,
+      cores: job.run?.cores ?? null, startMs: job.run ? Math.round(job.run.start * 1000) : null, endMs: Math.round(at * 1000), state, replay: false, python: job.python && true,
     });
     sim.history.sort((a, b) => b.endMs - a.endMs);
     if (job.run) addFiles(job, files, at);
@@ -356,10 +356,11 @@
     const folder = folderFor(job);
     const vary = () => 0.8 + sim.random() * 0.4;
     for (const [category, name, mb] of files) if (mb > 0) put(folder, category, name, mb * vary(), job.id);
-    put(folder, "logs", "comsol.log", (0.1 + job.steps * 0.006) * vary(), job.id);
+    put(folder, "logs", job.python ? "script.log" : "comsol.log", (0.1 + job.steps * 0.006) * vary(), job.id);
     put(folder, "logs", "runner.log", 0.01, job.id);
     put(folder, "logs", "usage.csv", 0.03 * vary(), job.id);
     if (/\.java$/.test(job.file)) put(folder, "other", job.file.replace(".java", ".class"), 0.03, job.id);
+    if (job.python) return;
     if (job.state !== "done") put(folder, "other", "recovery.mph", (job.model || 60) * 0.35 * vary(), job.id);
     put(folder, "other", "status.txt", 0.001, job.id);
   }
@@ -437,8 +438,11 @@
     if (!job.run) return [];
     const finished = Math.floor(solved(job, time) * job.steps);
     const lines = [`${job.file.replace(/\.java$/, ".class")} ${job.params.map(([name, value]) => `${name}="${value}"`).join(" ")}`];
-    if (time - job.run.start < BUILD) return lines.concat("Building the geometry and the mesh");
-    lines.push(`${job.unknowns.toLocaleString("en-US")} unknowns`);
+    if (job.python) lines.push(`COMSOLQ_PROGRESS ${Math.floor(solved(job, time) * 100)} ${job.word} ${finished}`);
+    else {
+      if (time - job.run.start < BUILD) return lines.concat("Building the geometry and the mesh");
+      lines.push(`${job.unknowns.toLocaleString("en-US")} unknowns`);
+    }
     for (let n = Math.max(1, finished - 3); n <= finished; n++) lines.push(`${job.word} ${n} of ${job.steps}: ${(job.run.step * (0.96 + ((n * 37) % 9) / 100)).toFixed(1)} s`);
     if (job.state === "failed") lines.push(`Error: ${job.error}`);
     if (job.state === "done") lines.push(`Finished, ${count(job.results.length, "file")} written and checked`);
@@ -465,7 +469,8 @@
       start: at.start ?? null, end: job.endedAt, canStop: job.state === "running" || (job.state === "stopping" && Boolean(job.blocker)),
       percent: job.state === "done" ? 100 : Math.min(99, Math.floor(share * 100)),
       step: { word: job.word, done: Math.floor(share * job.steps), total: job.steps },
-      stage: !isActive(job) ? "" : job.state === "stopping" ? "Stopping" : building ? "Building the mesh" : share >= 1 ? "Checking the files" : "",
+      python: job.python,
+      stage: !isActive(job) ? "" : job.state === "stopping" ? "Stopping" : building ? (job.python ? "Starting Python" : "Building the mesh") : share >= 1 ? "Checking the files" : "",
       inUse: isActive(job) ? { memory: jobMemory(job, time), cores: run.cores * (building ? 0.2 : run.gpu ? 0.4 : 0.72) } : null,
       holds: job.state === "waiting" && job.holds?.length ? job.holds : undefined,
       why: job.why, restartAfter: job.blocker?.id, error: job.error || "",
@@ -714,8 +719,8 @@
       Object.assign(machine, Object.fromEntries(keys.map((key) => [key, command[key]])));
       if ("online" in command) setConnection(machine, command.online);
       const say = {
-        coreLimit: () => `COMSOL may use ${count(machine.coreLimit, "core")} on ${machine.name}.`,
-        memoryLimit: () => `COMSOL may use ${machine.memoryLimit} GB on ${machine.name}.`,
+        coreLimit: () => `Jobs may use ${count(machine.coreLimit, "core")} on ${machine.name}.`,
+        memoryLimit: () => `Jobs may use ${machine.memoryLimit} GB on ${machine.name}.`,
         gpuAllowed: () => `COMSOL ${machine.gpuAllowed ? "may use" : "leaves"} the GPU of ${machine.name}${machine.gpuAllowed ? "" : " alone"}.`,
         diskKeep: () => `${machine.diskKeep} GB stay free on ${machine.name}.`,
         paused: () => (machine.paused ? `${machine.name} takes no new jobs.` : `${machine.name} takes jobs again.`),
@@ -976,6 +981,19 @@
     add(Object.assign({}, IMAGES, { priority: "low", paused: true }));
   }
 
+  function pythonScene() {
+    const script = {
+      name: "Fan response fit", project: "fan-noise", agent: "Codex", file: "fit.py",
+      python: { environment: "science", requires: ["numpy"], inputs: ["response.csv"], outputs: ["fit.json"] },
+      inputs: [["response.csv", 0.1]], results: [["fit.json", 0.01]], kind: "sweep", word: "Sample", steps: 100, work: 24, peak: 2,
+    };
+    const sample = (seed) => add({ ...script, params: [["seed_id", String(seed)]], set: { machine: "mac", cores: 2, memory: 4, gpu: null } });
+    began(sample(1), "mac", 2400);
+    began(sample(2), "mac", 420);
+    sample(3).paused = true;
+    began(add(COVER), "win", 180, true);
+  }
+
   function forecastScene(offline) {
     const mac = machineOf("mac");
     mac.coreLimit = 15;
@@ -1025,7 +1043,7 @@
       begin: now, recording: { enabled: true, interval: 5 }, memoryHistory: {},
       projectCodes: { FN: "fan-noise" }, machineCodes: { win: "W", mac: "M" },
       now, wall: performance.now(), speed: showForecast ? 1 : SPEED, random: seeded(26), nextId: 139, nextOrder: 1000, undoNumber: 0, nextBatch: 0,
-      goesOn: !showForecast && scene !== "empty",
+      goesOn: !showForecast && scene !== "empty" && scene !== "python",
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,
       machines: [
         {
@@ -1041,7 +1059,8 @@
       ],
     };
     olderFolders();
-    if (showForecast) forecastScene(scene === "offline");
+    if (scene === "python") pythonScene();
+    else if (showForecast) forecastScene(scene === "offline");
     else if (scene !== "empty") afternoon();
     if (scene !== "empty") {
       for (let ago = 3600; ago > 0; ago -= ago > 1800 ? 30 : ago > 300 ? 10 : 5) recordMemory(now - ago);

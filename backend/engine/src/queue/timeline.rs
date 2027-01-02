@@ -54,7 +54,7 @@ const READ: &str = "
     WITH recent AS (
       SELECT * FROM timeline ORDER BY ended_at DESC, source, id LIMIT ? OFFSET ?
     )
-    SELECT r.id, r.ended_at, r.imported, j.name, j.state, j.priority, s.project,
+    SELECT r.id, r.ended_at, r.imported, j.name, j.script, j.state, j.priority, s.project,
            p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
            a.machine_id, m.name AS machine_name, m.cores AS machine_cores, m.system, a.cores, a.started_at,
            EXISTS(SELECT 1 FROM setting WHERE name='replay') AS replay
@@ -75,6 +75,7 @@ fn local(row: &Row, source: String, state: JobState) -> Result<RunRecord> {
         .get::<_, Option<String>>("machine_name")?
         .unwrap_or_else(|| if machine.is_empty() { UNASSIGNED.into() } else { machine.clone() });
     Ok(RunRecord {
+        python: comsolq_shared::python::is_script(row.get::<_, String>("script")?),
         experiment: crate::experiments::from_row(row)?,
         source,
         id: row.get("id")?,
@@ -96,7 +97,7 @@ fn local(row: &Row, source: String, state: JobState) -> Result<RunRecord> {
 /// Snapshot the interrupted solve before its job can be edited or assigned to another computer.
 pub fn interrupted(tx: &Transaction, attempt: i64) -> Result<()> {
     let mut query = tx.prepare_cached(
-        "SELECT j.id, j.name, j.priority, s.project, a.number, a.ended_at, a.machine_id,
+        "SELECT j.id, j.name, j.script, j.priority, s.project, a.number, a.ended_at, a.machine_id,
                 p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
                 m.name AS machine_name, m.cores AS machine_cores, m.system, a.cores, a.started_at,
                 EXISTS(SELECT 1 FROM setting WHERE name='replay') AS replay

@@ -6,7 +6,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 
-pub use manifest::{Entry, Manifest, copy_stable, manifest, validate, verify};
+pub use manifest::{Entry, Manifest, copy_stable, manifest, names, validate, verify};
 
 use crate::relay::Peer;
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -189,6 +189,20 @@ impl Transfers {
             _ => Err("Invalid transfer request.".into()),
         }
     }
+}
+
+/// Copy a sibling attempt's inputs into a fresh, private stage. As for an upload,
+/// publish only after checking each new file against the requested SHA-256.
+pub(super) fn copy_verified(source: &Path, destination: &Path, files: &Manifest) -> io::Result<()> {
+    validate(files).map_err(io::Error::other)?;
+    let source = Source::new(source, files)?;
+    let mut stage = Stage::new(destination)?;
+    while stage.cursor.index < files.len() {
+        let cursor = stage.cursor;
+        let data = source.read(cursor.index, cursor.offset)?;
+        stage.write(files, cursor, &data)?;
+    }
+    stage.commit(files)
 }
 
 /// After a disconnect the receiver's position is authoritative, including a commit whose reply was lost.

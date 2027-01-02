@@ -140,6 +140,7 @@ fn group_requests(
             job.set.machine.as_deref(),
             job.set.cores,
             job.set.memory,
+            demand.python.as_ref().map(|p| (&p.environment, &p.requires)),
             demand.minimum,
             demand.alone,
             (job.set.gpu != Some(Gpu::On)).then(|| memory(&demand.cpu)),
@@ -155,7 +156,7 @@ fn group_requests(
 pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finish> {
     let mut ends = HashMap::new();
     let mut durations = HashMap::<_, (f64, u32)>::new();
-    let mut rooms = computers(&state.machines, inputs);
+    let mut rooms = computers(&state.machines, &state.python_environments, inputs);
     let mut uncertainty = vec![Uncertainty::default(); rooms.len()];
     let mut calendar = Calendar::default();
     let mut waiting = Vec::new();

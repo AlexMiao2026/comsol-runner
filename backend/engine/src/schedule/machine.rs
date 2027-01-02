@@ -2,6 +2,7 @@ use super::resources::Resources;
 use super::{Choice, Demand, Inputs, Release, VictimRank};
 use crate::memory::{Estimate, Pressure, pressure};
 use crate::runs::worker::{Sample, size};
+use comsolq_shared::python::PythonEnvironment;
 use comsolq_shared::queue::{Gpu, Hold, HoldReason, Job, JobState, Priority};
 use comsolq_shared::settings::Machine;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,8 @@ struct Stopping {
 
 pub(super) struct Computer<'a> {
     pub machine: &'a Machine,
+    comsol: bool,
+    python: &'a [PythonEnvironment],
     candidates: Vec<Candidate>,
     stopping: HashMap<String, Stopping>,
     capacity: Resources,
@@ -49,7 +52,7 @@ impl<'a> Computer<'a> {
     pub fn probe_fits(&mut self) -> bool {
         self.count_live_use();
         let needed = Resources { gpu: 0, ..self.active };
-        self.stopping.is_empty()
+        self.comsol && self.stopping.is_empty()
             && self.closed.is_none()
             && self.capacity.shortage(Resources::default(), needed).is_none()
     }
@@ -60,15 +63,11 @@ impl<'a> Computer<'a> {
         self.closed.is_none() && self.capacity.shortage(self.active, minimum).is_none()
     }
 
-    pub fn new(machine: &'a Machine, inputs: &Inputs) -> Self {
+    pub fn new(machine: &'a Machine, inputs: &Inputs, python: &'a [PythonEnvironment]) -> Self {
         let limits = inputs.machines.get(&machine.id);
         let left = |total: u32, used: f64, limit: u32| limit.min((f64::from(total) - used.max(0.)).floor() as u32);
         let gpu = machine.gpu.as_ref().map_or(0., |card| f64::from(card.memory));
         let gpu_gb = limits.and_then(|l| l.gpu_gb).unwrap_or(gpu).min(gpu);
-        let mut closed = machine.hold();
-        if closed.is_none() && machine.comsol.is_empty() && !inputs.replay {
-            closed = Some(HoldReason::NoComsol);
-        }
         let mut computer = Self {
             machine,
             candidates: Vec::new(),
@@ -82,7 +81,9 @@ impl<'a> Computer<'a> {
             active: Resources::default(),
             measured_gb: 0.,
             gpu_gb,
-            closed,
+            closed: machine.hold(),
+            comsol: inputs.replay || !machine.comsol.is_empty(),
+            python,
             gpu_job: None,
             experiments: HashSet::new(),
             pinned: HashSet::new(),
@@ -210,13 +211,17 @@ impl<'a> Computer<'a> {
         preempt: bool,
     ) -> Result<Choice, [Option<HoldReason>; 2]> {
         let booked = job.experiment.as_ref().is_some_and(|e| self.experiments.contains(&e.id));
-        if let Some(reason) = self.closed.or(booked.then_some(HoldReason::ExperimentBusy)) {
-            let mut failures = [None; 2];
+        let runtime = || match &demand.python {
+            Some(request) => request.check_on(self.python).err().map(|detail| HoldReason::Python { detail }),
+            None => (!self.comsol).then_some(HoldReason::NoComsol),
+        };
+        if let Some(reason) = self.closed.clone().or_else(runtime).or(booked.then_some(HoldReason::ExperimentBusy)) {
+            let mut failures = [None, None];
             failures[usize::from(job.set.gpu == Some(Gpu::On))] = Some(reason);
             return Err(failures);
         }
         let mut best: Option<Choice> = None;
-        let mut failures = [None; 2];
+        let mut failures = [None, None];
         for gpu in [true, false] {
             if gpu && (job.set.gpu == Some(Gpu::Off) || (!job.can_use_gpu && job.set.gpu.is_none()))
                 || !gpu && job.set.gpu == Some(Gpu::On)
@@ -245,7 +250,7 @@ impl<'a> Computer<'a> {
 
     fn option(&self, index: usize, job: &Job, demand: &Demand, gpu: bool, preempt: bool) -> Result<Choice, HoldReason> {
         if gpu {
-            if !job.can_use_gpu || self.machine.gpu.is_none() {
+            if demand.python.is_some() || !job.can_use_gpu || self.machine.gpu.is_none() {
                 return Err(HoldReason::GpuUnavailable);
             }
             if !self.machine.gpu_allowed {
@@ -269,7 +274,7 @@ impl<'a> Computer<'a> {
         let estimate = demand.estimate(gpu);
         let limit = self.machine.memory_limit.min(self.machine.memory);
         let (memory, source, limited) = booking(job, demand, estimate, limit);
-        let (preferred, serial) = cores(job, self.machine, gpu);
+        let (preferred, serial) = if demand.python.is_some() { (1, 1.) } else { cores(job, self.machine, gpu) };
         let most = job.set.cores.unwrap_or(preferred.min(self.capacity.cores));
         let least = job.set.cores.unwrap_or(1);
         let mut need = Resources {
@@ -314,7 +319,15 @@ impl<'a> Computer<'a> {
         let full = estimate.seconds.filter(|s| *s > 0. && s.is_finite()).unwrap_or(600.);
         let uses_pinned_host =
             job.set.machine.is_none() && job.experiment.as_ref().is_some_and(|e| self.pinned.contains(&e.id));
+        // At equal predicted duration, spread Python jobs over the hosts with room for the most copies.
+        let python_slots = if demand.python.is_some() {
+            let free = self.capacity.minus(occupied);
+            (free.cores / need.cores).min(free.memory / memory).min((free.commit / need.commit) as u32)
+        } else {
+            0
+        };
         Ok(Choice {
+            python_slots,
             computer: index,
             seconds: full * (cost(need.cores) / cost(most)),
             need,

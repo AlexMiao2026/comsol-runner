@@ -1,23 +1,28 @@
-# Running COMSOL: guide for AI agents
+# Running COMSOL and Python jobs
 
 Use `comsolq` inside the project on the queue computer or a connected helper. One engine
 owns the queue and checks the files. Closing the window leaves jobs running.
 
 ```text
-project -> submit -> queue -> COMSOL on the selected computer
+project -> submit -> queue -> COMSOL or Python on the selected computer
 project <- fetch  <- queue <- results and logs
 ```
 
 [Windows checks](../testing.md) cover real local CPU, GPU and model runs and a controlled engine
-restart. Two local engines with simulated solves exercise the helper link. Live SSH, Mac solves,
-login and external notifications still need verification.
+restart. Two local engines with simulated solves exercise the helper link. Real remote COMSOL
+solves, login and external notifications still need verification.
+
+**For Python**, read the [job guide](python.md) or run `comsolq help python`. Check the available
+environments with `comsolq python --json`. Run only trusted code. Keep an optimizer's state outside
+the runner. Save a unique `--request-id` before submitting and the returned J numbers afterwards.
+Use [watch](cli-api.md#watch) and fetch each completed member as it finishes.
 
 **Ask before running COMSOL on another computer.** Check `comsolq machine` first. If only local
 work is approved, submit on the queue computer and pin the solve with `--machine NAME` using its
 own name. On a helper even a preview can send inputs to the queue computer for COMSOL checks.
 The four steps below assume a single computer or permission for all eligible computers.
 
-## The four steps
+## The four steps for COMSOL
 
 1. Write a [script](script.md) using [TipSweep.java](TipSweep.java) or choose a
    [model file](script.md#a-model-file-instead-of-a-script).
@@ -36,7 +41,7 @@ share the same experiment, even on the same computer.
 ## Working from a helper
 
 Run the same four commands from the helper project. The helper sends the script or model,
-`//RUN in` files and any `--runs` CSV to the queue. The queue computer checks the inputs and
+declared input files and any `--runs` CSV to the queue. The queue computer checks the inputs and
 handles file measurements. The solver can run on either computer. A relative `fetch --to`
 path is on the computer where you type the command.
 
@@ -58,7 +63,7 @@ change. There is no second queue on the helper.
    `move --first` for work the owner is waiting for. [`cutoff`](commands.md#priorities) can interrupt
    other runs. They lose their progress and restart from scratch.
 5. **Wait for changes.** Use `wait` instead of calling `show` or `list` in a loop.
-6. **Only `done` counts.** COMSOL also ends without an error when a result is missing. What a failed
+6. **Only `done` counts.** A process can exit successfully when a result is missing. What a failed
    or stopped job leaves behind is unfinished. Say so wherever you use it.
 7. **Leave alone what is not yours:** jobs of other projects, settings, and pauses of the queue or of a
    computer. `--any` is for when the owner asks for it. Your own waiting jobs you may pause and resume.

@@ -121,6 +121,8 @@ fn replay_queued_inputs_survive_edits_before_preparation_or_transfer() -> Result
         fs::write(&csv, "length\n20\n40\n")?;
         let action = Action::Submit(Submit {
             experiment: None,
+            python: None,
+            request_id: None,
             files: vec![file.display().to_string()],
             runs: Some(csv.display().to_string()),
             name: None,
@@ -192,6 +194,8 @@ fn replay_submit_from_helper_and_restore_only_matching_sources() -> Result<()> {
     fs::write(&csv, "length\n20\n40\n")?;
     let submit = Action::Submit(Submit {
         experiment: None,
+        python: None,
+        request_id: None,
         files: vec![file.display().to_string()],
         runs: Some(csv.display().to_string()),
         name: None,

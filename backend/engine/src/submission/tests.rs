@@ -2,15 +2,18 @@ use super::*;
 use crate::shared::example;
 use comsolq_engine::runs::command::{replay_home, required_replay_home};
 use comsolq_shared::experiment::ExperimentSpec;
+use comsolq_shared::python::{PythonEnvironment, PythonJob};
 use comsolq_shared::work::{Changes, Choice, Context, Submit, Tell};
 use serde_json::json;
 use std::{fs, path::Path};
 
 const SAMPLE: &str = include_str!("../../../../docs/agents/TipSweep.java");
 
-fn submit(file: &Path) -> Submit {
+pub(super) fn submit(file: &Path) -> Submit {
     Submit {
         experiment: None,
+        python: None,
+        request_id: None,
         files: vec![file.display().to_string()],
         params: vec![("length".into(), "20[mm]".into())],
         each: vec![],
@@ -156,7 +159,7 @@ fn standard_measurement() -> Result<()> {
 
 const AUTHOR: history::By<'_> = history::By { who: "owner", command: None };
 
-fn perform(db: &mut Connection, machine: &Machine, request: &work::Request) -> Result<work::Report> {
+pub(super) fn perform(db: &mut Connection, machine: &Machine, request: &work::Request) -> Result<work::Report> {
     if matches!(request.action, Action::Measure(Measure::File { .. })) {
         let probe = measure::Probe::check(request, machine)?;
         if let Some(report) = probe.cached(db, request.context.dry_run)? {
@@ -509,5 +512,113 @@ fn replay_size_only() -> Result<()> {
     assert_eq!(cached.data["measurement"], "history");
     assert_eq!(cached.data["unknowns"], 3402);
     assert_eq!(fs::read_dir(&jobs)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn python_header_and_cli_share_one_portable_input_contract() -> Result<()> {
+    let options = PythonJob {
+        environment: "science".into(),
+        requires: vec!["NumPy".into()],
+        inputs: vec!["shape.csv".into()],
+        outputs: vec!["result*.json".into()],
+    };
+    let source = "\u{feff}#!/usr/bin/env python3\n#RUN requires scipy,numpy\n#RUN in helper.py shape.csv\n\
+                  #RUN out image.png\ntext = '''\n#RUN in secret.txt\n'''";
+    let settings = check::python(source, "fan.py", &options)?;
+    settings.validate(&[("seed_id".into(), "007".into())], false)?;
+    assert!(settings.validate(&[], true).is_err());
+    let job = settings.python.as_ref().unwrap();
+    assert_eq!(job.inputs, ["helper.py", "shape.csv"]);
+    assert_eq!(job.outputs, ["image.png", "result*.json"]);
+    assert_eq!(job.requires, ["numpy", "scipy"]);
+    assert_eq!(check::python(source, "fan.py", job)?.python.as_ref(), Some(job));
+    assert!(check::python("", "fan.py", &PythonJob::default()).is_err());
+    assert!(check::python("", "-c.py", &options).is_err());
+    for line in [
+        "#RUN in ../x", "#RUN in a/b", "#RUN in C:x", "#RUN in a\\b", "#RUN in FAN.py",
+        "#RUN in AUX.csv", "#RUN in .process.json", "#RUN in DATA.csv data.csv", "#RUN in *.csv",
+        "#RUN in e\u{301}.txt \u{e9}.txt", "#RUN out SHAPE.csv", "#RUN out ../x", "#RUN out [",
+        "#RUN requires --upgrade", "#RUN in", "#RUN pip install", "#RUN out runner.log",
+    ] {
+        assert!(check::python(line, "fan.py", &options).is_err(), "{line}");
+    }
+    let mut state = State::default();
+    let mut env = PythonEnvironment { name: "science".into(), ..Default::default() };
+    env.packages.insert("numpy".into(), "2".into());
+    state.python_environments.insert("win".into(), vec![env.clone()]);
+    assert!(check::target(&settings, None, &state).unwrap_err().to_string().contains("scipy"));
+    env.packages.insert("scipy".into(), "1".into());
+    state.python_environments.insert("mac".into(), vec![env]);
+    check::target(&settings, None, &state)?;
+    check::target(&settings, Some("mac"), &state)?;
+    assert!(check::target(&settings, Some("win"), &state).is_err());
+    assert!(check::target(&settings, Some("unknown"), &state).is_err());
+    Ok(())
+}
+
+#[test]
+fn python_sweeps_preserve_seed_strings_and_reject_comsol_options() -> Result<()> {
+    let mut s = submit(Path::new("fan.py"));
+    s.each = vec![("seed_id".into(), vec!["0007".into(), "11".into()])];
+    let rows = batch::expand(&s)?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].params[1].1, "0007");
+    assert_eq!(rows[1].python.as_deref(), Some(&PythonJob::default()));
+    assert!(batch::single("fan.py", &[], None).is_err());
+    s.study = Some("std1".into());
+    assert!(batch::expand(&s).is_err());
+    s.study = None;
+    s.change.keep_model = Some(true);
+    assert!(batch::expand(&s).is_err());
+    s.change.keep_model = None;
+    s.files.push("Tip.java".into());
+    assert!(batch::expand(&s).is_err());
+    s.files.remove(0);
+    s.python = Some(Box::default());
+    assert!(batch::expand(&s).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs a private replay home; run by host regression"]
+fn replay_python_reruns_freeze_inputs_and_ignore_the_comsol_version() -> Result<()> {
+    let home = required_replay_home()?;
+    let temp = tempfile::tempdir_in(home)?;
+    let project = temp.path().canonicalize()?;
+    let script = project.join("fan.py");
+    fs::write(&script, "#RUN in helper.py\n#RUN out result.json\nimport helper\n")?;
+    let helper = project.join("helper.py");
+    fs::write(&helper, "value = 1")?;
+    let jobs = project.join("jobs");
+    let mut machine = local(&jobs);
+    let mut db = example::database();
+    let mut s = submit(&script);
+    s.params = vec![("seed_id".into(), "007".into())];
+    s.python = Some(Box::new(PythonJob { environment: "science".into(), ..Default::default() }));
+    let context = Context { project: project.display().to_string(), ..Context::owner() };
+    let request = |s: &Submit| work::Request { context: context.clone(), action: Action::Submit(s.clone()) };
+    assert_eq!(perform(&mut db, &machine, &request(&s))?.data["id"], "J3");
+    machine.version = "different".into();
+    assert_eq!(perform(&mut db, &machine, &request(&s))?.data["duplicates"], json!(["J3"]));
+    assert!(measure::Probe::waiting(&db, "J3").is_err());
+    s.python.as_mut().unwrap().environment = "other".into();
+    assert_eq!(perform(&mut db, &machine, &request(&s))?.data["id"], "J4");
+    s.python.as_mut().unwrap().environment = "science".into();
+    fs::write(&helper, "value = 2")?;
+    assert_eq!(perform(&mut db, &machine, &request(&s))?.data["id"], "J5");
+    let again = work::Request {
+        context,
+        action: Action::Again { jobs: vec!["J3".into()], change: Default::default() },
+    };
+    assert_eq!(perform(&mut db, &machine, &again)?.data["id"], "J6");
+    assert_eq!(fs::read_to_string(jobs.join("J6/original/helper.py"))?, "value = 1");
+    assert_eq!(fs::read_dir(jobs.join("J6/other"))?.count(), 0);
+    assert!(db.query_row(
+        "SELECT j.python=k.python AND j.fingerprint=k.fingerprint AND json_extract(j.params,'$.seed_id')='007'
+         AND json_extract(j.python,'$.environment')='science' AND i.class='fan.py' AND i.java_io=0
+         FROM job j JOIN job k ON k.id=j.again_of JOIN job_input i ON i.job_id=j.id WHERE j.id='J6'",
+        [], |r| r.get::<_, bool>(0),
+    )?);
     Ok(())
 }

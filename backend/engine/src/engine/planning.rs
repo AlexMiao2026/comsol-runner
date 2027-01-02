@@ -8,6 +8,7 @@ use comsolq_engine::runs::command::replay_home;
 pub(super) use comsolq_engine::schedule::plan_checked as plan;
 use comsolq_engine::schedule::{Demand, Inputs};
 use comsolq_shared::State;
+use comsolq_shared::python::{PythonJob, is_script};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,8 @@ pub(crate) fn preview(
     let mut copy = State {
         jobs: queue.jobs,
         machines: state.machines.clone(),
+        python_environments: state.python_environments.clone(),
+        python_version: state.python_version,
         paused: queue.paused,
         now: seconds(now()),
         ..State::default()
@@ -80,6 +83,7 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
         "SELECT j.submission_id,j.script,max(coalesce(j.unknowns,m.unknowns))
          FROM mesh_endpoints e JOIN job j ON j.id=e.id
          LEFT JOIN mesh m ON j.fingerprint=m.fingerprint
+         WHERE j.python IS NULL
          GROUP BY j.submission_id,j.script
          HAVING count(coalesce(j.unknowns,m.unknowns))=count(*)",
     )?;
@@ -87,7 +91,7 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     while let Some(r) = rows.next()? {
         sizes.insert((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, i64>(2)?);
     }
-    let mut history = HashMap::<String, Vec<Observation>>::new();
+    let mut history = HashMap::<(String, bool), Vec<Observation>>::new();
     let mut candidates = Vec::new();
     let mut jobs = db.prepare_cached(
         "SELECT j.id, j.kind, coalesce(j.unknowns,m.unknowns), i.min_memory_mb,
@@ -97,7 +101,7 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
                 ),j.submission_id,j.script,j.fingerprint IN (SELECT fingerprint FROM live_mesh),
                 s.submitted_at,j.run,EXISTS (
                     SELECT 1 FROM attempt a WHERE a.job_id=j.id AND a.ended_at IS NULL AND a.stage IN ('collect','check')
-                ),j.setup,CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END
+                ),j.setup,CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END,j.python
          FROM job j JOIN submission s ON j.submission_id=s.id JOIN job_input i ON i.job_id = j.id LEFT JOIN mesh m ON j.fingerprint=m.fingerprint
          WHERE j.ended_at IS NULL AND (j.latest = 1 OR j.state IN ('running', 'stopping'))",
     )?;
@@ -105,24 +109,37 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let kind: String = row.get(1)?;
-        let unknowns = row.get::<_, Option<i64>>(2)?.max(sizes.get(&(row.get(5)?, row.get(6)?)).copied());
-        // Share one ordered set of observations per study kind for this transaction only.
-        let observations = match history.entry(kind.clone()) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(observations(db, &kind)?),
-        };
         let setup = row.get_ref(11)?.as_str()?;
         let submission = row.get(5)?;
         let script = row.get_ref(6)?.as_str()?;
+        let python = row.get::<_, Option<String>>(13)?.as_deref().map(serde_json::from_str::<PythonJob>).transpose()?;
+        if python.is_some() != is_script(script) {
+            return Err(format!("{id} has inconsistent Python settings for {script}.").into());
+        }
+        let unknowns = if python.is_some() {
+            None
+        } else {
+            row.get::<_, Option<i64>>(2)?.max(sizes.get(&(submission, script.to_owned())).copied())
+        };
+        // Python and COMSOL share the sweep kind but never share measurements.
+        let observations = match history.entry((kind.clone(), python.is_some())) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(observations(db, &kind, python.is_some())?),
+        };
         candidates.clear();
         candidates.extend(observations.iter().filter_map(|o| o.matching(setup, submission, script, unknowns)));
         let unknowns = unknowns.map(|n| n as u64);
         let mut demand = Demand {
-            cpu: memory::estimate(&kind, unknowns, false, &candidates),
-            gpu: memory::estimate(&kind, unknowns, true, &candidates),
+            cpu: if python.is_some() && candidates.is_empty() {
+                memory::Estimate { gb: 1, source: "for the first Python run".into(), ..Default::default() }
+            } else {
+                memory::estimate(&kind, unknowns, false, &candidates)
+            },
+            gpu: if python.is_some() { Default::default() } else { memory::estimate(&kind, unknowns, true, &candidates) },
             minimum: row.get::<_, Option<u32>>(3)?.unwrap_or_default().div_ceil(1024),
             replacing_active: row.get(4)?,
-            measuring: row.get(7)?,
+            measuring: python.is_none() && row.get(7)?,
+            python,
             submitted: (row.get(8)?, row.get(5)?, row.get(9)?),
             collecting: row.get(10)?,
             ..Demand::default()
@@ -165,16 +182,16 @@ impl Observation {
     }
 }
 
-fn observations(db: &Connection, kind: &str) -> Result<Vec<Observation>> {
+fn observations(db: &Connection, kind: &str, python: bool) -> Result<Vec<Observation>> {
     let mut query = db.prepare_cached(
         "SELECT j.setup, j.submission_id, j.script, j.unknowns,
                 a.gpu, a.peak_memory_mb, coalesce(a.peak_reserved_mb, 0), coalesce(a.peak_gpu_memory_mb, 0),
                 (a.ended_at - a.started_at) / 1000.0 - a.frozen_s
          FROM job j JOIN attempt a ON a.job_id = j.id
-         WHERE j.state='done' AND j.kind=? AND a.purpose='solve' AND a.ended_at IS NOT NULL
+         WHERE j.state='done' AND j.kind=? AND (j.python IS NOT NULL)=? AND a.purpose='solve' AND a.ended_at IS NOT NULL
             AND a.requeued_why IS NULL AND a.peak_memory_mb > 0 ORDER BY j.id, a.id",
     )?;
-    let rows = query.query_map([kind], |row| {
+    let rows = query.query_map(params![kind, python], |row| {
         Ok(Observation {
             setup: row.get(0)?,
             submission: row.get(1)?,
@@ -288,7 +305,7 @@ pub(super) fn oversized(db: &mut Connection, state: &State, inputs: &Inputs) -> 
             observed_mb: u64::try_from(observed)?,
             limit_gb: limit,
         };
-        let msg = failure.message();
+        let msg = failure.message_for(demand.python.is_some());
         tx.execute(
             "UPDATE job SET state='failed',ended_at=?,error_title=?,error_detail=? WHERE id=? AND state='waiting'",
             params![now(), msg, failure.detail(None)?, job.id],

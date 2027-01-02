@@ -77,3 +77,4 @@ include!("tests/removal.rs");
 include!("tests/notifications.rs");
 include!("tests/replacements.rs");
 include!("tests/logs.rs");
+include!("tests/python.rs");

@@ -65,7 +65,7 @@
       // Crop only after assigning every slot, including those above the new limit.
       if (!pieces.some(band => band.top < (lane.coreLimit ?? Infinity))) continue;
       const times = `${time(start, true)} – ${running && !job.lastSeen ? "now" : time(end, true)}`;
-      const about = [panel.jobHint(job), job.name, job.project, job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
+      const about = [panel.jobHint(job), job.name, job.project, panel.runtime(job), job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
         "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start, end)].filter(Boolean).join(" · ");
       if (!show(job)) continue;
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;

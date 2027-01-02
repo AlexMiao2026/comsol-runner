@@ -126,10 +126,10 @@ fn results(spec: &Spec, inputs: &BTreeSet<String>, end: &mut End) -> io::Result<
         }
         let path = spec.work.join(&name);
         let size = open_regular(&path)?.metadata()?.len();
-        if !declared && !export(&name) || size == 0 && !(declared && check) {
+        if !declared && (spec.python.is_some() || !export(&name)) || size == 0 && !(declared && check) {
             continue;
         }
-        let problem = if declared && check { outputs::check(&path, &name).err() } else { None };
+        let problem = if declared && check { outputs::check(&path, &name, spec.python.is_none()).err() } else { None };
         transfer(spec, end, &name, "results", &name, problem)?;
     }
     if check {
@@ -209,12 +209,19 @@ pub(super) fn finish(
     requests.receive(controls)?;
     end.stopped |= requests.stopped();
     // Leave incomplete exports in their attempt folder. A retry needs the same result names.
-    if !requests.kill && end.error.as_deref().and_then(super::logs::memory_failure).is_none() {
+    let collect_results = if spec.python.is_some() {
+        !end.stopped && end.error.is_none()
+    } else {
+        !requests.kill && end.error.as_deref().and_then(super::logs::memory_failure).is_none()
+    };
+    if collect_results {
         results(spec, inputs, end)?;
     }
     requests.receive(controls)?;
     end.stopped |= requests.stopped();
-    model(spec, end, requests)?;
+    if spec.python.is_none() {
+        model(spec, end, requests)?;
+    }
     let runner_path = spec.work.join(RUNNER);
     let mut runner = paths::open_checked(&runner_path, true)?;
     let result = if end.stopped { "Stopped." } else { end.error.as_deref().unwrap_or("All listed results passed.") };

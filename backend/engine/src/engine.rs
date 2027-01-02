@@ -50,6 +50,7 @@ impl Changes {
 pub struct Engine {
     db: Connection,
     computer: Computer,
+    python: settings::python::Inventory,
     recorder: telemetry::Recorder,
     journal: queue::watch::Journal,
     state: State,
@@ -101,11 +102,13 @@ impl Engine {
     fn load(db: Connection, computer: Computer) -> Result<Self> {
         execution::manifest::register(&db)?;
         files::track(&db)?;
-        let mut state = State { experiment_version: 1, folders: files::read(&db)?, ..State::default() };
+        let mut state =
+            State { experiment_version: 1, python_version: 1, folders: files::read(&db)?, ..State::default() };
         let recorder = telemetry::Recorder::load(&db, &mut state, now())?;
         let mut engine = Self {
             db,
             computer,
+            python: settings::python::Inventory::default(),
             recorder,
             journal: queue::watch::Journal::default(),
             state,
@@ -487,6 +490,9 @@ impl Engine {
                 hub.drain(&self.db, &mut self.state.machines)?;
             }
             self.workers.account(&mut self.state, &mut self.inputs, &self.computer);
+            if let Some(hub) = &self.hub {
+                self.python.refresh(&mut self.state, |id| hub.python_environments(id));
+            }
             self.recorder.observe(&mut self.state);
             self.plan_with_sizing();
             let recorded = self.journal.record(&mut self.db, &self.state)?;

@@ -69,6 +69,7 @@
     const progress = job.stage || (isActive(job) && job.step && `${job.step.word} ${job.step.done} of ${job.step.total}`);
     const fields = [
       ["File", files || job.label || job.name],
+      ["Runtime", panel.runtime(job)],
       ["Peak RAM", Number.isFinite(job.peakRam) ? panel.gb(job.peakRam) : "—"],
       ["Live RAM", job.inUse && panel.gb(job.inUse.memory)],
       ["Progress", progress],
@@ -135,7 +136,7 @@
         setText(number, panel.displayId(entry));
         setText(title, entry.name);
         const files = [...new Set(jobs.map((j) => j.file).filter(Boolean))];
-        opener.title = [entry.name, ...files, entry.project, entry.agent].filter(Boolean).join(" · ");
+        opener.title = [entry.name, panel.runtime(entry), ...files, entry.project, entry.agent].filter(Boolean).join(" · ");
         opener.setAttribute("aria-expanded", String(isOpen));
         opener.setAttribute("aria-label", "Preview " + entry.name);
         inspect.setAttribute("aria-label", "Open " + entry.name + " in Jobs");

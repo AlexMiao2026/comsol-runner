@@ -13,10 +13,11 @@ pub use forecast::forecast;
 
 use crate::memory::Estimate;
 use comsolq_shared::State;
+use comsolq_shared::python::{PythonEnvironment, PythonJob};
 use comsolq_shared::queue::{Candidate, Hold, Job, Priority};
 use machine::Computer;
 use resources::Resources;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Inputs {
@@ -38,6 +39,7 @@ pub struct Demand {
     /// Submission time, submission number and batch member, independent of queue edits and retries.
     pub submitted: (i64, i64, i64),
     pub collecting: bool,
+    pub python: Option<PythonJob>,
     pub cpu: Estimate,
     pub gpu: Estimate,
     /// A script's minimum in GB.
@@ -107,6 +109,7 @@ struct Choice {
     source: machine::Booking,
     limited: bool,
     uses_pinned_host: bool,
+    python_slots: u32,
     release: Release,
 }
 
@@ -126,7 +129,7 @@ impl Choice {
         } else if self.limited && self.need.memory != other.need.memory {
             self.need.memory > other.need.memory
         } else {
-            self.seconds < other.seconds
+            self.seconds < other.seconds || (self.seconds == other.seconds && self.python_slots > other.python_slots)
         }
     }
 }
@@ -137,7 +140,7 @@ pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     if state.paused {
         return false;
     }
-    let mut computer = Computer::new(machine, inputs);
+    let mut computer = Computer::new(machine, inputs, &[]);
     for job in state.jobs.iter().filter(|j| j.is_active() && j.machine.as_ref() == Some(&machine.id)) {
         let default = Demand::default();
         let estimate = inputs.jobs.get(&job.id).unwrap_or(&default).estimate(job.gpu);
@@ -157,11 +160,15 @@ pub fn plan_with(state: &mut State, inputs: &Inputs) -> Decisions {
     plan(state, inputs, Some(&Demand::default()))
 }
 
-fn computers<'a>(machines: &'a [comsolq_shared::settings::Machine], inputs: &Inputs) -> Vec<Computer<'a>> {
+fn computers<'a>(
+    machines: &'a [comsolq_shared::settings::Machine],
+    environments: &'a BTreeMap<String, Vec<PythonEnvironment>>,
+    inputs: &Inputs,
+) -> Vec<Computer<'a>> {
     machines
         .iter()
         .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
-        .map(|m| Computer::new(m, inputs))
+        .map(|m| Computer::new(m, inputs, environments.get(&m.id).map_or(&[], Vec::as_slice)))
         .collect()
 }
 
@@ -197,7 +204,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         return Decisions::default();
     }
     let now = state.now;
-    let mut live = computers(&state.machines, inputs);
+    let mut live = computers(&state.machines, &state.python_environments, inputs);
     let mut waiting = Vec::new();
     for job in &mut state.jobs {
         job.holds.clear();
@@ -224,7 +231,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
         return Decisions::default();
     }
     waiting.sort_by_key(|(job, _)| (job.priority, job.order));
-    next_up(&waiting, computers(&state.machines, inputs), &mut state.next_up);
+    next_up(&waiting, computers(&state.machines, &state.python_environments, inputs), &mut state.next_up);
     for computer in &mut live {
         computer.reserve_probes(inputs.probes, &inputs.mesh_usage);
         computer.count_live_use();

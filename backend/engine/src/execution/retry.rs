@@ -16,7 +16,7 @@ pub(super) enum Outcome {
     Done,
 }
 
-pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End) -> Result<Outcome> {
+pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -> Result<Outcome> {
     let mut statement = tx.prepare_cached(
         "SELECT j.state,j.latest,j.asked_gpu,a.gpu,a.memory_mb,a.memory_most_mb,
                 (SELECT max(memory_limit_mb) FROM machine m WHERE m.removed_at IS NULL
@@ -94,18 +94,22 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End) -> Result<Outco
             if starts < 3 && memory::after_out_of_memory(booked, r.get(10)?).is_some_and(|n| n <= limit) {
                 return Ok(Outcome::Retry("out of memory"));
             }
-            Ok(Outcome::Failed(format!("{error} Try a coarser mesh, symmetry or an iterative solver.")))
+            Ok(Outcome::Failed(if python {
+                error.into()
+            } else {
+                format!("{error} Try a coarser mesh, symmetry or an iterative solver.")
+            }))
         }
         _ => Ok(Outcome::Failed(error.into())),
     }
 }
 
 pub(super) fn machine_failure(tx: &Transaction, attempt: i64, job: &str) -> Result<()> {
-    // Look only at the last three completed solves. An owner resume starts a new streak.
+    // Python failures say nothing about COMSOL. An owner resume starts a new streak.
     let streak: bool = tx.query_row(
         "WITH last AS (
             SELECT j.script,j.state,a.id FROM attempt a JOIN job j ON a.job_id=j.id
-            WHERE a.machine_id=(SELECT machine_id FROM attempt WHERE id=?)
+            WHERE j.python IS NULL AND a.machine_id=(SELECT machine_id FROM attempt WHERE id=?)
               AND a.ended_at IS NOT NULL AND a.purpose='solve' AND a.requeued_why IS NULL
               AND a.id>coalesce((SELECT cast(value AS INTEGER) FROM setting WHERE name='resumed:'||a.machine_id),0)
             ORDER BY a.ended_at DESC,a.id DESC LIMIT 3

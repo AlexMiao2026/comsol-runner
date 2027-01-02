@@ -149,7 +149,7 @@ function RunFacts({ archive, job, facts: { title, params, run, remark, log, even
                 <ul>{events.map((line, i) => <li key={i}>{line}</li>)}</ul>
               </section>
             )}
-            {activity !== "History" && <SolverLog log={log} />}
+            {activity !== "History" && <RunLog log={log} />}
           </div>
         </>
       )}
@@ -157,7 +157,7 @@ function RunFacts({ archive, job, facts: { title, params, run, remark, log, even
   );
 }
 
-function SolverLog({ log }: { log: string }) {
+function RunLog({ log }: { log: string }) {
   const logBox = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => {
@@ -166,7 +166,7 @@ function SolverLog({ log }: { log: string }) {
   return (
     <section>
       <div className="detail-title">
-        <h4>Solver log</h4>
+        <h4>Run log</h4>
         <button className="small plain" type="button" onClick={() => act("refreshLog")}>Refresh log</button>
       </div>
       {log ? (

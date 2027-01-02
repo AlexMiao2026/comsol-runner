@@ -119,7 +119,8 @@ engine: `node design/export-example.mjs` renews it.
 
 ## What works
 
-The command and both windows use the same queue. A submitted script or model follows this path.
+The command and both windows use the same queue. A Java script, model or [Python script](docs/agents/python.md)
+follows this path. The [architecture audit](docs/python-jobs.md) traces the shared code and runtime choices.
 
 ```text
  submit --> submission --> schedule --> execution --> runs/worker
@@ -129,9 +130,9 @@ The command and both windows use the same queue. A submitted script or model fol
  fetch <-------------- job folders <---- checked outputs
 ```
 
-1. `submission/` checks inputs, expands a batch and saves originals. `memory/` supplies estimates.
+1. `submission/` checks inputs, expands a batch and saves originals. `memory/` supplies COMSOL estimates.
    `schedule/` plans starts using limits and available resources.
-2. `execution/` records the attempt before launch. `runs/` builds COMSOL commands, controls processes,
+2. `execution/` records the attempt before launch. `runs/` builds COMSOL or Python commands, controls processes,
    reads logs and checks outputs. On Windows, recovery checks process ID, creation time and membership
    in the named Windows job. The [queue restart test](docs/testing.md#windows-queue-with-local-comsol)
    exercises this path. The older [probe](docs/testing.md#windows-engine-restart) bypasses the queue.

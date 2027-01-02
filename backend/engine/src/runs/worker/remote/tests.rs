@@ -19,6 +19,80 @@ fn job(dir: &Path, batch: bool, scenario: &str) -> Result<Spec> {
     Ok(spec)
 }
 
+pub(super) fn python_job(dir: &Path) -> Result<Spec> {
+    let mut spec = job(dir, true, "")?;
+    spec.script = "fan-noise.py".into();
+    spec.class.clone_from(&spec.script);
+    spec.gpu_able = false;
+    spec.patterns = vec!["*.csv".into(), "data.npz".into()];
+    spec.python = Some(comsolq_shared::python::PythonJob {
+        inputs: vec!["input.csv".into()],
+        outputs: spec.patterns.clone(),
+        ..Default::default()
+    });
+    fs::write(spec.folder.join("original").join(&spec.script), "print('ready')")?;
+    Ok(spec)
+}
+
+#[test]
+fn python_stages_only_declared_inputs_and_checks_new_results_and_logs() -> Result {
+    let root = tempfile::tempdir_in(command::replay_home()?.unwrap_or_else(std::env::temp_dir))?;
+    let spec = python_job(root.path())?;
+    let mut order = Order::from_spec(&spec)?;
+    assert_eq!(order.inputs.len(), 2);
+    assert!(order.inputs.iter().all(|file| file.path.starts_with("original/")));
+    let local = |order: &Order| order.local(root.path(), Path::new(""));
+    assert_eq!(local(&order)?.python, spec.python);
+    order.class = "Tip.class".into();
+    assert!(local(&order).is_err());
+    order.class.clone_from(&spec.script);
+    order.inputs.pop();
+    assert!(local(&order).is_err());
+
+    fs::create_dir(&spec.work)?;
+    let inputs = spec.inputs()?;
+    assert!(!spec.work.join("Tip.class").exists());
+    assert!(!spec.work.join("Tip.java").exists());
+    fs::write(spec.work.join("input.csv"), "modified")?;
+    fs::write(spec.work.join("labels.csv"), "low,high")?;
+    fs::write(spec.work.join("data.npz"), [0, 1, 2])?;
+    fs::write(spec.work.join("extra.txt"), "extra")?;
+    fs::write(spec.work.join(command::SCRIPT_LOG), "ready")?;
+    let mut end = End { exit: Some(0), ..End::default() };
+    let (_tx, rx) = channel();
+    worker::collect::finish(&spec, &inputs, &mut end, &mut worker::Requests::default(), &rx)?;
+    assert!(end.error.is_none(), "{end:?}");
+    assert_eq!(end.files.iter().filter(|f| f.category == "results").count(), 2);
+    assert_eq!(fs::read(spec.category("results").join("data.npz"))?, [0, 1, 2]);
+    assert_eq!(fs::read_to_string(spec.folder.join("original").join("input.csv"))?, "999");
+    assert_eq!(fs::read_to_string(spec.category("logs").join(command::SCRIPT_LOG))?, "ready");
+    assert!(fs::read_to_string(spec.category("logs").join(paths::RUNNER))?.contains("Python exit code: 0"));
+    crate::runs::transfer::verify(&spec.folder, &files::outputs(&spec, &end)?)?;
+    Ok(())
+}
+
+#[test]
+fn python_inputs_cannot_satisfy_a_pattern_and_empty_outputs_fail() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut spec = python_job(root.path())?;
+    for bad in ["INPUT.csv", "runner.log", "../outside", "dir/mod.py"] {
+        spec.python.as_mut().unwrap().inputs.push(bad.into());
+        assert!(spec.python_inputs().is_err(), "{bad}");
+        spec.python.as_mut().unwrap().inputs.pop();
+    }
+    spec.validate()?;
+    fs::create_dir(&spec.work)?;
+    let inputs = spec.inputs()?;
+    fs::write(spec.work.join("data.npz"), [])?;
+    let (_tx, rx) = channel();
+    let mut end = End::default();
+    worker::collect::finish(&spec, &inputs, &mut end, &mut worker::Requests::default(), &rx)?;
+    assert!(end.error.is_some());
+    assert!(end.files.iter().any(|f| f.problem.as_deref() == Some("*.csv was not written.")));
+    assert!(end.files.iter().any(|f| f.problem.as_deref() == Some("data.npz is empty.")));
+    Ok(())
+}
+
 fn pair(server: Server, transfers: Transfers, conflict: Option<PathBuf>) -> (Peer, Peer) {
     let conflict = std::sync::Mutex::new(conflict);
     Peer::pair(
@@ -51,6 +125,7 @@ fn portable_names_cannot_escape_or_switch_jobs() -> Result {
         number: 1,
         class: spec.class.clone(),
         script: spec.script.clone(),
+        python: None,
         kind: spec.kind.clone(),
         study: None,
         params: vec![],

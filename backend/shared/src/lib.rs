@@ -8,6 +8,7 @@
 pub mod connection;
 pub mod experiment;
 pub mod files;
+pub mod python;
 pub mod queue;
 pub mod settings;
 pub mod starting;
@@ -115,8 +116,14 @@ impl Answer {
 pub struct State {
     pub now: f64,
     /// A zero means this engine would silently ignore experiment fields on submit.
-    #[serde(default, skip_serializing_if = "no_experiments")]
+    #[serde(default, skip_serializing_if = "unsupported")]
     pub experiment_version: u32,
+    /// Zero means this engine cannot honor Python jobs or submission request IDs.
+    #[serde(default, skip_serializing_if = "unsupported")]
+    pub python_version: u32,
+    /// Interpreter reports by machine ID. Executable paths stay on the machine.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub python_environments: std::collections::BTreeMap<String, Vec<python::PythonEnvironment>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_codes: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -151,7 +158,7 @@ pub struct State {
     pub memory_history: std::collections::BTreeMap<String, Vec<settings::Sample>>,
 }
 
-fn no_experiments(version: &u32) -> bool {
+fn unsupported(version: &u32) -> bool {
     *version == 0
 }
 
