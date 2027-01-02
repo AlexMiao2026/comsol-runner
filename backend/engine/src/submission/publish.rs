@@ -25,13 +25,21 @@ struct Job {
     experiment_id: Option<i64>,
     fixed: Fixed,
     priority: u8,
+    retries: u32,
     supersedes: Option<String>,
 }
 
-fn settings(db: &Connection, run: &Run, change: &Changes, gpu: bool, root: &str) -> Result<(Fixed, u8)> {
-    let (current, priority) = if let Some(old) = &run.previous {
+fn settings(
+    db: &Connection,
+    run: &Run,
+    change: &Changes,
+    gpu: bool,
+    root: &str,
+    default_retries: u32,
+) -> Result<(Fixed, u8, u32)> {
+    let (current, priority, retries) = if let Some(old) = &run.previous {
         db.query_row(
-            "SELECT asked_machine, asked_cores, asked_memory_mb, asked_gpu, priority
+            "SELECT asked_machine, asked_cores, asked_memory_mb, asked_gpu, priority, retry_limit
              FROM job j JOIN submission_source x ON x.submission_id=j.submission_id
              WHERE j.id = ?1 AND j.latest = 1 AND x.root = ?2 AND NOT EXISTS (SELECT 1 FROM job WHERE again_of = ?1)",
             params![old, root],
@@ -44,13 +52,14 @@ fn settings(db: &Connection, run: &Run, change: &Changes, gpu: bool, root: &str)
                         gpu: row.get::<_, Option<bool>>(3)?.map(|on| if on { Gpu::On } else { Gpu::Off }),
                     },
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| format!("{old} was replaced or its project changed. Check the job again."))?
     } else {
-        (Fixed::default(), priority_code(Priority::Medium))
+        (Fixed::default(), priority_code(Priority::Medium), default_retries)
     };
     let paired;
     let change = if let Some(target) = &run.target {
@@ -64,7 +73,7 @@ fn settings(db: &Connection, run: &Run, change: &Changes, gpu: bool, root: &str)
         return Err("The selected computer changed during submission. Check the machine list and retry.".into());
     }
     let priority = change.priority.map_or(priority, priority_code);
-    Ok((fixed, priority))
+    Ok((fixed, priority, change.retries.unwrap_or(retries)))
 }
 
 fn experiment_id(db: &Connection, run: &Run, new_round: &mut Option<u32>) -> Result<Option<i64>> {
@@ -85,6 +94,7 @@ fn experiment_id(db: &Connection, run: &Run, new_round: &mut Option<u32>) -> Res
 }
 
 fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Result<(Vec<Job>, Vec<String>)> {
+    let default_retries = operations::default_retries(db)?;
     let mut used = HashSet::new();
     let mut new_round = None;
     let mut duplicates = Vec::new();
@@ -106,7 +116,8 @@ fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Resu
     ))?;
     for (index, run) in batch.runs.iter().enumerate() {
         let script = &batch.scripts[run.script];
-        let (fixed, priority) = settings(db, run, change, script.settings.gpu, &batch.project.root)?;
+        let (fixed, priority, retries) =
+            settings(db, run, change, script.settings.gpu, &batch.project.root, default_retries)?;
         let experiment_id = experiment_id(db, run, &mut new_round)?;
         let scope = experiment_id.map(|id| (id, fixed.machine.clone()));
         if !used.insert((scope, &run.fingerprint)) {
@@ -142,7 +153,7 @@ fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Resu
                 continue;
             }
         }
-        jobs.push(Job { index, experiment_id, fixed, priority, supersedes });
+        jobs.push(Job { index, experiment_id, fixed, priority, retries, supersedes });
     }
     Ok((jobs, duplicates))
 }
@@ -187,8 +198,8 @@ fn insert(
     }
     tx.execute(
         "INSERT INTO job (id,submission_id,run,name,script,study,kind,gpu_able,params,setup,fingerprint,
-                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model,experiment_id,python)
-         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
+                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model,experiment_id,python,retry_limit)
+         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
         params![
             id,
             number,
@@ -210,6 +221,7 @@ fn insert(
             run.keep,
             job.experiment_id,
             settings.python.as_ref().map(serde_json::to_string).transpose()?,
+            job.retries,
             number
         ],
     )?;

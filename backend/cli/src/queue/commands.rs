@@ -141,6 +141,7 @@ fn changes(args: &mut Args) -> Result<Changes, Failure> {
         cores: amount(args, "--cores")?,
         memory: amount(args, "--memory")?,
         machine: machine(args)?,
+        retries: args.number("--retries")?,
         keep_model: args.switch("--keep-model"),
     })
 }

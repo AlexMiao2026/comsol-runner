@@ -527,6 +527,7 @@ Here is one `data.jobs[]` item from `list --ended`.
 | `params` | Object of original parameter names and values. |
 | `runtime`, `python` | `runtime` is `comsol` or `python`. Python jobs include a `python` object with `environment` (name), `requires`, `inputs` and `outputs` (arrays of strings). Read a caller's seed ID from `params.seed_id` if supplied. |
 | `machine`, `start`, `endedAt`, `cores`, `memory`, `peakMemory` | Machine ID, times, cores, booked and peak RAM in GB. Unavailable values are `null`. |
+| `retries`, `retriesUsed` | Failure retry limit and number already queued, across all computers. Cutoff and connection recovery are excluded. |
 | `requestedMemory`, `initialMemory` | User RAM choice (null for Auto) and booking at launch (unknown for old attempts). |
 | `inUse.memory`, `inUse.commit` | Live working set and private Commit in GiB when available. |
 | `peakCommit`, `commitCap` | Windows peak and last measured job cap in GiB, null when unavailable. |
@@ -717,7 +718,7 @@ comsolq again J142.4 --machine win --priority medium --dry-run --json
 | `--name TITLE`, `--project NAME` | Display title and project. Defaults come from the inputs and project folder. Use a single-line project name without a path. |
 | `--tell end\|first\|each` | Send the final notice only (default), also the first result, or progress after each run. |
 | `--again` | On `submit`, request another run of otherwise duplicate work. Use deliberately after checking existing jobs. |
-| `--priority`, `--cores`, `--memory`, `--gpu`, `--machine`, `--keep-model` | Shared [job settings](#set-move-pause-resume-stop-and-undo) for `submit`, `again` and `set`. |
+| `--priority`, `--cores`, `--memory`, `--gpu`, `--machine`, `--retries`, `--keep-model` | Shared [job settings](#set-move-pause-resume-stop-and-undo) for `submit`, `again` and `set`. |
 
 ```json
 {
@@ -861,6 +862,7 @@ comsolq undo 812 --dry-run --json
 |---|---|
 | `--priority cutoff\|high\|medium\|low` | Default on submission is `medium`. `cutoff` can interrupt lower-priority runs. Interrupted work restarts from scratch under the same ID. |
 | `--cores N`, `--memory GB` | Positive whole numbers for cores and RAM, or `auto` to clear the choice. |
+| `--retries N` | Number of automatic retries after the initial attempt. Zero disables retries. Each job snapshots the queue default (initially one). Read or change it with [retries](commands.md#retries). |
 | `--machine NAME` | Choose a computer, or `auto` for any eligible one. Use `machine` to get current IDs. |
 | `--gpu on\|off\|auto` | Require GPU, forbid GPU or let the engine decide. |
 | `--keep-model [on\|off]` | Flag alone means on. Request the solved model up to 1 GB, or use `off` to clear. |

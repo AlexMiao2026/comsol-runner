@@ -79,6 +79,16 @@ impl Runner {
     }
 
     pub fn work(&self, action: Action) -> Result<Output, Failure> {
+        let retries = match &action {
+            Action::Submit(submit) => submit.change.retries,
+            Action::Again { change, .. } | Action::Set { change, .. } | Action::GuardedSet { change, .. } => {
+                change.retries
+            }
+            _ => None,
+        };
+        if retries.is_some() && self.state()?.retry_version != 1 {
+            return Err(Failure::refused("This engine does not support --retries. Nothing changed."));
+        }
         let report = self.report(action)?;
         Ok(self.render(report))
     }

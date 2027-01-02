@@ -94,14 +94,14 @@ class Commands(unittest.TestCase):
             self.assertEqual(client.submit(
                 "run model.py", {"seed_id": 8}, request_id="round-1", environment="science",
                 requires=["numpy", "scipy"], inputs=["helpers.py", "table.csv"],
-                outputs=["*.json"], machine="win", cores=2, memory=4, force=True,
+                outputs=["*.json"], machine="win", cores=2, memory=4, force=True, retries=0,
             ), response)
         self.assertEqual(run.call_args_list[0], run.call_args_list[1])
         self.assertEqual(run.call_args.args[0], [
             "runner", "submit", "run model.py", "seed_id=8", "--python", "science",
             "--requires", "numpy,scipy", "--input", "helpers.py", "--input", "table.csv",
             "--output", "*.json", "--request-id", "round-1", "--machine", "win",
-            "--cores", "2", "--memory", "4", "--again", "--json",
+            "--cores", "2", "--memory", "4", "--retries", "0", "--again", "--json",
         ])
         self.assertEqual(run.call_args.kwargs["cwd"], "fan-noise")
         self.assertEqual(run.call_args.kwargs["env"]["COMSOLQ_HOME"], "test-queue")
@@ -150,8 +150,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(client.cancel("J7.1")["jobs"], ["J7.1"])
         self.assertEqual(run.call_args.args[0][1], "stop")
         run.return_value = result({"id": "J8", "jobs": ["J8"]})
-        self.assertEqual(client.retry("J7.1", machine="mac")["id"], "J8")
-        self.assertEqual(run.call_args.args[0][1:], ["again", "J7.1", "--machine", "mac", "--json"])
+        self.assertEqual(client.retry("J7.1", machine="mac", retries=2)["id"], "J8")
+        self.assertEqual(run.call_args.args[0][1:], ["again", "J7.1", "--machine", "mac", "--retries", "2", "--json"])
         run.return_value = subprocess.CompletedProcess([], 0, b"not JSON", b"")
         with self.assertRaises(RunnerError):
             client.queue()

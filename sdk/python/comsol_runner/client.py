@@ -88,7 +88,7 @@ class Runner:
 
     def _submit(self, script, values, *, request_id=None, environment="default",
                 requires=(), inputs=(), outputs=(), machine=None, cores=None, memory=None,
-                project=None, priority=None, name=None, force=False, dry_run=False):
+                project=None, priority=None, name=None, force=False, dry_run=False, retries=None):
         args = ["submit", os.fspath(script), *values, "--python", environment]
         packages = _items(requires)
         if packages:
@@ -97,7 +97,7 @@ class Runner:
             for value in _items(names):
                 args.extend((flag, os.fspath(value)))
         args.extend(_options(request_id=request_id, machine=machine, cores=cores, memory=memory,
-                             project=project, priority=priority, name=name))
+                             project=project, priority=priority, name=name, retries=retries))
         if force:
             args.append("--again")
         if dry_run:
@@ -145,9 +145,9 @@ class Runner:
         """Request a stop. Use query or wait to check for the final state."""
         return self._cli.call("stop", *_ids(job), *_options(note=note))["data"]
 
-    def retry(self, job, *, machine=None, cores=None, memory=None, priority=None):
+    def retry(self, job, *, machine=None, cores=None, memory=None, priority=None, retries=None):
         """Start a replacement from saved inputs, stopping any selected active job."""
-        options = _options(machine=machine, cores=cores, memory=memory, priority=priority)
+        options = _options(machine=machine, cores=cores, memory=memory, priority=priority, retries=retries)
         return self._cli.call("again", *_ids(job), *options)["data"]
 
     def machines(self):

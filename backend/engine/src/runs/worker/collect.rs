@@ -5,7 +5,7 @@ use crate::runs::{
     outputs,
 };
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -106,7 +106,9 @@ pub(super) fn previous(
     Ok(None)
 }
 
-fn results(spec: &Spec, inputs: &BTreeSet<String>, end: &mut End) -> io::Result<()> {
+// Check the entire set before publishing any names shared by successive attempts.
+fn results(spec: &Spec, inputs: &BTreeSet<String>, end: &mut End) -> io::Result<BTreeMap<String, Option<String>>> {
+    let mut exports = BTreeMap::new();
     let check = !end.stopped && end.error.is_none();
     let mut requests = spec
         .patterns
@@ -130,7 +132,7 @@ fn results(spec: &Spec, inputs: &BTreeSet<String>, end: &mut End) -> io::Result<
             continue;
         }
         let problem = if declared && check { outputs::check(&path, &name, spec.python.is_none()).err() } else { None };
-        transfer(spec, end, &name, "results", &name, problem)?;
+        exports.insert(name, problem);
     }
     if check {
         let mut missing = BTreeSet::new();
@@ -145,9 +147,10 @@ fn results(spec: &Spec, inputs: &BTreeSet<String>, end: &mut End) -> io::Result<
                 });
             }
         }
-        end.error = end.files.iter().find_map(|f| f.problem.clone());
+        end.error =
+            exports.values().flatten().next().cloned().or_else(|| end.files.iter().find_map(|f| f.problem.clone()));
     }
-    Ok(())
+    Ok(exports)
 }
 
 pub(super) fn model_name(spec: &Spec) -> io::Result<String> {
@@ -178,7 +181,8 @@ fn model(spec: &Spec, end: &mut End, requests: &Requests) -> io::Result<()> {
     if end.error.is_none() && !end.stopped {
         end.error.clone_from(&problem);
     }
-    transfer(spec, end, saved, "model", &name, problem)
+    let name = if problem.is_some() { "partial.mph" } else { &name };
+    transfer(spec, end, saved, "model", name, problem)
 }
 
 fn visit_attempt(spec: &Spec, mut visit: impl FnMut(String) -> io::Result<()>) -> io::Result<()> {
@@ -233,13 +237,16 @@ pub(super) fn finish(
     } else {
         !requests.kill && end.error.as_deref().and_then(super::logs::memory_failure).is_none()
     };
-    if collect_results {
-        results(spec, inputs, end)?;
-    }
+    let mut exports = if collect_results { results(spec, inputs, end)? } else { BTreeMap::new() };
     requests.receive(controls)?;
     end.stopped |= requests.stopped();
     if spec.python.is_none() {
         model(spec, end, requests)?;
+    }
+    if end.error.is_none() && !end.stopped {
+        for name in exports.keys() {
+            transfer(spec, end, name, "results", name, None)?;
+        }
     }
     let runner_path = spec.work.join(RUNNER);
     let mut runner = paths::open_checked(&runner_path, true)?;
@@ -253,7 +260,8 @@ pub(super) fn finish(
     }
     if portable {
         visit_attempt(spec, |relative| {
-            end.files.push(record(spec, "other", &relative, None)?);
+            let problem = relative.split_once('/').and_then(|(_, name)| exports.remove(name)).flatten();
+            end.files.push(record(spec, "other", &relative, problem)?);
             Ok(())
         })?;
     }

@@ -51,6 +51,8 @@ fn job(n: i64) -> Job {
         own: vec![],
         state: JobState::Waiting,
         attempts: 0,
+        retries: 1,
+        retries_used: 0,
         paused: false,
         restart_after: None,
         priority: Priority::Medium,

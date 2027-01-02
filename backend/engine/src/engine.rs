@@ -102,8 +102,13 @@ impl Engine {
     fn load(db: Connection, computer: Computer) -> Result<Self> {
         execution::manifest::register(&db)?;
         files::track(&db)?;
-        let mut state =
-            State { experiment_version: 1, python_version: 1, folders: files::read(&db)?, ..State::default() };
+        let mut state = State {
+            experiment_version: 1,
+            python_version: 1,
+            retry_version: 1,
+            folders: files::read(&db)?,
+            ..State::default()
+        };
         let recorder = telemetry::Recorder::load(&db, &mut state, now())?;
         let mut engine = Self {
             db,

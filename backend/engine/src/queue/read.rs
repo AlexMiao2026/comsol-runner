@@ -32,6 +32,7 @@ pub fn read(db: &Connection) -> Result<Queue> {
          SELECT j.*, s.name AS batch_name, s.project, s.agent,
                 p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
                 (SELECT count(*) FROM attempt WHERE job_id = j.id) AS attempts,
+                (SELECT count(*) FROM attempt WHERE job_id=j.id AND retry_error IS NOT NULL) AS retries_used,
                 a.machine_id, a.cores, a.memory_mb, a.gpu, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
                 (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY (w.code='memory') DESC,w.raised_at LIMIT 1) AS warning,
                 (SELECT max(m.sent_at) FROM message m WHERE m.submission_id = s.id AND m.kind = 'ended' AND m.withdrawn_at IS NULL) AS told_at
@@ -109,6 +110,8 @@ fn job(row: &Row) -> Result<Job> {
         own: Vec::new(),
         state,
         attempts: row.get("attempts")?,
+        retries: row.get("retry_limit")?,
+        retries_used: row.get("retries_used")?,
         paused: row.get::<_, Option<String>>("paused_by")?.is_some(),
         priority: crate::shared::database::priority(row)?,
         restart_after: None,

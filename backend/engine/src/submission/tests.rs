@@ -519,6 +519,43 @@ fn replay_size_only() -> Result<()> {
 }
 
 #[test]
+fn retry_settings_follow_each_submission_and_explicit_rerun() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let project = temp.path().canonicalize()?;
+    let script = project.join("fan.py");
+    fs::write(&script, "#RUN out result.json\n")?;
+    let machine = local(&project.join("jobs"));
+    let mut db = example::database();
+    let mut submit = submit(&script);
+    let context = Context { project: project.display().to_string(), ..Context::owner() };
+    let send = |db: &mut Connection, action| -> Result<String> {
+        let request = work::Request { context: context.clone(), action };
+        Ok(perform(db, &machine, &request)?.data["id"].as_str().unwrap().to_owned())
+    };
+    let check = |db: &Connection, id: &str, expected: u32| -> Result<()> {
+        assert_eq!(
+            db.query_row("SELECT retry_limit FROM job WHERE id=? AND asked_machine IS NULL", [id], |r| r
+                .get::<_, u32>(0))?,
+            expected
+        );
+        Ok(())
+    };
+    let first = send(&mut db, Action::Submit(submit.clone()))?;
+    check(&db, &first, 1)?;
+    db.execute("INSERT INTO setting VALUES('default_retries','2')", [])?;
+    submit.params = vec![("seed".into(), "2".into())];
+    let next = send(&mut db, Action::Submit(submit.clone()))?;
+    check(&db, &next, 2)?;
+    submit.params = vec![("seed".into(), "3".into())];
+    submit.change.retries = Some(0);
+    let off = send(&mut db, Action::Submit(submit))?;
+    check(&db, &off, 0)?;
+    let again = send(&mut db, Action::Again { jobs: vec![off], change: Default::default() })?;
+    check(&db, &again, 0)?;
+    Ok(())
+}
+
+#[test]
 fn python_header_and_cli_share_one_portable_input_contract() -> Result<()> {
     let options = PythonJob {
         environment: "science".into(),

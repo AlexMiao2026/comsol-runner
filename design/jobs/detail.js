@@ -162,6 +162,7 @@
       ran ? ["Computer", listed([machineOf(job.machine)?.name || job.machine, plural(job.cores, "core"), job.gpu ? "GPU" : ""])]
         : ["Target computer", machineOf(job.set.machine)?.name || "Any computer"],
       ["Priority", PRIORITY[job.priority]],
+      ["Retry", (job.retries ?? 1) ? (job.retriesUsed ?? 0) + "/" + (job.retries ?? 1) : "Off"],
       ...(ran ? [["Started", moment(job.start)], ["Progress", job.stage || step.word + " " + step.done + " of " + step.total]] : []),
       ["RAM requested", job.set.memory ? gb(job.set.memory) : "Auto"],
       ...(ran ? [

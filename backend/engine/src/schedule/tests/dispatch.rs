@@ -1,4 +1,18 @@
 #[test]
+fn auto_retry_prefers_a_different_available_host_and_respects_an_explicit_target() {
+    let mut state = queue(1);
+    state.machines.push(machine("mac"));
+    let mut inputs = Inputs::default();
+    inputs.jobs.entry("J1".into()).or_default().last_failure = Some("win".into());
+    assert_eq!(plan_checked(&mut state, &inputs).starts[0].machine, "mac");
+    state.jobs[0].set.machine = Some("win".into());
+    assert_eq!(plan_checked(&mut state, &inputs).starts[0].machine, "win");
+    state.jobs[0].set.machine = None;
+    state.machines[1].online = false;
+    assert_eq!(plan_checked(&mut state, &inputs).starts[0].machine, "win");
+}
+
+#[test]
 fn auto_queued_before_a_fixed_pair_prefers_another_host_but_can_run_alone() {
     let mut state = queue(2);
     let mut inputs = Inputs::default();

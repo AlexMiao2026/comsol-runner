@@ -121,6 +121,8 @@ pub struct State {
     /// Zero means this engine cannot honor Python jobs or submission request IDs.
     #[serde(default, skip_serializing_if = "unsupported")]
     pub python_version: u32,
+    #[serde(default, skip_serializing_if = "unsupported")]
+    pub retry_version: u32,
     /// Interpreter reports by machine ID. Executable paths stay on the machine.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub python_environments: std::collections::BTreeMap<String, Vec<python::PythonEnvironment>>,

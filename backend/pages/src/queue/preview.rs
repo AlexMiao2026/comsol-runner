@@ -47,7 +47,7 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         return facts;
     };
     let details = row.detail.as_ref().and_then(|d| d.facts.as_ref());
-    let mut facts = vec![fact("File", &job.file)];
+    let mut facts = vec![fact("File", &job.file), detail::retry_fact(job)];
     if job.is_waiting() {
         if row.id != id {
             facts.push(fact("Run", id));

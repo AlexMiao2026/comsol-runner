@@ -20,6 +20,8 @@ comsolq submit FILE ... [name=value ...] [--project NAME] [--name TITLE]
                    [--python NAME] [--requires numpy,scipy] [--input FILE] ... [--output PATTERN] ...
                    [--experiment ID | --round N | --new-round] [--project-code CODE]
                    [--task N] [--set N] [--task-key KEY] [--set-key KEY] [--machines win,mac]
+                   [--machine NAME|auto] [--retries N]
+comsolq retries [--default N]    new jobs start with one retry unless changed
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
                [--experiment ID | --project-code CODE [--round N [--task N [--set N]]]]
@@ -34,7 +36,7 @@ comsolq show JOB|EXPERIMENT ... [--log --lines 40|--follow]
 comsolq wait [JOB ...] [--for 25m]      or   wait --wake
 comsolq inbox [--all]
 comsolq set|again JOB ... [--priority cutoff|high|medium|low] [--cores N] [--memory GB] [--machine NAME]
-                          [--gpu on|off] [--keep-model [off]]    use auto to clear a fixed choice
+                          [--gpu on|off] [--retries N] [--keep-model [off]]    use auto to clear a fixed choice
             set only     [--expect JSON]    array of editState values from show --json, in run order
 comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
                      [--priority cutoff|high|medium|low]
@@ -100,6 +102,11 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("submit") => queue::submit(&runner, args),
         Some("measure") => runner.work(queue::measure(args)?),
         Some("show") => queue::show(&runner, args),
+        Some("retries") => {
+            let default = args.number("--default")?;
+            args.done()?;
+            runner.work(comsolq_shared::work::Action::Retries { default })
+        }
         Some("set") => runner.work(queue::change(args, false)?),
         Some("again") => runner.work(queue::change(args, true)?),
         Some("move") => runner.work(queue::move_jobs(args)?),

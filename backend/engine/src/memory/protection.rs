@@ -3,9 +3,9 @@
 use comsolq_shared::settings::Thresholds;
 use std::collections::VecDeque;
 
-/// Allow a single retry after a late allocation failure.
-pub fn after_out_of_memory(booked: u32, retried: bool) -> Option<u32> {
-    (!retried).then(|| booked.saturating_add(booked.div_ceil(2)))
+/// Raise the booking for the next attempt after a late allocation failure.
+pub fn after_out_of_memory(booked: u32) -> u32 {
+    booked.saturating_add(booked.div_ceil(2))
 }
 
 pub use comsolq_shared::settings::Pressure;

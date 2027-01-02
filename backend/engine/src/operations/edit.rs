@@ -16,6 +16,8 @@ struct Row {
     id: String,
     state: String,
     attempts: i64,
+    #[serde(default = "comsolq_shared::queue::default_retries")]
+    retries: u32,
     latest: bool,
     gpu_able: bool,
     priority: u8,
@@ -42,6 +44,7 @@ impl Row {
                     id: id.to_owned(),
                     state: r.get("state")?,
                     attempts: r.get("attempts")?,
+                    retries: r.get("retry_limit")?,
                     latest: r.get("latest")?,
                     gpu_able: r.get("gpu_able")?,
                     priority: r.get("priority")?,
@@ -67,7 +70,7 @@ impl Row {
         let result = tx
             .prepare_cached(
                 "UPDATE job SET state=?, priority=?, place=?, asked_machine=?, asked_cores=?, asked_memory_mb=?,
-             asked_gpu=?, keep_model=?, paused_by=?, paused_why=?, question_at=?, ended_at=?, note=? WHERE id=?",
+             asked_gpu=?, keep_model=?, retry_limit=?, paused_by=?, paused_why=?, question_at=?, ended_at=?, note=? WHERE id=?",
             )?
             .execute(params![
                 self.state,
@@ -78,6 +81,7 @@ impl Row {
                 self.fixed.memory.map(|gb| i64::from(gb) * 1024),
                 self.fixed.gpu.map(|g| g == Gpu::On),
                 self.keep,
+                self.retries,
                 self.paused,
                 self.why,
                 self.question,
@@ -99,6 +103,21 @@ impl Row {
             if change.machine.is_some() || change.cores.is_some() || change.memory.is_some() || change.gpu.is_some() {
                 self.fixed = choices_for(db, change, &self.fixed, self.gpu_able, matching)?;
             }
+            if let Some(limit) = change.retries {
+                let used: u32 = db.query_row(
+                    "SELECT count(*) FROM attempt WHERE job_id=? AND retry_error IS NOT NULL",
+                    [&self.id],
+                    |r| r.get(0),
+                )?;
+                if limit < used {
+                    return Err(format!(
+                        "{} already queued {used} retries. Stop the job to cancel a pending retry.",
+                        self.id
+                    )
+                    .into());
+                }
+                self.retries = limit;
+            }
             if let Some(priority) = change.priority {
                 self.priority = crate::shared::database::priority_code(priority);
             }
@@ -118,6 +137,8 @@ impl Row {
             format!("is now {}", self.state)
         } else if seen.attempts != self.attempts {
             format!("has started another attempt and is now {}", self.state)
+        } else if change.retries.is_some() && seen.retries != Some(self.retries) {
+            format!("now allows {} retries", self.retries)
         } else if change.cores.is_some() && seen.set.cores != self.fixed.cores {
             self.fixed.cores.map_or_else(
                 || "now has cores set to auto".into(),

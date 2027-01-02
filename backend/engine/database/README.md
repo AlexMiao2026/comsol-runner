@@ -86,7 +86,7 @@ The file is `~/.comsol-runner/runner.db`. Once a day the engine writes a copy to
 `~/.comsol-runner/backup/` and keeps the last seven. It must not lie in a synchronised folder
 such as OneDrive, which could copy it half written.
 
-The engine saves a copy of a version 1 through 11 database in `backup/` before applying the remaining
+The engine saves a copy of a version 1 through 13 database in `backup/` before applying the remaining
 parts of `schema.sql` in one transaction. A job without checked inputs has no `job_input` row
 and cannot start. Version 3 records the RAM part of a Windows reservation separately from the
 total request. A refused allocation gives only a lower bound. A waiting job can fail without
@@ -141,6 +141,12 @@ Version 12 preserves each machine's booking budget and allows it to exceed insta
 It adds per-machine Hold, Freeze and Stop thresholds for system RAM use, defaulting to 90%, 95% and 97%.
 Version 13 copies the old recording flag and interval into each machine and removes the global setting.
 New machines record every 5 seconds. The history and live protection remain independent of this choice.
+
+Version 14 stores each job's retry limit at submission. The queue starts with one retry.
+A change to the default applies only to new submissions. A replacement inherits its source
+limit unless the caller overrides it. A non-null `attempt.retry_error` marks a failure that
+queued a retry. The queue counts those rows across all computers, including older resource
+retries. A Cutoff restart has a separate handover and spends no failure retry.
 
 ## Tried out on 2026-12-22
 

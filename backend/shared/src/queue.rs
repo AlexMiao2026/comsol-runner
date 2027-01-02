@@ -140,6 +140,10 @@ pub struct Job {
     /// Includes ended attempts, so a return to waiting is visible to an open editor.
     #[serde(default)]
     pub attempts: i64,
+    #[serde(default = "default_retries")]
+    pub retries: u32,
+    #[serde(default)]
+    pub retries_used: u32,
     /// It waits and is held back. Others pass it.
     pub paused: bool,
     /// A Cutoff run that must finish before this job restarts.
@@ -181,6 +185,10 @@ pub struct Job {
     pub ended_at: Option<f64>,
     /// When its agent heard of the end.
     pub told_at: Option<f64>,
+}
+
+pub fn default_retries() -> u32 {
+    1
 }
 
 impl Job {

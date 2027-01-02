@@ -5,7 +5,9 @@ fn queen_preview_tracks_measured_peak_and_the_current_attempt_only() {
     let index = state.jobs.iter().position(|j| j.id == "J141").unwrap();
     let open = QueueIntent::Open { id: "J141".into() };
     let show = request(page.act(open.clone(), &state));
-    let measured = |peak| report(json!({"jobs":[{"id":"J141", "log":[], "peakMemory":peak, "peakCommit":6.5, "initialMemory":4.0}]}));
+    let measured = |peak| {
+        report(json!({"jobs":[{"id":"J141", "log":[], "peakMemory":peak, "peakCommit":6.5, "initialMemory":4.0}]}))
+    };
     let view = page.view(&state);
     assert_eq!(value(preview(&view), "Peak RAM"), Some("Unavailable"));
     assert_eq!(value(preview(&view), "File"), Some("FanCover.java"));
@@ -42,6 +44,8 @@ fn python_runs_show_script_settings_and_stop_without_a_solved_model() {
     let mut state = Example::load().state;
     let job = state.jobs.iter_mut().find(|job| job.id == "J141").unwrap();
     job.file = "fit.py".into();
+    job.retries = 2;
+    job.retries_used = 1;
     job.params = vec![("seed_id".into(), "2".into())];
     job.stage = "Fitting".into();
     job.can_use_gpu = false;
@@ -65,6 +69,8 @@ fn python_runs_show_script_settings_and_stop_without_a_solved_model() {
     let detail = row.detail.as_ref().unwrap();
     assert!(detail.controls.keep.is_none());
     let facts = detail.facts.as_ref().unwrap();
+    assert_eq!(value(row, "Retry"), Some("1/2"));
+    assert!(facts.run.iter().any(|f| f.name == "Retry" && f.value == "1/2"));
     assert_eq!(facts.log, "Fitting");
     assert!(facts.solver.is_none());
     for (name, value) in

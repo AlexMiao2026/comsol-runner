@@ -95,6 +95,27 @@ fn wildcards_exclude_inputs_and_bad_extras_do_not_fail_the_run() -> Result {
 }
 
 #[test]
+fn a_failed_export_set_leaves_the_result_names_free_for_a_retry() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut spec = fixture(root.path(), true, "")?;
+    spec.patterns = vec!["tip.csv".into(), "field.csv".into()];
+    let first = collect_files(&spec, |work| fs::write(work.join("tip.csv"), "1,2"))?;
+    assert!(first.error.is_some());
+    assert!(first.files.iter().any(|f| f.category == "other" && f.path == "J2.3/attempt-1/tip.csv"));
+    assert!(!spec.category("results").join("tip.csv").exists());
+    spec.number = 2;
+    spec.work = spec.category("other").join("attempt-2");
+    let second = collect_files(&spec, |work| {
+        fs::write(work.join("tip.csv"), "3,4")?;
+        fs::write(work.join("field.csv"), "5,6")
+    })?;
+    assert!(second.error.is_none(), "{second:?}");
+    assert_eq!(fs::read_to_string(spec.category("results").join("tip.csv"))?, "3,4");
+    assert!(spec.category("logs").join("runner-1.log").exists());
+    Ok(())
+}
+
+#[test]
 fn every_problem_has_a_file_and_evidence() -> Result {
     let root = tempfile::tempdir()?;
     let mut spec = fixture(root.path(), false, "")?;
@@ -136,6 +157,7 @@ fn new_job_storage_requires_a_local_checked_parent() -> Result {
 fn never_uses_links_or_overwrites_an_existing_result() -> Result {
     let root = tempfile::tempdir()?;
     let mut spec = fixture(root.path(), false, "")?;
+    spec.patterns = vec!["tip.csv".into()];
     let target = spec.category("results").join("tip.csv");
     fs::write(&target, "99")?;
     assert!(collect_files(&spec, |work| fs::write(work.join("tip.csv"), "2")).is_err());

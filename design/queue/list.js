@@ -75,6 +75,7 @@
     const fields = [
       ["File", files || job.label || job.name],
       ["Runtime", panel.runtime(job)],
+      ["Retry", jobs.length === 1 && (jobs[0].retries ?? 1 ? (jobs[0].retriesUsed ?? 0) + "/" + (jobs[0].retries ?? 1) : "Off")],
       ["Peak RAM", Number.isFinite(job.peakRam) ? panel.gb(job.peakRam) : "Unavailable"],
       ["Peak Commit", Number.isFinite(job.peakCommit) ? panel.gb(job.peakCommit) : "Unavailable"],
       ["Live RAM", isActive(job) && (job.inUse ? panel.gb(job.inUse.memory) : "Unavailable")],

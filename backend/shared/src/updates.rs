@@ -27,6 +27,7 @@ impl Pulse {
         if old.paused != new.paused
             || old.experiment_version != new.experiment_version
             || old.python_version != new.python_version
+            || old.retry_version != new.retry_version
             || old.python_environments != new.python_environments
             || old.project_codes != new.project_codes
             || old.machine_codes != new.machine_codes

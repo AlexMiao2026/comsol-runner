@@ -102,7 +102,7 @@ Check the attempts with `comsolq show ID` if a run takes longer than expected.
 |---|---|
 | RAM use exceeds the job booking | The warning shows the observed RAM and budget. |
 | both RAM thresholds are exceeded | Freeze can pause the run. Stop can end the attempt and retry if the observed requirement fits. |
-| it ends with `Out of memory` | A Python allocation failure with a measured Commit peak can retry once with more Commit headroom. A general allocation failure can retry once with 1.5 times the RAM. If the retry fails, inspect the log. |
+| it ends with `Out of memory` | A Python allocation failure with a measured Commit peak can retry with more Commit headroom. A general allocation failure can retry with 1.5 times the RAM. Both use the [job retry limit](commands.md#retries). If the retry fails, inspect the log. |
 
 ## Too large for every computer
 

@@ -69,7 +69,7 @@ fn stop_threshold_uses_strict_whole_machine_ram_comparison() {
 }
 
 #[test]
-fn pressure_levels_and_retry_limits() {
+fn pressure_levels_and_retry_bookings() {
     assert_eq!(pressure(10., 100.), Pressure::Normal);
     assert_eq!(pressure(9.99, 100.), Pressure::Hold);
     assert_eq!(pressure(5., 100.), Pressure::Hold);
@@ -77,8 +77,8 @@ fn pressure_levels_and_retry_limits() {
     assert_eq!(pressure(3., 100.), Pressure::Freeze);
     assert_eq!(pressure(2.99, 100.), Pressure::Stop);
     assert_eq!(pressure(2., 100.), Pressure::Stop);
-    assert_eq!(after_out_of_memory(5, false), Some(8));
-    assert_eq!(after_out_of_memory(8, true), None);
+    assert_eq!(after_out_of_memory(5), 8);
+    assert_eq!(after_out_of_memory(8), 12);
 }
 
 #[test]

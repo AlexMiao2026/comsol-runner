@@ -386,6 +386,7 @@ impl<'a> Computer<'a> {
             source,
             limited,
             uses_pinned_host,
+            repeats_failure: demand.last_failure.as_ref() == Some(&self.machine.id),
             release,
         })
     }

@@ -25,9 +25,8 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
                         j.asked_machine IS NULL AND (j.asked_gpu IS NOT 1 OR (m.gpu_allowed AND m.gpu_name IS NOT NULL))
                         AND (m.address IS NULL OR EXISTS (SELECT 1 FROM setting WHERE name='helper:'||m.id))))),
                 c.pressure_stop,a.peak_reserved_mb,
-                (SELECT count(*) FROM attempt b WHERE b.job_id=a.job_id AND b.machine_id=a.machine_id
-                  AND b.purpose='solve' AND b.cutoff_id IS NULL),
-                EXISTS (SELECT 1 FROM attempt b WHERE b.job_id=a.job_id AND b.requeued_why='out of memory'),
+                (SELECT count(*) FROM attempt b WHERE b.job_id=a.job_id AND b.retry_error IS NOT NULL)
+                    < j.retry_limit AS can_retry,
                 a.cutoff_id IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM job_input WHERE job_id=a.job_id AND force_stop=1) AS retry_cutoff
          FROM attempt a JOIN run_control c ON c.attempt_id=a.id JOIN job j ON j.id=a.job_id
@@ -51,12 +50,12 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
             None => Outcome::Done,
         });
     }
-    let starts = r.get::<_, u32>(9)?;
+    let can_retry: bool = r.get("can_retry")?;
     if let Some(why) = r.get::<_, Option<String>>(7)? {
         if let Ok(failure) = serde_json::from_str(&why) {
             return Ok(Outcome::Memory(failure));
         }
-        if why.starts_with("Too large") || starts >= 3 {
+        if why.starts_with("Too large") || !can_retry {
             return Ok(Outcome::Failed(why));
         }
         // A worker error, such as an identity mismatch, cannot confirm the process stopped.
@@ -71,7 +70,7 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
         return Ok(Outcome::Done);
     };
     match memory_failure(error) {
-        Some(true) if starts < 3 && r.get::<_, bool>(3)? && r.get::<_, Option<bool>>(2)?.is_none() => {
+        Some(true) if can_retry && r.get::<_, bool>(3)? && r.get::<_, Option<bool>>(2)?.is_none() => {
             Ok(Outcome::Retry("GPU memory"))
         }
         Some(false) => {
@@ -81,7 +80,7 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
             let peak = r.get::<_, Option<u32>>(8)?;
             // A large allocation may fail between samples. The last cap and lifetime peak need not coincide.
             if python && let Some(peak_mb) = peak.filter(|&mb| mb > 0) {
-                if starts < 3 && !r.get::<_, bool>(10)? {
+                if can_retry {
                     let floor = memory::commit_with_margin(u64::from(peak_mb.max(r.get::<_, u32>(4)?)));
                     tx.execute(
                         "UPDATE attempt SET commit_retry_mb=? WHERE id=?",
@@ -96,12 +95,12 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
             {
                 // A refused Commit allocation says nothing about the physical limit.
                 tx.execute("UPDATE attempt SET refused_mb=?,commit_retry_mb=? WHERE id=?", params![cap, cap, attempt])?;
-                if starts < 3 {
+                if can_retry {
                     return Ok(Outcome::Retry("no room"));
                 }
                 return Ok(Outcome::Memory(MemoryError::Refused { cap_mb: cap }));
             }
-            if starts < 3 && memory::after_out_of_memory(booked, r.get(10)?).is_some_and(|n| n <= limit) {
+            if can_retry && memory::after_out_of_memory(booked) <= limit {
                 return Ok(Outcome::Retry("out of memory"));
             }
             Ok(Outcome::Failed(if python {
@@ -110,6 +109,7 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
                 format!("{error} Try a coarser mesh, symmetry or an iterative solver.")
             }))
         }
+        None if can_retry => Ok(Outcome::Retry("restart")),
         _ => Ok(Outcome::Failed(error.into())),
     }
 }

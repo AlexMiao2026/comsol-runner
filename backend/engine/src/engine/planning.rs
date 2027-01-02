@@ -254,8 +254,8 @@ fn observations(db: &Connection, kind: &str, python: bool) -> Result<Vec<Observa
 
 fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
     let mut query = db.prepare_cached(
-        "SELECT gpu, machine_id, requeued_why, memory_mb, peak_memory_mb, commit_retry_mb, refused_mb
-         FROM attempt WHERE job_id=? AND purpose='solve' AND requeued_why IS NOT NULL",
+        "SELECT gpu, machine_id, requeued_why, memory_mb, peak_memory_mb, commit_retry_mb, refused_mb, retry_error IS NOT NULL
+         FROM attempt WHERE job_id=? AND purpose='solve' AND requeued_why IS NOT NULL ORDER BY number",
     )?;
     let mut rows = query.query([id])?;
     while let Some(row) = rows.next()? {
@@ -263,6 +263,9 @@ fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
         let index = usize::from(gpu);
         let machine: String = row.get(1)?;
         let reason: String = row.get(2)?;
+        if row.get::<_, bool>(7)? {
+            demand.last_failure = Some(machine.clone());
+        }
         if reason == "GPU memory" {
             demand.gpu_failed = true;
             continue;
@@ -285,11 +288,10 @@ fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
                 }
             } else if reason == "out of memory" {
                 let booked = row.get::<_, u32>(3)?.div_ceil(1024);
-                if let Some(next) = memory::after_out_of_memory(booked, false) {
-                    estimate.needed_gb = estimate.needed_gb.max(next);
-                    estimate.gb = estimate.gb.max(next);
-                    estimate.source = "after running out of RAM".into();
-                }
+                let next = memory::after_out_of_memory(booked);
+                estimate.needed_gb = estimate.needed_gb.max(next);
+                estimate.gb = estimate.gb.max(next);
+                estimate.source = "after running out of RAM".into();
             }
         }
     }

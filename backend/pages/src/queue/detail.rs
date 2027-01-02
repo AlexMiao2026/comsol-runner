@@ -107,6 +107,11 @@ pub(super) fn memory_facts(page: &Memory, state: &comsolq_shared::State, job: &J
     facts
 }
 
+pub(super) fn retry_fact(job: &Job) -> Fact {
+    let value = if job.retries == 0 { "Off".into() } else { format!("{}/{}", job.retries_used, job.retries) };
+    Fact { name: "Retry".into(), value }
+}
+
 fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
     let state = data.state;
     let details = page.reports.details(job);
@@ -134,6 +139,7 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
             _ => fact("Status", Look::of(job).label().into()),
         },
         fact("Priority", super::list::priority(job.priority).into()),
+        retry_fact(job),
     ];
     run.extend(memory_facts(page, state, job));
     if ran {

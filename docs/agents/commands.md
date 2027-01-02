@@ -75,6 +75,7 @@ have is refused for COMSOL. Submit [Python](python.md) and COMSOL files separate
 | `--project "test Sonic"` | Project name shown for this batch. Defaults to the project folder name. Use one line without a path. |
 | `--name "Tip sweep"` | A name to recognise it by. Default: script and parameters, or the first of several files and how many more. |
 | `--priority high` | From first to last, [`cutoff`, `high`, `medium` (default), `low`](#priorities). |
+| `--retries 2` | Allow two retries after the first attempt. The queue default is one. Zero disables failure retries. See [retries](#retries). |
 | `--cores 8`, `--memory 24`, `--machine win`, `--gpu off` | Fixes a choice. Default: the runner decides, also written `auto`. Memory is in GB; the runner [finds out](memory.md) what a model needs, and books more than you fixed for measured RAM overruns or a script minimum. `--gpu on` means only with the GPU. |
 | `--tell first` | When you are told: `end`, once when all have ended; `first`, also after the first run; `each`, after every run. Default: `end`. |
 | `--study std2` | Which study of a model file to solve. Needed only when it has several. |
@@ -442,10 +443,33 @@ J150.4  layout_04.mph  running, 40 %
 next: comsolq wait J150
 ```
 
+### retries
+
+```text
+comsolq retries
+comsolq retries --default 1
+comsolq submit solve.py --machine auto --retries 2
+comsolq set J146 --retries 0
+```
+
+Read the queue default or change it for future submissions. Use `--dry-run` to preview a change.
+The initial default is one retry. Each run of a batch has its own budget. Use `--retries N`
+on submit, set (waiting runs) or again. Zero disables automatic failure retries.
+An explicit `again` copies the previous limit unless overridden and starts a fresh budget.
+
+A script, solver or output check failure can requeue the same job from the beginning. Check
+that repeated execution is safe for any external side effects. The default machine is Auto.
+Queen prefers another eligible computer with room on retry and can reuse the same one.
+A named target stays fixed. Failed output checks keep exports in the attempt folder under
+`other` so the next run can use the same names. Memory recovery uses the same budget. An impossible RAM
+requirement or forced GPU allocation failure can end the job early. Owner stops are final.
+Cutoff restarts and reconnects spend no retries. The budget counts retries already queued,
+including a pending one. Use `stop` to cancel it. Read `retriesUsed` and `retries` in `show --json`.
+
 ### set
 
 ```text
-comsolq set J146 [--priority high] [--cores 8] [--memory 24] [--gpu off] [--machine mac]
+comsolq set J146 [--priority high] [--cores 8] [--memory 24] [--gpu off] [--machine mac] [--retries 2]
 comsolq set J146 --keep-model
 ```
 
@@ -521,7 +545,7 @@ containing a replaced run. Check `show` before choosing which current runs to st
 ### again
 
 ```text
-comsolq again J139 [--cores 4] [--memory 24] [--machine mac] [--gpu off] [--priority high] [--keep-model]
+comsolq again J139 [--retries 1] [--cores 4] [--memory 24] [--machine mac] [--gpu off] [--priority high] [--keep-model]
 ```
 
 Queues the same script and parameters once more, with other settings if given. It solves from the beginning.

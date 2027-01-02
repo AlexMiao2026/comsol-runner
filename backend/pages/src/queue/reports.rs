@@ -277,6 +277,10 @@ struct Archived {
     id: String,
     experiment: Option<comsolq_shared::experiment::Experiment>,
     attempt: Option<i64>,
+    #[serde(default = "comsolq_shared::queue::default_retries")]
+    retries: u32,
+    #[serde(default)]
+    retries_used: u32,
     name: String,
     project: String,
     agent: String,
@@ -323,6 +327,8 @@ impl Archived {
             own: vec![],
             state: self.state,
             attempts: self.attempt.unwrap_or_default(),
+            retries: self.retries,
+            retries_used: self.retries_used,
             paused: false,
             restart_after: None,
             priority: self.priority,

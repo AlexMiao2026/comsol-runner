@@ -210,6 +210,7 @@ fn only_checked_output_finishes_progress_and_old_events_have_no_effect() -> Resu
 #[test]
 fn a_late_manifest_write_cannot_hide_a_new_failure_or_its_files() -> Result<()> {
     let mut db = completed_siblings()?;
+    db.execute("UPDATE job SET retry_limit=0 WHERE id='J2.3'", [])?;
     let root = tempfile::tempdir()?;
     let folder = root.path().canonicalize()?.join("J2");
     fs::create_dir(&folder)?;

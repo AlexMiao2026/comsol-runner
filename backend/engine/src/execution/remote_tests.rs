@@ -269,6 +269,32 @@ fn helper_commit_memory_and_preemption_stay_on_their_machine() -> Result<()> {
 }
 
 #[test]
+fn failures_share_one_budget_across_hosts_and_ignore_duplicate_ends() -> Result<()> {
+    let mut db = completed_siblings()?;
+    add_helper(&db)?;
+    register(&db)?;
+    db.execute("UPDATE job SET asked_machine=NULL,retry_limit=2 WHERE id='J2.3'", [])?;
+    for (index, (plan, address)) in [(start(), None), (request(), Some("lab")), (start(), None)].into_iter().enumerate()
+    {
+        let run = launch::reserve(&mut db, &plan, "Free.", None, None, address)?.unwrap();
+        let error = if index == 1 { "Out of memory." } else { "Solver stopped." };
+        let end = Update::End(End { error: Some(error.into()), ..End::default() });
+        events::save(&mut db, run.attempt, &end)?;
+        events::save(&mut db, run.attempt, &end)?;
+        let job = crate::queue::read(&db)?.jobs.into_iter().find(|j| j.id == "J2.3").unwrap();
+        assert_eq!(job.attempts, index as i64 + 1);
+        assert_eq!(job.retries_used, (index as u32 + 1).min(2));
+        assert_eq!(job.is_waiting(), index < 2);
+        assert_eq!(job.is_ended(), index == 2);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM message WHERE kind='ended'", [], |r| r.get::<_, u32>(0))?,
+            u32::from(index == 2)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn an_automatic_retry_can_move_to_a_larger_computer() -> Result<()> {
     for fixed in [true, false] {
         let mut db = completed_siblings()?;

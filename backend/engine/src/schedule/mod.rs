@@ -47,6 +47,7 @@ pub struct Demand {
     /// A script's minimum in GB.
     pub minimum: u32,
     pub gpu_failed: bool,
+    pub last_failure: Option<String>,
     pub replacing_active: bool,
     pub measuring: bool,
 }
@@ -115,6 +116,7 @@ struct Choice {
     source: machine::Booking,
     limited: bool,
     uses_pinned_host: bool,
+    repeats_failure: bool,
     python_slots: u32,
     release: Release,
 }
@@ -134,6 +136,8 @@ impl Choice {
             !self.limited
         } else if self.limited && self.need.memory != other.need.memory {
             self.need.memory > other.need.memory
+        } else if self.repeats_failure != other.repeats_failure {
+            !self.repeats_failure
         } else {
             self.seconds < other.seconds || (self.seconds == other.seconds && self.python_slots > other.python_slots)
         }

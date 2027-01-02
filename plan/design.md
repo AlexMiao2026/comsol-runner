@@ -487,7 +487,7 @@ connection is delivered when it is back.
 
 | Event | Reaction |
 |---|---|
-| The script stops, the solver fails, a file is missing | `failed` with the stage, the reason and the last log lines. No automatic retry: it would fail again. |
+| The script stops, the solver fails, a file is missing | Retry from the start under the same job number, once by default. The [retry limit](../docs/agents/commands.md#retries) applies across computers. Auto prefers a different eligible computer. Report failure after the budget runs out. |
 | The memory is not free | [What the solver asks for](#what-the-solver-asks-for) decides in the first solve. When memory runs out later, the job is queued again once with 1.5 times as much, or without the GPU if the memory of the GPU was full. |
 | The first two runs of a batch fail for the same reason | The rest is paused, otherwise 58 more would fail as well. If a run that is still going succeeds, the rest goes on by itself. If not, [the agent is asked](#when-it-is-told). A batch is held back only once: after `resume` it runs to its end. A model that is too large holds nothing back: other files may fit. |
 | Three different scripts in a row fail on one machine | The runner pauses that computer and says so on its card in the settings: the cause is probably COMSOL or its licence. It takes jobs again when the owner switches it on. |

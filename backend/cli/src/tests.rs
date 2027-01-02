@@ -20,6 +20,23 @@ fn parse_submit(args: Args) -> Result<Action, Failure> {
 }
 
 #[test]
+fn retry_limits_accept_zero_and_reject_invalid_numbers() {
+    let submitted = queue::submission(".", args("Fan.java --retries 2")).unwrap();
+    assert_eq!(submitted.change.retries, Some(2));
+    assert_eq!(submitted.change.machine, None);
+    let Action::Set { change, .. } = queue::change(args("J7 --retries 0"), false).unwrap() else { panic!() };
+    assert_eq!(change.retries, Some(0));
+    let Action::Again { change, .. } = queue::change(args("J7 --machine auto --retries 3"), true).unwrap() else {
+        panic!()
+    };
+    assert_eq!(change.machine, Some(Choice::Auto));
+    assert_eq!(change.retries, Some(3));
+    for bad in ["-1", "1.5", "auto", "4294967296"] {
+        assert!(queue::change(args(&format!("J7 --retries {bad}")), false).is_err());
+    }
+}
+
+#[test]
 fn numbered_submissions_use_the_project_config_only_when_requested() {
     let home = env::temp_dir().join(format!("cq-{}-project", std::process::id()));
     fs::create_dir(&home).unwrap();
@@ -235,7 +252,8 @@ fn guarded_set_carries_the_reviewed_runs_and_never_falls_back_to_plain_set() {
             "set":{"cores":4, "machine":null, "memory":null, "gpu":null}
         })
     };
-    let seen = json!([run("J2.1"), run("J2.3")]);
+    let mut seen = json!([run("J2.1"), run("J2.3")]);
+    seen[0]["retries"] = json!(0);
     let command = |jobs: &str, guard: &Value| args(&format!("{jobs} --cores 2 --expect {guard}"));
     let action = queue::change(command("J2.1 J2.3", &seen), false).unwrap();
     let wire = json!(action);

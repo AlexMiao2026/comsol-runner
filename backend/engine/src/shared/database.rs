@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 13;
+const VERSION: i64 = 14;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -22,6 +22,7 @@ const FROM_NINE: &str = "-- Upgrade from version 9";
 const FROM_TEN: &str = "-- Upgrade from version 10";
 const FROM_ELEVEN: &str = "-- Upgrade from version 11";
 const FROM_TWELVE: &str = "-- Upgrade from version 12";
+const FROM_THIRTEEN: &str = "-- Upgrade from version 13";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -80,7 +81,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=12 => {
+        old @ 1..=13 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -95,7 +96,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 9 => FROM_NINE,
                 10 => FROM_TEN,
                 11 => FROM_ELEVEN,
-                _ => FROM_TWELVE,
+                12 => FROM_TWELVE,
+                _ => FROM_THIRTEEN,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -208,6 +210,25 @@ pub fn for_test() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_thirteen_counts_resource_retries_but_not_interruptions() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_THIRTEEN).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        db.execute_batch(
+            "UPDATE attempt SET requeued_why='out of memory' WHERE id=1;
+                          UPDATE attempt SET requeued_why='restart' WHERE id=2",
+        )?;
+        drop(db);
+        let db = open(home.path())?;
+        let queue = crate::queue::read(&db)?;
+        assert!(queue.jobs.iter().all(|j| j.retries == 1));
+        assert_eq!(queue.jobs.iter().find(|j| j.id == "J1").unwrap().retries_used, 1);
+        assert_eq!(queue.jobs.iter().find(|j| j.id == "J2.1").unwrap().retries_used, 0);
+        Ok(())
+    }
 
     #[test]
     fn version_twelve_copies_the_old_preference_once() -> Result<()> {

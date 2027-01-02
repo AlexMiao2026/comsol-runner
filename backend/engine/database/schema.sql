@@ -554,3 +554,12 @@ UPDATE machine SET (recording_enabled,recording_interval) =
   WHERE EXISTS (SELECT 1 FROM setting WHERE name='recording');
 DELETE FROM setting WHERE name='recording';
 PRAGMA user_version = 13;
+
+-- Upgrade from version 13
+ALTER TABLE job ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 1 CHECK (retry_limit BETWEEN 0 AND 4294967295);
+ALTER TABLE attempt ADD COLUMN retry_error TEXT CHECK (retry_error IS NULL OR ended_at IS NOT NULL);
+-- Earlier resource retries count toward the same job budget. Cutoff restarts do not.
+UPDATE attempt SET retry_error=requeued_why
+ WHERE purpose='solve' AND requeued_why IN ('out of memory','no room','GPU memory');
+CREATE INDEX attempt_retry ON attempt(job_id,number) WHERE retry_error IS NOT NULL;
+PRAGMA user_version = 14;

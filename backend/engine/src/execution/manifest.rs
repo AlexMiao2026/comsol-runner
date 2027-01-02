@@ -17,8 +17,8 @@ pub fn register(db: &Connection) -> Result<()> {
          BEGIN
            INSERT INTO setting VALUES ('manifest:'||NEW.submission_id,hex(randomblob(16)));
          END;
-         CREATE TEMP TRIGGER changed_manifest AFTER UPDATE OF state ON job
-         WHEN NEW.state<>OLD.state AND EXISTS (SELECT 1 FROM job_input WHERE job_id=NEW.id)
+         CREATE TEMP TRIGGER changed_manifest AFTER UPDATE OF state,retry_limit ON job
+         WHEN (NEW.state<>OLD.state OR NEW.retry_limit<>OLD.retry_limit) AND EXISTS (SELECT 1 FROM job_input WHERE job_id=NEW.id)
          BEGIN
            INSERT INTO setting VALUES ('manifest:'||NEW.submission_id,hex(randomblob(16)))
            ON CONFLICT(name) DO UPDATE SET value=excluded.value;
@@ -59,13 +59,13 @@ pub fn next(db: &Connection) -> Result<Option<Snapshot>> {
            json_object('id','J'||s.id,'name',s.name,'project',s.project,'submittedAt',s.submitted_at,
            'jobs',json((SELECT json_group_array(json_object(
                 'id',j.id,'script',j.script,'params',json(j.params),'study',j.study,'kind',j.kind,'python',json(j.python),
-                'fingerprint',j.fingerprint,'state',j.state,'endedAt',j.ended_at,'error',j.error_title,
+                'fingerprint',j.fingerprint,'retries',j.retry_limit,'state',j.state,'endedAt',j.ended_at,'error',j.error_title,
                 'attempts',json((SELECT json_group_array(json_object(
                     'number',a.number,'machine',a.machine_id,'cores',a.cores,'gpu',a.gpu,'cpuSeconds',a.cpu_seconds,
                     'memoryMB',a.memory_mb,'initialMemoryMB',a.initial_memory_mb,'commitCapMB',a.commit_cap_mb,
                     'peakMemoryMB',a.peak_memory_mb,'peakReservedMB',a.peak_reserved_mb,
                     'peakGpuMemoryMB',a.peak_gpu_memory_mb,'requestMB',a.request_mb,'requestRamMB',a.request_ram_mb,
-                    'refusedMB',a.refused_mb,'frozenSeconds',a.frozen_s,'requeued',a.requeued_why,'cutoff',a.cutoff_id,
+                    'refusedMB',a.refused_mb,'frozenSeconds',a.frozen_s,'requeued',a.requeued_why,'retryError',a.retry_error,'cutoff',a.cutoff_id,
                     'startedAt',a.started_at,'endedAt',a.ended_at,'stage',a.stage,'exitCode',a.exit_code))
                     FROM attempt a WHERE a.job_id=j.id)))
                 ORDER BY j.run) FROM job j WHERE j.submission_id=s.id)),

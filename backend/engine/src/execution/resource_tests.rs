@@ -163,6 +163,7 @@ fn too_large_is_decided_only_after_both_live_thresholds_are_exceeded() -> Result
 #[test]
 fn refused_allocation_is_a_lower_bound_not_a_solver_request() -> Result<()> {
     let mut db = database()?;
+    db.execute("UPDATE job SET retry_limit=2 WHERE id='J2.3'", [])?;
     for number in 1..=3 {
         let attempt = start(&mut db, false)?.attempt;
         db.execute("UPDATE attempt SET commit_cap_mb=53248,peak_reserved_mb=53248 WHERE id=?", [attempt])?;
@@ -318,6 +319,7 @@ fn only_three_different_scripts_in_a_row_pause_the_machine() -> Result<()> {
              INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,started_at,ended_at)
              VALUES ('J2.4',1,'win','test',2,8000,'test',0,99000,100000),
                     ('J2.5',1,'win','test',2,8000,'test',0,100000,110000)")?;
+        db.execute("UPDATE job SET retry_limit=0 WHERE id='J2.3'", [])?;
         if distinct {
             db.execute("UPDATE job SET script='Other.java' WHERE id='J2.3'", [])?;
         }

@@ -81,6 +81,7 @@ fn only_confirmed_stops_retry_at_the_same_position_and_keep_the_original_attempt
     assert!(matches!(events::save(&mut db, 3, &stopped())?, Change::None));
     assert_eq!(cutoff_holds(&db)?[VICTIM], CUTOFF);
     let job = read(&db)?.jobs.into_iter().find(|j| j.id == VICTIM).unwrap();
+    assert_eq!(job.retries_used, 0);
     assert_eq!((job.state, job.priority, job.order, job.start), (JobState::Waiting, Priority::Low, 3, None));
     let first = timeline::page(&db, 0)?.runs.remove(0);
     assert_eq!((&*first.source, &*first.id, first.state), ("Attempt 1", VICTIM, JobState::Stopped));

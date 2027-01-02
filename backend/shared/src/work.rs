@@ -100,6 +100,9 @@ pub enum Action {
         jobs: Vec<String>,
         wake: bool,
     },
+    Retries {
+        default: Option<u32>,
+    },
     Inbox {
         all: bool,
     },
@@ -253,6 +256,8 @@ pub struct EditState {
     pub id: String,
     pub state: JobState,
     pub attempts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
     #[serde(deserialize_with = "edit_settings")]
     pub set: Fixed,
     pub priority: Priority,
@@ -277,6 +282,7 @@ impl EditState {
             id: job.id.clone(),
             state: job.state,
             attempts: job.attempts,
+            retries: Some(job.retries),
             set: job.set.clone(),
             priority: job.priority,
             keep_model: job.keep_model,
@@ -289,6 +295,8 @@ impl EditState {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Changes {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
     pub priority: Option<Priority>,
     pub cores: Option<Choice<u32>>,
     pub memory: Option<Choice<u32>>,

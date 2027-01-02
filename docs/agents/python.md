@@ -144,6 +144,9 @@ on each target to catch missing native libraries and numerical differences.
   seconds apart. A package change at the same path may take five minutes to appear.
   Use different environment names to distinguish pinned versions. `--requires` checks
   presence by name only. The run log records versions of declared distributions.
+- Use `retries=0` to disable retries or `retries=2` for up to two retries with the SDK methods
+  `submit`, `submit_batch` and `retry`. The queue starts with one retry by default. Make sure any
+  external side effects are safe to repeat.
 - `--machine auto` lets the queue choose among eligible computers. Pin one by its name
   from `comsolq machine` or specify `--cores 2 --memory 3 --priority medium` to request
   resources on any eligible computer. Memory is in GB. With no estimate, start with
@@ -158,7 +161,7 @@ on each target to catch missing native libraries and numerical differences.
 |---|---|
 | Submission refused or job waiting | Compare `comsolq python --json` with the requested name and distributions. Check `show ID --json` for `why` and `holds`. Check the helper link and machine limits. |
 | Import, parameter or runtime error | Use `show ID --log` and `fetch ID logs --to diagnostics/ID`. Read the combined stdout and stderr in `script.log`. Check `COMSOLQ_RUNTIME`, the traceback and spelling of staged modules. |
-| Memory allocation failed | An uncaught `MemoryError` or SuperLU allocation error can retry once from the start. On Windows the queue uses the observed Commit peak and reports the last job limit when available. Check `script.log` and reduce concurrent work or the problem size if it fails again. |
+| Memory allocation failed | An uncaught `MemoryError` or SuperLU allocation error can retry from the start within the [job retry limit](commands.md#retries). On Windows the queue uses the observed Commit peak and reports the last job limit when available. Check `script.log` and reduce concurrent work or the problem size if it fails again. |
 | Process finished but no usable result | Compare the names written with each output pattern. Check for empty files and transfer errors. Only consume `done` results. Leave unconfirmed helper files in place. |
 | Need to defer work | Use `pause ID` and `resume ID` for waiting jobs. Neither suspends running Python on Windows or Mac. |
 | Need to cancel or retry | `stop ID` terminates running Python. Check the final state. `again ID` reruns saved inputs from the start with a new J number. For code or input changes make a new submission. |

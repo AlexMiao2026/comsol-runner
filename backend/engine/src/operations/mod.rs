@@ -23,7 +23,7 @@ use comsolq_shared::{
     State,
     work::{Action, Report, Request},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 pub const KIND: &str = "changed";
 const TEXT_LIMIT: usize = 9850;
@@ -47,6 +47,7 @@ pub fn act(
         Action::Inbox { all } => mail::inbox(db, ctx, *all, delivery),
         Action::Prefix => mail::inbox(db, ctx, false, delivery),
         Action::Receipt { token, json } => delivery.receipt(db, ctx, *token, *json),
+        Action::Retries { default } => retry_default(db, by, ctx.dry_run, *default),
         Action::Mine => reports::mine(db, ctx),
         Action::History { last_seconds, project, state, search, before } => {
             reports::history(db, ctx, *last_seconds, project.as_deref(), state.as_deref(), search.as_deref(), *before)
@@ -62,6 +63,31 @@ pub fn act(
         });
     }
     Ok(report)
+}
+
+pub(crate) fn default_retries(db: &Connection) -> Result<u32> {
+    let value = db
+        .query_row("SELECT value FROM setting WHERE name='default_retries'", [], |r| r.get::<_, String>(0))
+        .optional()?;
+    Ok(value.map(|s| s.parse()).transpose()?.unwrap_or_else(comsolq_shared::queue::default_retries))
+}
+
+fn retry_default(db: &mut Connection, by: history::By, dry: bool, requested: Option<u32>) -> Result<Report> {
+    let previous = default_retries(db)?;
+    let limit = requested.unwrap_or(previous);
+    let mut message = format!("Default retries for new jobs: {limit}.");
+    if dry && requested.is_some() {
+        message = format!("Preview. {message} Nothing has changed.");
+    } else if limit != previous {
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT INTO setting VALUES('default_retries',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            [limit.to_string()],
+        )?;
+        history::record(&tx, by, "registered", &message, None)?;
+        tx.commit()?;
+    }
+    Ok(Report { message, data: serde_json::json!({"retries":limit,"previous":previous}), code: 0, undo: None })
 }
 
 fn register(db: &mut Connection, by: history::By, request: &Request) -> Result<Report> {

@@ -72,6 +72,24 @@ fn refused_edit(db: &mut Connection, action: Action) -> String {
 }
 
 #[test]
+fn defaults_apply_to_future_jobs_and_retry_edits_are_guarded_and_undoable() -> Result<()> {
+    let mut db = setup();
+    assert_eq!(ask(&mut db, Action::Retries { default: None }).data["retries"], 1);
+    retry_default(&mut db, BY, true, Some(3))?;
+    assert_eq!(default_retries(&db)?, 1);
+    ask(&mut db, Action::Retries { default: Some(2) });
+    assert_eq!(default_retries(&db)?, 2);
+    let limit = || Changes { retries: Some(0), ..Changes::default() };
+    let stale = guarded_set(&db, &["J2.3"], limit());
+    let report = ask(&mut db, Action::Set { jobs: vec!["J2.3".into()], change: limit() });
+    assert_eq!(number(&db, "SELECT retry_limit FROM job WHERE id='J2.3'"), 0);
+    assert!(refused_edit(&mut db, stale).contains("allows 0 retries"));
+    back(&mut db, &report)?;
+    assert_eq!(number(&db, "SELECT retry_limit FROM job WHERE id='J2.3'"), 1);
+    Ok(())
+}
+
+#[test]
 fn guarded_set_checks_the_edited_field_in_the_transaction_and_allows_a_fresh_retry() -> Result<()> {
     let mut db = setup();
     db.execute("UPDATE job SET asked_cores=4 WHERE id='J2.3'", [])?;

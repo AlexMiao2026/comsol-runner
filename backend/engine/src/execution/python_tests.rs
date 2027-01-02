@@ -17,6 +17,22 @@ fn python_job() -> Result<Connection> {
 }
 
 #[test]
+fn a_python_failure_retries_once_by_default_and_can_succeed() -> Result<()> {
+    let mut db = python_job()?;
+    let first = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    let failed = Update::End(End { error: Some("Python exited with code 1.".into()), ..End::default() });
+    events::save(&mut db, first.attempt, &failed)?;
+    let second = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    assert_eq!(second.spec.number, 2);
+    events::save(&mut db, second.attempt, &Update::End(End::default()))?;
+    let job = crate::queue::read(&db)?.jobs.into_iter().find(|j| j.id == "J2.3").unwrap();
+    assert_eq!((job.retries_used, job.retries), (1, 1));
+    assert_eq!(job.state, comsolq_shared::queue::JobState::Done);
+    assert!(job.error.trim().is_empty());
+    Ok(())
+}
+
+#[test]
 fn python_recovery_keeps_the_same_inputs_process_and_stop_request() -> Result<()> {
     let mut db = python_job()?;
     let run = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();

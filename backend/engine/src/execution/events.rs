@@ -165,7 +165,9 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let time = time.max(start);
-    let (state, error, memory, requeue) = match retry::outcome(tx, attempt, end, python)? {
+    let outcome = retry::outcome(tx, attempt, end, python)?;
+    let interrupted = matches!(outcome, Outcome::Interrupted);
+    let (state, error, memory, requeue) = match outcome {
         Outcome::Done => ("done", None, None, None),
         Outcome::Failed(error) => ("failed", Some(error), None, None),
         Outcome::Memory(failure) => ("failed", Some(failure.message_for(python)), Some(failure), None),
@@ -183,15 +185,18 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
         }
         Outcome::Interrupted => ("waiting", None, None, Some("restart")),
     };
-    let checked = state == "done" || (state == "failed" && end.files.iter().any(|f| f.problem.is_some()));
+    // Only a failure consumes the job budget. A Cutoff also restarts, with its own handover.
+    let problem = end.files.iter().find_map(|f| f.problem.as_deref());
+    let retry_error = requeue.filter(|_| !interrupted).map(|reason| end.error.as_deref().or(problem).unwrap_or(reason));
+    let checked = state == "done" || ((state == "failed" || retry_error.is_some()) && problem.is_some());
     if checked && stage != "check" {
         advance(tx, attempt, id, "check")?;
     }
     tx.execute(
         "UPDATE attempt SET exit_code=?1,ended_at=?2,percent=CASE WHEN ?3 THEN 100 ELSE percent END,
          frozen_s=frozen_s+max(0,?2-coalesce(frozen_at,?2))/1000., frozen_at=NULL, requeued_why=?4,
-         cutoff_id=CASE WHEN ?4='restart' THEN cutoff_id END WHERE id=?5",
-        params![end.exit, time, state == "done", requeue, attempt],
+         cutoff_id=CASE WHEN ?6 THEN cutoff_id END, retry_error=?7 WHERE id=?5",
+        params![end.exit, time, state == "done", requeue, attempt, interrupted, retry_error],
     )?;
     let mut detail = error.as_ref().map(|_| format!("Stage: {}.", if checked { "check" } else { stage }));
     if let Some(failure) = memory {
@@ -205,13 +210,18 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
         "UPDATE warning SET cleared_at=max(raised_at,?) WHERE attempt_id=? AND cleared_at IS NULL",
         params![time, attempt],
     )?;
-    files(tx, submission, id, &end.files)?;
-    if requeue == Some("restart") {
+    // A missing wildcard is a diagnostic for this attempt, not a file in the final set.
+    files(tx, submission, id, &end.files, requeue.is_some())?;
+    if interrupted {
         crate::queue::timeline::interrupted(tx, attempt)?;
         return record(tx, id, "requeued", &format!("{id} will restart after the Cutoff job."));
     }
-    if let Some(reason) = requeue {
-        return record(tx, id, "requeued", &format!("{id} waits again because of {reason}."));
+    if let Some(reason) = retry_error {
+        let (used, limit): (u32, u32) = tx.query_row(
+            "SELECT (SELECT count(*) FROM attempt WHERE job_id=j.id AND retry_error IS NOT NULL),retry_limit FROM job j WHERE id=?",
+            [id], |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        return record(tx, id, "requeued", &format!("{id} queued retry {used}/{limit}. {reason}"));
     }
     if state == "failed" && !python {
         retry::machine_failure(tx, attempt, id)?;
@@ -224,7 +234,7 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
     operations::ended(tx, id)
 }
 
-fn files(tx: &Transaction, submission: i64, id: &str, files: &[Artifact]) -> Result<()> {
+fn files(tx: &Transaction, submission: i64, id: &str, files: &[Artifact], requeued: bool) -> Result<()> {
     let mut write = tx.prepare_cached(
         "INSERT INTO file(submission_id,category,path,job_id,state,bytes,sha256,problem)
          VALUES (?,?,?,?,?,?,?,?)
@@ -233,6 +243,9 @@ fn files(tx: &Transaction, submission: i64, id: &str, files: &[Artifact]) -> Res
          WHERE file.job_id=excluded.job_id",
     )?;
     for file in files {
+        if requeued && file.sha256.is_none() {
+            continue;
+        }
         let state = match (&file.problem, &file.sha256) {
             (Some(_), None) => "missing",
             (Some(_), Some(_)) => "bad",
