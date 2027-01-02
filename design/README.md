@@ -25,6 +25,8 @@ index.html   viewport, theme, layout checks and A/B
 Each folder contains one current HTML layout. Open a page directly to start the app on that page.
 Edit it in place. Use Git for earlier versions and [test/](test/README.md) for active experiments.
 The app loads only the five pages listed in [shared/start.js](shared/start.js).
+The [computer summary and settings experiment](test/2027-01-02-test-machine-settings/README.md)
+is a separate A/B candidate. Its entry, styles and scripts stay inside the experiment folder.
 
 | Layout | Files in the same folder |
 |---|---|
