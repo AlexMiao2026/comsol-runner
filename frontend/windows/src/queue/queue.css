@@ -2,7 +2,7 @@
 #queue { overflow: auto; }
 #queue > * { flex-shrink: 0; }
 #queue #list { flex: 1 0 170px; padding-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); scrollbar-width: thin; container-type: inline-size; }
-#queue :is(.row,.clip,.callout) { --tint: color-mix(in srgb, var(--hue) 57%, white); }
+#queue :is(.row,.clip) { --tint: color-mix(in srgb, var(--hue) 57%, white); }
 #queue .none { padding: 14px; }
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; }
 

@@ -42,7 +42,7 @@ export function TimelineControls({ schedule, options }: Props) {
 
 /** Only the history column has a time scale. Measure it directly for pointer and wheel events. */
 export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: boolean }) {
-  const { showNow, clock, marks, lanes, canZoomIn, canZoomOut } = schedule;
+  const { showNow, clock, marks, canZoomIn, canZoomOut } = schedule;
   const tracks = useRef<HTMLDivElement>(null);
   const [axis, width] = useWidth<HTMLButtonElement>();
   useEffect(() => { if (width) act({ width: { pixels: width } }); }, [width]);
@@ -85,8 +85,6 @@ export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: bool
     };
   }, [axis]);
 
-  // A change to the slot layout invalidates a gesture, but a new engine reading does not.
-  const layout = JSON.stringify(lanes.map(({ id, rows }) => [id, rows]));
   return (
     <div id="tracks" data-next={options.showNext} ref={tracks} role="group" aria-label="Run timeline" className={showNow ? "show-now" : ""}
       title="Scroll anywhere on the timeline to zoom. Hold Shift to scroll instead.">
@@ -101,7 +99,7 @@ export function Schedule({ schedule, options, hasBulk }: Props & { hasBulk: bool
         <b title={clock}>{clock}</b>
         {options.showNext && <span className="next-heading">Next up</span>}
       </div>
-      <Lanes key={layout} schedule={schedule} options={options} width={width} hasBulk={hasBulk} />
+      <Lanes schedule={schedule} options={options} width={width} hasBulk={hasBulk} />
     </div>
   );
 }
@@ -145,7 +143,7 @@ function Track({ lane, schedule, height, width, options, children }: {
             </div>
           ))}
           {!schedule.showNow && <i className="history-break" />}
-          <HistoryClips clips={lane.clips} width={width} height={height} core={core} />
+          <HistoryClips clips={lane.clips} width={width} core={core} />
         </div>
         {options.showNext && <div className="next-grid" />}
         {lane.progress.map((clip) => <ClipButton key={clip.key} clip={clip} kind="progress" />)}

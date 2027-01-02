@@ -1,7 +1,7 @@
 //! Keep a real timestamp under the pointer when the visible scale changes.
 
 use super::{
-    Gap, Mark, Run, Schedule,
+    Gap, Mark, Schedule,
     scale::{MIN_WINDOW, Scale},
     slots, timeline,
 };
@@ -133,7 +133,13 @@ impl Axis {
         self.width = width as i64;
     }
 
-    pub(super) fn layout<'a>(&mut self, runs: impl Iterator<Item = &'a Run<'a>>, now: i64) -> (&Window, Schedule) {
+    pub(crate) fn visible(&self) -> Option<(i64, i64)> {
+        let window = self.shown.as_ref()?;
+        let end = if window.live_edge.is_some() { i64::MAX } else { window.time(1.0) };
+        Some((window.time(0.0), end))
+    }
+
+    pub(super) fn layout(&mut self, runs: impl Iterator<Item = (i64, i64)>, now: i64) -> (&Window, Schedule) {
         let scale = Scale::new(runs, now, self.compress_idle, self.width, self.pixels);
         let limit = if scale.has_idle { scale.fit } else { scale.fit.max(self.span_width as f64) };
         let width = if self.width == 0 || scale.has_idle && self.width as f64 >= scale.fit {

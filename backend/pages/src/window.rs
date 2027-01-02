@@ -580,11 +580,16 @@ impl Desk {
     fn project(&mut self, cached: Option<&queue::Lists>) -> View {
         let state = self.state.as_deref();
         let page = state.map(|state| match self.page {
-            PageName::Queue => Page::Queue(if self.compact {
-                self.queue.desktop_update(state, cached)
-            } else {
-                self.queue.view(state)
-            }),
+            PageName::Queue => {
+                let view = if self.compact { self.queue.desktop_update(state, cached) } else { self.queue.view(state) };
+                if self.lost.is_none()
+                    && !self.link.is_example()
+                    && let Some(request) = self.queue.chart_request(state)
+                {
+                    self.link.ask(PageName::Queue, request);
+                }
+                Page::Queue(view)
+            }
             PageName::Jobs => {
                 let (rows, more, stop) = self.queue.inspect(state);
                 let mut jobs = self.jobs.view(rows, more, stop);

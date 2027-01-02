@@ -1,59 +1,34 @@
-import { invoke } from "@tauri-apps/api/core";
-import { memo, type CSSProperties, useEffect, useMemo, useState } from "react";
+import { memo, type CSSProperties } from "react";
 import type { Clip } from "../shared/contract";
 import { act } from "../shared/jobAction";
 import { Priority } from "../shared/Priority";
 import { useJobMenu } from "./useJobMenu";
 
 type Kind = "actual" | "progress" | "next";
-type Box = { x: number; y: number; w: number; h: number };
-type Label = { x: number; y: number; w: number; line: number; length: number };
-
 function fit(id: string, w: number, h: number) {
   const unit = id.length * 7.5;
-  const full = w >= unit + 74 && h >= 13;
-  const rotate = !full && h > w * 1.14;
-  const length = rotate ? h : w;
-  const depth = rotate ? w : h;
-  const available = length > unit + 6 ? length - 6 : length * 0.92;
-  const size = Math.min(13, depth * 0.87, available * 12 / unit);
-  return { rotate, full, tiny: size < 12, w: Math.min(available, unit * size / 12), h: size * 1.12 };
+  const full = w >= unit + 74 && h >= 15;
+  const rotate = !full && w < unit + 4 && h > w;
+  const length = (rotate ? h : w) - 4;
+  const depth = (rotate ? w : h) - 2;
+  const size = Math.min(13, Math.floor(depth / 1.12), Math.floor(length * 12 / unit));
+  return { rotate, full, tiny: size < 11, w: unit * size / 12, h: size * 1.12 };
 }
 
-export const HistoryClips = memo(function HistoryClips({ clips, width, core, height }: {
-  clips: Clip[]; width: number; core: number; height: number;
+export const HistoryClips = memo(function HistoryClips({ clips, width, core }: {
+  clips: Clip[]; width: number; core: number;
 }) {
-  const [plan, setPlan] = useState<{ key: string; labels: Array<Box | null> }>();
-  const { boxes, marks, widths, key } = useMemo(() => {
-    const boxes = clips.map(clip => ({
-      x: Math.min(width - 2, clip.left * width), w: Math.max(2, clip.width * width),
-      y: clip.top * core + 0.5, h: clip.rows * core - 3,
-    }));
-    const marks = boxes.map((box, i) => fit(clips[i]!.names.at(-1)!, box.w, box.h));
-    const widths = marks.map((mark, i) => mark.tiny ? 8 * clips[i]!.names.at(-1)!.length + 5 : 0);
-    const key = width && widths.some(Boolean) ? JSON.stringify([width, height, boxes, widths]) : "";
-    return { boxes, marks, widths, key };
-  }, [clips, width, core, height]);
-  useEffect(() => {
-    if (!key || key === plan?.key) return;
-    let current = true;
-    void invoke<Array<Box | null>>("place_labels", { boxes, widths, width, height }).then(labels => {
-      if (current) setPlan({ key, labels });
-    });
-    return () => { current = false; };
-  }, [boxes, height, width, widths, key, plan]);
-  return clips.map((clip, i) => {
-    const box = boxes[i]!;
-    const tag = plan?.key === key ? plan.labels[i] : null;
-    const cx = box.x + box.w / 2;
-    const end = tag ? (tag.x < cx ? tag.x + tag.w : tag.x) : cx;
-    const label = tag ? { ...tag, line: Math.min(cx, end), length: Math.abs(cx - end) } : undefined;
-    return <ClipButton key={clip.key} clip={clip} mark={marks[i]!} label={label} kind="actual" />;
+  return clips.map(clip => {
+    // Snap duration separately so a moving origin cannot toggle text at a fit threshold.
+    const length = Math.max(2, Math.round(clip.width * width));
+    const left = Math.max(0, Math.min(width - length, Math.round(clip.left * width)));
+    return <ClipButton key={clip.key} clip={clip} left={left} length={length} kind="actual"
+      mark={fit(clip.names.at(-1)!, length, clip.rows * core - 3)} />;
   });
 });
 
-export const ClipButton = memo(function ClipButton({ clip, kind, mark, label }: {
-  clip: Clip; kind: Kind; mark?: ReturnType<typeof fit>; label?: Label | undefined;
+export const ClipButton = memo(function ClipButton({ clip, kind, mark, left, length }: {
+  clip: Clip; kind: Kind; mark?: ReturnType<typeof fit>; left?: number; length?: number;
 }) {
   const { triggers, menu } = useJobMenu(clip.job, clip.menu);
   const id = clip.names.at(-1)!;
@@ -61,9 +36,8 @@ export const ClipButton = memo(function ClipButton({ clip, kind, mark, label }: 
   const classes = ["clip", kind, "hue-" + clip.hue, clip.look, clip.warned && "warned", clip.picked && "picked"];
   const style = { "--top": clip.top, "--high": clip.rows } as CSSProperties;
   if (kind === "actual") {
-    // Even an instantaneous event at either edge has a clickable width.
-    style.left = `min(${clip.left * 100}%, 100% - 2px)`;
-    style.width = `max(2px, ${clip.width * 100}%)`;
+    style.left = left;
+    style.width = length;
     if (!mark?.full) classes.push("id-only");
   }
   const actions = {
@@ -86,11 +60,6 @@ export const ClipButton = memo(function ClipButton({ clip, kind, mark, label }: 
         {kind === "next" && <Priority hue={clip.priorityHue} />}
       </>}
     </button>
-    {label && <div className={`callout hue-${clip.hue}`}>
-      <i style={{ left: label.line, width: label.length, top: label.y + 6 }} />
-      <button type="button" {...actions} tabIndex={-1}
-        style={{ left: label.x, top: label.y, width: label.w }}>{id}</button>
-    </div>}
     {menu}
   </>;
 });

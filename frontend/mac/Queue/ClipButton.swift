@@ -27,7 +27,7 @@ struct ClipButton: View {
         button {
             ZStack {
                 background
-                if box.callout == nil { labels }
+                if box.showsNumber { labels }
             }
             .frame(width: rect.width, height: rect.height)
             .clipShape(shape)
@@ -37,23 +37,6 @@ struct ClipButton: View {
         }
         .offset(x: rect.minX, y: rect.minY)
         .zIndex(highlighted ? 1 : 0)
-
-        if let label = box.callout {
-            Path { path in
-                path.move(to: CGPoint(x: rect.midX, y: rect.midY))
-                path.addLine(to: CGPoint(x: label.midX, y: label.midY))
-            }
-            .stroke(hue, lineWidth: 1)
-            .allowsHitTesting(false)
-            button {
-                number.frame(width: label.width, height: label.height)
-                    .background(highlighted ? Palette.hover : Palette.panel, in: .rect(cornerRadius: 3))
-                    .contentShape(.rect)
-            }
-            .offset(x: label.minX, y: label.minY)
-            .zIndex(2)
-            .accessibilityHidden(true)
-        }
     }
 
     private func button<Content: View>(@ViewBuilder label: () -> Content) -> some View {
@@ -73,7 +56,7 @@ struct ClipButton: View {
     }
 
     private var number: some View {
-        Text(box.text).font(.system(size: 13, weight: .semibold).monospacedDigit())
+        Text(box.text).font(.system(size: box.fontSize, weight: .semibold).monospacedDigit())
             .foregroundStyle(ink).fixedSize()
     }
 

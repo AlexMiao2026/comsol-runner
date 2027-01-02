@@ -25,7 +25,7 @@
 
   .timeline-top h2, #page-queue #tools h2 { font-size:18px; }
   #tracks .lane-name h3 { font-size:15px; }
-  #tracks .clip:not(.id-only,.progress,.callout) { font-size:13px; }
+  #tracks .clip:not(.id-only,.progress) { font-size:13px; }
 }
 #page-queue .row .c-time { font-variant-numeric:tabular-nums; }
 
@@ -65,7 +65,7 @@
 .next-grid { border:0; background:none; }
 .plot .tick { background:#303035; }
 .plot .clip { --tint:color-mix(in srgb,var(--hue) 72%,white); font-size:13px; gap:9px; border-radius:6px; height:calc(var(--high) * var(--core) - 3px); min-height:2px; }
-.plot .clip:not(.id-only,.progress,.callout) { padding-inline:12px; }
+.plot .clip:not(.id-only,.progress) { padding-inline:12px; }
 .plot .clip.actual { background:color-mix(in srgb,var(--hue) 11%,var(--panel)); box-shadow:inset 3px 0 var(--hue); }
 .show-now .plot .clip.running.actual { border-radius:6px 0 0 6px; }
 .plot .clip.running.actual { background:linear-gradient(100deg,color-mix(in srgb,var(--hue) 23%,#151517),color-mix(in srgb,var(--hue) 12%,#151517)); }
@@ -74,7 +74,7 @@
 .plot .clip.next .priority-mark { margin-left:3px; }
 .plot .clip.failed { background:#351f24; box-shadow:inset 3px 0 var(--bad); --tint:#ff9e9b; }
 .clip-cores { margin-left:auto; white-space:nowrap; font-size:11.5px; color:#cdccd3; flex:none; }
-.plot .clip:is(.id-only,.callout) small { display:none; }
+.plot .clip:is(.id-only) small { display:none; }
 .plot .clip:is(.lit,.picked,:focus-visible,:hover):enabled { box-shadow:inset 0 0 0 1px var(--tint),inset 3px 0 var(--hue); }
 .ram-label,.ram-strip { font-size:11.5px; }
 .ram-label b { margin-left:4px; }
@@ -124,7 +124,7 @@
   #page-queue .cells { grid-template-columns:14px 14px 84px minmax(60px,1fr) minmax(72px,1.4fr) 56px 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:3px; font-size:12px; padding-inline:8px; }
   .c-machine .icon,.clip-cores { display:none; }
   #page-queue .elapsed { display:block; }
-  .plot .clip:not(.id-only,.progress,.callout) { padding-inline:7px; }
+  .plot .clip:not(.id-only,.progress) { padding-inline:7px; }
 }
 @container (max-width:905px) {
   #page-queue .table>.head {

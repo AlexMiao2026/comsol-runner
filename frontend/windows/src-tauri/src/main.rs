@@ -7,7 +7,6 @@ mod snapshot;
 
 use snapshot::Snapshot;
 
-use comsolq_pages::queue::labels::{self, LabelBox};
 use comsolq_pages::shared::Sidebar;
 use comsolq_pages::{Intent, Screen, Source, View, Window};
 use comsolq_shared::connection::home;
@@ -158,11 +157,6 @@ fn send(intent: Intent, window: State<Window>) {
     window.send(intent);
 }
 
-#[tauri::command]
-fn place_labels(boxes: Vec<LabelBox>, widths: Vec<f64>, width: f64, height: f64) -> Vec<Option<LabelBox>> {
-    labels::place_labels(boxes, widths, 0., width, Some(height))
-}
-
 fn to_front(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.unminimize();
@@ -192,7 +186,7 @@ fn main() {
             app.manage(Window::open(source, WebView { app: app.handle().clone(), page, title: RefCell::default() }));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![attach, send, visible, place_labels])
+        .invoke_handler(tauri::generate_handler![attach, send, visible])
         .run(tauri::generate_context!())
         .expect("the window can be opened");
 }

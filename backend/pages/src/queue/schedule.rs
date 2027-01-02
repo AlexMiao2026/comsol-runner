@@ -144,10 +144,14 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
     let state = data.state;
     let now = milliseconds(state.now);
     let mut axis = std::mem::take(&mut memory.axis);
-    let mut tracks = tracks(memory, state, memory.timeline.records(state), now);
+    let mut tracks = tracks(memory, state, memory.plot_records(state), now);
     // Reserve every slot before filtering or cropping the picture.
     axis.slots.place(&mut tracks);
-    let runs = tracks.iter().flat_map(|t| &t.runs);
+    let runs = tracks
+        .iter()
+        .flat_map(|t| &t.runs)
+        .map(|r| (r.start, r.end))
+        .chain(memory.chart.periods.iter().flatten().copied());
     let (window, mut schedule) = axis.layout(runs, now);
     let selected = memory.selected_id();
     let entries: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
@@ -273,7 +277,12 @@ fn milliseconds(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
-fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], now: i64) -> Vec<Track<'a>> {
+fn tracks<'a>(
+    memory: &'a Memory,
+    state: &'a State,
+    records: impl Iterator<Item = &'a RunRecord>,
+    now: i64,
+) -> Vec<Track<'a>> {
     let mut tracks = Vec::new();
     let mut indices = HashMap::new();
     for machine in &state.machines {

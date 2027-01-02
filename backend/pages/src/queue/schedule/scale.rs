@@ -1,8 +1,6 @@
 //! Elapsed milliseconds on the shared axis. Only a gap where every computer
 //! is idle changes scale. Its interior is linear so a pointer still names a time.
 
-use super::Run;
-
 pub(super) const MIN_WINDOW: f64 = 10.0;
 
 #[derive(Debug)]
@@ -22,15 +20,15 @@ pub(super) struct Idle {
 }
 
 impl Scale {
-    pub fn new<'a>(runs: impl Iterator<Item = &'a Run<'a>>, now: i64, compress: bool, width: i64, pixels: f64) -> Self {
+    pub fn new(runs: impl Iterator<Item = (i64, i64)>, now: i64, compress: bool, width: i64, pixels: f64) -> Self {
         let mut first = now;
         let mut intervals = Vec::new();
         let mut empty = true;
-        for run in runs.filter(|run| run.start <= now) {
+        for (start, end) in runs.filter(|&(start, _)| start <= now) {
             empty = false;
-            first = first.min(run.start);
+            first = first.min(start);
             if compress {
-                intervals.push((run.start, run.end));
+                intervals.push((start, end));
             }
         }
         // The final point counts time since the last run, even when no jobs remain.

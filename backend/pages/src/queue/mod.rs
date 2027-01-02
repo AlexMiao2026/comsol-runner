@@ -1,9 +1,9 @@
 mod actions;
+mod chart;
 mod controls;
 mod detail;
 mod drag;
 mod finished;
-pub mod labels;
 mod list;
 mod preferences;
 mod preview;
@@ -62,6 +62,7 @@ pub struct Memory {
     drag: Option<drag::Drag>,
     reports: reports::Reports,
     timeline: timeline::Pages,
+    chart: chart::Chart,
 }
 
 /// What the owner does on this page.
@@ -363,7 +364,7 @@ impl Memory {
             Open { id } => {
                 let reveal = self.collapsed
                     && (self.jobs(state).any(|job| job.id == id && job.is_ended())
-                        || self.timeline.records(state).iter().any(|run| timeline::job_key(run) == id));
+                        || self.plot_records(state).any(|run| timeline::job_key(run) == id));
                 if reveal {
                     self.collapsed = false;
                 }
@@ -428,12 +429,25 @@ impl Memory {
     }
 
     pub(crate) fn answered(&mut self, request: &Request, answer: &Answer) -> bool {
-        self.preview_answer(request, answer)
+        self.chart.answered(request, answer)
+            || self.preview_answer(request, answer)
             || self.reports.answered(request, answer)
             || self.timeline.answered(request, answer)
     }
 
+    pub(crate) fn chart_request(&mut self, state: &State) -> Option<Request> {
+        if state.timeline.total <= self.timeline.records(state).len() as u64 {
+            return None;
+        }
+        self.chart.request(self.axis.visible()?)
+    }
+
+    fn plot_records<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a RunRecord> {
+        self.timeline.records(state).iter().chain(&self.chart.runs)
+    }
+
     pub(crate) fn refresh(&mut self, state: &State) -> Next {
+        self.chart.refresh(&state.timeline);
         self.timeline.refresh(state);
         let log = self.show_log(state, false);
         if log != Next::Draw {

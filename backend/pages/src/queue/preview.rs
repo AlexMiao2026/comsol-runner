@@ -20,7 +20,7 @@ fn parameters(params: &[Param]) -> String {
 
 pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fact> {
     if row.archive {
-        let Some(run) = page.timeline.records(state).iter().find(|r| timeline::job_key(r) == id) else {
+        let Some(run) = page.plot_records(state).find(|r| timeline::job_key(r) == id) else {
             return vec![];
         };
         let mut facts = vec![

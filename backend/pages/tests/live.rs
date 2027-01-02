@@ -401,5 +401,37 @@ fn commands_and_the_live_window_share_one_queue() {
     clean(&run, &live);
     edit_waiting_batch(&run, &live);
     live.close();
+    visible_history(&run);
     run.stop();
+}
+
+// Reopen after a burst. The window must fetch its own range through the real command link.
+fn visible_history(run: &Replay) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let runs: Vec<_> = (0..617)
+        .map(|i| {
+            let end = now - if i == 616 { 1_800_000 } else { (i + 1) * 1000 };
+            serde_json::json!({
+                "source":"", "id":format!("J{}",i+1), "name":"Fan cover", "project":"fan-noise",
+                "machine":"lab", "machineName":"Archive", "cores":1, "machineCores":8,
+                "startMs":end-750, "endMs":end, "state":"done", "replay":true
+            })
+        })
+        .collect();
+    let data = serde_json::json!({"total":runs.len(),"runs":runs});
+    fs::write(run.root.join("fan-noise/history.json"), data.to_string()).unwrap();
+    run.ask(&["timeline", "import", "history.json", "--source", "Imported", "--as", "owner"]);
+    let live = Live::open(run.home());
+    for (minutes, expected) in [(15, 616), (60, 617), (15, 616)] {
+        let start = live.send(Intent::Queue(QueueIntent::Span { minutes }));
+        live.until(start, Duration::from_secs(15), |page, _| match page {
+            Page::Queue(q)
+                if q.schedule.lanes.iter().any(|lane| lane.name == "Archive" && lane.clips.len() == expected) =>
+            {
+                Some(())
+            }
+            _ => None,
+        });
+    }
+    live.close();
 }

@@ -21,11 +21,11 @@ struct ScheduleView: View {
     private let labelWidth: CGFloat = 146
     private let labelGap: CGFloat = 14
     private let progressWidth: CGFloat = 48
-    private let nextGap: CGFloat = 16
+    private var nextGap: CGFloat { options.showNext ? 14 : 0 }
     private var plotWidth: CGFloat { max(0, width - 40 - labelWidth - labelGap) }
-    private var historyWidth: CGFloat { options.showNext ? plotWidth * 2 / 3 : max(0, plotWidth - progressWidth) }
+    private var historyWidth: CGFloat { max(0, plotWidth - progressWidth - nextGap - nextWidth) }
     private var nextLeft: CGFloat { historyWidth + progressWidth + nextGap }
-    private var nextWidth: CGFloat { max(0, plotWidth - nextLeft) }
+    private var nextWidth: CGFloat { options.showNext ? min(plotWidth * 0.2, 200) : 0 }
     private let zoomHelp = "Scroll or pinch anywhere on the timeline to zoom. Hold Shift to scroll instead."
 
     private func fraction(_ x: CGFloat) -> Double {
@@ -209,7 +209,7 @@ struct ScheduleView: View {
 
     private func track(_ lane: Lane, step: CGFloat) -> some View {
         let height = CGFloat(lane.rows) * step
-        let layout = ClipLayout(lane, step: step, gaps: schedule.gaps, history: historyWidth, progress: progressWidth,
+        let layout = ClipLayout(lane, step: step, history: historyWidth, progress: progressWidth,
                                 next: nextWidth, nextLeft: nextLeft)
         return ZStack(alignment: .topLeading) {
             grid(lane, step: step).frame(height: height).help(zoomHelp)
@@ -227,7 +227,7 @@ struct ScheduleView: View {
                 ClipButton(box: box, showNow: schedule.showNow, hovered: $hovered, inspect: inspect, act: act)
             }
         }
-        .frame(width: plotWidth, height: layout.height, alignment: .topLeading)
+        .frame(width: plotWidth, height: height, alignment: .topLeading)
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Runs on \(lane.name)")

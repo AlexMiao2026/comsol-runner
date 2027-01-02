@@ -50,10 +50,7 @@ pub fn counts(db: &Connection) -> Result<Counts> {
 }
 
 /// Limit the index read before looking up jobs and attempts. An imported ID may also be a local ID.
-const READ: &str = "
-    WITH recent AS (
-      SELECT * FROM timeline ORDER BY ended_at DESC, source, id LIMIT ? OFFSET ?
-    )
+const DETAILS: &str = "
     SELECT r.id, r.ended_at, r.imported, j.name, j.script, j.state, j.priority, s.project,
            p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
            a.machine_id, m.name AS machine_name, m.cores AS machine_cores, m.system, a.cores, a.started_at,
@@ -123,8 +120,15 @@ pub fn page(db: &Connection, offset: u64) -> Result<Timeline> {
     if offset >= total {
         return Ok(Timeline { total, runs });
     }
-    let mut query = db.prepare_cached(READ)?;
-    let mut rows = query.query([PAGE, i64::try_from(offset)?])?;
+    let mut query = db.prepare_cached(&format!(
+        "WITH recent AS (SELECT * FROM timeline ORDER BY ended_at DESC,source,id LIMIT ? OFFSET ?) {DETAILS}"
+    ))?;
+    runs = records(query.query([PAGE, i64::try_from(offset)?])?)?;
+    Ok(Timeline { total, runs })
+}
+
+fn records(mut rows: rusqlite::Rows<'_>) -> Result<Vec<RunRecord>> {
+    let mut runs = Vec::new();
     while let Some(row) = rows.next()? {
         if let Some(json) = row.get::<_, Option<String>>("imported")? {
             runs.push(serde_json::from_str(&json)?);
@@ -132,12 +136,55 @@ pub fn page(db: &Connection, offset: u64) -> Result<Timeline> {
         }
         runs.push(local(row, String::new(), job_state(row)?)?);
     }
-    Ok(Timeline { total, runs })
+    Ok(runs)
+}
+
+// Look up only the final solve, as in DETAILS. An interrupted attempt has its own snapshot.
+const TIMED: &str = "
+    SELECT t.*, CASE WHEN t.source='' THEN a.started_at ELSE json_extract(t.imported,'$.startMs') END AS start
+    FROM timeline t
+    LEFT JOIN attempt a ON t.source='' AND a.id=(
+      SELECT id FROM attempt WHERE job_id=t.id AND purpose='solve' ORDER BY number DESC LIMIT 1
+    ) AND a.cutoff_id IS NULL";
+
+pub fn periods(db: &Connection) -> Result<Answer> {
+    let mut query = db.prepare_cached(&format!(
+        "WITH timed AS ({TIMED}) SELECT start,ended_at FROM timed WHERE start IS NOT NULL ORDER BY start"
+    ))?;
+    let mut rows = query.query([])?;
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (start, end) = (row.get(0)?, row.get(1)?);
+        if let Some(last) = spans.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            spans.push((start, end));
+        }
+    }
+    reply(serde_json::to_value(spans)?)
+}
+
+pub fn range(db: &Connection, from: i64, until: i64, offset: u64) -> Result<Answer> {
+    const CHUNK: i64 = 256;
+    let mut query = db.prepare_cached(&format!(
+        "WITH timed AS ({TIMED} WHERE t.ended_at >= ?1), recent AS (
+            SELECT * FROM timed WHERE start <= ?2 ORDER BY ended_at DESC,source,id LIMIT ?3 OFFSET ?4
+         ) {DETAILS}"
+    ))?;
+    let mut runs = records(query.query(params![from, until, CHUNK + 1, i64::try_from(offset)?])?)?;
+    let more = runs.len() > CHUNK as usize;
+    runs.truncate(CHUNK as usize);
+    reply(serde_json::json!({"runs":runs,"more":more}))
+}
+
+fn reply(data: serde_json::Value) -> Result<Answer> {
+    Ok(Answer::Report(Box::new(Report { message: String::new(), data, code: 0, undo: None })))
 }
 
 pub fn report(db: &Connection, offset: u64) -> Result<Answer> {
-    let data = serde_json::to_value(page(db, offset)?)?;
-    Ok(Answer::Report(Box::new(Report { message: String::new(), data, code: 0, undo: None })))
+    reply(serde_json::to_value(page(db, offset)?)?)
 }
 
 fn text(value: &str) -> bool {

@@ -76,13 +76,21 @@ export function useLaneSizes(lanes: Lane[], showRam: boolean, hasBulk: boolean) 
   const defaults = lanes.map(lane => lane.defaultHeight);
   const minimum = lanes.map(lane => lane.minHeight);
   const budget = Math.max(space, sum(defaults) + 80);
+  const layout = JSON.stringify(lanes.map(({ id, rows }) => [id, rows]));
+  const [previous, setPrevious] = useState(layout);
   const [drag, setDrag] = useState<Drag>();
   // Keep the preview until the window returns the saved heights, even across engine updates.
   const [pending, setPending] = useState<number[]>();
+  // Reset only the gesture when occupancy changes. Keep the plots and focused buttons mounted.
+  if (previous !== layout) {
+    setPrevious(layout);
+    setDrag(undefined);
+    setPending(undefined);
+  }
   useEffect(() => {
     if (pending && lanes.every((lane, i) => lane.plotHeight === pending[i])) setPending(undefined);
   }, [lanes, pending]);
-  const wanted = drag ? move(drag.start, minimum, budget, drag.index, drag.delta)
+  const wanted = previous !== layout ? lanes.map(lane => lane.plotHeight) : drag ? move(drag.start, minimum, budget, drag.index, drag.delta)
     : pending ?? lanes.map(lane => lane.plotHeight);
   const heights = sum(wanted) > budget ? scale(wanted, minimum, budget) : wanted;
   const total = sum(heights);

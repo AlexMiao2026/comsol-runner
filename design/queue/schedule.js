@@ -175,7 +175,11 @@
         const lane = { ...data, core: height / Math.max(1, data.rows), clips: [...data.clips] };
         plot.style.setProperty("--core", lane.core + "px");
         for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;
-        addCallouts(lane);
+        for (const clip of lane.clips) {
+          if (clip.kind !== "actual") continue;
+          clip.width = Math.max(2, Math.round(scale.x(clip.end) - scale.x(clip.start)));
+          clip.left = Math.max(0, Math.min(Math.round(scale.x(clip.start)), scale.width - clip.width));
+        }
         keyed(bars, lane.clips, (clip) => clip.job.id + "/" + clip.top + "/" + clip.kind, makeClip);
       },
     };
@@ -194,11 +198,11 @@
 
   function fitLabel(number, width, height) {
     const unit = number.length * 7.5;
-    const full = width >= unit + 65 && height >= 13;
-    const rotate = !full && height > width * 1.14;
+    const full = width >= unit + 74 && height >= 15;
+    const rotate = !full && width < unit + 4 && height > width;
     const length = rotate ? height : width;
     const depth = rotate ? width : height;
-    const size = Math.min(13, depth * 0.87, (length - Math.min(length * 0.08, 6)) * 12 / unit);
+    const size = Math.min(13, Math.floor((depth - 2) / 1.12), Math.floor((length - 4) * 12 / unit));
     return { unit, full, rotate, size };
   }
 
@@ -208,45 +212,13 @@
     node.classList.toggle("id-only", !full);
     node.classList.toggle("vertical", rotate);
     redraw(node, [name, number, size, job.priority, job.cores, full, width > 225], () => [
-      size >= 12 && panel.svg("svg", { class: "slot-id", "aria-hidden": "true", viewBox: "0 0 " + unit + " 14",
+      size >= 11 && panel.svg("svg", { class: "slot-id", "aria-hidden": "true", viewBox: "0 0 " + unit + " 14",
         width: unit * size / 12, height: size * 1.12, preserveAspectRatio: "none" },
         panel.svg("text", { x: "50%", y: 11, "text-anchor": "middle", textLength: unit - 1,
           lengthAdjust: "spacingAndGlyphs" }, number)),
       el("span", null, name), full && (width > 225 || kind === "next") && el("small", { class: "clip-cores" },
         plural(kind === "next" ? panel.nextUp.get(job.id).cores : job.cores, "core")), kind === "next" && panel.priorityMark(job.priority),
     ]);
-  }
-
-  // Find nearby blank space for a legible copy when even a rotated ID is too small.
-  function addCallouts(lane) {
-    const history = lane.clips.filter((clip) => clip.kind === "actual");
-    const used = [];
-    for (const clip of history) {
-      clip.left = Math.min(scale.x(clip.start), scale.width - 2);
-      clip.width = Math.max(2, scale.x(clip.end) - clip.left);
-      used.push({ left: clip.left, right: clip.left + clip.width, top: clip.top, bottom: clip.top + clip.rows });
-    }
-    for (const clip of history) {
-      const number = panel.displayId(clip.job);
-      if (fitLabel(number, clip.width, clip.height).size >= 12) continue;
-      const width = number.length * 8 + 5;
-      const rows = 20 / lane.core;
-      const top = Math.max(0, Math.min(lane.rows - rows, clip.top + (clip.rows - rows) / 2));
-      const overlaps = used.filter((box) => box.top < top + rows && box.bottom > top);
-      let before = clip.left - 3;
-      let after = clip.left + clip.width + 3;
-      for (const box of overlaps.sort((a, b) => b.right - a.right)) {
-        if (box.left < before && box.right > before - width) before = box.left - 3;
-      }
-      for (const box of overlaps.sort((a, b) => a.left - b.left)) {
-        if (box.right > after && box.left < after + width) after = box.right + 3;
-      }
-      const left = after + width > scale.width || (before >= width && clip.left - before < after - clip.left - clip.width)
-        ? before - width : after;
-      if (left < 0 || left + width > scale.width) continue;
-      lane.clips.push({ ...clip, kind: "callout", left, width, top, rows, height: 17 });
-      used.push({ left, right: left + width, top, bottom: top + rows });
-    }
   }
 
   function makeClip({ job: { id } }) {
@@ -271,10 +243,6 @@
         if (kind !== "next") {
           node.style.left = left + "px";
           node.style.width = width + "px";
-        }
-        if (kind === "callout") {
-          setText(node, panel.displayId(job));
-          return;
         }
         drawLabel(node, job, kind, width, height);
       },

@@ -13,7 +13,8 @@ pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
     let mut local: HashMap<_, _> = page.jobs(state).filter(|job| job.is_ended()).map(|job| (&job.id, job)).collect();
     let mut seen = HashSet::new();
     let mut ended = Vec::new();
-    for run in page.timeline.records(state) {
+    let selected = page.selected_id().and_then(|id| page.chart.runs.iter().find(|run| timeline::job_key(run) == id));
+    for run in page.timeline.records(state).iter().chain(selected) {
         if !seen.insert((&run.source, &run.id)) {
             continue;
         }

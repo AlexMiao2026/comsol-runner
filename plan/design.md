@@ -680,7 +680,10 @@ Projects. Every page has a plain dark header without artwork.
   The plot uses one row per concurrent job. A job keeps one bar even if it uses separate groups of
   slots. Hover to see the original slot numbers. A later job can reuse the row when the earlier one ends.
   The computer label compares booked cores with the configured limit, including jobs hidden by filters.
-  Narrow bars keep the job ID even when the name no longer fits.
+  Read every run that overlaps the visible time range, including runs that started earlier.
+  The history list pages independently. Panning, zooming and idle compression use actual timestamps.
+  Show the ID inside the bar, rotated if needed. If it cannot fit at 11 px, keep it in the tooltip.
+  Next up uses the smaller of 20% of the plot and 200 pixels. Hiding it returns the space to history.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
   Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
@@ -731,7 +734,9 @@ behave.
 - **Updates** refresh only what changed. Keep sampling CPU every 2 seconds even without watchers,
   since each reading covers the time since the last sample. A pulse reuses the queue and folders.
   The current queue includes active submissions and those with one of the 60 most recent ends among
-  latest runs. Each includes all its latest runs. The timeline loads older records in pages of 60.
+  latest runs. Each includes all its latest runs. The history list loads older records in pages of 60.
+  The chart reads merged busy intervals for its scale and fetches overlapping runs in batches of
+  256 until the visible range is complete. Live updates keep the current range populated.
 - **A change** is answered with what happened, or why nothing did, and with the number for undoing it.
 - **A preview** of `set` or `move` checks the proposed change without saving it.
 

@@ -180,3 +180,34 @@ fn imports_are_atomic_and_cannot_rewrite_another_run() -> Result<()> {
     assert_eq!(page(&db, 0)?, before.unwrap(), "the new J5 rolled back with the conflicting J1");
     Ok(())
 }
+
+#[test]
+fn range_pages_include_long_runs_and_imports_without_a_list_limit() -> Result<()> {
+    let mut db = example::database();
+    let sample = page(&db, 0)?.runs.remove(0);
+    let mut runs: Vec<_> = (1..=616)
+        .map(|i| RunRecord { id: format!("J{i}"), start_ms: Some(100_000), end_ms: 130_000, ..sample.clone() })
+        .collect();
+    runs.sort_by(|a, b| a.id.cmp(&b.id));
+    let (_, changed) = import(&mut db, OWNER_CALL, "Other".into(), Timeline { total: 616, runs })?;
+    assert!(changed.is_some());
+    let Answer::Report(spans) = periods(&db)? else { panic!() };
+    assert_eq!(spans.data, serde_json::json!([[30000, 95000], [100000, 130000]]));
+    let mut ids = HashSet::new();
+    for (offset, count, more) in [(0, 256, true), (256, 256, true), (512, 104, false)] {
+        let Answer::Report(result) = range(&db, 110_000, 115_000, offset)? else { panic!() };
+        let page = result.data["runs"].as_array().unwrap();
+        assert_eq!(page.len(), count);
+        assert_eq!(result.data["more"], more);
+        for run in page {
+            assert_eq!(run["source"], "Other");
+            assert!(ids.insert(run["id"].as_str().unwrap().to_owned()));
+        }
+    }
+    assert_eq!(ids.len(), 616);
+    let Answer::Report(gap) = range(&db, 95_001, 99_999, 0)? else { panic!() };
+    assert_eq!(gap.data["runs"], serde_json::json!([]));
+    let Answer::Report(both) = range(&db, 40_001, 45_000, 0)? else { panic!() };
+    assert_eq!(both.data["runs"].as_array().unwrap().len(), 2);
+    Ok(())
+}

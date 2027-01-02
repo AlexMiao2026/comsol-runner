@@ -221,3 +221,66 @@ fn an_older_import_resets_offsets_and_a_late_reply_cannot_bring_back_cleared_run
     let history = page.view(&state).timeline;
     assert!(history.tracks.is_empty() && history.more.is_empty());
 }
+
+#[test]
+fn chart_loads_a_dense_window_without_expanding_the_history_list() {
+    let base = 1_700_000_000_000_i64;
+    let mut state = State { timeline: runs(616, 0), now: (base + 617_000) as f64 / 1000., ..Default::default() };
+    let mut page = Memory::for_window(None);
+    let list = request(page.refresh(&state));
+    assert!(page.answered(&list, &report(json!(runs(616, 60)))));
+    let _ = page.desktop(&state);
+    let index = page.chart_request(&state).unwrap();
+    assert_eq!(index, queue::Request::TimelinePeriods.into());
+    assert!(
+        page.answered(&index, &report(json!([[base - 1_800_000, base - 1_799_000], [base + 855, base + 616_000]])))
+    );
+    let all: Vec<_> = (0..616).step_by(60).flat_map(|i| runs(616, i).runs).collect();
+    for (i, chunk) in all.chunks(256).enumerate() {
+        let view = page.desktop(&state);
+        assert!(view.schedule.earlier);
+        assert_eq!(view.schedule.lanes[0].clips.len(), 120);
+        let query = page.chart_request(&state).unwrap();
+        assert_eq!(
+            query,
+            queue::Request::TimelineRange { from_ms: base - 283_000, until_ms: i64::MAX, offset: (i * 256) as u64 }
+                .into()
+        );
+        assert_eq!(page.chart_request(&state), None);
+        assert!(page.answered(&query, &report(json!({"runs":chunk,"more":i<2}))));
+    }
+    let view = page.desktop(&state);
+    assert_eq!(view.schedule.lanes[0].clips.len(), 616);
+    assert_eq!(view.finished.len(), 120);
+    let first = &view.schedule.lanes[0].clips[0];
+    assert!(first.about.contains("J1"));
+    page.act(QueueIntent::Open { id: first.job.clone() }, &state);
+    assert_eq!(preview(&page.desktop(&state)).display_id, "J1");
+    state.now += 1.;
+    state.timeline = runs(617, 0);
+    page.refresh(&state);
+    assert_eq!(page.desktop(&state).schedule.lanes[0].clips.len(), 617);
+    assert_eq!(page.chart_request(&state), None);
+    page.act(QueueIntent::Pan { forward: false }, &state);
+    let earlier = page.desktop(&state);
+    assert!(earlier.schedule.later);
+    assert!(
+        matches!(page.chart_request(&state),Some(Request::Queue(queue::Request::TimelineRange{from_ms,until_ms,..})) if from_ms<base-283_000 && until_ms<base+617_000)
+    );
+}
+
+#[test]
+fn compressed_range_reaches_across_a_long_idle_gap() {
+    let base = 1_700_000_000_000_i64;
+    let state = State { timeline: runs(150, 0), now: (base + 9_000_000) as f64 / 1000., ..Default::default() };
+    let mut page = Memory::for_window(None);
+    page.refresh(&state);
+    page.act(QueueIntent::CompressIdle { enabled: true }, &state);
+    let _ = page.desktop(&state);
+    let index = page.chart_request(&state).unwrap();
+    page.answered(&index, &report(json!([[base + 855, base + 150_000]])));
+    assert!(!page.desktop(&state).schedule.gaps.is_empty());
+    assert!(
+        matches!(page.chart_request(&state),Some(Request::Queue(queue::Request::TimelineRange{from_ms,..})) if from_ms<=base+855)
+    );
+}

@@ -364,6 +364,10 @@ impl Engine {
                 (queue::pause(&mut self.db, by, paused)?, &mut self.changed.pause)
             }
             Request::Queue(Queue::Timeline { offset }) => return queue::timeline::report(&self.db, offset),
+            Request::Queue(Queue::TimelinePeriods) => return queue::timeline::periods(&self.db),
+            Request::Queue(Queue::TimelineRange { from_ms, until_ms, offset }) => {
+                return queue::timeline::range(&self.db, from_ms, until_ms, offset);
+            }
             Request::Queue(Queue::Progress { scope, eta }) => {
                 self.refresh()?;
                 return queue::progress::report(&self.db, &self.state, &self.inputs, &scope, eta);

@@ -52,6 +52,7 @@ enum Read {
     Log,
     History,
     Timeline,
+    Chart,
     Drag,
     Inside(String),
     Index,
@@ -63,6 +64,7 @@ fn reading(request: &Request) -> Option<Read> {
         Request::Files(comsolq_shared::files::Request::Inside { folder }) => Some(Read::Inside(folder.clone())),
         Request::Files(comsolq_shared::files::Request::Index { .. }) => Some(Read::Index),
         Request::Queue(queue::Request::Timeline { .. }) => Some(Read::Timeline),
+        Request::Queue(queue::Request::TimelinePeriods | queue::Request::TimelineRange { .. }) => Some(Read::Chart),
         Request::Work(work) => match work.action {
             Action::Show { .. } => Some(Read::Log),
             Action::History { .. } => Some(Read::History),

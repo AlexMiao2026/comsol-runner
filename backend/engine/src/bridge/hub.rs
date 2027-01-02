@@ -414,6 +414,8 @@ impl<T> Access<T> {
                         | Request::Queue(
                             queue::Request::Pause { .. }
                                 | queue::Request::Timeline { .. }
+                                | queue::Request::TimelinePeriods
+                                | queue::Request::TimelineRange { .. }
                                 | queue::Request::Progress { .. }
                                 | queue::Request::Changes { .. }
                         )

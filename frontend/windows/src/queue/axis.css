@@ -16,7 +16,7 @@
 /* The scale and all lanes share the same left inset and history width. */
 #tracks {
   --inset: 156px;
-  --progress: 48px; --gap: 14px; --now: calc((100% - var(--progress)) * 0.683);
+  --progress: 48px; --gap: 14px; --now: calc(100% - var(--progress) - var(--gap) - min(20%, 200px));
   --next: calc(var(--now) + var(--progress) + var(--gap));
   --divider: repeating-linear-gradient(to bottom, var(--dim) 0 5px, transparent 5px 8px);
   position: relative; margin: 10px var(--side) 0;
@@ -116,10 +116,6 @@
 .clip.warned:enabled { outline: 1px solid var(--warn); outline-offset: -1px; }
 .clip:is([data-lit], .picked, :focus-visible, :hover):enabled { outline: 1px solid var(--text);
   outline-offset: -1px; background: color-mix(in srgb, var(--tint) 19%, var(--panel)); z-index: 1; }
-.callout i { position: absolute; height: 1px; background: var(--tint); pointer-events: none; }
-.callout button { position: absolute; height: 13px; min-height: 0; padding: 0; border: none; border-radius: 2px;
-  font-size: 12px; font-weight: 650; line-height: 13px; color: var(--tint); background: var(--panel); z-index: 2; }
-
 .ram-label, .ram-strip { margin-top: 7px; color: var(--dim); font-size: 11.5px; white-space: nowrap; }
 .ram-label { grid-column: 1; text-overflow: ellipsis; overflow: hidden; padding-right: 3px; }
 .ram-label b { color: var(--text); font-weight: 600; }

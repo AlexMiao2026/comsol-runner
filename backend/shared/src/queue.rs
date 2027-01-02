@@ -25,6 +25,14 @@ pub enum Request {
     Timeline {
         offset: u64,
     },
+    /// Busy intervals for zoom and idle compression, independent of the history list.
+    TimelinePeriods,
+    /// A bounded reply, continued until every run intersecting the view has arrived.
+    TimelineRange {
+        from_ms: i64,
+        until_ms: i64,
+        offset: u64,
+    },
     /// Copy another queue's local runs into history only.
     ImportTimeline {
         source: String,

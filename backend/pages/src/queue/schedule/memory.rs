@@ -96,7 +96,7 @@ mod tests {
                 2 => axis.pan(false),
                 _ => {}
             }
-            let (window, _) = axis.layout(runs.iter(), 100_000);
+            let (window, _) = axis.layout(runs.iter().map(|r| (r.start, r.end)), 100_000);
             let series = bars(window, &samples);
             let marks = series.iter().filter(|b| b.height > 0.).count();
             let mut visible = 0;
