@@ -56,6 +56,7 @@ fn python_runs_show_script_settings_and_stop_without_a_solved_model() {
     assert!(page.answered(&show, &report(data)));
     let view = page.view(&state);
     let [row] = view.active.as_slice() else { panic!() };
+    assert_eq!(row.runtime, "Python");
     assert_eq!(row.subtitle, "Python · fit.py");
     assert_eq!(row.gpu_text, "—");
     assert!(row.about.contains("Python"));

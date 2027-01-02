@@ -92,15 +92,15 @@
 #page-queue #list { border-radius:0 0 var(--radius) var(--radius); border-top:0; }
 #page-queue .table > .head { font-size:12px; min-height:35px; background:#1d1d20; color:#c1c1c7; }
 #page-queue .cells {
-  grid-template-columns:16px 15px 105px minmax(122px,1.55fr) minmax(96px,1fr) 84px 35px 80px 34px 79px minmax(116px,1.15fr) 64px 64px 59px 49px;
-  column-gap:9px; font-size:13px;
+  grid-template-columns:16px 15px 100px minmax(96px,1fr) minmax(100px,1.4fr) 60px 84px 35px 80px 34px 79px minmax(116px,1.15fr) 64px 64px 59px 49px;
+  column-gap:6px; font-size:13px; padding-inline:12px;
 }
 #page-queue .row > .cells { min-height:43px; padding-block:5px; }
 #list .row { border-bottom-color:#28282b; }
 #list .row.lit:not(.opened) > .cells,#list .row:hover > .cells { background:#202023; }
 #list .row.opened { background:#232326; }
 #rows .boundary > .cells { box-shadow:none; }
-.c-id code { color:color-mix(in srgb,var(--hue) 80%,white); font:600 12px/1.35 "Segoe UI",system-ui,sans-serif; }
+.c-id code { color:color-mix(in srgb,var(--hue) 80%,white); font:600 12px/1.35 "Segoe UI",system-ui,sans-serif; font-variant-numeric:tabular-nums; }
 .c-machine,.c-time { color:#d0d0d5; }
 .c-machine span { display:flex; align-items:center; gap:4px; }
 .c-machine .icon { margin-right:1px; }
@@ -114,14 +114,14 @@
 .grip:before { width:10px; height:15px; background-size:5px 5px; }
 #page-queue .act:hover:enabled,#page-queue .inspect:hover:enabled { background:var(--hover); }
 @container (max-width:1180px) {
-  #page-queue .cells { grid-template-columns:16px 14px 96px minmax(106px,1.25fr) minmax(83px,1fr) 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:6px; font-size:12px; }
+  #page-queue .cells { grid-template-columns:16px 14px 96px minmax(74px,1fr) minmax(78px,1.4fr) 56px 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:4px; font-size:12px; padding-inline:12px; }
   #tracks { --inset:161px; --gap:10px; }
 
   .plot .clip.next small { display:none; }
   .plot .clip.next .priority-mark { margin-left:auto; }
 }
 @container (max-width:1030px) {
-  #page-queue .cells { grid-template-columns:14px 14px 84px minmax(96px,1.35fr) minmax(76px,1fr) 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:4px; font-size:12px; }
+  #page-queue .cells { grid-template-columns:14px 14px 84px minmax(60px,1fr) minmax(72px,1.4fr) 56px 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:3px; font-size:12px; padding-inline:8px; }
   .c-machine .icon,.clip-cores { display:none; }
   #page-queue .elapsed { display:block; }
   .plot .clip:not(.id-only,.progress,.callout) { padding-inline:7px; }
@@ -135,10 +135,10 @@
   #page-queue .head .c-tick:after { content:"Select queued jobs"; }
   #page-queue .row,#page-queue .finished-heading { min-width:0; }
   #page-queue .row>.cells {
-    min-width:0; grid-template-columns:20px 16px 80px minmax(0,1fr) 80px 84px 110px 55px;
+    min-width:0; grid-template-columns:20px 16px 80px minmax(0,1fr) 80px 56px 84px 110px 55px;
     gap:6px 8px; grid-template-areas:
-      "handle check number title project system status actions"
-      "resources resources resources resources resources resources resources resources";
+      "handle check number title project runtime system status actions"
+      "resources resources resources resources resources resources resources resources resources";
     padding-block:11px;
   }
   #page-queue .cells>div:first-child { grid-area:handle; }
@@ -146,15 +146,16 @@
   .c-id { grid-area:number; }
   .c-name { grid-area:title; }
   .c-project { grid-area:project; }
+  .c-runtime { grid-area:runtime; }
   .c-machine { grid-area:system; }
   .cells>.progress { grid-area:status; }
   .c-act { grid-area:actions; }
   #page-queue .row .cells>.c-cores { grid-row:2; grid-column:1/4; }
   #page-queue .row .cells>.c-memory { grid-row:2; grid-column:4; }
   #page-queue .row .cells>.c-gpu { grid-row:2; grid-column:5; }
-  #page-queue .row .cells>.c-priority { grid-row:2; grid-column:6; }
+  #page-queue .row .cells>.c-priority { grid-row:2; grid-column:6/8; }
   #page-queue .row .cells>.c-time { text-align:left; display:none; }
-  #page-queue .row .cells>.elapsed { display:flex; grid-column:7/9; grid-row:2; }
+  #page-queue .row .cells>.elapsed { display:flex; grid-column:8/10; grid-row:2; }
   #page-queue .row .cells>:is(.c-cores,.c-gpu,.c-memory,.c-time) { align-items:center; gap:5px; grid-template-columns:auto minmax(0,1fr); }
   #page-queue .row .cells>:is(.c-cores,.c-gpu,.c-memory,.c-time):before { content:attr(data-label); color:var(--dim); font-size:11px; }
   #page-queue .row.opened .cells>.c-time:not(.elapsed) { display:flex; grid-row:3; grid-column:1/5; }
@@ -179,9 +180,9 @@
   #page-queue .tools { gap:6px; }
   #find { width:100%; }
   #page-queue .row>.cells {
-    grid-template-columns:16px 14px 72px minmax(63px,1.2fr) minmax(35px,.72fr) minmax(34px,.6fr) 45px;
+    grid-template-columns:16px 14px 72px minmax(63px,1.2fr) minmax(35px,.72fr) 56px 45px;
     gap:4px 5px; grid-template-areas:
-     "handle check number title title title actions"
+     "handle check number title title runtime actions"
      "system system system project status status status"
      "resources resources resources resources resources resources resources";
   }
@@ -191,7 +192,7 @@
   #page-queue .row .cells>.c-gpu { grid-row:3; grid-column:5; }
   #page-queue .row .cells>.c-priority { grid-row:3; grid-column:6/8; }
   #page-queue .c-priority .priority-mark { display:block; }
-  #page-queue .row>.cells .c-priority select.priority { padding-left:20px; }
+  #page-queue .row>.cells .c-priority select.priority { padding-left:15px; }
   #page-queue .row .cells>.elapsed { display:none; }
   #page-queue .row.opened .cells>.c-time:not(.elapsed) { display:grid; grid-row:4; grid-column:1/5; }
   #page-queue .row.opened .cells>.c-time+.c-time:not(.elapsed) { grid-column:5/-1; }

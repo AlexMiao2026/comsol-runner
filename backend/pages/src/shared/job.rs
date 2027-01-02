@@ -190,6 +190,7 @@ pub struct Row {
     /// Empty for legacy jobs. Shared by all devices and attempts of one experiment.
     pub experiment_group: String,
     pub project: String,
+    pub runtime: String,
     pub name: String,
     pub subtitle: String,
     /// Tooltip with the job number, files, project and agent.

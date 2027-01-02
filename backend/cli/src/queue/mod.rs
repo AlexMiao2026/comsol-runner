@@ -123,6 +123,7 @@ fn line(row: &Row) -> Vec<String> {
         row.place.map_or(String::new(), |n| n.to_string()),
         crate::experiments::label(&row.display_id, &row.id),
         row.name.clone(),
+        row.runtime.clone(),
         [row.file.clone()].into_iter().chain(params).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "),
         row.priority.clone(),
         format!("{}, CPU {}, RAM {}, GPU {}", row.machine, row.cores, row.memory, row.gpu_text),
@@ -300,6 +301,8 @@ mod tests {
         let mut state = example();
         state.jobs[0].file = "fan.py".into();
         state.jobs[1].file = "Fan.java".into();
+        let output = text(&view(&state, vec![]), false);
+        assert!(output.contains("Python") && output.contains("COMSOL"), "{output}");
         let mut result: Value = serde_json::from_str(&as_json(state.clone(), vec![])).unwrap();
         assert_eq!(result["jobs"][0]["runtime"], "python");
         assert_eq!(result["jobs"][1]["runtime"], "comsol");

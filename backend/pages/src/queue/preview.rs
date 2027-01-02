@@ -27,7 +27,7 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
             fact("Peak RAM", "Unavailable"),
             fact("Peak Commit", "Unavailable"),
             fact("Project", &run.project),
-            fact("Runtime", super::recorded_runtime(run)),
+            fact("Runtime", &row.runtime),
         ];
         if !run.source.is_empty() {
             facts.push(fact("Source", &run.source));
@@ -73,7 +73,7 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         facts.push(fact("Parameters", parameters(&details.params)));
     }
     if facts.len() < 5 {
-        facts.push(fact("Runtime", super::runtime(job.is_python())));
+        facts.push(fact("Runtime", &row.runtime));
     }
     if facts.len() < 5 {
         facts.push(fact("Project", &job.project));

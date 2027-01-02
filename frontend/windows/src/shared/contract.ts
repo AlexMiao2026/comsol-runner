@@ -327,7 +327,7 @@ displayId: string,
 /**
  * Empty for legacy jobs. Shared by all devices and attempts of one experiment.
  */
-experimentGroup: string, project: string, name: string, subtitle: string,
+experimentGroup: string, project: string, runtime: string, name: string, subtitle: string,
 /**
  * Tooltip with the job number, files, project and agent.
  */

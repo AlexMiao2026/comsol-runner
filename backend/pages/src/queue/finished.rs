@@ -99,6 +99,7 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         display_id: run.display_id().into(),
         experiment_group: super::experiment_group(run.experiment.as_ref()),
         project: run.project.clone(),
+        runtime: runtime.into(),
         subtitle: format!("{runtime} · {}", if run.source.is_empty() { &run.project } else { &run.source }),
         name: run.name.clone(),
         about,

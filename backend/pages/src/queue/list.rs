@@ -263,7 +263,7 @@ fn next_up(data: &Data, entry: &Entry) -> (String, String) {
     (label, lines.collect::<Vec<_>>().join("\n"))
 }
 
-fn description(entry: &Entry) -> (String, String) {
+fn description(entry: &Entry, runtime: &str) -> (String, String) {
     let first = entry.jobs[0];
     let mut seen = HashSet::new();
     let files: Vec<_> =
@@ -273,7 +273,6 @@ fn description(entry: &Entry) -> (String, String) {
         [one] => one.to_string(),
         [one, rest @ ..] => format!("{one} +{} more", rest.len()),
     };
-    let runtime = super::runtime(first.is_python());
     let about = first
         .experiment
         .iter()
@@ -300,7 +299,8 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
         }
     }
     let (file, params) = params(entry);
-    let (subtitle, about) = description(entry);
+    let runtime = super::runtime(first.is_python());
+    let (subtitle, about) = description(entry, runtime);
     let (next_up, next_hint) = next_up(data, entry);
     let controls = controls::view(data, &entry.jobs, Some(entry.id), Location::Row);
     let selected = |kind| {
@@ -352,6 +352,7 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
         display_id: if entry.is_batch() { entry.id } else { first.display_id() }.into(),
         experiment_group: super::experiment_group(first.experiment.as_ref()),
         project: first.project.clone(),
+        runtime: runtime.into(),
         name: data.batch_names.get(entry.id).copied().unwrap_or(&first.name).to_owned(),
         subtitle,
         about,

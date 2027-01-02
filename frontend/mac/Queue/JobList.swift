@@ -9,13 +9,13 @@ struct JobColumns: Equatable {
     let compact: Bool
 
     init(width: CGFloat) {
-        compact = width < 1150
+        compact = width < 1200
         gap = compact ? 2 : 6
         let cells: [Columns.Width] = [
-            .fixed(22), .fixed(16), .fixed(compact ? 96 : 105),
-            .share(1.8, least: 72), .share(1, least: 56),
-            .fixed(compact ? 80 : 98), .fixed(compact ? 51 : 59), .fixed(compact ? 55 : 72),
-            .fixed(compact ? 43 : 49), .fixed(compact ? 84 : 92), .fixed(compact ? 111 : 130),
+            .fixed(22), .fixed(16), .fixed(compact ? 84 : 105),
+            .share(1, least: 60), .share(1.4, least: 68), .fixed(compact ? 54 : 60),
+            .fixed(compact ? 72 : 98), .fixed(compact ? 43 : 59), .fixed(compact ? 49 : 72),
+            .fixed(compact ? 35 : 49), .fixed(compact ? 76 : 92), .fixed(compact ? 101 : 130),
             .fixed(compact ? 55 : 66), .fixed(compact ? 55 : 66), .fixed(compact ? 48 : 55), .fixed(action),
         ]
         widths = Columns(cells, in: width - 32, gap: gap).widths
@@ -126,7 +126,7 @@ struct JobList: View, Equatable {
                 } else { Color.clear }
             }
             .frame(width: columns.widths[1])
-            let names = ["ID", "Job", "Project", "Platform", "CPU", "RAM", "GPU", "Priority", "Status",
+            let names = ["ID", "Job", "Project", "Runtime", "Platform", "CPU", "RAM", "GPU", "Priority", "Status",
                          "Start time", "End time", "Elapsed"]
             ForEach(Array(names.enumerated()), id: \.offset) { column, name in
                 Text(name).frame(width: columns.widths[column + 2], alignment: .leading).lineLimit(1)
@@ -238,21 +238,24 @@ struct JobRow: View {
             Text(row.project).lineLimit(1).help(row.project)
                 .frame(width: columns.widths[4], alignment: .leading)
                 .contentShape(.rect).onTapGesture(perform: open)
+            Text(row.runtime).lineLimit(1)
+                .frame(width: columns.widths[5], alignment: .leading)
+                .contentShape(.rect).onTapGesture(perform: open)
             HStack(spacing: 4) {
                 Image(systemName: row.system?.symbol ?? "display.2")
                     .foregroundStyle(Palette.dim).accessibilityHidden(true)
                 cell(.machine, row.machine)
             }
-            .frame(width: columns.widths[5], alignment: .leading)
-            cell(.cores, row.cores).frame(width: columns.widths[6], alignment: .leading)
-            cell(.memory, row.memory).frame(width: columns.widths[7], alignment: .leading)
-            cell(.gpu, row.gpuText).frame(width: columns.widths[8], alignment: .leading)
+            .frame(width: columns.widths[6], alignment: .leading)
+            cell(.cores, row.cores).frame(width: columns.widths[7], alignment: .leading)
+            cell(.memory, row.memory).frame(width: columns.widths[8], alignment: .leading)
+            cell(.gpu, row.gpuText).frame(width: columns.widths[9], alignment: .leading)
             cell(.priority, row.priority, priorityHue: row.priorityHue)
-                .frame(width: columns.widths[9], alignment: .leading)
-            status.padding(.trailing, 6).frame(width: columns.widths[10], alignment: .leading)
+                .frame(width: columns.widths[10], alignment: .leading)
+            status.padding(.trailing, 6).frame(width: columns.widths[11], alignment: .leading)
             ForEach(Array([row.started, row.ended, row.elapsed].enumerated()), id: \.offset) { index, value in
                 Text(value).lineLimit(1).help(row.timeHint).foregroundStyle(Palette.dim)
-                    .frame(width: columns.widths[11 + index], alignment: .leading)
+                    .frame(width: columns.widths[12 + index], alignment: .leading)
                     .contentShape(.rect).onTapGesture(perform: open)
             }
             HStack(spacing: 0) {
@@ -272,12 +275,12 @@ struct JobRow: View {
 
     private var name: some View {
         HStack(spacing: 7) {
+            Text(row.name).font(.strong).lineLimit(1)
             if !columns.compact {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 11)).foregroundStyle(Palette.dim)
                     .frame(width: 12).accessibilityHidden(true)
             }
-            Text(row.name).font(.strong).lineLimit(1)
         }
     }
 

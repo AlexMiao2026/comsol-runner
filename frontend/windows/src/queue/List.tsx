@@ -53,6 +53,7 @@ function Header({ tickAll }: Pick<QueueView, "tickAll">) {
       <div className="c-id" role="columnheader">ID</div>
       <div className="c-name" role="columnheader">Job</div>
       <div className="c-project" role="columnheader">Project</div>
+      <div className="c-runtime" role="columnheader">Runtime</div>
       <div className="c-machine" role="columnheader">Platform</div>
       <div className="c-cores" role="columnheader">CPU</div>
       <div className="c-memory" role="columnheader">RAM</div>
@@ -117,6 +118,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
           </button>
         </div>
         <div className="c-project" role="cell" title={row.project}>{row.project}</div>
+        <div className="c-runtime" role="cell">{row.runtime}</div>
         <div className="c-machine" role="cell"><Icon shape={row.system ?? "computers"} />{inline("machine", row.machine)}</div>
         <div className="c-cores" role="cell">{inline("cores", row.cores)}</div>
         <div className="c-memory" role="cell">{inline("memory", row.memory)}</div>

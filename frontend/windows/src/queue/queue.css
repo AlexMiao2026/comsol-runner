@@ -19,7 +19,7 @@
 #queue .status .icon { color: var(--state); width: 14px; height: 14px; stroke-width: 1.25; }
 #queue .running > .status .icon { fill: currentColor; }
 #queue :is(.done > .status,.failed > .status,.stopped > .status) .icon {
-  border: 1.2px solid currentColor; width: 12px; height: 12px; border-radius: 50%; stroke-width: 2; }
+  border: 1.2px solid currentColor; border-radius: 50%; stroke-width: 2; }
 #queue .stopped > .status .icon { border-radius: 3px; fill: currentColor; }
 #queue .tools label { display: flex; position: relative; align-items: center; }
 #queue .tools label .icon { position: absolute; left: 8px; width: 14px; height: 14px; pointer-events: none; color: var(--dim); }
@@ -32,8 +32,8 @@
 #bulk .buttons { margin-left: auto; }
 
 #queue .cells {
-  grid-template-columns: 15px 14px minmax(105px,.8fr) minmax(92px,1.55fr) minmax(86px,.78fr)
-    minmax(80px,.68fr) 52px 55px 30px 75px minmax(132px,1fr) 66px 66px 53px 39px;
+  grid-template-columns: 15px 16px 100px minmax(88px,1fr) minmax(100px,1.4fr) 60px
+    minmax(80px,.7fr) 52px 55px 30px 75px minmax(132px,1.2fr) 66px 66px 53px 39px;
   column-gap: 6px;
 }
 #queue .cells > * { min-width: 0; }
@@ -45,9 +45,8 @@
 #queue .name b { display: block; font-size: inherit; }
 #queue .name b, .c-id code, .c-project, #queue .cells [role=cell] > span:not(.priority-select), .c-time, .remark {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.c-id code { display: block; color: var(--tint); font: inherit; font-weight: 600; }
+.c-id code { display: block; color: var(--tint); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; }
 .c-project { font-size: 12px; }
-.c-time { text-align: right; }
 .elapsed { color: var(--dim); }
 #queue .c-tick input { width: 14px; height: 14px; }
 #queue .grip { width: 16px; min-height: 26px; padding: 0; border-radius: 4px; display: grid; place-content: center;
@@ -76,7 +75,9 @@
 #queue .cells select:not(.priority):is(:hover,:focus) { border-color: var(--edge); background: var(--panel); }
 #queue option { background: var(--raised); }
 #queue .priority-select select { font-size: 12px; min-height: 23px; padding-block: 0; padding-right: 0; border-color: transparent; cursor: pointer; }
-#queue .c-priority .priority-label { font-size: 12px; padding: 0 4px; }
+#queue .c-priority .priority-label { font-size: 12px; gap: 8px; }
+#queue .c-priority .priority-mark { left: 0; }
+#queue .c-priority select.priority { padding-left: 15px; }
 .c-act { display: flex; justify-content: end; }
 .act, .inspect { padding: 0; width: 20px; min-height: 25px; display: grid; place-content: center; border-radius: 4px;
   background: none; border-color: transparent; color: var(--dim); }
@@ -85,7 +86,9 @@
 .row:hover .act { border-color: var(--edge); }
 .act .icon { width: 13px; height: 13px; }
 
-#queue .row .progress { font-size: 12px; padding-inline: 2px; }
+#queue .row .progress { font-size: 12px; padding-right: 6px; }
+/* Keep status text level with the other cells when a progress bar sits below it. */
+#queue .progress > :has(> .bar, > .strip):not(:has(> .remark)) { padding-top: 6px; }
 #queue .status { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 550; color: var(--state); }
 #queue .status span { overflow: hidden; text-overflow: ellipsis; }
 #queue .status :is(b,small) { flex: none; margin-left: auto; font-weight: 600; font-size: 11.5px; }
@@ -139,35 +142,34 @@ dialog .buttons { justify-content: flex-end; }
   #queue .tools h2 { border: 0; margin-right: auto; }
 }
 @container (max-width: 1180px) {
-  #queue .cells { grid-template-columns: 13px 14px 96px minmax(80px,1.4fr) 80px 76px 47px 45px 29px 72px minmax(132px,1fr) 55px 55px 48px 37px;
-    column-gap: 5px; font-size: 12px; }
+  #queue .cells { grid-template-columns: 13px 16px 96px minmax(72px,1fr) minmax(80px,1.4fr) 56px 76px 47px 45px 29px 72px minmax(128px,1.2fr) 55px 55px 48px 37px;
+    column-gap: 5px; padding-inline: 10px; font-size: 12px; }
 }
 @container (max-width: 1030px) {
-  #queue .cells { grid-template-columns: 12px 14px 84px minmax(74px,1.35fr) 70px 56px 45px 41px 27px 65px minmax(106px,1fr) 53px 53px 36px;
+  #queue .cells { grid-template-columns: 12px 16px 88px minmax(68px,1fr) minmax(76px,1.4fr) 56px 56px 45px 41px 27px 65px minmax(106px,1.2fr) 53px 53px 36px;
     column-gap: 4px; }
   #queue .c-machine .icon, #queue .elapsed { display: none; }
   #queue .priority-select select, #queue .c-priority .priority-label { font-size: 11.5px; }
-  #queue .row .progress { padding-inline: 0; }
   #queue .status { gap: 3px; }
   .job-preview { padding-inline: var(--side); gap: 4px 10px; }
 }
 @container (max-width: 905px) {
-  #queue .cells { grid-template-columns: 11px 13px 80px minmax(67px,1.15fr) 63px 49px 41px 36px 25px 60px minmax(80px,1fr) 48px 48px 34px;
-    column-gap: 3px; }
+  #queue .cells { grid-template-columns: 11px 15px 78px minmax(48px,1fr) minmax(54px,1.4fr) 52px 49px 41px 36px 25px 60px minmax(80px,1.2fr) 48px 48px 34px;
+    column-gap: 2px; padding-inline: 6px; }
   #queue .cells, #queue .table > .head, #queue .c-project, #queue .row .progress, #queue .status :is(b,small),
     #queue .priority-select select, #queue .c-priority .priority-label { font-size: 11px; }
+  #queue .row .progress { padding-right: 4px; }
   #queue .status { gap: 2px; }
   #queue .status:has(b) .icon { display: none; }
-  #queue .priority-select select { padding-left: 14px; }
-  #queue .priority-select .priority-mark { left: 1px; }
 }
 @media (max-width: 860px), (max-height: 620px) {
   #queue #list { flex-basis: auto; min-height: 170px; max-height: 68vh; overflow: auto; }
   #list .head { top: 0; }
 }
 @media (max-width: 755px) {
-  #queue .cells { grid-template-columns: 14px 14px 72px minmax(42px,1fr) 65px 88px 36px; gap: 3px 5px; padding-inline: 6px; }
+  #queue .cells { grid-template-columns: 12px 14px 78px minmax(32px,1fr) 52px 58px 76px 32px; gap: 3px clamp(2px, 1cqi - 2px, 5px); padding-inline: 6px; }
   #queue .cells.head { top: 0; }
+  #queue .row .progress { padding-right: 0; }
   #queue .cells > :is(.c-time,.c-cores,.c-machine,.c-memory,.c-gpu) { display: none; }
   #queue .cells > .c-project { grid-column: 4; grid-row: 2; color: var(--dim); }
   #queue .head .c-project { display: none; }
@@ -175,14 +177,14 @@ dialog .buttons { justify-content: flex-end; }
   #queue .row .cells > :not(.c-project,.c-name) { grid-row: 1 / 3; }
   #queue .row .c-name { grid-column: 4; grid-row: 1; }
   #queue .row.opened .cells > :is(.c-machine,.c-cores,.c-memory,.c-gpu) { display: grid; grid-row: 3; }
-  #queue .row.opened .cells .c-machine { grid-column: 3 / 5; }
-  #queue .row.opened .cells .c-cores { grid-column: 5; }
-  #queue .row.opened .cells .c-memory { grid-column: 6; }
-  #queue .row.opened .cells .c-gpu { grid-column: 7; }
+  #queue .row.opened .cells .c-machine { grid-column: 3 / 6; }
+  #queue .row.opened .cells .c-cores { grid-column: 6; }
+  #queue .row.opened .cells .c-memory { grid-column: 7; }
+  #queue .row.opened .cells .c-gpu { grid-column: 8; }
   #queue .row.opened .cells > .c-time { display: block; grid-row: 4; color: var(--dim); }
-  #queue .row.opened .cells > .c-time.started { grid-column: 3 / 5; text-align: left; }
+  #queue .row.opened .cells > .c-time.started { grid-column: 3 / 5; }
   #queue .row.opened .cells > .c-time.ended { grid-column: 5; }
-  #queue .row.opened .cells > .c-time.elapsed { grid-column: 6 / 8; }
+  #queue .row.opened .cells > .c-time.elapsed { grid-column: 6 / 9; }
   #queue .tools h2 { flex: 1 0 100%; }
   #queue .tools :is(label,input,select) { flex: 1; min-width: 0; }
   #queue .tools :is(input,select) { width: 100%; }

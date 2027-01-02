@@ -17,6 +17,7 @@ fn a_waiting_row_moves_to_the_chart_then_keeps_its_slot_and_actions_at_completio
     assert_eq!(value(preview(&waiting), "Request"), Some("CPU 12 · RAM Auto"));
     assert!(waiting.schedule.lanes.iter().all(|lane| lane.clips.is_empty()) && waiting.selected.is_none());
     assert_eq!(waiting.rows[0].look, Look::Waiting);
+    assert_eq!(waiting.rows[0].runtime, "COMSOL");
     assert_eq!(waiting.rows[0].started, "—");
     assert!(waiting.rows[0].progress.more.is_empty() && waiting.finish.is_empty());
     let priorities = waiting.rows[0].controls.fields.iter().find(|f| f.kind == QueueFieldKind::Priority).unwrap();
@@ -134,7 +135,10 @@ fn removed_computers_superseded_jobs_and_imports_survive_the_clock_and_list_filt
     stopped.start_ms = None;
     stopped.state = JobState::Stopped;
     let mut page = Memory::default();
-    let initial = page.view(&state).timeline;
+    let view = page.view(&state);
+    let runtimes = view.finished.iter().map(|row| row.runtime.as_str()).collect::<Vec<_>>();
+    assert_eq!(runtimes, ["Replay", "COMSOL", "Python", "Replay"]);
+    let initial = view.timeline;
     state.now = 2_000_000_000.0;
     page.act(QueueIntent::Find { text: "other".into() }, &state);
     page.act(QueueIntent::Span { minutes: 30 }, &state);

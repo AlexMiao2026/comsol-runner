@@ -672,7 +672,8 @@ Projects. Every page has a plain dark header without artwork.
 - **Project** shows the name given at submission with `--project`, or the project folder name by
   default. Choosing a project filters the counts, timeline and rows together. Ownership still
   follows the original project folder and computer.
-- **Job queue** puts counts in the state filter beside the project picker. The Status column shows
+- **Job queue** puts counts in the state filter beside the project picker. The Runtime column shows
+  COMSOL or Python for simulations and Replay for a replay. The Status column shows
   progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
 - **History** assigns numbered slots to booked cores on each computer. The configured core limit
   hides runs entirely above it. Raising the limit reveals those runs again.

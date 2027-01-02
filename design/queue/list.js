@@ -92,6 +92,7 @@
     grip.title = "Drag or use the arrow keys to move. Click to set priority.";
     grip.setAttribute("aria-haspopup", "menu");
     const project = el("div", { class: "c-project", role: "cell" });
+    const runtime = el("div", { class: "c-runtime", role: "cell" });
     const number = el("code");
     const title = el("b");
     const opener = el("button", { type: "button", class: "name", on: { click: () => queue.open(id) } }, title);
@@ -113,7 +114,7 @@
     el("div", { role: "cell" }, grip),
     el("div", { class: "c-tick", role: "cell" }, tick),
     el("div", { class: "c-id", role: "cell" }, number),
-    el("div", { class: "c-name", role: "cell" }, opener), project,
+    el("div", { class: "c-name", role: "cell" }, opener), project, runtime,
     Object.entries(fields).map(([key, field]) => {
       texts[key] = el("span");
       return el("div", { class: "c-" + key, role: "cell" }, field.wrapper || field.node, texts[key]);
@@ -137,6 +138,7 @@
         if (waiting.length) grip.setAttribute("aria-label", `Move ${id}, place ${entry.place}, or set priority`);
         setText(project, entry.project);
         project.title = entry.project;
+        setText(runtime, panel.runtime(entry));
         number.title = panel.jobHint(entry);
         setText(number, panel.displayId(entry));
         setText(title, entry.name);
