@@ -72,8 +72,7 @@
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;
       const progress = running && !job.lastSeen;
       if (!visible && !progress) continue;
-      // Crop only after assigning every slot, including those above the new limit.
-      if (!pieces.some(band => band.top < (lane.coreLimit ?? Infinity)) || !show(job)) continue;
+      if (!show(job)) continue;
       if (!run.about) {
         const numbers = pieces.map(({ top, rows }) => rows > 1 ? `${top + 1}–${top + rows}` : top + 1);
         const times = `${time(start, true)} – ${progress ? "now" : time(end, true)}`;

@@ -680,8 +680,9 @@ Projects. Every page has a plain dark header without artwork.
 - **Job queue** opens at the top on return. Opening a job reveals its group and scrolls to its preview. The Runtime column shows
   COMSOL or Python for simulations and Replay for a replay. The Status column shows
   progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
-- **History** assigns numbered slots to booked cores on each computer. The configured core limit
-  hides runs entirely above it. Raising the limit reveals those runs again.
+- **History** assigns numbered slots to booked cores on each computer. Changes to the current
+  core limit affect new bookings and Next up. Every matching run in the time range stays visible,
+  including runs whose slots are entirely above the current limit.
   The plot uses one row per concurrent job. A job keeps one bar even if it uses separate groups of
   slots. Hover to see the original slot numbers. A later job can reuse the row when the earlier one ends.
   Select a registered computer to open its settings. Hover for hardware, usage and limits.

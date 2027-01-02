@@ -17,8 +17,6 @@ pub(super) struct Assignments {
 struct Placement {
     machine: String,
     physical: u32,
-    limit: Option<u32>,
-    rows: u32,
     intervals: Vec<(String, i64, i64, u32, Bands)>,
 }
 
@@ -31,8 +29,7 @@ impl Assignments {
         if tracks.len() == self.tracks.len()
             && tracks.iter().zip(&self.tracks).all(|(track, old)| {
                 old.machine == track.lane.id
-                    && old.physical == track.lane.rows
-                    && old.limit == track.limit
+                    && old.physical == track.physical
                     && old.intervals.len() == track.runs.len()
                     && old.intervals.iter().zip(&track.runs).all(|((key, start, end, cores, _), run)| {
                         *key == run.key && *start == run.start && *end == run.until() && *cores == run.cores
@@ -40,7 +37,6 @@ impl Assignments {
             })
         {
             for (track, old) in tracks.iter_mut().zip(&self.tracks) {
-                track.lane.rows = old.rows;
                 for (run, (_, _, _, _, bands)) in track.runs.iter_mut().zip(&old.intervals) {
                     run.slots.clone_from(bands);
                 }
@@ -50,7 +46,6 @@ impl Assignments {
         self.tracks.clear();
         let mut previous = std::mem::take(&mut self.runs);
         for track in tracks {
-            let physical = track.lane.rows;
             let mut slots = Slots::default();
             for run in &mut track.runs {
                 if let Some(bands) = previous.remove(&run.identity())
@@ -63,17 +58,14 @@ impl Assignments {
             }
             for run in &mut track.runs {
                 if run.slots.is_empty() {
-                    run.slots = slots.allocate(run, track.lane.rows);
+                    run.slots = slots.allocate(run, track.physical);
                     slots.reserve(run);
                 }
                 self.runs.insert(run.identity(), run.slots.clone());
             }
-            track.lane.rows = track.limit.unwrap_or_else(|| track.lane.rows.max(slots.rows.len() as u32));
             self.tracks.push(Placement {
                 machine: track.lane.id.clone(),
-                physical,
-                limit: track.limit,
-                rows: track.lane.rows,
+                physical: track.physical,
                 intervals: track
                     .runs
                     .iter()

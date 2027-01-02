@@ -137,8 +137,9 @@ struct Run<'a> {
 
 struct Track<'a> {
     lane: Lane,
-    /// The display limit never participates in slot assignment.
-    limit: Option<u32>,
+    physical: u32,
+    /// Current bookings and Next up use this limit. Recorded runs keep all their slots.
+    booking_limit: Option<u32>,
     runs: Vec<Run<'a>>,
     next: Vec<(&'a Candidate, &'a Job)>,
 }
@@ -166,26 +167,23 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
     } else {
         list::waiting_entries(state).into_iter().map(|entry| entry.id).collect()
     };
-    for Track { mut lane, runs, next, limit } in tracks {
-        if lane.rows == 0 {
-            continue;
-        }
+    for Track { mut lane, runs, next, booking_limit, .. } in tracks {
         // Capacity is global even when the user filters the displayed jobs.
-        if limit.is_some()
+        if let Some(limit) = booking_limit
             && lane.resources.online
             && let Some(machine) = state.machine(&lane.id)
         {
             let booked: u64 = runs.iter().filter(|r| r.look == Look::Running).map(|r| u64::from(r.cores)).sum();
-            lane.core_usage = format!("{booked} / {} cores", lane.rows);
+            lane.core_usage = format!("{booked} / {limit} cores");
             lane.meters = meters::readings(&lane, machine, state.now, booked);
         }
         // Hidden candidates still count towards the core limit.
-        let mut top = 0;
+        let mut remaining = booking_limit.unwrap_or(0);
         for (item, job) in next {
-            if top >= lane.rows {
+            if remaining == 0 {
                 break;
             }
-            top += item.cores.min(lane.rows - top);
+            remaining = remaining.saturating_sub(item.cores);
             // A held retry can have its own row alongside a group from the same batch.
             let entry = entries.get(job.id.as_str()).or_else(|| entries.get(job.submission()));
             if let Some(entry) = entry
@@ -206,7 +204,7 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
         // physical reservation was split. The tooltip retains the complete slot list.
         let mut ends = Vec::new();
         for run in runs {
-            if !run.matches || !run.slots.iter().any(|band| band.start < lane.rows) {
+            if !run.matches {
                 continue;
             }
             let progress = run.look == Look::Running && !run.offline;
@@ -303,7 +301,8 @@ fn tracks<'a>(
     for machine in &state.machines {
         indices.insert((machine.id.as_str(), machine.name.as_str()), tracks.len());
         tracks.push(Track {
-            limit: Some(machine.core_limit),
+            physical: machine.cores,
+            booking_limit: Some(machine.core_limit),
             lane: Lane {
                 id: machine.id.clone(),
                 name: machine.name.clone(),
@@ -317,7 +316,7 @@ fn tracks<'a>(
                 core_usage: String::new(),
                 meters: vec![],
                 bars: vec![],
-                rows: machine.cores,
+                rows: 0,
                 plot_height: 0,
                 default_height: 0,
                 min_height: 0,
@@ -344,7 +343,8 @@ fn tracks<'a>(
         let index = *indices.entry((id, name)).or_insert_with(|| {
             let index = tracks.len();
             tracks.push(Track {
-                limit: None,
+                physical: 0,
+                booking_limit: None,
                 lane: Lane {
                     id: format!("{}:{id}{name}", id.len()),
                     name: name.into(),
@@ -373,7 +373,7 @@ fn tracks<'a>(
         });
         let track = &mut tracks[index];
         if let Some(cores) = run.record.and_then(|r| r.machine_cores) {
-            track.lane.rows = track.lane.rows.max(cores);
+            track.physical = track.physical.max(cores);
         }
         track.runs.push(run);
     };

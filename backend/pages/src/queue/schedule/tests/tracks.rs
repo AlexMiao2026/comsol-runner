@@ -65,7 +65,7 @@ fn split_runs_keep_every_slot_through_filtering_and_loading_an_older_page() {
 }
 
 #[test]
-fn only_the_display_is_cropped_when_a_limit_changes() {
+fn recorded_concurrency_survives_a_lower_core_limit_and_reopening() {
     let mut state = Example::load().state;
     state.jobs.clear();
     state.machines.truncate(1);
@@ -78,19 +78,21 @@ fn only_the_display_is_cropped_when_a_limit_changes() {
     let full = page.view(&state);
     assert_eq!(full.schedule.lanes[0].rows, 3);
     assert_eq!(bands(&full.schedule, "0:J3"), [(2, 1)]);
-    state.machines[0].core_limit = 16;
-    let limited = page.view(&state);
-    let lane = &limited.schedule.lanes[0];
-    assert_eq!(lane.rows, 2);
-    assert_eq!((lane.plot_height, lane.min_height), (223, 100));
-    assert_eq!((full.schedule.lanes[0].plot_height, full.schedule.lanes[0].min_height), (223, 100));
-    assert_eq!(bands(&limited.schedule, "0:J2"), [(1, 1)]);
-    assert!(bands(&limited.schedule, "0:J3").is_empty());
-    assert_eq!(lane.clips[1].names.last().unwrap(), "J2");
-    assert!(lane.clips[1].about.contains("Slots 16–19"));
-    assert_eq!(limited.schedule.range, full.schedule.range);
-    assert_eq!(limited.timeline, full.timeline);
-    assert_eq!(limited.finished, full.finished);
+    let original = &full.schedule.lanes[0];
+    assert!(original.clips[1].about.contains("Slots 16–19"));
+    assert!(original.clips[2].about.contains("Slots 20–34"));
+    for limit in [16, 1] {
+        state.machines[0].core_limit = limit;
+        let limited = page.view(&state);
+        let lane = &limited.schedule.lanes[0];
+        assert_eq!(lane.core_usage, format!("0 / {limit} cores"));
+        assert_eq!(lane.rows, 3);
+        assert_eq!(lane.clips, original.clips);
+        assert_eq!(limited.schedule.range, full.schedule.range);
+        assert_eq!(limited.timeline, full.timeline);
+        assert_eq!(limited.finished, full.finished);
+        assert_eq!(Memory::default().desktop(&state).schedule.lanes[0].clips, original.clips);
+    }
     state.machines[0].core_limit = 24;
     assert_eq!(page.view(&state), full);
 }
@@ -184,8 +186,11 @@ fn only_recorded_starts_appear_and_the_clock_keeps_moving_past_the_actual_end() 
     let partly_done = view(&mut page, &state);
     assert_eq!(partly_done.lanes[0].rows, 1);
     assert_eq!(bands(&partly_done, "J1"), [(0, 1)]);
-    assert!(bands(&partly_done, "J2").is_empty());
-    assert!(partly_done.lanes[0].progress.is_empty());
+    assert_eq!(bands(&partly_done, "J2"), [(0, 1)]);
+    assert_eq!(partly_done.lanes[0].core_usage, "3 / 1 cores");
+    let [progress] = partly_done.lanes[0].progress.as_slice() else { panic!() };
+    assert_eq!(progress.job, "J2");
+    assert!(progress.about.contains("Slots 4–6"));
     state.machines[0].core_limit = 6;
     let mut interrupted = state.clone();
     interrupted.jobs[0].state = JobState::Waiting;

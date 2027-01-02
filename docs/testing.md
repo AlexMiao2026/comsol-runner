@@ -568,8 +568,9 @@ No engine or COMSOL installation is needed.
    panel keeps its own counts and results, including Next up. Collapse each group and open a matching bar.
    Preview a late finished row, switch to Jobs and return. Check the table starts at Running and the preview
    stays open below. Clear both sets of filters. At 24 hours, check the IDs of short runs.
-2. In Settings, lower the Windows core limit from 24 to 16. Check that slots 17–24 disappear and
-   earlier slots keep their jobs. Restore 24 and check the hidden parts return.
+2. In Settings, lower the Windows core limit from 24 to 16 and then to 1. Check that overlapping
+   runs keep separate rows, including runs entirely above the limit. Check their slot labels and
+   running progress. Next up follows the new limit. Restore 24 and check the same history again.
 3. Open the [offline example](../design/app.html#scene=offline). The Mac's progress and elapsed
    times should hold steady. Check the running count excludes these rows. Click the dot by Mac,
    verify the Mac card opens and choose **Reconnect**. Check CPU readings on both computers

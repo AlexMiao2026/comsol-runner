@@ -43,8 +43,8 @@ the clock again. CPU, GPU and Memory show current use across the whole computer.
 **Show RAM bars** in Settings to compare earlier readings across computers.
 
 Each concurrent job gets a row. The count below the computer name shows booked cores and the
-limit in Settings. Hover over a bar to see its original slots. Lowering the limit hides runs
-entirely above it while running jobs keep their cores.
+limit in Settings. Hover over a bar to see its original slots. Changing the limit affects
+new bookings. All recorded runs and running jobs keep their bars.
 
 **Next up** shows one group of waiting jobs. Each computer gets
 its full CPU, memory and GPU limits once for this group. The remaining jobs stay in the waiting list.
