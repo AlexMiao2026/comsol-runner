@@ -168,12 +168,19 @@ fn starting_a_numbered_job_publishes_the_same_suffix_in_files_and_queue() -> Res
          INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,started_at)
          VALUES('J2.3',1,'win','free',1,1024,'test',0,60000);",
     )?;
-    engine.changed.jobs = true;
+    engine.changed.attempt_changed();
     engine.refresh()?;
     let job = engine.state.jobs.iter().find(|job| job.id == "J2.3").unwrap();
     let file = &engine.state.folders[0].experiments["J2.3"];
     assert_eq!(file.display_id, "SC8.2.1-W");
     assert_eq!(Some(file), job.experiment.as_ref());
+    engine.db.execute_batch(
+        "UPDATE attempt SET ended_at=61000,requeued_why='out of memory' WHERE job_id='J2.3';
+         UPDATE job SET state='waiting' WHERE id='J2.3';",
+    )?;
+    engine.changed.attempt_changed();
+    engine.refresh()?;
+    assert_eq!(engine.state.folders[0].experiments["J2.3"].display_id, "SC8.2.1");
     Ok(())
 }
 

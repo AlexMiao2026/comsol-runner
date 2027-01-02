@@ -140,6 +140,10 @@ mod tests {
     fn numbered_batch_members_filter_individually_and_sort_numerically() {
         use comsolq_shared::experiment::Experiment;
         let mut state = example();
+        // The shared preview also contains independent runs from the same round.
+        for job in &mut state.jobs {
+            job.experiment = None;
+        }
         for (index, set) in [10, 2, 20].into_iter().enumerate() {
             let id = format!("J142.{}", index + 1);
             let job = state.jobs.iter_mut().find(|job| job.id == id).unwrap();

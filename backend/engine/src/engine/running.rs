@@ -32,8 +32,9 @@ impl Engine {
             self.workers.gpu_now = self.computer.gpu_used_mb;
         }
         for start in decisions.starts {
-            self.changed.jobs |=
-                self.workers.start(&mut self.db, &self.state, &self.inputs, &start, pool.receiver())?;
+            if self.workers.start(&mut self.db, &self.state, &self.inputs, &start, pool.receiver())? {
+                self.changed.attempt_changed();
+            }
         }
         let manifest_changed = manifest_changed || self.changed.jobs;
         // A start may be followed immediately by a worker update, even with
@@ -78,8 +79,7 @@ impl Engine {
             Change::Usage => self.changed.usage = true,
             Change::Ended => {
                 self.changed.machines = true;
-                self.changed.jobs = true;
-                self.changed.folders = true;
+                self.changed.attempt_changed();
             }
             Change::Stage => self.changed.jobs = true,
             Change::Progress { id, done, total, percent } => {

@@ -36,6 +36,12 @@ struct Changes {
 }
 
 impl Changes {
+    fn attempt_changed(&mut self) {
+        // A start or a return to waiting changes the device suffix in both views.
+        self.jobs = true;
+        self.folders = true;
+    }
+
     fn any(&self) -> bool {
         self.pause || self.machines || self.jobs || self.folders || self.usage
     }
@@ -414,8 +420,7 @@ impl Engine {
         } else if self.changed.pause {
             self.state.paused = queue::paused_by(&self.db)?.is_some();
         }
-        // Starts and retries also change the experiment suffix. Only dirty folders are reread.
-        if self.changed.folders || self.changed.jobs {
+        if self.changed.folders {
             files::refresh(&self.db, &mut self.state.folders)?;
         }
         if self.changed.machines {
