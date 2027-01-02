@@ -2,6 +2,7 @@ import { memo, type CSSProperties } from "react";
 import type { Clip } from "../shared/contract";
 import { act } from "../shared/jobAction";
 import { Priority } from "../shared/Priority";
+import { CompactRuns, type RunRect } from "./CompactRuns";
 import { useJobMenu } from "./useJobMenu";
 
 type Kind = "actual" | "progress" | "next";
@@ -18,13 +19,21 @@ function fit(id: string, w: number, h: number) {
 export const HistoryClips = memo(function HistoryClips({ clips, width, core }: {
   clips: Clip[]; width: number; core: number;
 }) {
-  return clips.map(clip => {
+  const small: RunRect[] = [];
+  const buttons = [];
+  for (const clip of clips) {
     // Snap duration separately so a moving origin cannot toggle text at a fit threshold.
     const length = Math.max(2, Math.round(clip.width * width));
     const left = Math.max(0, Math.min(width - length, Math.round(clip.left * width)));
-    return <ClipButton key={clip.key} clip={clip} left={left} length={length} kind="actual"
-      mark={fit(clip.names.at(-1)!, length, clip.rows * core - 3)} />;
-  });
+    const height = clip.rows * core - 3;
+    const mark = fit(clip.names.at(-1)!, length, height);
+    if (mark.tiny) small.push({ clip, left, top: clip.top * core + 0.5, width: length, height });
+    else buttons.push(<ClipButton key={clip.key} clip={clip} left={left} length={length} kind="actual" mark={mark} />);
+  }
+  return <>
+    {small.length > 0 && <CompactRuns boxes={small} width={width} />}
+    {buttons}
+  </>;
 });
 
 export const ClipButton = memo(function ClipButton({ clip, kind, mark, left, length }: {

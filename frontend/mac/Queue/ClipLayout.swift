@@ -20,6 +20,25 @@ struct ClipBox: Identifiable {
 struct ClipLayout {
     var boxes: [ClipBox] = []
 
+    // The same labels recur at every scale. Keep the measured sizes, never the fit decision.
+    private static let fonts = [CGFloat(13), 12, 11].map { NSFont.monospacedDigitSystemFont(ofSize: $0, weight: .semibold) }
+    private final class Metrics {
+        let labels: [CGSize]
+        init(_ labels: [CGSize]) { self.labels = labels }
+    }
+    private static let sizes: NSCache<NSString, Metrics> = {
+        let cache = NSCache<NSString, Metrics>()
+        cache.countLimit = 8192
+        return cache
+    }()
+
+    private static func measurements(_ text: NSString) -> [CGSize] {
+        if let cached = sizes.object(forKey: text) { return cached.labels }
+        let result = fonts.map { text.size(withAttributes: [.font: $0]) }
+        sizes.setObject(Metrics(result), forKey: text)
+        return result
+    }
+
     init(_ lane: Lane, step: CGFloat, history: CGFloat, progress: CGFloat, next: CGFloat, nextLeft: CGFloat) {
         append(lane.clips, .history, step: step, left: 0, width: history)
         append(lane.progress, .progress, step: step, left: history, width: progress)
@@ -37,13 +56,11 @@ struct ClipLayout {
             var size: CGFloat = 0
             var measured: CGFloat = 0
             var rotated = false
-            for points: CGFloat in [13, 12, 11] {
-                let font = NSFont.monospacedDigitSystemFont(ofSize: points, weight: .semibold)
-                let label = (text as NSString).size(withAttributes: [.font: font])
+            for (font, label) in zip(Self.fonts, Self.measurements(text as NSString)) {
                 let horizontal = label.width + 4 <= length && label.height <= frame.height
                 let vertical = label.width + 4 <= frame.height && label.height <= length
                 if horizontal || vertical {
-                    size = points
+                    size = font.pointSize
                     measured = ceil(label.width)
                     rotated = !horizontal
                     break

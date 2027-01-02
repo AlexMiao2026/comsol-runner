@@ -314,9 +314,13 @@ pub(crate) struct Lists {
 }
 
 impl Lists {
+    pub(crate) fn available(&self) -> bool {
+        !self.waiting.is_empty() || !self.finished.is_empty()
+    }
+
     /// Only the active rows and schedule use live readings. Labels on completed rows change at midnight.
     pub fn unchanged(&self, state: &State, pulse: &comsolq_shared::updates::Pulse) -> bool {
-        (!self.waiting.is_empty() || !self.finished.is_empty())
+        self.available()
             && pulse.jobs.is_empty()
             && pulse.next.is_none()
             && comsolq_shared::words::day(state.now) == comsolq_shared::words::day(pulse.now)
@@ -337,7 +341,7 @@ impl Lists {
         }
         self.nothing.clone_from(&view.nothing);
         if self.waiting == view.rows && self.finished == view.finished && self.choices == view.choices {
-            if !self.waiting.is_empty() || !self.finished.is_empty() {
+            if self.available() {
                 view.reuse_lists = true;
                 view.rows.clear();
                 view.finished.clear();

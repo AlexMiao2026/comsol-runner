@@ -196,9 +196,7 @@ struct ScheduleView: View {
                     .frame(width: 9, height: height).offset(x: historyWidth - 9)
                     .allowsHitTesting(false)
             }
-            ForEach(layout.boxes) { box in
-                ClipButton(box: box, showNow: schedule.showNow, hovered: $hovered, inspect: inspect, act: act)
-            }
+            RunClips(boxes: layout.boxes, showNow: schedule.showNow, hovered: $hovered, inspect: inspect, act: act)
         }
         .frame(width: plotWidth, height: height, alignment: .topLeading)
         .clipped()

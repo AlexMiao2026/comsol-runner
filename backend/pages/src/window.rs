@@ -234,21 +234,41 @@ impl Desk {
         let mut visible = true;
         let mut status = None;
         let mut lists = queue::Lists::default();
+        let mut next_zoom = Instant::now();
         loop {
             let mut draw = false;
-            let mut readings_only = self.compact && self.page == PageName::Queue;
+            let mut reuse_lists = self.compact && self.page == PageName::Queue && lists.available();
             let first = match self.notes.iter().min_by_key(|posted| posted.until) {
                 Some(posted) => inbox.recv_timeout(posted.until.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match first {
                 Ok(event) => {
-                    for event in [event].into_iter().chain(inbox.try_iter()) {
+                    // The first wheel step draws immediately. Within the next 120 Hz frame,
+                    // keep every step and its anchor but project and save just the final scale.
+                    let mut batch = Some(event);
+                    let mut zoom = false;
+                    let mut closing = false;
+                    let mut previous = None;
+                    while let Some(event) = batch.take() {
                         if matches!(event, Event::Close) {
-                            return;
+                            closing = true;
+                            break;
                         }
-                        readings_only &= matches!(&event, Event::Pulse(pulse)
-                            if self.state.as_deref().is_some_and(|state| lists.unchanged(state, pulse)));
+                        let wheel = matches!(&event, Event::Intent(Intent::Queue(QueueIntent::Wheel { .. })));
+                        zoom |= wheel;
+                        if matches!(&event, Event::Intent(Intent::Queue(_))) && previous.is_none() {
+                            previous = Some(self.queue.timeline_view());
+                        }
+                        reuse_lists &= match &event {
+                            Event::Pulse(pulse) => {
+                                self.state.as_deref().is_some_and(|state| lists.unchanged(state, pulse))
+                            }
+                            Event::Intent(Intent::Queue(
+                                QueueIntent::Wheel { .. } | QueueIntent::DragTimeline { .. },
+                            )) => true,
+                            _ => false,
+                        };
                         if matches!(&event, Event::Redraw | Event::Visible(_) | Event::State(_)) {
                             lists = queue::Lists::default();
                         }
@@ -269,11 +289,33 @@ impl Desk {
                         let index = matches!(&event, Event::Answer(q, _) if matches!(q.request, Request::Files(comsolq_shared::files::Request::Index {..})));
                         self.take(event);
                         draw |= index && self.page == PageName::Files && !self.files.reading();
+                        batch = if wheel && visible && Instant::now() < next_zoom {
+                            inbox.recv_timeout(next_zoom.saturating_duration_since(Instant::now())).ok()
+                        } else {
+                            inbox.try_recv().ok()
+                        };
+                    }
+                    if let Some(before) = previous {
+                        let after = self.queue.timeline_view();
+                        if before != after
+                            && let Some(home) = self.link.home()
+                            && let Err(error) = after.save(home)
+                        {
+                            let change = self.link.new_change();
+                            let message = format!("Could not save the timeline view. {error}");
+                            self.post(PageName::Queue, change, Answer::refused(message), false);
+                        }
+                    }
+                    if closing {
+                        return;
+                    }
+                    if zoom {
+                        next_zoom = Instant::now() + Duration::from_micros(8_333);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     draw = true;
-                    readings_only = false;
+                    reuse_lists = false;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -308,7 +350,7 @@ impl Desk {
                 status = None;
             }
             if draw {
-                let mut view = self.project(readings_only.then_some(&lists));
+                let mut view = self.project(reuse_lists.then_some(&lists));
                 if self.compact
                     && let Some(Page::Queue(queue)) = &mut view.page
                 {
@@ -369,17 +411,7 @@ impl Desk {
                 self.settings.visit = self.settings.visit.wrapping_add(1);
             }
             Intent::Queue(intent) => {
-                let before = self.queue.timeline_view();
                 let next = self.queue.act(intent, state);
-                let after = self.queue.timeline_view();
-                if before != after
-                    && let Some(home) = self.link.home()
-                    && let Err(error) = after.save(home)
-                {
-                    let change = self.link.new_change();
-                    let message = format!("Could not save the timeline view. {error}");
-                    self.post(PageName::Queue, change, Answer::refused(message), false);
-                }
                 self.go_on(PageName::Queue, next);
             }
             Intent::Projects(intent) => self.projects.act(intent),
@@ -666,6 +698,53 @@ mod tests {
         let mut desk = Desk::new(Link::new(Source::Example, news));
         desk.take(inbox.try_recv().unwrap());
         (desk, inbox)
+    }
+
+    #[test]
+    fn wheel_burst_keeps_all_steps_and_reuses_only_unchanged_lists() {
+        struct Frames(Sender<View>);
+        impl Screen for Frames {
+            fn compact(&self) -> bool {
+                true
+            }
+            fn show(&self, view: View) {
+                self.0.send(view).unwrap();
+            }
+        }
+        let (desk, _inbox) = example();
+        let (events, inbox) = mpsc::channel();
+        let (frames, views) = mpsc::channel();
+        events.send(Event::Redraw).unwrap();
+        let worker = thread::spawn(move || desk.work(&inbox, &Frames(frames)));
+        let next = || {
+            let Some(Page::Queue(page)) = views.recv_timeout(Duration::from_secs(5)).unwrap().page else { panic!() };
+            page
+        };
+        let first = next();
+        assert!(!first.rows.is_empty() || !first.finished.is_empty());
+        let send = |action| events.send(Event::Intent(Intent::Queue(action))).unwrap();
+        for _ in 0..3 {
+            send(QueueIntent::Wheel { at: 0.3, inward: true });
+        }
+        let mut expected = example().0;
+        expected.view();
+        for _ in 0..3 {
+            expected.act(Intent::Queue(QueueIntent::Wheel { at: 0.3, inward: true }));
+        }
+        let Some(Page::Queue(zoom)) = expected.view().page else { panic!() };
+        for _ in 0..3 {
+            let page = next();
+            assert!(page.reuse_lists && page.schedule.live);
+            if page.schedule.short_range == zoom.schedule.short_range {
+                send(QueueIntent::Find { text: "no matching jobs".into() });
+                let filtered = next();
+                assert!(!filtered.reuse_lists && filtered.rows.is_empty() && filtered.finished.is_empty());
+                events.send(Event::Close).unwrap();
+                worker.join().unwrap();
+                return;
+            }
+        }
+        panic!("The final wheel step was lost");
     }
 
     /// The target of the run that the Queen has open, wherever its row is listed.

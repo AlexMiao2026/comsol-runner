@@ -582,6 +582,14 @@ For changes to queries, updates or rendering, measure before and after on the sa
 Use the same build profile and sample sizes. Finish all builds and tests first. Run each measurement
 alone and record the versions, counts and timings.
 
+For Queen zoom, compare the same timeline at two adjacent zoom levels with 60, 600 and
+1,800 runs on 24 rows. Warm up both levels, then alternate them. Include the cost of removing
+and restoring runs outside the visible range. Compare times within each platform. Report the
+Windows renderer's main-thread work separately from the Mac native layout and drawing time.
+Check the same run at both sizes, including an ID that rotates and one too small for text.
+Check hover across the progress column and list, right-click, keyboard access, selection, dragging
+from a short bar, Live and a change of display scale. Compare screenshots at both zoom levels.
+
 For the ignored `measure_large_queue_forecast` benchmark, set `RUN_HISTORY_SOURCE` as above
 and use a fresh empty `COMSOLQ_HOME`. Run this check alone. The [queue comparison](../plan/2026-12-31-queue-reliability/verification.md#forecast-cost)
 uses the default test profile. Compare the timed calls inside the test, excluding compilation.

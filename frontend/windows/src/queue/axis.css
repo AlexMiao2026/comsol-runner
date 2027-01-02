@@ -57,7 +57,7 @@
   width: 1px; z-index: 3; background: var(--divider); pointer-events: none; }
 .next-grid { position: absolute; inset: 0 0 0 calc(var(--next) - 5px); border-left: 1px dashed var(--edge); }
 .plot .tick, .idle-band { position: absolute; top: 0; bottom: 0; }
-.plot .tick { width: 1px; background: #ffffff0d; }
+.plot .tick { pointer-events: none; width: 1px; background: #ffffff0d; }
 .idle-band {
   display: grid; place-items: center; overflow: hidden; container-type: size; border-inline: 1px dashed var(--edge);
   background: repeating-linear-gradient(120deg, transparent 0 5px, var(--raised) 5px 6px), var(--page);
@@ -80,6 +80,8 @@
   display: flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 13px;
   background: color-mix(in srgb, var(--tint) 10%, var(--panel));
 }
+.run-surface { position: absolute; inset: 0; pointer-events: none; }
+.history-grid[data-hit] { cursor: pointer; }
 .clip.actual { box-shadow: inset 2px 0 var(--tint), inset 0 0 0 1px color-mix(in srgb, var(--tint) 38%, transparent);
   color: var(--dim); font-size: 13px; }
 .clip.actual.running { background: color-mix(in srgb, var(--tint) 18%, var(--panel)); font-size: 13px; color: var(--text); }
