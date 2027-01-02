@@ -26,7 +26,9 @@ Each folder contains one current HTML layout. Open a page directly to start the 
 Edit it in place. Use Git for earlier versions and [test/](test/README.md) for active experiments.
 The app loads only the five pages listed in [shared/start.js](shared/start.js).
 In Queen, hover or focus a computer for its hardware and job limits. Select it to open
-Resources, Memory or Connection. Change the recording interval or pause one machine in Memory.
+Resources, Memory or Connection. Memory shows the machine booking budget, booked and available
+GB, physical RAM protection thresholds and recording settings. Resources shows Windows Commit
+separately and links to the budget editor.
 The example starts Windows at 5 seconds and Mac at 10 seconds. Global holds the timeline
 display and project codes. The shared reading formatters live in `shared/words.js`.
 

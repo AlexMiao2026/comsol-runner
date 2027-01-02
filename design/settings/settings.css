@@ -47,6 +47,8 @@
 .gauge-head h4 { min-width: 92px; }
 .gauge-head output { color: var(--dim); font-size: 12px; }
 .gauge-head input, .pressure-fields input { width: 74px; min-height: 28px; padding: 2px 5px; color: var(--text); font-weight: 600; }
+.booking-totals { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.booking-totals strong { color: var(--accent); }
 .pressure-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; }
 .pressure-fields label { display: inline-flex; align-items: center; gap: 4px; }
 .pressure-fields input { width: 58px; }

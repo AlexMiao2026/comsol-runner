@@ -75,7 +75,7 @@ path or trigger a package installation by declaring requirements.
   Explicit bookings use the same resource
   checks as other jobs.
 - `schedule/machine.rs` considers connection state, pauses, disk reserve, work outside the
-  runner, active bookings, RAM pressure and Windows commit capacity. Python uses CPU
+  runner, active bookings and RAM pressure. A retry after a Windows allocation failure also checks Commit headroom. Python uses CPU
   slots only. When predicted durations tie, Auto prefers room for more Python jobs.
   Priority, cutoff and experiment conflicts still apply. Preview and forecast do not
   reserve resources.

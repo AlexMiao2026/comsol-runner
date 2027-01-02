@@ -189,8 +189,11 @@ pub struct Card {
     pub limits_help: String,
     pub normal: String,
     pub bands: Vec<ThresholdField>,
-    /// CPU allocation and RAM booking budget.
-    pub gauges: Vec<Gauge>,
+    pub core_gauge: Gauge,
+    pub budget_gauge: Gauge,
+    pub budget_summary: String,
+    pub booked: String,
+    pub remaining: String,
     pub resources: ResourceUsage,
     pub ram: RamReading,
     pub recording: bool,
@@ -389,6 +392,8 @@ impl Memory {
     fn card(&self, state: &State, machine: &Machine) -> Card {
         let gpu = machine.gpu.as_ref();
         let levels = machine.thresholds;
+        let booked = machine.booked_memory(&state.jobs);
+        let budget = self.value(machine, Limit::Memory, machine.memory_limit);
         let bands: Vec<_> = [
             (Limit::MemoryHold, "Hold", levels.memory_hold_percent),
             (Limit::MemoryFreeze, "Freeze", levels.memory_freeze_percent),
@@ -425,7 +430,7 @@ impl Memory {
                 "History paused. Live readings and protection stay on.".into()
             },
             stop_gauge: self.gauge(machine, Limit::MemoryStop, state.now),
-            pressure_help: "Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget."
+            pressure_help: "Hold delays new starts. A job over its own booking gets a warning. Only those jobs can be frozen or stopped."
                 .into(),
             ram_fill: machine.live_ram(state.now).map_or(0., settings::Ram::fraction),
             resources: resources(state, machine),
@@ -439,11 +444,16 @@ impl Memory {
                 _ => "",
             }
             .into(),
-            limits_help: "Type a budget above installed RAM to allow overlapping bookings.".into(),
-            gauges: [Limit::Cores, Limit::Memory]
-                .into_iter()
-                .map(|limit| self.gauge(machine, limit, state.now))
-                .collect(),
+            limits_help: "Each active job counts at its booked size. Type a budget above installed RAM to allow overlapping bookings.".into(),
+            budget_summary: format!("{booked} of {budget} GB booked"),
+            booked: format!("{booked} GB booked"),
+            remaining: format!("{} GB available to book", budget.saturating_sub(booked)),
+            core_gauge: self.gauge(machine, Limit::Cores, state.now),
+            budget_gauge: Gauge {
+                ours: (f64::from(booked) / f64::from(machine.memory.max(1))).min(1.),
+                ours_text: String::new(), others_text: String::new(),
+                ..self.gauge(machine,Limit::Memory,state.now)
+            },
             gpu: Gpu {
                 text: gpu.map_or("None that COMSOL can use".into(), |gpu| {
                     words::listed([
@@ -477,12 +487,7 @@ impl Memory {
                 machine.cores,
                 machine.live_percent(now, machine.cpu_load).map(|_| (machine.ours.cores, machine.others.cores)),
             ),
-            Limit::Memory => (
-                "RAM budget",
-                machine.memory_limit,
-                machine.memory,
-                machine.live_ram(now).map(|_| (machine.ours.memory, machine.others.memory)),
-            ),
+            Limit::Memory => ("Budget", machine.memory_limit, machine.memory, None),
             Limit::MemoryHold | Limit::MemoryFreeze => unreachable!("These thresholds have no slider"),
             Limit::MemoryStop => (
                 "System RAM",

@@ -187,7 +187,7 @@ fn folders_are_sorted_and_summed_up() {
 fn a_limit_follows_the_mouse_and_goes_back_when_it_is_refused() {
     let seen = example(PageName::Settings);
     let drag = SettingsIntent::Drag { machine: "win".into(), limit: Limit::Cores, value: 20 };
-    let cores = |view: &SettingsView| view.cards[0].gauges[0].text.clone();
+    let cores = |view: &SettingsView| view.cards[0].core_gauge.text.clone();
     assert_eq!(cores(&seen.settings(drag)), "20 of 24");
     seen.window.send(Intent::Settings(SettingsIntent::Limit { machine: "win".into(), limit: Limit::Cores, value: 20 }));
     let refused = seen.until(|view| view.note.is_some());

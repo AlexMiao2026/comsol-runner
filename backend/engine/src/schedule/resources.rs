@@ -33,7 +33,7 @@ impl Resources {
             Some(HoldReason::Cores { required: need.cores, available: free.cores })
         } else if need.memory > free.memory {
             Some(HoldReason::Memory { required: need.memory, available: free.memory })
-        } else if need.commit + used.commit > self.commit {
+        } else if need.commit > 0. && need.commit + used.commit > self.commit {
             Some(HoldReason::Commit { required: need.commit, available: free.commit })
         } else {
             None

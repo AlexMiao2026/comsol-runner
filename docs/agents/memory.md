@@ -3,12 +3,16 @@
 You rarely have to know. For a new model the runner books 16 GB, or its own estimate as soon as the mesh is
 built. Later bookings use the highest comparable working-set peak plus 30%, rounded up to
 whole GiB. For example, a stable 1.4 GiB peak needs 2 GiB. Windows Commit is a separate
-limit. The runner checks system Commit headroom and never adds private Commit to RAM.
+system reading. It does not count toward the machine booking budget.
 
 A job above its RAM booking gets a warning in the job view and inbox. Use the recorded peak to
 adjust later bookings. The current booking stays in place.
 
-The machine RAM budget is the total of concurrent bookings. In Settings, drag up to installed
+In Settings → Memory each computer has its own scheduling budget. For example, jobs booked at
+8 and 12 GB together reserve 20 GB, even if they use 9 and 6 GB. Only the first job gets a warning.
+A frozen or stopping job keeps its reservation until exit. Mesh probes also reserve 4 GB each.
+
+Drag up to installed
 RAM or type a larger whole number. For example, a 70 GB budget on a 64 GB machine can admit
 two 35 GB bookings. This assumes staggered peaks and risks paging or allocation failure.
 
@@ -17,7 +21,7 @@ that is over its own RAM booking. Above 97% it can stop such an attempt. Equalit
 lower band. A frozen run resumes when the pressure or overrun clears. Adjust these percentages
 per computer in Settings or with [machine](commands.md#machine).
 
-Windows Commit can delay new starts. Ordinary solves have no runner-imposed Commit cap.
+Windows Commit can delay mesh probes or a retry after a failed allocation. Ordinary solves have no runner-imposed Commit cap.
 An allocation can still fail between readings. Check the job log and the Windows Commit peak.
 
 ## What decides it

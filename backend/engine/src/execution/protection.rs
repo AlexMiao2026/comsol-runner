@@ -36,6 +36,8 @@ impl Workers {
             machine.cpu_load = None;
             machine.gpu_load = None;
             let local = machine.address.is_none();
+            machine.probe_memory =
+                (local && inputs.probes > 0).then(|| comsolq_engine::schedule::probe_booking(inputs.probes));
             let sample = self.samples.get(&machine.id);
             if !local {
                 machine.online &= recent(state.now, machine.last_seen)

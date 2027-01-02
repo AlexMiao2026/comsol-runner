@@ -117,6 +117,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         cpu_load: None,
         gpu_load: None,
         memory_limit: gb(record.memory_limit_mb),
+        probe_memory: None,
         thresholds: record.thresholds,
         recording: comsolq_shared::settings::Recording {
             enabled: row.get("recording_enabled")?,

@@ -35,6 +35,8 @@ pub struct Estimate {
     pub needed_gb: u32,
     /// Absolute Windows Commit estimate. Zero means no observation.
     pub commit_gb: f64,
+    /// Host-specific minimum after an actual allocation failure. Zero for ordinary submissions.
+    pub retry_commit_gb: f64,
     pub gpu_gb: f64,
     pub seconds: Option<f64>,
 }
@@ -46,6 +48,7 @@ impl Default for Estimate {
             source: "until the first RAM peak".into(),
             needed_gb: 0,
             commit_gb: 0.,
+            retry_commit_gb: 0.,
             gpu_gb: 0.,
             seconds: None,
         }

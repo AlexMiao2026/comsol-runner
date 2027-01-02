@@ -225,13 +225,13 @@ fn settings(run: &Replay, live: &Live) {
     let (machine, gauge, previous) = live.until(start, UPDATE, |page, undo| {
         let Page::Settings(settings) = page else { return None };
         let card = &settings.cards[0];
-        let gauge = card.gauges.iter().find(|g| g.value > 1).unwrap();
+        let gauge = &card.budget_gauge;
         Some((card.id.clone(), gauge.clone(), undo?.to_owned()))
     });
     let start = live.send(Intent::Settings(SettingsIntent::Limit { machine, limit: gauge.limit, value: 1 }));
     let number = live.until(start, UPDATE, |page, undo| {
         let Page::Settings(settings) = page else { return None };
-        let changed = settings.cards[0].gauges.iter().any(|g| g.limit == gauge.limit && g.value == 1);
+        let changed = settings.cards[0].budget_gauge.value == 1;
         let number = undo?;
         (changed && number != previous).then(|| number.to_owned())
     });
@@ -249,11 +249,7 @@ fn settings(run: &Replay, live: &Live) {
     run.ask(&["pause", "J2"]);
     let start = live.send(Intent::Undo { number });
     live.until(start, UPDATE, |page, undo| match page {
-        Page::Settings(s)
-            if undo.is_none() && s.cards[0].gauges.iter().any(|g| g.limit == gauge.limit && g.value == gauge.value) =>
-        {
-            Some(())
-        }
+        Page::Settings(s) if undo.is_none() && s.cards[0].budget_gauge.value == gauge.value => Some(()),
         _ => None,
     });
     assert_eq!(run.ask(&["machine"])["machines"][0][field], gauge.value);

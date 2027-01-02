@@ -98,6 +98,8 @@ fn python_shares_cpu_memory_and_priority_order_with_running_work() {
     assert!(state.jobs[2].why.contains("memory"));
     state.machines[0].memory_limit = 20;
     inputs.machines.entry("win".into()).or_default().commit_gb = Some(19.);
-    assert!(plan_checked(&mut state, &inputs).is_empty());
+    assert_eq!(plan_checked(&mut state, &inputs).starts.len(), 1);
+    inputs.jobs.get_mut("J3").unwrap().cpu.retry_commit_gb = 4.;
+    assert!(!plan_checked(&mut state, &inputs).starts.iter().any(|s| s.id == "J3"));
     assert!(state.jobs[2].why.contains("Windows"));
 }

@@ -90,7 +90,7 @@ the worker terminates it. A [Queue observer](../backend/pages/examples/lab_scree
 running job and checks its failure detail in the view shared by both windows. The notice must
 show the request and limit, agree with the submitter's message and survive an engine restart.
 The pressure exercise changes the readings for hold, freeze and stop. On Windows it repeats with
-low Commit headroom and normal RAM, which must leave the active job running. The full run separately simulates eight busy cores on a
+low Commit headroom and normal RAM. The active job must keep running and the next ordinary job must start. The full run separately simulates eight busy cores on a
 16-core computer and checks that a nine-core job waits until they are released.
 
 The full run also repeats 40 in an independent queue. The test process touches one 32 MiB buffer

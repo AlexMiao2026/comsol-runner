@@ -19,13 +19,15 @@ struct LimitBar: View {
                     Text(gauge.text).font(.small).foregroundStyle(Palette.dim)
                 }
                 Spacer()
-                Group {
-                    Text("In use:")
-                    key(Palette.accent, gauge.oursText)
-                    key(Palette.hue(5), gauge.othersText)
+                if !gauge.oursText.isEmpty {
+                    Group {
+                        Text("In use:")
+                        key(Palette.accent, gauge.oursText)
+                        key(Palette.hue(5), gauge.othersText)
+                    }
+                    .font(.small)
+                    .foregroundStyle(Palette.dim)
                 }
-                .font(.small)
-                .foregroundStyle(Palette.dim)
             }
             GeometryReader { box in
                 let width = box.size.width

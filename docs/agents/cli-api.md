@@ -1185,6 +1185,7 @@ uses generic hardware and paths. Treat paths, addresses and logs as local inform
 | `system`, `chip`, `cores`, `coreLimit` | Operating system, CPU description, physical cores and allowed cores. |
 | `memory`, `memoryMb`, `memoryLimit` | Rounded RAM in GB, capacity in MB and concurrent booking budget in GB. The budget may exceed installed RAM. |
 | `memoryHoldPercent`, `memoryFreezePercent`, `memoryStopPercent` | System RAM used, in whole percentages. Defaults are 90, 95 and 97. Hold delays starts. Freeze and Stop require a job currently above its own RAM booking. |
+| `probeMemory` | Optional GB reserved by local mesh probes. Include these alongside the bookings of active jobs on this computer. |
 | `ram` | Optional current [RAM reading](#recording). |
 | `cpuLoad`, `gpuLoad` | Optional whole-device samples with `atMs` (Unix milliseconds) and numeric `percent` (0 to 100). Check freshness and `online` before showing a value as live. |
 | `gpu`, `gpuAllowed`, `gpuInUse` | Card with `name` and `memory` in GB or `null`, permission to use it, and whether a runner job uses it. |

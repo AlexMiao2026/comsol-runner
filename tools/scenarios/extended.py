@@ -134,8 +134,11 @@ def pressure(lab, source="pressure"):
     try:
         set_pressure("hold")
         lab.submit(41)
-        lab.q.ask("wait", lab.ids[41], "--for", "2s", code=4)
-        require(lab.job(41)["state"] == "waiting" and not lab.attempts(41), "Started under pressure")
+        if source == "commit-pressure":
+            lab.finish(41)
+        else:
+            lab.q.ask("wait", lab.ids[41], "--for", "2s", code=4)
+            require(lab.job(41)["state"] == "waiting" and not lab.attempts(41), "Started under RAM pressure")
         sample = lab.q.home / f"sample-{first['pid']}"
         atomic(sample, "request")
         lab.until("Job overrun", lambda: lab.attempts(15)[0]["peak_memory_mb"] >= 9216)

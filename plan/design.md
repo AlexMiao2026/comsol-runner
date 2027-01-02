@@ -179,10 +179,9 @@ instead of failing after hours in the queue. A model file is opened once instead
 **While it waits** a new setup is measured: COMSOL builds its mesh, which gives a first estimate of its
 [memory](#memory). The owner, an agent or the runner can pause it. Others then pass it.
 
-**While it runs** the engine watches memory use. If it sees an early solver request that does not
-fit, the run is ended and waits again with a larger booking. Later it can be frozen when
-memory gets short: it keeps what it has solved and goes on afterwards. The queue says "paused" for a
-frozen job as well.
+**While it runs** each job keeps its booking. Exceeding it triggers a warning. Freezing or
+stopping for memory also requires high physical RAM use on that computer. The queue shows a
+frozen job as paused. It keeps its booking until the worker confirms exit.
 
 | Stage of a run | What happens | Passes when |
 |---|---|---|
@@ -226,8 +225,8 @@ applies those decisions. A preview, including `--dry-run`, never starts or inter
    changed with `move` or by dragging a waiting row. Skip paused jobs. A paused queue starts
    nothing and interrupts nobody.
 2. **Any computer** considers every eligible connected computer. A fixed target considers only
-   that computer. Check limits, current use, cores, RAM, Windows commit, GPU and GPU memory.
-   Skip computers that are paused, unreachable, short of disk or below 10 % free memory.
+   that computer. Check limits, active bookings, cores, GPU and GPU memory.
+   Skip computers that are paused, unreachable, short of disk or above their RAM Hold threshold.
 3. Start a job that fits and use the remaining capacity for the next decision. A job that cannot
    start keeps its place. Try later jobs of the same priority, then lower priorities.
 
@@ -272,12 +271,12 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 | | Windows has | Mac has | Proposed at first | The owner may set |
 |---|---|---|---|---|
 | cores | 24 | 18 | all | 1 to all |
-| memory | 64 GB | 48 GB | four fifths | 2 GB to all |
+| memory | 64 GB | 48 GB | four fifths | 1 GB or more, including above installed RAM |
 | GPU | RTX 4090, 24 GB | none that COMSOL can use | on | on or off |
 | free disk | read every minute | the same | keep 10 GB free | any amount to keep free |
 
 - A new limit counts for the next job that starts. Running jobs keep what they have.
-- If a computer has less than before, a higher limit is lowered to what is there.
+- A hardware change can reduce the core limit. The memory budget stays as entered.
 
 ### What a job gets
 
@@ -323,8 +322,9 @@ is filled. The peak can still be higher. Tests are in the
 [note](../research/notes/memory.md).
 
 ```text
-working set -> RAM peak    -> RAM booking -> placement and RAM pressure
-private use -> Commit peak -> Commit need -> Windows admission check
+job requests or estimates -> bookings per machine -> room for another job
+physical RAM used         -> Hold / Freeze / Stop -> check each job before freezing or stopping
+Windows Commit            -> diagnostics, probe checks and allocation retries
 ```
 
 ### The estimate
@@ -384,14 +384,16 @@ Choose the newest eligible job at the lowest priority. Resume a frozen job when 
 clears. Never use a stale reading, historical peak or Windows Commit to authorize a memory stop.
 The worker confirms the end before the scheduler reuses the booking.
 
-The RAM budget sets how much the runner can book in total. Its slider ends at installed RAM.
-Typing a larger value, such as 70 GB on a 64 GB computer, allows peaks at different times.
-Overbooking counts active bookings against the budget and current Commit against Windows
-headroom. A spike can still cause paging or an allocation failure.
+Settings → Memory shows the scheduling budget for one computer. Subtract each running or
+stopping job's launch booking once, including frozen jobs. Mesh probes reserve their fixed
+allowance until exit. Jobs waiting for a slot and jobs on other computers cost nothing here.
+Use the same accounting above and below installed RAM. The slider ends at installed RAM.
+Typing 70 GB on a 64 GB computer allows two 35 GB bookings. Simultaneous peaks risk paging
+or allocation failure.
 
-Windows checks system Commit separately for new starts and keeps 4 GiB in reserve. At ordinary
-budgets the scheduler also checks projected Commit needs. Ordinary solves have no runner-imposed
-Commit cap. Mesh probes keep their own limit. A failed allocation can supply a retry estimate.
+Windows Commit is a separate reading in Resources. Only mesh probes and retries after a
+known Commit allocation failure check Commit headroom, leaving 4 GiB in reserve.
+Ordinary solves have no runner-imposed Commit cap.
 
 ### Memory recording
 

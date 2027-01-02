@@ -790,7 +790,7 @@ for each computer. Select one with `--machine NAME`. A change requires a compute
 
 Pressure levels are `normal`, `hold`, `freeze` and `stop`. RAM and Windows Commit have independent pressure levels.
 The `commit` map reports `atMs`, `freeMb`, `limitMb` and `pressure` or null on hosts without data.
-Windows Commit only affects new starts. Memory freezes and stops require both high system RAM and a job over its RAM budget. Earlier saved pressure samples retain their original meaning.
+Windows Commit is diagnostic for ordinary jobs. Probes and retries after allocation failures check Commit headroom. Memory freezes and stops require both high system RAM and a job over its RAM budget. Earlier saved pressure samples retain their original meaning.
 
 Only change settings at the owner's request. Use `comsolq recording --machine win --on --interval 2 --dry-run`
 to preview. Omitted settings stay unchanged. `--off` pauses new history samples. Current readings
@@ -801,7 +801,7 @@ and memory protection continue, and older readings expire on schedule.
 | Command | Effect |
 |---|---|
 | `comsolq machine` | every computer: address, what it has, its limits, what COMSOL and other programs use now, what runs there, and why it takes no jobs if it takes none |
-| `comsolq machine win --cores 20 --memory 70` | Set the concurrent booking budget. A typed RAM budget can exceed installed RAM. Use `--memory max` for installed RAM. |
+| `comsolq machine win --cores 20 --memory 70` | Set this computer’s total budget for concurrent job bookings. A typed RAM budget can exceed installed RAM. Use `--memory max` for installed RAM. |
 | `comsolq machine win --memory-hold 90 --memory-freeze 95 --memory-stop 97` | Set whole percentages of system RAM used. Use 1 to 100 with Hold < Freeze < Stop. These are the defaults. |
 | `comsolq machine win --gpu off`, `--gpu on` | whether COMSOL may use the GPU |
 | `comsolq machine win --code W` | assign a unique code for future experiment labels. Start with a letter, then use letters or digits. Previous attempts keep their original codes. |

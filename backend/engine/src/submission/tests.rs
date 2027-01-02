@@ -206,6 +206,7 @@ pub(crate) fn local(folder: &Path) -> Machine {
         commit: None,
         cpu_load: None,
         gpu_load: None,
+        probe_memory: None,
         memory_limit: 52,
         thresholds: Default::default(),
         recording: Default::default(),

@@ -179,14 +179,20 @@ function Computer({ card, view, tab, setTab }: { card: Card; view: SettingsView;
       {tab === "Resources" && <>
         <div className="part">
           <h3>Resource limits</h3>
-          {card.gauges.map(gauge => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
-          <small>{card.limitsHelp}</small>
+          <Limit machine={machine} gauge={card.coreGauge} />
+          <Preference name="Memory budget" hint={card.budgetSummary}>
+            <button type="button" className="small" onClick={() => setTab("Memory")}>Edit budget</button>
+          </Preference>
           <Preference name="GPU" hint={gpu.text}>
             {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
           </Preference>
           <Preference name="Keep disk space free" hint="Minimum free space before starting a job">
             <Keep gb={disk.keep} set={gb => act({ keep: { machine, gb } })} />
           </Preference>
+          {resources.commitFree && <div className="pressure-line">
+            <span>Windows Commit</span><b>{resources.commitFree.text} free of {resources.commitTotal}</b>
+            <span className={resources.commitFree.tone}>{resources.commitStatus}</span>
+          </div>}
         </div>
         <div className="part">
           <h3>Scheduling</h3>
@@ -214,19 +220,18 @@ function Computer({ card, view, tab, setTab }: { card: Card; view: SettingsView;
 }
 
 function MemorySettings({ card, intervals }: { card: Card; intervals: number[] }) {
-  const { id: machine, resources, ram, recording, interval } = card;
-  const commit = resources.commitFree;
+  const { id: machine, ram, recording, interval } = card;
   return <>
+    <section className="part">
+      <h3>Scheduling budget</h3>
+      <Limit machine={machine} gauge={card.budgetGauge} />
+      <div className="booking-totals"><strong>{card.booked}</strong><span>{card.remaining}</span></div>
+      <small>{card.limitsHelp}</small>
+    </section>
     <section className="part protection">
-      <h3>Memory pressure</h3>
-      <div className="pressure-lines">
-        <div className="pressure-line">
-          <span>Physical RAM</span><b>{resources.ramFree}</b><span className={`state ${ram.tone}`}>{ram.pressure || "—"}</span>
-        </div>
-        {commit && <div className="pressure-line">
-          <span>Windows Commit</span><b>{commit.text} free of {resources.commitTotal}</b>
-          <span className={`state ${commit.tone}`}>{resources.commitStatus}</span>
-        </div>}
+      <h3>Physical RAM protection</h3>
+      <div className="pressure-line">
+        <span>RAM used</span><b>{ram.usage}</b><span className={`state ${ram.tone}`}>{ram.pressure || "—"}</span>
       </div>
       <Limit machine={machine} gauge={card.stopGauge} />
       <div className="pressure-fields">
@@ -354,7 +359,7 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
         <h4>{name}</h4>
         {gauge.entrySuffix && <LimitInput machine={machine} {...gauge} max={gauge.inputMax} />}
         <output>{gauge.entrySuffix ?? text}</output>
-        <small className="in-use">In use: <i className="key used" />{gauge.oursText} <i className="key others" />{gauge.othersText}</small>
+        {gauge.oursText && <small className="in-use">In use: <i className="key used" />{gauge.oursText} <i className="key others" />{gauge.othersText}</small>}
       </div>
       <div className="gauge-body">
         <div className="gauge-bar" aria-hidden="true" />

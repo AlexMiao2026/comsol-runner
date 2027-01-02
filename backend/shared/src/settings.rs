@@ -245,7 +245,11 @@ pub struct Machine {
     pub cpu_load: Option<Utilization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_load: Option<Utilization>,
+    /// Total simultaneous bookings in GiB, independent of physical load.
     pub memory_limit: u32,
+    /// Temporary reservations for local mesh probes, which have no queue row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_memory: Option<u32>,
     #[serde(flatten)]
     pub thresholds: Thresholds,
     pub recording: Recording,
@@ -287,8 +291,11 @@ pub struct Usage {
 }
 
 impl Machine {
-    pub fn overbooking(&self) -> bool {
-        self.memory_limit > self.memory
+    pub fn booked_memory(&self, jobs: &[crate::queue::Job]) -> u32 {
+        jobs.iter()
+            .filter(|j| j.is_active() && j.machine.as_ref() == Some(&self.id))
+            .filter_map(|j| j.memory)
+            .fold(self.probe_memory.unwrap_or(0), u32::saturating_add)
     }
 
     pub fn live_percent(&self, now: f64, sample: Option<Utilization>) -> Option<f64> {

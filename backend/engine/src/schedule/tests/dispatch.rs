@@ -491,7 +491,7 @@ fn many_distinct_blocked_requests_leave_an_unknown_tail_instead_of_an_invented_e
         if i < 256 {
             job.set.cores = Some(1);
             job.set.memory = Some(14);
-            demand.cpu.commit_gb = 14. + i as f64 / 256.;
+            demand.cpu.retry_commit_gb = 14. + i as f64 / 256.;
         } else {
             job.set.cores = Some(2);
             job.set.memory = Some(1);

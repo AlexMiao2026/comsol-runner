@@ -131,8 +131,8 @@ fn group_requests(
             separate.insert(&experiment.id);
         }
     }
-    let check_commit = inputs.machines.values().any(|limits| limits.commit_gb.is_some());
-    let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.commit_gb.to_bits()));
+    let check_commit = inputs.machines.values().any(|limits| limits.commit_gb.is_some() || limits.commit_unavailable);
+    let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.retry_commit_gb.to_bits()));
     for (i, &(job, demand)) in waiting.iter().enumerate().rev() {
         let gpu = job.can_use_gpu && job.set.gpu != Some(Gpu::Off) && !demand.gpu_failed;
         let key = (

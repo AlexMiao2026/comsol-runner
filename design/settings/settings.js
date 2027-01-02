@@ -37,7 +37,8 @@
     const bar = el("div", { class: "gauge-bar", "aria-hidden": "true" });
     const head = el("div", { class: "gauge-head" }, el("h4", null, name));
     if (!percent) head.append(field.input);
-    head.append(value, use);
+    head.append(value);
+    if (unit !== "GB") head.append(use);
     const node = el("div", { class: "gauge" }, head, el("div", { class: "gauge-body" }, bar, range));
     let busy = false, minimum = 1;
     const chosen = () => Math.max(minimum, range.valueAsNumber);
@@ -188,7 +189,11 @@
     const comsol = field("COMSOL folder", (text) => set({ comsol: text }));
     const folder = field("Job folder", (text) => set({ folder: text }));
     const cores = gauge("Cores", "", (coreLimit) => set({ coreLimit }));
-    const memory = gauge("RAM budget", "GB", (memoryLimit) => set({ memoryLimit }));
+    const booked = el("strong");
+    const left = el("span");
+    const overview = el("span");
+    const editBudget = button("Edit budget", "small", () => { tab = "Memory"; page.draw(); memory.field.input.focus(); });
+    const memory = gauge("Budget", "GB", (memoryLimit) => set({ memoryLimit }));
     const stop = gauge("System RAM", "%", (memoryStopPercent) => set({ memoryStopPercent }));
     const hold = numberField("Hold", memoryHoldPercent => set({ memoryHoldPercent }));
     const freeze = numberField("Freeze", memoryFreezePercent => set({ memoryFreezePercent }));
@@ -207,17 +212,21 @@
     const takes = toggle("Accept new jobs", (on) => set({ paused: !on }));
     const remove = button("Remove", "small plain", () => send({ action: "remove", machine: id }));
     const pressure = el("div", { class: "pressure-lines" });
+    const commitInfo = el("div", { class: "pressure-lines" });
     const recording = el("section", { class: "part recording" });
     const groups = {
       Resources: [
-        el("div", { class: "part" }, el("h3", null, "Resource limits"), cores.node, memory.node,
-          el("small", null, "A budget above installed RAM allows overlapping bookings."), gpuLine, diskLine),
+        el("div", { class: "part" }, el("h3", null, "Resource limits"), cores.node,
+          preference("Memory budget", overview, editBudget), gpuLine, diskLine, commitInfo),
         el("div", { class: "part" }, el("h3", null, "Scheduling"),
           preference("Accept new jobs", "Current jobs keep running when paused.", takes.node))
       ],
       Memory: [
-        el("section", { class: "part protection" }, el("h3", null, "Memory pressure"), pressure, stop.node, bands,
-          el("small", null, "Hold delays new starts. Freeze and Stop apply only to jobs over their own RAM budget.")),
+        el("section", { class: "part" }, el("h3", null, "Scheduling budget"), memory.node,
+          el("div", { class: "booking-totals" }, booked, left),
+          el("small", null, "Each active job counts at its booked size. Type a budget above installed RAM to allow overlapping bookings.")),
+        el("section", { class: "part protection" }, el("h3", null, "Physical RAM protection"), pressure, stop.node, bands,
+          el("small", null, "Hold delays new starts. A job over its own booking gets a warning. Only those jobs can be frozen or stopped.")),
         recording
       ],
       Connection: [
@@ -240,13 +249,12 @@
         redraw(stats, [data, m.gpu, m.diskTotal], () => summary(m, data));
         const { ram, commit } = data;
         const line = (label, value, level, tone) => span([span(label), bold(value), span(level, "state " + tone)], "pressure-line");
-        const sample = m.online && panel.liveSample(m.ram);
-        const free = sample ? gb((sample.totalMb - sample.usedMb) / 1024) + " free of " + gb(sample.totalMb / 1024) : "No data";
         const limit = m.online && m.commit;
         const level = limit && panel.pressure[limit.pressure];
-        redraw(pressure, [free, ram.level, limit], () => [
-          line("Physical RAM", free, ram.level || "—", ram.tone),
-          windows(m) && line("Windows Commit", limit ? commit + " free of " + gb(limit.limitMb / 1024) : "No data", ...(level || ["—", "plain"]))
+        redraw(pressure, [ram], () => [line("RAM used", ram.usage, ram.level || "—", ram.tone)]);
+        commitInfo.hidden = !windows(m);
+        redraw(commitInfo, [limit], () => [
+          line("Windows Commit", limit ? commit + " free of " + gb(limit.limitMb / 1024) : "No data", ...(level || ["—", "plain"]))
         ]);
         redraw(recording, [m.name, m.recording], () => {
           const { enabled, interval } = m.recording;
@@ -277,7 +285,12 @@
         comsol.update(m.comsol);
         folder.update(m.folder);
         cores.update({ total: m.cores, limit: m.coreLimit, used: m.use.cores, others: m.others.cores });
-        memory.update({ total: m.memory, limit: m.memoryLimit, used: m.use.memory, others: m.others.memory });
+        const reserved = panel.state.jobs.filter(j => j.machine === id && ["running", "stopping"].includes(j.state))
+          .reduce((sum, j) => sum + j.memory, 0);
+        setText(booked, reserved + " GB booked");
+        setText(left, Math.max(0, m.memoryLimit - reserved) + " GB available to book");
+        setText(overview, reserved + " of " + m.memoryLimit + " GB booked");
+        memory.update({ total: m.memory, limit: m.memoryLimit, used: reserved, others: 0 });
         const total = m.ram?.totalMb / 1024 || m.memory;
         const used = m.use.memory / total * 100;
         const overall = m.ram ? 100 * m.ram.usedMb / m.ram.totalMb : 100 * (m.use.memory + m.others.memory) / total;

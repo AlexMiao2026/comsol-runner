@@ -144,6 +144,11 @@ impl Choice {
     }
 }
 
+/// Probes reserve their fixed allowance until their worker exits.
+pub fn probe_booking(count: u32) -> u32 {
+    count.saturating_mul((crate::runs::worker::size::MEMORY_MB / 1024) as u32)
+}
+
 /// Count existing solves exactly as the planner does. A probe may only use leftover capacity.
 pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     let Some(machine) = state.machines.iter().find(|m| m.address.is_none()) else { return false };

@@ -275,7 +275,8 @@ fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
             let estimate = &mut pair[index];
             // An allocation retry already includes headroom. A refused limit must be exceeded.
             let required = if reason == "out of memory" { mb } else { mb + 1. };
-            estimate.commit_gb = estimate.commit_gb.max(required / 1024.);
+            estimate.retry_commit_gb = estimate.retry_commit_gb.max(required / 1024.);
+            estimate.commit_gb = estimate.commit_gb.max(estimate.retry_commit_gb);
             continue;
         }
         let fallback = if gpu { &mut demand.gpu } else { &mut demand.cpu };

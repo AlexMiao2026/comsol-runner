@@ -98,6 +98,8 @@
     if (!machine.online) return "offline";
     if (machine.paused) return "paused";
     if (machine.disk < machine.diskKeep) return "disk";
+    const used = activeOn(machine.id).reduce((n, job) => n + jobMemory(job, sim.now), 0);
+    if (reading(machine, sim.now, used).pressure !== "normal") return "pressure";
     return "";
   }
 
@@ -126,7 +128,7 @@
 
   /* Sort the report, never the dispatch order. Prefer a live capacity reading in the summary. */
   function explainWait(job, rooms) {
-    const ranks = { gpuBusy: 0, cores: 1, coreLimit: 1, memory: 2, memoryLimit: 2, disk: 3, paused: 4, helper: 5, offline: 6, gpuDisabled: 7, gpuUnavailable: 7 };
+    const ranks = { gpuBusy: 0, cores: 1, coreLimit: 1, memory: 2, memoryLimit: 2, pressure: 3, disk: 3, paused: 4, helper: 5, offline: 6, gpuDisabled: 7, gpuUnavailable: 7 };
     job.holds = optionsFor(job, true).map((option) => holdFor(job, option, rooms.get(option.machine)))
       .sort((a, b) => ranks[a.reason] - ranks[b.reason] || a.machine.localeCompare(b.machine) || Number(b.gpu) - Number(a.gpu));
     const [first] = job.holds;
@@ -138,6 +140,7 @@
       memoryLimit: `The memory limit on ${name} is ${first.limit} GB.`,
       cores: `Waiting for cores on ${name}.`,
       memory: `Waiting for memory on ${name}.`,
+      pressure: `RAM use exceeds the Hold threshold on ${name}.`,
       disk: `Too little free disk on ${name}.`,
       paused: `${name} takes no new jobs.`,
       helper: `${name} · ${first.state === "draining" ? "Finishing current jobs before stopping the helper" : "Helper stopped"}`,
@@ -150,7 +153,7 @@
   function capacity(machine) {
     return {
       cores: Math.min(machine.coreLimit, Math.floor(machine.cores - machine.others.cores)),
-      memory: machine.memoryLimit > machine.memory ? machine.memoryLimit : Math.min(machine.memoryLimit, machine.memory - machine.others.memory),
+      memory: machine.memoryLimit,
       gpu: machine.gpu && machine.gpuAllowed ? 1 : 0,
     };
   }

@@ -121,6 +121,7 @@ fn a_paused_or_impossible_cutoff_never_stops_work() {
     inputs.probes = 1;
     assert!(plan_with(&mut state, &inputs).is_empty());
     inputs.probes = 0;
+    inputs.jobs.entry("J2".into()).or_default().cpu.retry_commit_gb = 16.;
     inputs.machines.entry("win".into()).or_default().commit_gb = Some(15.);
     assert!(plan_with(&mut state, &inputs).is_empty());
     inputs.machines.get_mut("win").unwrap().commit_gb = Some(16.);

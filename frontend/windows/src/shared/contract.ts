@@ -12,11 +12,7 @@ about: string, status: Remark, helper: HelperControl | null,
 /**
  * How it is reached, and its folders.
  */
-connection: Array<MachineSetting>, canRemove: boolean, busy: string, limitsHelp: string, normal: string, bands: Array<ThresholdField>,
-/**
- * CPU allocation and RAM booking budget.
- */
-gauges: Array<Gauge>, resources: ResourceUsage, ram: RamReading, recording: boolean, interval: number, recordingHint: string, pressureHelp: string, stopGauge: Gauge, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+connection: Array<MachineSetting>, canRemove: boolean, busy: string, limitsHelp: string, normal: string, bands: Array<ThresholdField>, coreGauge: Gauge, budgetGauge: Gauge, budgetSummary: string, booked: string, remaining: string, resources: ResourceUsage, ram: RamReading, recording: boolean, interval: number, recordingHint: string, pressureHelp: string, stopGauge: Gauge, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */

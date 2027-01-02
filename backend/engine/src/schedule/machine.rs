@@ -28,6 +28,7 @@ pub(super) struct Computer<'a> {
     capacity: Resources,
     pub(super) active: Resources,
     measured_gb: f64,
+    commit_unavailable: bool,
     gpu_gb: f64,
     closed: Option<HoldReason>,
     gpu_job: Option<String>,
@@ -40,7 +41,7 @@ impl<'a> Computer<'a> {
         if self.machine.address.is_some() || count == 0 {
             return;
         }
-        let memory = (count * (size::MEMORY_MB / 1024) as u32).max(sample.memory_mb.div_ceil(1024) as u32);
+        let memory = super::probe_booking(count);
         self.active.add(Resources {
             cores: (count * size::CORES).max(sample.cores.ceil() as u32),
             memory,
@@ -53,6 +54,8 @@ impl<'a> Computer<'a> {
         self.count_live_use();
         let needed = Resources { gpu: 0, ..self.active };
         self.comsol
+            && !self.commit_unavailable
+            && self.machine.commit.is_none_or(|c| c.pressure == Pressure::Normal)
             && self.stopping.is_empty()
             && self.closed.is_none()
             && self.capacity.shortage(Resources::default(), needed).is_none()
@@ -60,7 +63,7 @@ impl<'a> Computer<'a> {
 
     /// Even the smallest job needs a core and a whole GB of memory.
     pub fn has_room(&self) -> bool {
-        let minimum = Resources { cores: 1, memory: 1, commit: 1. / 1024., gpu: 0 };
+        let minimum = Resources { cores: 1, memory: 1, commit: 0., gpu: 0 };
         self.closed.is_none() && self.capacity.shortage(self.active, minimum).is_none()
     }
 
@@ -75,16 +78,14 @@ impl<'a> Computer<'a> {
             stopping: HashMap::new(),
             capacity: Resources {
                 cores: left(machine.cores, machine.others.cores, machine.core_limit),
-                memory: if machine.overbooking() {
-                    machine.memory_limit
-                } else {
-                    left(machine.memory, machine.others.memory, machine.memory_limit)
-                },
+                // RAM bookings are an independent pool. Only check actual RAM against the protection levels.
+                memory: machine.memory_limit,
                 commit: limits.and_then(|l| l.commit_gb).unwrap_or(f64::INFINITY),
                 gpu: u32::from(machine.gpu_allowed && gpu_gb > 0.),
             },
             active: Resources::default(),
             measured_gb: 0.,
+            commit_unavailable: limits.is_some_and(|l| l.commit_unavailable),
             gpu_gb,
             closed: machine.hold(),
             comsol: inputs.replay || !machine.comsol.is_empty(),
@@ -93,18 +94,6 @@ impl<'a> Computer<'a> {
             experiments: HashSet::new(),
             pinned: HashSet::new(),
         };
-        if computer.closed.is_none() {
-            if let Some(c) = machine.commit {
-                if c.pressure != Pressure::Normal {
-                    computer.closed = Some(HoldReason::Commit {
-                        required: c.limit_mb as f64 / 10240.,
-                        available: c.free_mb as f64 / 1024.,
-                    });
-                }
-            } else if limits.is_some_and(|l| l.commit_unavailable) {
-                computer.closed = Some(HoldReason::CommitUnavailable);
-            }
-        }
         computer.check_pressure(0.);
         computer
     }
@@ -113,15 +102,13 @@ impl<'a> Computer<'a> {
         self.reserve_experiment(job);
         let used = job.in_use.as_ref();
         self.measured_gb += used.map_or(0., |u| u.memory.max(0.));
-        let memory = job.memory.unwrap_or(self.machine.memory);
+        let memory = job.memory.unwrap_or(0);
         let need = Resources {
             cores: job.cores.unwrap_or(self.machine.cores).max(used.map_or(0, |u| u.cores.ceil() as u32)),
             memory,
-            commit: if self.machine.overbooking() {
-                used.and_then(|u| u.commit).unwrap_or(0.)
-            } else {
-                estimate.commit_mb(memory, used.and_then(|u| u.commit).map(|gb| (gb * 1024.) as u64)) as f64 / 1024.
-            },
+            // Only mesh probes and retries after an actual allocation failure need a Commit check.
+            commit: estimate.commit_mb(memory, used.and_then(|u| u.commit).map(|gb| (gb * 1024.) as u64)) as f64
+                / 1024.,
             gpu: u32::from(job.gpu),
         };
         self.active.add(need);
@@ -185,16 +172,8 @@ impl<'a> Computer<'a> {
         let m = self.machine;
         // A solver's first allocation can arrive between the slower machine samples.
         self.check_pressure(m.ours.memory.max(self.measured_gb));
-        // Aggregate samples may include work which has no job in the queue. Count only the excess.
-        let excess = |used: f64, active: u32| (used.ceil() as u32).saturating_sub(active);
-        let memory = excess(m.ours.memory.max(self.measured_gb), self.active.memory);
-        self.capacity.cores = self.capacity.cores.saturating_sub(excess(m.ours.cores, self.active.cores));
-        // An overrun consumes physical headroom, never another booking's share of the budget.
-        if !m.overbooking() {
-            let physical = m.memory.saturating_sub(m.others.memory.ceil() as u32);
-            self.capacity.memory = m.memory_limit.min(physical.saturating_sub(memory));
-        }
-
+        let extra_cores = (m.ours.cores.ceil() as u32).saturating_sub(self.active.cores);
+        self.capacity.cores = self.capacity.cores.saturating_sub(extra_cores);
         if m.gpu_in_use && self.active.gpu == 0 {
             self.capacity.gpu = 0;
         }
@@ -319,19 +298,10 @@ impl<'a> Computer<'a> {
         let (preferred, serial) = if demand.python.is_some() { (1, 1.) } else { cores(job, self.machine, gpu) };
         let most = job.set.cores.unwrap_or(preferred.min(self.capacity.cores));
         let least = job.set.cores.unwrap_or(1);
-        let mut need = Resources {
-            cores: least,
-            memory,
-            // An explicit overbooking budget allows staggered peaks. Actual Commit still gates admission.
-            commit: if self.machine.overbooking() {
-                estimate.commit_gb.max(1. / 1024.)
-            } else {
-                estimate.commit_mb(memory, None) as f64 / 1024.
-            },
-            gpu: u32::from(gpu),
-        };
-        // Other programs and active bookings can change. Only the configured or physical
-        // limit tells us whether the request could ever fit on this computer as configured.
+        let mut need = Resources { cores: least, memory, commit: estimate.retry_commit_gb, gpu: u32::from(gpu) };
+        if need.commit > 0. && self.commit_unavailable {
+            return Err(HoldReason::CommitUnavailable);
+        }
         let core_limit = self.machine.core_limit.min(self.machine.cores);
         if least > core_limit {
             return Err(HoldReason::CoreLimit {
@@ -366,10 +336,6 @@ impl<'a> Computer<'a> {
         let full = estimate.seconds.filter(|s| *s > 0. && s.is_finite()).unwrap_or(600.);
         let uses_pinned_host =
             job.set.machine.is_none() && job.experiment.as_ref().is_some_and(|e| self.pinned.contains(&e.id));
-        // Each observed peak must fit on its own. Concurrent bookings can share the same headroom.
-        if self.machine.overbooking() {
-            need.commit = 0.;
-        }
         // At equal predicted duration, spread Python jobs over the hosts with room for the most copies.
         let python_slots = if demand.python.is_some() {
             let free = self.capacity.minus(occupied);

@@ -52,12 +52,10 @@ struct Computer: View {
     private var resources: some View {
         VStack(spacing: 0) {
             settingsGroup("Resource limits", "slider.horizontal.3") {
-                ForEach(card.gauges, id: \.limit) { gauge in
-                    LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {
-                        act(.limit(machine: card.id, limit: gauge.limit, value: $0))
-                    }
+                limitBar(card.coreGauge)
+                preferenceRow("Memory budget", card.budgetSummary) {
+                    Button("Edit budget") { tab = .memory }
                 }
-                Text(card.limitsHelp).font(.small).foregroundStyle(Palette.dim)
                 preferenceRow("GPU", card.gpu.text) {
                     if card.gpu.usable {
                         settingsToggle("COMSOL may use the GPU", card.gpu.allowed) { act(.gpu(machine: card.id, allowed: $0)) }
@@ -65,6 +63,11 @@ struct Computer: View {
                 }
                 preferenceRow("Keep disk space free", "Minimum free space before starting a job") {
                     KeepField(gb: card.disk.keep) { act(.keep(machine: card.id, gb: $0)) }
+                }
+                if let commit = card.resources.commitFree {
+                    preferenceRow("Windows Commit", "\(commit.text) free of \(card.resources.commitTotal)") {
+                        Text(card.resources.commitStatus).font(.small).foregroundStyle(commit.tone.color)
+                    }
                 }
             }
             settingsGroup("Scheduling", "waveform.path.ecg") {
@@ -75,22 +78,28 @@ struct Computer: View {
         }
     }
 
+    private func limitBar(_ gauge: LimitGauge) -> some View {
+        LimitBar(gauge: gauge) { act(.drag(machine: card.id, limit: gauge.limit, value: $0)) } drop: {
+            act(.limit(machine: card.id, limit: gauge.limit, value: $0))
+        }
+    }
+
     private var memory: some View {
         VStack(spacing: 0) {
-            settingsGroup("Memory pressure", "memorychip") {
-                let usage = card.resources
+            settingsGroup("Scheduling budget", "slider.horizontal.3") {
+                limitBar(card.budgetGauge)
+                HStack {
+                    Text(card.booked).font(.strong).foregroundStyle(Palette.accent)
+                    Spacer()
+                    Text(card.remaining)
+                }.monospacedDigit()
+                Text(card.limitsHelp).font(.small).foregroundStyle(Palette.dim)
+            }
+            settingsGroup("Physical RAM protection", "memorychip") {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                    pressure("Physical RAM", usage.ramFree, card.ram.pressure, card.ram.tone)
-                    if let commit = usage.commitFree {
-                        pressure("Windows Commit", "\(commit.text) free of \(usage.commitTotal)", usage.commitStatus, commit.tone)
-                    }
+                    pressure("RAM used", card.ram.usage, card.ram.pressure, card.ram.tone)
                 }
-                Divider()
-                LimitBar(gauge: card.stopGauge) {
-                    act(.drag(machine: card.id, limit: .memoryStop, value: $0))
-                } drop: {
-                    act(.limit(machine: card.id, limit: .memoryStop, value: $0))
-                }
+                limitBar(card.stopGauge)
                 HStack(spacing: 12) {
                     Text(card.normal)
                     ForEach(card.bands, id: \.limit) { band in

@@ -48,9 +48,36 @@ fn typed_budget_exceeds_the_slider_and_thresholds_have_separate_commands() {
         let request = ask(&mut page, Limit { machine: machine.clone(), limit, value });
         assert_eq!(request, settings::Request::Change { machine: machine.clone(), change: expected }.into());
     }
-    let gauge = page.view(&state).cards.remove(0).gauges.remove(1);
+    let gauge = page.view(&state).cards.remove(0).budget_gauge;
     assert_eq!((gauge.value, gauge.slider_value, gauge.most), (70, 64, 64));
     assert!(gauge.input_max >= 70);
+}
+
+#[test]
+fn budget_summary_counts_each_booking_on_its_machine_until_confirmed_exit() {
+    use comsolq_shared::queue::{InUse, JobState};
+    let mut state = Example::load().state;
+    state.jobs.truncate(4);
+    let machine = &mut state.machines[0];
+    machine.memory_limit = 70;
+    for (job, (memory, used)) in state.jobs.iter_mut().zip([(8, 9.), (12, 6.), (60, 1.), (20, 2.)]) {
+        job.state = JobState::Running;
+        job.machine = Some(machine.id.clone());
+        job.memory = Some(memory);
+        job.in_use = Some(InUse { cores: 1., memory: used, commit: Some(40.) });
+    }
+    state.jobs[0].paused = true;
+    state.jobs[1].state = JobState::Stopping;
+    state.jobs[2].machine = Some("elsewhere".into());
+    state.jobs[3].state = JobState::Done;
+    let card = |state: &State| Memory::default().view(state).cards.remove(0);
+    assert_eq!(card(&state).budget_summary, "20 of 70 GB booked");
+    assert_eq!(card(&state).remaining, "50 GB available to book");
+    state.machines[0].memory_limit = 16;
+    assert_eq!(card(&state).remaining, "0 GB available to book");
+    state.jobs[1].state = JobState::Stopped;
+    state.machines[0].probe_memory = Some(4);
+    assert_eq!(card(&state).remaining, "4 GB available to book");
 }
 
 #[test]
@@ -66,7 +93,11 @@ fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty(
     assert_eq!(view.cards[0].ram.usage, "No data");
     assert_eq!(view.cards[0].ram_fill, 0.);
     assert_eq!(view.cards[0].resources.cpu, "—");
-    assert!(view.cards[0].gauges.iter().all(|g| g.ours_text == "Jobs —" && g.others == 0.));
+    assert!(
+        [&view.cards[0].core_gauge, &view.cards[0].stop_gauge]
+            .iter()
+            .all(|g| g.ours_text == "Jobs —" && g.others == 0.)
+    );
     assert_eq!(
         page.act(Record { machine: "win".into(), enabled: true, interval: 2 }),
         Next::Ask(
@@ -106,7 +137,7 @@ fn live_readings_expire_independently_and_zero_is_a_measurement() {
     assert_eq!(stale.resources.cpu_fill, 0.);
     assert_eq!(stale.ram.usage, "No data");
     assert_eq!(stale.ram_fill, 0.);
-    assert!(stale.gauges.iter().all(|g| g.ours == 0. && g.others == 0.));
+    assert!([&stale.core_gauge, &stale.stop_gauge].iter().all(|g| g.ours == 0. && g.others == 0.));
     state.machines[0].gpu = None;
     assert!(card(&state).resources.gpu.is_none());
 }
@@ -231,7 +262,7 @@ fn late_answers_do_not_reset_a_different_card_or_drag() {
     let view = memory.view(&state);
     assert_eq!(view.cards.iter().find(|card| card.id == remote).unwrap().busy, "Checking…");
     assert!(!memory.answered(&check, &done()));
-    assert_eq!(memory.view(&state).cards[0].gauges[0].value, 15);
+    assert_eq!(memory.view(&state).cards[0].core_gauge.value, 15);
     let remove = ask(&mut memory, Remove { machine: remote.clone() });
     assert_eq!(command(&remove), &Command::Remove { machine: remote });
     assert!(!memory.answered(&remove, &Answer::refused("Jobs are still running.")));
