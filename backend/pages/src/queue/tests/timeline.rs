@@ -126,6 +126,8 @@ fn removed_computers_superseded_jobs_and_imports_survive_the_clock_and_list_filt
     imported.start_ms = Some(imported.end_ms - 65_000);
     other.source = "Lab".into();
     other.machine_name = "Laptop".into();
+    other.python = true;
+    other.replay = false;
     stopped.machine.clear();
     stopped.machine_name = "Unassigned".into();
     stopped.cores = None;
@@ -147,6 +149,7 @@ fn removed_computers_superseded_jobs_and_imports_survive_the_clock_and_list_filt
     let [local, other, stopped] = initial.tracks.as_slice() else { panic!() };
     assert_ne!(local.id, other.id);
     assert_eq!(other.name, "Laptop");
+    assert_eq!(other.runs[0].detail, "done · 1 core · Python");
     assert_ne!(local.runs[0].key, local.runs[1].key);
     assert_eq!(local.name, "Desktop");
     assert_eq!(local.runs[0].detail, "done · 1 core · Replay");

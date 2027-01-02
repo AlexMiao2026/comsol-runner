@@ -254,7 +254,7 @@ fn words_for(kind: Kind) -> (&'static str, &'static str) {
         Kind::Original => ("Original", "scripts, models, input"),
         Kind::Results => ("Results", "tables and pictures"),
         Kind::Model => ("Solved models", ".mph with the solution"),
-        Kind::Logs => ("Logs", "of COMSOL and the runner"),
+        Kind::Logs => ("Logs", "from jobs and the runner"),
         Kind::Other => ("Other", "recovery, temporary"),
     }
 }

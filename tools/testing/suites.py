@@ -19,6 +19,10 @@ MANUAL = {
        for name in ("memory_cases", "memory_request")},
     **{f"tools/desktop/{name}": "Desktop measurements need an isolated performance session on the target host."
        for name in ("Energy.cs", "page.mjs", "sample.m", "sample.ps1")},
+    **{f"tools/python_jobs/{name}.py": "Verify real Python jobs separately with approved hosts and isolated queues."
+       for name in ("check", "dual", "probe")},
+    **{f"tools/python_bench/{name}.py": "Run Python benchmarks separately with an isolated queue and idle hosts."
+       for name in ("run", "workload")},
 }
 
 

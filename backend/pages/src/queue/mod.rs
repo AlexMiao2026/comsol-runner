@@ -28,6 +28,15 @@ use std::collections::HashSet;
 
 /// Five task colours, followed by neutral grey.
 const HUES: usize = 5;
+
+fn runtime(python: bool) -> &'static str {
+    if python { "Python" } else { "COMSOL" }
+}
+
+fn recorded_runtime(run: &RunRecord) -> &'static str {
+    if run.replay { "Replay" } else { runtime(run.python) }
+}
+
 /// The four presets in the desktop windows.
 pub const SPANS: [(u32, &str); 4] = [(15, "15 min"), (60, "1 hour"), (240, "4 hours"), (1440, "24 hours")];
 
@@ -459,7 +468,8 @@ impl Memory {
             && (self.find.is_empty()
                 || matches_run(
                     &self.find,
-                    &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name].join(" "),
+                    &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name, recorded_runtime(run)]
+                        .join(" "),
                     run.experiment.as_ref().map(|e| e.display_id.as_str()),
                 ))
     }

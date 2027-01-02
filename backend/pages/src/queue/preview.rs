@@ -23,11 +23,8 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
         let Some(run) = page.timeline.records(state).iter().find(|r| timeline::job_key(r) == id) else {
             return vec![];
         };
-        let mut facts = vec![
-            fact("Peak RAM", "—"),
-            fact("Project", &run.project),
-            fact("Solver", if run.replay { "Replay" } else { "COMSOL" }),
-        ];
+        let mut facts =
+            vec![fact("Peak RAM", "—"), fact("Project", &run.project), fact("Runtime", super::recorded_runtime(run))];
         if !run.source.is_empty() {
             facts.push(fact("Source", &run.source));
         }
@@ -68,6 +65,9 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
     }
     if let Some(note) = [&job.error, &job.warning, &job.why].into_iter().find(|s| !s.is_empty()) {
         facts.push(fact("Note", note));
+    }
+    if facts.len() < 5 {
+        facts.push(fact("Runtime", super::runtime(job.is_python())));
     }
     if facts.len() < 5
         && let Some(details) = details

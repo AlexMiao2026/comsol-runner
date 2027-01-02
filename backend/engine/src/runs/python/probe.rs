@@ -86,7 +86,11 @@ pub(super) fn inspect(name: &str, program: &Path) -> io::Result<(PathBuf, Python
     if bytes.len() as u64 > REPORT_LIMIT {
         return Err(io::Error::other("The Python package report exceeds 256 KiB."));
     }
-    let report: Report = serde_json::from_slice(&bytes)?;
+    parse_report(name, &bytes)
+}
+
+fn parse_report(name: &str, bytes: &[u8]) -> io::Result<(PathBuf, PythonEnvironment)> {
+    let report: Report = serde_json::from_slice(bytes)?;
     if !report.executable.is_absolute() || !report.executable.is_file() {
         return Err(io::Error::other("Python did not report a usable interpreter path."));
     }
@@ -118,4 +122,37 @@ fn run_probe(call: &Invocation, timeout: Duration) -> io::Result<()> {
     };
     group.stop_measurement()?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_versions_follow_distribution_search_order() -> io::Result<()> {
+        let data = serde_json::json!({
+            "executable": env::current_exe()?,
+            "version": "3.13.1",
+            "platform": "linux-x86_64",
+            "packages": [["Scikit_.Learn", "1.8.2"], ["scikit-learn", "1.7.1"]]
+        });
+        let (_, environment) = parse_report("science", &serde_json::to_vec(&data)?)?;
+        assert_eq!(environment.packages.len(), 1);
+        assert_eq!(environment.packages["scikit-learn"], "1.8.2");
+        assert!(serde_json::to_value(environment)?.get("executable").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_probe_has_a_deadline_and_releases_its_work_folder() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let call = Invocation {
+            program: default_program()?,
+            args: vec!["-I".into(), "-B".into(), "-c".into(), "import time; time.sleep(10)".into()],
+            folder: folder.path().into(),
+        };
+        let error = run_probe(&call, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        folder.close()
+    }
 }

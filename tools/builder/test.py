@@ -102,6 +102,8 @@ def execute(history, name, paths):
         history.run(name, name, *SWIFT, *files)
     elif name == "workflow":
         host.workflow(history.run)
+    elif name in host.PYTHON_SUITES:
+        host.python_tests(history.run, name)
     elif name == "bridge-folders":
         history.run(name, name, sys.executable, "-B", "tools/check_bridge.py", "BridgeFolders",
                     validate=host.python_cases)

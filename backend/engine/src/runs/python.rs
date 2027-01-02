@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,8 +33,13 @@ fn registry(folder: &Path) -> io::Result<Registry> {
     if bytes.len() > 65_536 {
         return Err(io::Error::other("Keep python.json within 64 KiB."));
     }
-    let entries: Registry = serde_json::from_slice(&bytes)
-        .map_err(|error| io::Error::other(format!("Check the interpreter names and paths in python.json. {error}")))?;
+    let entries: Registry = serde_json::from_slice(&bytes).map_err(|error| {
+        io::Error::other(format!(
+            "Check the names and interpreter paths in python.json at line {}, column {}.",
+            error.line(),
+            error.column()
+        ))
+    })?;
     if entries.len() > MAX_ENVIRONMENTS {
         return Err(io::Error::other(format!("Use at most {MAX_ENVIRONMENTS} environments in python.json.")));
     }
@@ -46,7 +52,7 @@ fn registry(folder: &Path) -> io::Result<Registry> {
 #[derive(Default)]
 struct Cache {
     checked: Option<Instant>,
-    scanning: bool,
+    worker: Option<SyncSender<()>>,
     snapshot: Option<Snapshot>,
     advertised: Arc<Vec<PythonEnvironment>>,
 }
@@ -63,10 +69,9 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 /// reference when a refresh finds no changes so the bridge need not resend it.
 pub fn cached_environments() -> Arc<Vec<PythonEnvironment>> {
     let mut cache = CACHE.lock().unwrap();
-    if !cache.scanning && cache.checked.is_none_or(|last| last.elapsed() >= CHECK) {
-        cache.scanning = true;
+    if cache.checked.is_none_or(|last| last.elapsed() >= CHECK) {
         cache.checked = Some(Instant::now());
-        if let Err(error) = std::thread::Builder::new().name("Python environments".into()).spawn(refresh) {
+        if let Err(error) = cache.request_refresh() {
             cache.publish(None, vec![failed("default", error)]);
         }
     }
@@ -82,9 +87,8 @@ fn refresh() {
         }
     };
     {
-        let mut cache = CACHE.lock().unwrap();
+        let cache = CACHE.lock().unwrap();
         if cache.current(&registered) {
-            cache.scanning = false;
             return;
         }
     }
@@ -108,12 +112,29 @@ fn failed(name: &str, error: io::Error) -> PythonEnvironment {
 }
 
 impl Cache {
+    fn request_refresh(&mut self) -> io::Result<()> {
+        if let Some(worker) = &self.worker {
+            match worker.try_send(()) {
+                Ok(()) | Err(TrySendError::Full(())) => return Ok(()),
+                Err(TrySendError::Disconnected(())) => self.worker = None,
+            }
+        }
+        let (send, receive) = mpsc::sync_channel(1);
+        std::thread::Builder::new().name("Python environments".into()).spawn(move || {
+            refresh();
+            while receive.recv().is_ok() {
+                refresh();
+            }
+        })?;
+        self.worker = Some(send);
+        Ok(())
+    }
+
     fn current(&self, registry: &Registry) -> bool {
         self.snapshot.as_ref().is_some_and(|s| s.registry == *registry && Instant::now() < s.expires)
     }
 
     fn publish(&mut self, snapshot: Option<Snapshot>, environments: Vec<PythonEnvironment>) {
-        self.scanning = false;
         self.snapshot = snapshot;
         if *self.advertised != environments {
             self.advertised = Arc::new(environments);

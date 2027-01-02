@@ -49,6 +49,8 @@ impl Drop for Slot {
 
 pub struct Update {
     target: Arc<Target>,
+    // Measure freshness when the bridge receives the sample, before it waits for the queue writer.
+    received_at: i64,
     event: Event,
 }
 
@@ -158,7 +160,7 @@ impl<T: Send + 'static> Hub<T> {
             machine.helper = Some(HelperState::Closing);
             let worker = thread::Builder::new().spawn(move || {
                 let result = target.shutdown(&peer).map_err(|e| e.to_string());
-                let update = Update { target, event: Event::Shutdown(result) };
+                let update = Update { target, received_at: now(), event: Event::Shutdown(result) };
                 let _ = orders.send(Order::Remote(Box::new(update)));
             });
             if let Err(error) = worker {
@@ -184,7 +186,7 @@ impl<T: Send + 'static> Hub<T> {
                         lifecycle::save(db, id, None)?;
                         slot.connecting = false;
                     }
-                    slot.last = Some((now(), report.sample));
+                    slot.last = Some((update.received_at, report.sample));
                     slot.python = report.python_environments.map(Arc::new);
                     slot.link.set(Some(peer));
                     let _ = accepted.send(());
@@ -193,7 +195,7 @@ impl<T: Send + 'static> Hub<T> {
             }
             Event::Usage(report) => {
                 if slot.link.peer().is_some() {
-                    slot.last = Some((now(), report.sample));
+                    slot.last = Some((update.received_at, report.sample));
                     if let Some(list) = report.python_environments {
                         slot.python = Some(Arc::new(list));
                     }
@@ -279,7 +281,7 @@ struct Supervisor<T> {
 
 impl<T: Send + 'static> Supervisor<T> {
     fn send(&self, event: Event) -> Result<()> {
-        let update = Update { target: self.target.clone(), event };
+        let update = Update { target: self.target.clone(), received_at: now(), event };
         self.orders.send(Order::Remote(Box::new(update))).map_err(|_| "The queue stopped.".into())
     }
 

@@ -2,7 +2,7 @@
 
 import sys
 
-from builder.host import REPLAY_FILES
+from builder.host import PYTHON_SUITES, REPLAY_FILES
 from builder.queue_entry import execution
 from testing.suites import MANUAL, load, owner, review
 
@@ -40,7 +40,7 @@ HOST_CHECKS = {
 }
 CHECKS = sorted({*CARGO, *HOST_CHECKS, *DEFERRED, "pages-apart", "colours", "links", "example", "swift",
                  "typescript", "workflow", "history", "package", "scenarios", "bridge-folders", "database",
-                 "rules", "regression"})
+                 *PYTHON_SUITES, "rules", "regression"})
 
 REGRESSION = "explicit host regression (tools/builder/test.py run --full)"
 # Focused runs skip replay. Only edits to REPLAY_FILES also defer it.

@@ -16,6 +16,7 @@ from pathlib import Path
 import subprocess
 import unicodedata
 
+from builder.host import PYTHON_SUITES
 from builder.plan import HOST_CHECKS, family
 
 VERSION = 1
@@ -33,6 +34,7 @@ KINDS = {
     "typescript": "typecheck", "swift": "parse",
     "workflow": "python", "history": "python", "package": "python", "scenarios": "python",
     "bridge-folders": "python", "database": "python",
+    **dict.fromkeys(PYTHON_SUITES, "python"),
     "regression": "regression", "rules": "rules",
 }
 REVIEW = "No automated check covers these paths. Review them."

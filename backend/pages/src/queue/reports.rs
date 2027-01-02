@@ -45,6 +45,7 @@ struct LogKey {
 #[derive(Debug, Deserialize)]
 pub(super) struct Details {
     id: String,
+    pub python: Option<comsolq_shared::python::PythonJob>,
     pub log: Vec<String>,
     #[serde(skip)]
     pub solver: Option<SolverChart>,
@@ -218,7 +219,9 @@ impl Reports {
                 }
                 let Ok(mut details) = Details::deserialize(&data[0]) else { return false };
                 if self.log.as_ref().is_some_and(|key| key.id == details.id) {
-                    details.solver = SolverChart::from_log(&details.log);
+                    if details.python.is_none() {
+                        details.solver = SolverChart::from_log(&details.log);
+                    }
                     details.events.reverse();
                     self.details = Some(details);
                 }
@@ -280,11 +283,16 @@ struct Archived {
 impl Archived {
     fn job(self) -> Job {
         let batch = self.id.split_once('.').map(|(id, _)| id.to_owned());
+        let python = comsolq_shared::python::is_script(&self.file);
         let params = self
             .params
             .into_iter()
             .map(|(name, value)| {
-                let value = value.as_str().map_or_else(|| value.to_string(), |v| v.replace('[', " ").replace(']', ""));
+                let value = match value.as_str() {
+                    Some(v) if python => v.to_owned(),
+                    Some(v) => v.replace('[', " ").replace(']', ""),
+                    None => value.to_string(),
+                };
                 (name, value)
             })
             .collect();

@@ -44,7 +44,7 @@ fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty(
     assert_eq!(view.cards[0].ram.usage, "No data");
     assert_eq!(view.cards[0].ram_fill, 0.);
     assert_eq!(view.cards[0].resources.cpu, "—");
-    assert!(view.cards[0].gauges.iter().all(|g| g.ours_text == "COMSOL —" && g.others == 0.));
+    assert!(view.cards[0].gauges.iter().all(|g| g.ours_text == "Jobs —" && g.others == 0.));
     assert_eq!(
         page.act(Record { enabled: true, interval: 2 }),
         Next::Ask(settings::Request::Record { recording: settings::Recording { enabled: true, interval: 2 } }.into())

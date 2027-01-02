@@ -208,7 +208,7 @@ pub struct Card {
     pub takes_jobs: bool,
 }
 
-/// A bar for what a computer has, with the limit for COMSOL and what is in use now.
+/// A bar for what a computer has, with the limit for jobs and what is in use now.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -465,7 +465,7 @@ impl Memory {
             most,
             ours: usage.map_or(0., |(ours, _)| part(ours)),
             others: usage.map_or(0., |(_, others)| part(others)),
-            ours_text: usage.map_or_else(|| "COMSOL —".into(), |(ours, _)| format!("COMSOL {}", ours.round())),
+            ours_text: usage.map_or_else(|| "Jobs —".into(), |(ours, _)| format!("Jobs {}", ours.round())),
             others_text: usage.map_or_else(|| "others —".into(), |(_, others)| format!("others {}", others.round())),
         }
     }

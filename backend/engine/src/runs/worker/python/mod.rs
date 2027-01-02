@@ -33,6 +33,7 @@ fn arguments(spec: &Spec, environment: &str, requires: &[String]) -> io::Result<
     Ok(vec![
         "-I".into(),
         "-B".into(),
+        "-S".into(),
         "-u".into(),
         "-X".into(),
         "utf8".into(),

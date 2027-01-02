@@ -99,11 +99,24 @@ application. See the [binding checks](../dev_note/2026-12-31-build-performance/R
 The manifest sets target dependencies and needs a full Swift build to verify them.
 Host regression builds the replay executable and sets the required environment for replay and
 live page tests.
-The `manual` field lists individual Windows restart, research and desktop measurement inputs
+The `manual` field lists individual Windows restart, research, real Python job and measurement inputs
 with the reason each needs separate verification. New, unmapped paths appear in `unknown`.
 Either field blocks the entire path selection, including a mixed or release selection.
 Preview and run a separate focused scope for the checks you can verify independently.
 Only run installation, real solves, remote jobs and measurements with separate authorization.
+
+### Python jobs
+
+Preview both offline suites with `plan --check python-sdk python-example`. Each runs in its
+own Python process and should take seconds. Each must pass at least one test with no failures.
+Host regression includes both. Neither starts a queue.
+
+| Changed path | Check |
+|---|---|
+| `sdk/python/` | `python-sdk` checks command arguments and replies with a simulated client process. |
+| `examples/async_optimization/` | `python-example` checks the example with local test data. |
+| `tools/python_jobs/` | Manual. Use isolated queues and approved computers to check real jobs and transfers. |
+| `tools/python_bench/` | Manual. Measure on idle computers in a separate session with no other tests or builds. |
 
 ### What a page edit needs
 

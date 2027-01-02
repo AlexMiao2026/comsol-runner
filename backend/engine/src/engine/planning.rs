@@ -124,7 +124,9 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
         // Python and COMSOL share the sweep kind but never share measurements.
         let observations = match history.entry((kind.clone(), python.is_some())) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(observations(db, &kind, python.is_some())?),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(observations(db, &kind, python.is_some())?)
+            }
         };
         candidates.clear();
         candidates.extend(observations.iter().filter_map(|o| o.matching(setup, submission, script, unknowns)));
@@ -135,7 +137,11 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
             } else {
                 memory::estimate(&kind, unknowns, false, &candidates)
             },
-            gpu: if python.is_some() { Default::default() } else { memory::estimate(&kind, unknowns, true, &candidates) },
+            gpu: if python.is_some() {
+                Default::default()
+            } else {
+                memory::estimate(&kind, unknowns, true, &candidates)
+            },
             minimum: row.get::<_, Option<u32>>(3)?.unwrap_or_default().div_ceil(1024),
             replacing_active: row.get(4)?,
             measuring: python.is_none() && row.get(7)?,

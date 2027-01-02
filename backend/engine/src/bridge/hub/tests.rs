@@ -38,6 +38,58 @@ fn wait() -> Value {
 }
 
 #[test]
+fn python_reports_follow_the_verified_connection_and_keep_their_receipt_time() -> Result<()> {
+    let (access, _inbox) = registered_queue();
+    let mut hub = Hub::<()>::new(access.orders.clone())?;
+    let (client, peer) = connect(access)?;
+    let target = || {
+        Arc::new(Target {
+            id: "lab".into(),
+            address: "lab".into(),
+            pin: Pin { id: "a".repeat(32), folder: "/jobs".into(), replay: true },
+            comsol: String::new(),
+        })
+    };
+    let registered = target();
+    let link = Link::default();
+    link.set(Some(peer.clone()));
+    let slot = Slot {
+        target: registered.clone(),
+        allowed: Arc::new(AtomicBool::new(true)),
+        stop: mpsc::channel().0,
+        link,
+        last: None,
+        python: None,
+        connecting: false,
+    };
+    hub.slots.insert("lab".into(), slot);
+    let db = crate::shared::database::for_test();
+    let folder = tempfile::tempdir()?;
+    let log = crate::shared::log::Log::of(folder.path());
+    let usage = |target, environments: Value| -> Result<Update> {
+        let report = Report::read(json!({
+            "usage": {"cores":0.0,"memory":0.0}, "disk":10.0, "total":20.0,
+            "python_environments": environments,
+        }))?;
+        Ok(Update { target, received_at: 1234, event: Event::Usage(report) })
+    };
+    let list = json!([{"name":"science","version":"3.13","platform":"linux","packages":{}}]);
+    hub.observe(&db, usage(target(), list.clone())?, &log)?;
+    assert!(hub.python_environments("lab").is_none());
+    hub.observe(&db, usage(registered.clone(), list)?, &log)?;
+    assert_eq!(hub.slots["lab"].last.unwrap().0, 1234);
+    assert_eq!(hub.python_environments("lab").unwrap()[0].name, "science");
+    hub.observe(&db, usage(registered.clone(), Value::Null)?, &log)?;
+    assert_eq!(hub.python_environments("lab").unwrap()[0].name, "science");
+    hub.observe(&db, usage(registered, json!([]))?, &log)?;
+    assert!(hub.python_environments("lab").unwrap().is_empty());
+    peer.close();
+    assert!(hub.python_environments("lab").is_none());
+    client.close();
+    Ok(())
+}
+
+#[test]
 fn reverse_requests_wait_for_approval_and_stop_on_revocation() -> Result<()> {
     let (access, inbox) = registered_queue();
     let verified = access.verified.clone();

@@ -207,7 +207,7 @@ function Computer({ card, summary, configure }: { card: Card; summary: string; c
       </div>
       <div className="part">
         <h3>Resource limits</h3>
-        <small>Drag the white line to set the most COMSOL may use.</small>
+        <small>Drag the white line to set the most jobs may use.</small>
         {card.gauges.map(gauge => <Limit key={gauge.limit} machine={machine} gauge={gauge} />)}
         <Preference name="GPU" hint={gpu.text}>
           {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
@@ -330,7 +330,7 @@ function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
           min={0}
           max={most}
           defaultValue={value}
-          aria-label={`Most ${name.toLowerCase()} for COMSOL`}
+          aria-label={`Most ${name.toLowerCase()} for jobs`}
           aria-valuetext={text}
           onInput={(event) => {
             held.current = true;

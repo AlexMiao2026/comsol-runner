@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "python-example",
+  "paths": [
+    "examples/async_optimization/**"
+  ],
+  "checks": [
+    "python-example"
+  ],
+  "tier": 1
+}

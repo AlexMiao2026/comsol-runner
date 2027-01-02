@@ -121,7 +121,7 @@ pub(super) fn matches_jobs(memory: &Memory, jobs: &[&Job]) -> bool {
     }
     let mut text = [job.submission(), &job.name, &job.project, &job.agent].join(" ");
     for job in jobs {
-        text.extend([" ", &job.id, " ", &job.file]);
+        text.extend([" ", &job.id, " ", &job.file, " ", job.runtime()]);
         text.extend(job.params.iter().flat_map(|(name, value)| [" ", name, " ", value]));
     }
     super::matches_run(&memory.find, &text, job.experiment.as_ref().map(|e| e.display_id.as_str()))
@@ -273,17 +273,18 @@ fn description(entry: &Entry) -> (String, String) {
         [one] => one.to_string(),
         [one, rest @ ..] => format!("{one} +{} more", rest.len()),
     };
+    let runtime = super::runtime(first.is_python());
     let about = first
         .experiment
         .iter()
         .map(|e| e.display_id.as_str())
-        .chain([entry.id])
+        .chain([entry.id, runtime])
         .chain(files)
         .chain([first.project.as_str(), first.agent.as_str()])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    (subtitle, about)
+    (format!("{runtime} · {subtitle}"), about)
 }
 
 pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32>) -> Row {
@@ -321,7 +322,11 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
         .filter(|machine| !machine.system.is_empty())
         .map(|machine| System::of(&machine.system));
     let gpu_text = selected(QueueFieldKind::Gpu).unwrap_or_else(|| {
-        if current.is_waiting() || current.start.is_none() || !data.live.contains(current.id.as_str()) {
+        if current.is_waiting()
+            || current.is_python()
+            || current.start.is_none()
+            || !data.live.contains(current.id.as_str())
+        {
             "—".into()
         } else if current.gpu {
             "On".into()

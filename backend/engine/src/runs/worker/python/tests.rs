@@ -89,6 +89,17 @@ Path("tip.csv").write_text("3,4")
 }
 
 #[test]
+fn memory_failure_is_safe_to_report_and_eligible_for_retry() -> Result {
+    let (_root, spec) = staged("raise MemoryError('test details')\n")?;
+    let (_tx, rx) = channel();
+    let end = run_checked(spec, rx, |_| true)?;
+    let error = end.error.as_deref().unwrap();
+    assert_eq!(diagnostic(error), Some(PYTHON_MEMORY_ERROR));
+    assert_eq!(crate::runs::logs::memory_failure(error), Some(false));
+    Ok(())
+}
+
+#[test]
 fn stop_ends_the_process_without_a_comsol_status_file() -> Result {
     let (_root, spec) = staged("import time\ntime.sleep(10)\n")?;
     let (tx, rx) = channel();
