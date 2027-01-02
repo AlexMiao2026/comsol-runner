@@ -31,6 +31,7 @@ fn sample(host: &str) -> Result<probe::Description> {
     assert!(matches!(host, "lab" | "second"));
     Ok(probe::Description {
         system: "macOS 27".into(),
+        core_groups: Vec::new(),
         chip: "CPU".into(),
         cores: if host == "lab" { 12 } else { 6 },
         memory_mb: 32768,

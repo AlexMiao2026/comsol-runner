@@ -190,11 +190,9 @@ fn text(card: &Card) -> String {
     if let Some(code) = &card.code {
         rows.push(line("Code", code.clone()));
     }
-    rows.extend(
-        [&card.core_gauge, &card.stop_gauge]
-            .into_iter()
-            .map(|g| line(&g.name, format!("{}, in use: {}, {}", g.text, g.ours_text, g.others_text))),
-    );
+    let cpu = &card.core_gauge;
+    rows.push(line(&cpu.name, format!("{}, {}", cpu.text, cpu.usage)));
+    rows.push(line("CPU layout", card.core_bands.iter().map(|g| g.label.as_str()).collect::<Vec<_>>().join(", ")));
     rows.push(line("Scheduling budget", format!("{}, {}", card.budget_summary, card.remaining)));
     let gpu = if card.gpu.usable && !card.gpu.allowed { ", COMSOL leaves it alone" } else { "" };
     rows.push(line("GPU", format!("{}{gpu}", card.gpu.text)));

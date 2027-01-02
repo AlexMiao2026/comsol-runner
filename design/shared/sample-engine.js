@@ -726,6 +726,10 @@
       if (![hold, freeze, stop].every(Number.isInteger) || !(1 <= hold && hold < freeze && freeze < stop && stop <= 100)) {
         return { ok: false, message: "Use whole percentages from 1 to 100 in order: Hold < Freeze < Stop." };
       }
+      if (command.memoryLimit !== undefined && (!Number.isInteger(command.memoryLimit) ||
+          command.memoryLimit < 1 || command.memoryLimit > Math.floor(machine.memory * 1.5))) {
+        return { ok: false, message: "Choose a booking budget up to 1.5 times installed RAM." };
+      }
       if (command.diskKeep >= machine.diskTotal) return { ok: false, message: `The disk of ${machine.name} has only ${machine.diskTotal.toLocaleString("en-US")} GB.` };
       const stopRequested = machine.stopping || machine.helperStopped;
       const before = Object.fromEntries(keys.map((key) => [key, machine[key]]));
@@ -766,7 +770,7 @@
       for (let i = 2; Object.values(sim.machineCodes).includes(code); i++) code = "L" + i;
       sim.machineCodes[id] = code;
       sim.machines.push({
-        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.05,
+        id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreGroups: [{ name: "cores", cores: 32, threads: 64 }], coreLimit: 32, memory: 128, memoryLimit: 102, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.05,
         gpu: { name: "RTX A5000", memory: 24, speed: 0.8 }, gpuAllowed: true, disk: 1630, diskTotal: 2000, diskKeep: 10, others: { cores: 0.6, memory: 6 },
         comsol: "/usr/local/comsol64/multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: sim.now,
       });
@@ -1063,12 +1067,12 @@
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,
       machines: [
         {
-          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreLimit: 24, memory: 64, memoryLimit: 52, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1,
+          id: "win", name: "Windows", address: null, system: "Windows 11", chip: "Core i9", cores: 24, coreGroups: [{ name: "P-cores", cores: 8, threads: 16 }, { name: "E-cores", cores: 16, threads: 16 }], coreLimit: 24, memory: 64, memoryLimit: 70, recording: { enabled: true, interval: 5 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1,
           gpu: { name: "RTX 4090", memory: 24, speed: 1 }, gpuAllowed: true, disk: 1249, diskTotal: 1860, diskKeep: 50, others: { cores: 0.9, memory: 9 },
           comsol: "C:\\Program Files\\COMSOL\\COMSOL64\\Multiphysics", version: "6.4", folder: "D:\\comsol-jobs", online: true, paused: false, lastSeen: now,
         },
         {
-          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreLimit: 12, memory: 48, memoryLimit: 36, recording: { enabled: true, interval: 10 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.35,
+          id: "mac", name: "Mac", address: "mac", system: "macOS 26", chip: "M5 Pro", cores: 18, coreGroups: [{ name: "Super cores", cores: 6, threads: 6 }, { name: "Performance cores", cores: 12, threads: 12 }], coreLimit: 12, memory: 48, memoryLimit: 36, recording: { enabled: true, interval: 10 }, memoryHoldPercent: 90, memoryFreezePercent: 95, memoryStopPercent: 97, speed: 1.35,
           gpu: null, gpuAllowed: false, disk: 212, diskTotal: 994, diskKeep: 20, others: { cores: 2.4, memory: 11 },
           comsol: "/Applications/COMSOL64/Multiphysics", version: "6.4", folder: "~/comsol-jobs", online: true, paused: false, lastSeen: now,
         },

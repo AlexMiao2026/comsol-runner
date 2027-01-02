@@ -34,6 +34,7 @@ impl Record {
             address: row.get("address")?,
             info: Description {
                 system: row.get("system")?,
+                core_groups: Vec::new(),
                 chip: row.get("chip")?,
                 cores: row.get("cores")?,
                 memory_mb: row.get("memory_mb")?,

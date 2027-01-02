@@ -8,12 +8,12 @@ system reading. It does not count toward the machine booking budget.
 A job above its RAM booking gets a warning in the job view and inbox. Use the recorded peak to
 adjust later bookings. The current booking stays in place.
 
-In Settings → Memory each computer has its own scheduling budget. For example, jobs booked at
+In Settings each computer has its own scheduling budget. For example, jobs booked at
 8 and 12 GB together reserve 20 GB, even if they use 9 and 6 GB. Only the first job gets a warning.
 A frozen or stopping job keeps its reservation until exit. Mesh probes also reserve 4 GB each.
 
-Drag up to installed
-RAM or type a larger whole number. For example, a 70 GB budget on a 64 GB machine can admit
+Drag or type a whole number up to 1.5 times installed RAM. The dashed extension is extra
+booking capacity. The three marks use the physical portion as their scale. For example, a 70 GB budget on a 64 GB machine can admit
 two 35 GB bookings. This assumes staggered peaks and risks paging or allocation failure.
 
 By default, system RAM use above 90% holds new starts. Above 95% the runner can freeze one job

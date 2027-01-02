@@ -151,9 +151,13 @@ fn replay_preview_uses_verified_helper_limits() -> Result<()> {
         Ok(data["plan"][0]["why"].as_str().unwrap().to_string())
     };
     assert!(preview(&live, &state)?.contains("No matching computer"));
-    for (gpu, commit, reason) in
-        [(0, 32768, "GPU is unavailable"), (16384, 6000, "Windows Commit"), (16384, 32768, "Ready.")]
-    {
+    for (gpu, commit, ram, reason) in [
+        (0, 32768, 12., "GPU is unavailable"),
+        (16384, 6000, 12., "Ready. Books 8 GB"),
+        (16384, 32768, 30., "Hold threshold"),
+        (16384, 32768, 12., "Ready. Books 8 GB"),
+    ] {
+        state.machines[1].others.memory = ram;
         let sample = workers.samples.get_mut("lab").unwrap();
         sample.gpu_free_mb = Some(gpu);
         sample.commit_free_mb = Some(commit);

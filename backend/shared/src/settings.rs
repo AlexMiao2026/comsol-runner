@@ -154,6 +154,19 @@ pub struct Control {
 /// The stored budget is in whole MiB. A manual booking can exceed installed memory.
 pub const MAX_BUDGET_GB: u32 = u32::MAX / 1024;
 
+/// The slider and all command entry points use the same whole-GB capacity shown in Settings.
+pub fn budget_ceiling(installed_gb: u32) -> u32 {
+    installed_gb.saturating_add(installed_gb / 2).clamp(1, MAX_BUDGET_GB)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreGroup {
+    pub name: String,
+    pub cores: u32,
+    pub threads: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Thresholds {
@@ -229,6 +242,8 @@ pub struct Machine {
     pub address: Option<String>,
     pub system: String,
     pub chip: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub core_groups: Vec<CoreGroup>,
 
     pub cores: u32,
     /// The most that COMSOL may use, as the next one.

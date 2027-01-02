@@ -12,6 +12,8 @@ public enum Palette {
     public static let text = Color(hex: 0xf7f7f8)
     public static let dim = Color(hex: 0xb0b0b8)
     public static let accent = Color(hex: 0xffc3a5)
+    public static let coreSecondary = Color(hex: 0x93c6fa)
+    public static let ramFreeze = Color(hex: 0xffda62)
     public static let ok = Color(hex: 0x68dfa7)
     public static let warn = Color(hex: 0xffca67)
     public static let bad = Color(hex: 0xff827f)

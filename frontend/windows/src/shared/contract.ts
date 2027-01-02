@@ -12,7 +12,7 @@ about: string, status: Remark, helper: HelperControl | null,
 /**
  * How it is reached, and its folders.
  */
-connection: Array<MachineSetting>, canRemove: boolean, busy: string, limitsHelp: string, normal: string, bands: Array<ThresholdField>, coreGauge: Gauge, budgetGauge: Gauge, budgetSummary: string, booked: string, remaining: string, resources: ResourceUsage, ram: RamReading, recording: boolean, interval: number, recordingHint: string, pressureHelp: string, stopGauge: Gauge, ramFill: number, gpu: Gpu, disk: Disk, takesJobs: boolean, };
+connection: Array<MachineSetting>, canRemove: boolean, busy: string, coreBands: Array<CoreBand>, physicalFraction: number, physicalLabel: string, virtualLabel: string, bookedFraction: number, normal: string, bands: Array<ThresholdField>, coreGauge: Gauge, budgetGauge: Gauge, budgetSummary: string, booked: string, remaining: string, resources: ResourceUsage, ram: RamReading, recording: boolean, interval: number, recordingHint: string, pressureHelp: string, gpu: Gpu, disk: Disk, takesJobs: boolean, };
 /**
  * Something to choose, and whether it is chosen.
  */
@@ -62,6 +62,11 @@ marked: number, };
  * The files of a folder, below the column of their kind.
  */
 export type Contents = { path: string, kinds: Array<KindFiles>, message: string, };
+export type CoreBand = { label: string, cores: number,
+/**
+ * Number of visible thread cells per core. Missing topology gets one neutral cell.
+ */
+rows: number, };
 /**
  * How many jobs are in a state. A click shows only those.
  */
@@ -143,11 +148,7 @@ export type Gauge = { limit: Limit, name: string,
 /**
  * `20 of 24`
  */
-text: string, value: number, most: number, sliderValue: number, sliderMin: number, inputMax: number, entrySuffix: string | null,
-/**
- * Parts of the bar, from 0 to 1, and the same in words.
- */
-ours: number, others: number, oursText: string, othersText: string, };
+text: string, value: number, most: number, entrySuffix: string, usage: string, };
 export type Gpu = { text: string,
 /**
  * COMSOL can use it.

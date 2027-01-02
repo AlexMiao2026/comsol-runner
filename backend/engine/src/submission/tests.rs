@@ -197,6 +197,7 @@ pub(crate) fn local(folder: &Path) -> Machine {
         name: "Windows".into(),
         address: None,
         system: "Windows".into(),
+        core_groups: Vec::new(),
         chip: "".into(),
         cores: 24,
         core_limit: 24,

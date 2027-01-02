@@ -35,6 +35,7 @@ struct Slot {
     stop: Sender<()>,
     link: Link,
     last: Option<(i64, Sample)>,
+    core_groups: Vec<comsolq_shared::settings::CoreGroup>,
     python: Option<Environments>,
     connecting: bool,
 }
@@ -141,7 +142,16 @@ impl<T: Send + 'static> Hub<T> {
             thread::Builder::new().spawn(move || supervisor.run(connecting))?;
             self.slots.insert(
                 machine.id.clone(),
-                Slot { target, link: link.clone(), stop, allowed, last: None, python: None, connecting },
+                Slot {
+                    target,
+                    link: link.clone(),
+                    stop,
+                    allowed,
+                    last: None,
+                    core_groups: Vec::new(),
+                    python: None,
+                    connecting,
+                },
             );
             current.insert(machine.id.clone(), link);
         }
@@ -184,9 +194,11 @@ impl<T: Send + 'static> Hub<T> {
             return Ok(false);
         };
         match update.event {
-            Event::Up(peer, info, report, accepted) => {
+            Event::Up(peer, mut info, report, accepted) => {
                 if peer.alive() {
+                    let groups = std::mem::take(&mut info.core_groups);
                     settings::connected(db, id, *info)?;
+                    slot.core_groups = groups;
                     if slot.connecting || lifecycle::state(db, id)? == Some(HelperState::Failed) {
                         lifecycle::save(db, id, None)?;
                         slot.connecting = false;
@@ -251,6 +263,7 @@ impl<T: Send + 'static> Hub<T> {
             machine.online = false;
             let Some(slot) = self.slots.get(&machine.id) else { continue };
             let Some((last, sample)) = slot.last else { continue };
+            machine.core_groups.clone_from(&slot.core_groups);
             machine.others = sample.usage;
             machine.disk = sample.disk;
             machine.disk_total = sample.total;

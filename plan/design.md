@@ -271,12 +271,12 @@ computer has. The owner then sets how much of it COMSOL may use, in the settings
 | | Windows has | Mac has | Proposed at first | The owner may set |
 |---|---|---|---|---|
 | cores | 24 | 18 | all | 1 to all |
-| memory | 64 GB | 48 GB | four fifths | 1 GB or more, including above installed RAM |
+| memory | 64 GB | 48 GB | four fifths | 1 GB to 1.5 times installed RAM |
 | GPU | RTX 4090, 24 GB | none that COMSOL can use | on | on or off |
 | free disk | read every minute | the same | keep 10 GB free | any amount to keep free |
 
 - A new limit counts for the next job that starts. Running jobs keep what they have.
-- A hardware change can reduce the core limit. The memory budget stays as entered.
+- A hardware change can reduce the core limit. The effective memory budget cannot exceed the new booking ceiling.
 
 ### What a job gets
 
@@ -384,14 +384,19 @@ Choose the newest eligible job at the lowest priority. Resume a frozen job when 
 clears. Never use a stale reading, historical peak or Windows Commit to authorize a memory stop.
 The worker confirms the end before the scheduler reuses the booking.
 
-Settings → Memory shows the scheduling budget for one computer. Subtract each running or
+Each computer has one Settings page. Its CPU slider counts physical cores. The rows in each
+core show its threads, grouped by the CPU classes reported by the system. This does not pin jobs.
+The memory slider sets the total scheduling budget. Subtract each running or
 stopping job's launch booking once, including frozen jobs. Mesh probes reserve their fixed
 allowance until exit. Jobs waiting for a slot and jobs on other computers cost nothing here.
-Use the same accounting above and below installed RAM. The slider ends at installed RAM.
+Use the same accounting above and below installed RAM. The solid area ends at installed RAM.
+The dashed area extends both slider and numeric entry to 1.5 times that size, rounded down to
+whole GB. It represents extra booking capacity, independent of page file size. Green, yellow and
+red marks show Hold, Freeze and Stop as percentages of the physical area only.
 Typing 70 GB on a 64 GB computer allows two 35 GB bookings. Simultaneous peaks risk paging
 or allocation failure.
 
-Windows Commit is a separate reading in Resources. Only mesh probes and retries after a
+Windows Commit is a separate reading under Scheduling. Only mesh probes and retries after a
 known Commit allocation failure check Commit headroom, leaving 4 GiB in reserve.
 Ordinary solves have no runner-imposed Commit cap.
 

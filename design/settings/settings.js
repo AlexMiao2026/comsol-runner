@@ -1,5 +1,5 @@
 /* Settings: one card for each computer, with how it is reached and the most that jobs may use of it.
- * Every bar shows the limit and what is in use now. A change counts at once and can be undone. */
+ * Every bar shows the limit and the hardware layout. A change counts at once and can be undone. */
 (function () {
   "use strict";
 
@@ -29,14 +29,13 @@
   }
 
   function gauge(name, unit, save) {
-    const percent = unit === "%";
     const field = numberField(name, save);
     const value = el("output");
     const use = el("small", { class: "in-use" });
     const range = el("input", { type: "range", min: 0, step: 1, "aria-label": name + " slider" });
     const bar = el("div", { class: "gauge-bar", "aria-hidden": "true" });
     const head = el("div", { class: "gauge-head" }, el("h4", null, name));
-    if (!percent) head.append(field.input);
+    head.append(field.input);
     head.append(value);
     if (unit !== "GB") head.append(use);
     const node = el("div", { class: "gauge" }, head, el("div", { class: "gauge-body" }, bar, range));
@@ -44,9 +43,9 @@
     const chosen = () => Math.max(minimum, range.valueAsNumber);
     const show = (n) => {
       node.style.setProperty("--limit", Math.min(1, n / range.max));
-      field.update(n, unit === "GB" ? 4194303 : range.max);
-      setText(value, percent ? "Stop above " + n + "%" : unit === "GB" ? "GB · " + range.max + " GB installed" : "of " + range.max);
-      range.setAttribute("aria-valuetext", percent ? value.textContent : n + " " + value.textContent);
+      field.update(n, range.max);
+      setText(value, unit === "GB" ? "GB of " + range.max + " GB" : "of " + range.max + " cores");
+      range.setAttribute("aria-valuetext", n + " " + value.textContent);
     };
     range.addEventListener("input", () => { busy = true; range.value = chosen(); show(chosen()); });
     range.addEventListener("change", async () => { await save(chosen()); busy = false; panel.draw(); });
@@ -55,11 +54,7 @@
       range.max = total;
       node.style.setProperty("--total", total);
       node.style.setProperty("--used", Math.min(1, used / total));
-      node.style.setProperty("--others", Math.min(1, others / total));
-      node.classList.toggle("fine", total > 40);
-      const suffix = percent ? "%" : "";
-      redraw(use, [Math.round(used), Math.round(others)], () => ["In use:", el("i", { class: "key used" }),
-        "Jobs " + Math.round(used) + suffix, el("i", { class: "key others" }), "others " + Math.round(others) + suffix]);
+      setText(use,"In use · Jobs "+Math.round(used)+" · Others "+Math.round(others));
       if (!busy) { range.value = Math.min(limit, total); show(limit); }
     }};
   }
@@ -79,10 +74,10 @@
   }
 
   const preferences = [["timeline", "Timeline"], ["projectCodes", "Project codes"]];
-  const { readings, meter, windows } = panel;
+  const { readings, windows } = panel;
   const span = (text, className = "") => el("span", { class: className }, text);
   const bold = text => el("b", null, text);
-  let tab = "Memory";
+
   let section = "";
   function choose(key) {
     section = key;
@@ -146,14 +141,14 @@
   }
 
   function summary(m, data) {
-    const { cpu, gpu, ram, disk, diskFree } = data;
-    const cell = (name, value, hint, kind, fill) =>
-      el("div", { class: "metric " + kind }, span(name), bold(value), el("small", null, hint), meter(kind, fill));
+    const { cpu, gpu, ram, disk } = data;
+    const cell = (name, value, hint, kind) =>
+      el("div", { class: "metric " + kind }, span(name), bold(value), el("small", null, hint));
     return [
-      cell("CPU used", cpu, "System CPU use", "cpu", cpu),
-      m.gpu && cell("GPU used", gpu, m.gpu.name, "gpu", gpu),
-      cell("RAM used", ram.usage, ram.level ? span(ram.percent + " · " + ram.level + " pressure", ram.tone) : "No data", "ram", ram.percent),
-      cell("Disk free", disk, m.online ? "of " + gb(m.diskTotal) : "No data", "disk", diskFree)
+      cell("CPU used", cpu, "System CPU use", "cpu"),
+      m.gpu && cell("GPU used", gpu, m.gpu.name, "gpu"),
+      cell("RAM used", ram.usage, ram.level ? span(ram.percent + " · " + ram.level + " pressure", ram.tone) : "No data", "ram"),
+      cell("Disk free", disk, m.online ? "of " + gb(m.diskTotal) : "No data", "disk")
     ];
   }
 
@@ -188,20 +183,41 @@
     });
     const comsol = field("COMSOL folder", (text) => set({ comsol: text }));
     const folder = field("Job folder", (text) => set({ folder: text }));
-    const cores = gauge("Cores", "", (coreLimit) => set({ coreLimit }));
+    const cores = gauge("CPU cores", "", (coreLimit) => set({ coreLimit }));
+    cores.node.classList.add("cpu-budget");
+    const topology = cores.node.querySelector(".gauge-bar");
+    const coreLabels = el("div", { class: "core-labels" });
+    cores.node.append(coreLabels);
     const booked = el("strong");
     const left = el("span");
-    const overview = el("span");
-    const editBudget = button("Edit budget", "small", () => { tab = "Memory"; page.draw(); memory.field.input.focus(); });
-    const memory = gauge("Budget", "GB", (memoryLimit) => set({ memoryLimit }));
-    const stop = gauge("System RAM", "%", (memoryStopPercent) => set({ memoryStopPercent }));
+    const memory = gauge("Memory budget", "GB", (memoryLimit) => set({ memoryLimit }));
+    const stop = numberField("Stop", memoryStopPercent => set({ memoryStopPercent }));
     const hold = numberField("Hold", memoryHoldPercent => set({ memoryHoldPercent }));
     const freeze = numberField("Freeze", memoryFreezePercent => set({ memoryFreezePercent }));
     const normal = el("span");
-    stop.field.input.setAttribute("aria-label", "Stop");
+    memory.node.classList.add("ram-budget");
+    const rail = memory.node.querySelector(".gauge-body");
+    const physical = span("", "physical-label"), virtual = span("", "virtual-label");
+    memory.node.append(el("div", { class: "zone-labels" }, physical, virtual));
+    let ramSize, maximum;
+    virtual.title = "Extra booking capacity above physical RAM.";
+    const fields = [["Hold", hold], ["Freeze", freeze], ["Stop", stop]];
+    const markers = fields.map(([name, field]) => {
+      const mark = el("i", { class: "mark memory" + name, "aria-hidden": "true" });
+      rail.append(mark);
+      const paint = n => {
+        if (!(n >= 1 && n <= 100)) return;
+        mark.style.left = (n * ramSize / maximum) + "%";
+        field.input.title = name + " · " + n + "% of physical RAM · " + Number((ramSize * n / 100).toFixed(2)) + " GB";
+        if (name === "Hold") setText(normal, "Normal ≤ " + n + "%");
+      };
+      const preview = () => paint(field.input.valueAsNumber);
+      field.input.addEventListener("input", preview);
+      field.input.addEventListener("blur", () => requestAnimationFrame(preview));
+      return n => paint(document.activeElement === field.input ? field.input.valueAsNumber : n);
+    });
     const bands = el("div", { class: "pressure-fields" }, normal,
-      ...[["Hold", hold], ["Freeze", freeze], ["Stop", stop.field]].map(([label, entry]) =>
-        el("label", null, label + " > ", entry.input, "%")));
+      ...fields.map(([label, entry]) => el("label", { class: "memory" + label }, label + " > ", entry.input, "%")));
     const gpu = toggle("COMSOL may use the GPU", (gpuAllowed) => set({ gpuAllowed }));
     const gpuText = el("span");
     const gpuLine = preference("GPU", gpuText, gpu.node);
@@ -214,34 +230,23 @@
     const pressure = el("div", { class: "pressure-lines" });
     const commitInfo = el("div", { class: "pressure-lines" });
     const recording = el("section", { class: "part recording" });
-    const groups = {
-      Resources: [
-        el("div", { class: "part" }, el("h3", null, "Resource limits"), cores.node,
-          preference("Memory budget", overview, editBudget), gpuLine, diskLine, commitInfo),
-        el("div", { class: "part" }, el("h3", null, "Scheduling"),
-          preference("Accept new jobs", "Current jobs keep running when paused.", takes.node))
-      ],
-      Memory: [
-        el("section", { class: "part" }, el("h3", null, "Scheduling budget"), memory.node,
-          el("div", { class: "booking-totals" }, booked, left),
-          el("small", null, "Each active job counts at its booked size. Type a budget above installed RAM to allow overlapping bookings.")),
-        el("section", { class: "part protection" }, el("h3", null, "Physical RAM protection"), pressure, stop.node, bands,
-          el("small", null, "Hold delays new starts. A job over its own booking gets a warning. Only those jobs can be frozen or stopped.")),
-        recording
-      ],
-      Connection: [
-        el("div", { class: "part" }, el("div", { class: "connection" }, el("h3", null, "Connection"), check, remove),
-          name.node, local, address.node, comsol.node, folder.node), machineCode(id)
-      ]
-    };
-    const tabs = el("div", { class: "machine-tabs", role: "group", "aria-label": "Computer settings" },
-      Object.keys(groups).map(key => button(key, "", () => { tab = key; page.draw(); })));
-
+    const limits = el("section", { class: "part limits" },
+      el("h3", null, "Resource limits"), cores.node, memory.node,
+      el("div", { class: "ram-section" }, el("h4", null, "Physical RAM protection"), pressure),
+      bands, el("small", null, "Hold delays new starts. A job over its own booking gets a warning. Only those jobs can be frozen or stopped."));
+    memory.node.querySelector(".gauge-head").append(el("div", { class: "booking-totals" }, booked, left));
+    const scheduling = el("div", { class: "part" }, el("h3", null, "Scheduling"),
+      preference("Accept new jobs", "Current jobs keep running when paused.", takes.node), gpuLine, diskLine, commitInfo);
+    const connection = el("div", { class: "part" },
+      el("div", { class: "connection" }, el("h3", null, "Connection"), check, remove),
+      name.node, local, address.node, comsol.node, folder.node);
     return {
-      node: el("section", { class: "card", "data-machine": id }, head, stats, tabs, ...Object.values(groups)),
+      node: el("section", { class: "card", "data-machine": id }, head, stats, limits, scheduling, recording, connection, machineCode(id)),
       update(m) {
         const { text, tone } = status(m);
-        const about = listed([m.chip, plural(m.cores, "core"), gb(m.memory), m.gpu ? m.gpu.name : "", m.system]);
+        const groups = m.coreGroups;
+        const threads = groups.reduce((sum, group) => sum + group.threads, 0);
+        const about = listed([m.chip, plural(m.cores, "core"), plural(threads, "thread"), gb(m.memory), m.gpu ? m.gpu.name : "", m.system]);
         redraw(head, [m.name, about, text, tone, m.address], () => [machineIcon(m),
           el("div", null, el("div", { class: "identity" }, el("h2", null, m.name), el("span", { class: `state ${tone}` }, text)),
             el("p", null, about)), panel.helperControl(m)]);
@@ -251,7 +256,7 @@
         const line = (label, value, level, tone) => span([span(label), bold(value), span(level, "state " + tone)], "pressure-line");
         const limit = m.online && m.commit;
         const level = limit && panel.pressure[limit.pressure];
-        redraw(pressure, [ram], () => [line("RAM used", ram.usage, ram.level || "—", ram.tone)]);
+        redraw(pressure, [ram], () => [span([bold(ram.usage),span(ram.percent + " · " + ram.level,ram.tone)],"ram-now")]);
         commitInfo.hidden = !windows(m);
         redraw(commitInfo, [limit], () => [
           line("Windows Commit", limit ? commit + " free of " + gb(limit.limitMb / 1024) : "No data", ...(level || ["—", "plain"]))
@@ -273,10 +278,6 @@
             preference("Sample interval", "Time between saved readings.",
               el("div", { class: "intervals", role: "group", "aria-label": "Sample interval" }, choices))];
         });
-        for (const [index, [name, parts]] of Object.entries(groups).entries()) {
-          tabs.children[index].setAttribute("aria-pressed", String(tab === name));
-          parts.forEach(part => part.hidden = tab !== name);
-        }
         local.hidden = Boolean(m.address);
         address.node.hidden = !m.address;
         remove.hidden = !m.address;
@@ -284,20 +285,27 @@
         if (m.address) address.update(m.address);
         comsol.update(m.comsol);
         folder.update(m.folder);
+        cores.node.style.setProperty("--first", 100 * groups[0].cores / m.cores + "%");
+        redraw(topology, groups, () => groups.flatMap(({ cores, threads }, index) =>
+          Array.from({ length: cores }, () => el("span", { class: "core type" + index },
+            Array.from({ length: threads / cores }, () => el("i"))))));
+        redraw(coreLabels, groups, () => groups.map(({ name, cores, threads }, index) =>
+          span(cores + " " + name + " · " + plural(threads, "thread"), "type" + index)));
+        ramSize = m.memory;
+        maximum = Math.floor(ramSize * 1.5);
+        memory.node.style.setProperty("--physical", 100 * ramSize / maximum + "%");
+        setText(physical, ramSize + " GB physical");
+        setText(virtual, "+" + (maximum - ramSize) + " GB virtual");
+        [m.memoryHoldPercent, m.memoryFreezePercent, m.memoryStopPercent].forEach((n, i) => markers[i](n));
         cores.update({ total: m.cores, limit: m.coreLimit, used: m.use.cores, others: m.others.cores });
         const reserved = panel.state.jobs.filter(j => j.machine === id && ["running", "stopping"].includes(j.state))
           .reduce((sum, j) => sum + j.memory, 0);
         setText(booked, reserved + " GB booked");
-        setText(left, Math.max(0, m.memoryLimit - reserved) + " GB available to book");
-        setText(overview, reserved + " of " + m.memoryLimit + " GB booked");
-        memory.update({ total: m.memory, limit: m.memoryLimit, used: reserved, others: 0 });
-        const total = m.ram?.totalMb / 1024 || m.memory;
-        const used = m.use.memory / total * 100;
-        const overall = m.ram ? 100 * m.ram.usedMb / m.ram.totalMb : 100 * (m.use.memory + m.others.memory) / total;
-        setText(normal, "Normal ≤ " + m.memoryHoldPercent + "%");
+        setText(left, Math.max(0, m.memoryLimit - reserved) + " GB left");
+        memory.update({ total: maximum, limit: m.memoryLimit, used: reserved, others: 0 });
         hold.update(m.memoryHoldPercent, 100);
         freeze.update(m.memoryFreezePercent, 100);
-        stop.update({ total: 100, min: m.memoryFreezePercent + 1, limit: m.memoryStopPercent, used, others: Math.max(0, overall - used) });
+        stop.update(m.memoryStopPercent,100);
         gpu.node.hidden = !m.gpu;
         gpu.update(m.gpuAllowed);
         setText(gpuText, m.gpu ? `${m.gpu.name}, ${m.gpu.memory} GB, one job at a time${m.gpuInUse ? ", in use" : ""}` : "None that COMSOL can use");

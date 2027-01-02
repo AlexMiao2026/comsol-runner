@@ -803,7 +803,7 @@ and memory protection continue, and older readings expire on schedule.
 | Command | Effect |
 |---|---|
 | `comsolq machine` | every computer: address, what it has, its limits, what COMSOL and other programs use now, what runs there, and why it takes no jobs if it takes none |
-| `comsolq machine win --cores 20 --memory 70` | Set this computer’s total budget for concurrent job bookings. A typed RAM budget can exceed installed RAM. Use `--memory max` for installed RAM. |
+| `comsolq machine win --cores 20 --memory 70` | Set this computer’s total budget for concurrent job bookings. The budget can reach 1.5 times installed RAM, rounded down to whole GB. Use `--memory max` for installed RAM. |
 | `comsolq machine win --memory-hold 90 --memory-freeze 95 --memory-stop 97` | Set whole percentages of system RAM used. Use 1 to 100 with Hold < Freeze < Stop. These are the defaults. |
 | `comsolq machine win --gpu off`, `--gpu on` | whether COMSOL may use the GPU |
 | `comsolq machine win --code W` | assign a unique code for future experiment labels. Start with a letter, then use letters or digits. Previous attempts keep their original codes. |

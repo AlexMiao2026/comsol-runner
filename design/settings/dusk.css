@@ -56,25 +56,17 @@
   grid-template-columns: none; gap: 1px; background: var(--line); border-top: 1px solid var(--line);
   border-radius: 0 0 var(--radius) var(--radius); overflow: hidden;
 }
-#machines .metric { padding: 14px var(--side); min-height: 108px; border-radius: 0; gap: 5px; }
+#machines .metric { padding: 14px var(--side); min-height: 0; border-radius: 0; gap: 5px; }
 #machines .metric > span:first-child { color: var(--ink); font-size: 12px; font-weight: 600; }
 #machines .metric > b { font-size: clamp(15px, 2.1cqw, 19px); }
-#machines .metric .track { margin-top: auto; }
-.machine-tabs { display: flex; align-items: center; gap: 22px; padding: 5px 3px 0; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-.machine-tabs button {
-  background: transparent; color: var(--dim); font-weight: 600; border: 0; border-radius: 0;
-  padding: 11px 2px; border-bottom: 2px solid transparent;
-}
-.machine-tabs button[aria-pressed=true] { color: var(--accent); border-color: currentColor; }
-.machine-tabs button:hover:enabled { color: var(--text); background: transparent; }
-#machines .part { margin-bottom: 12px; padding-block: 16px; }
+#machines .machine-summary { margin-bottom: 12px; }
+#machines .part { margin-bottom: 12px; padding-block: 15px; }
 #machines .part h3 { font-size: 15px; }
 #machines .part h4 { font-size: 13px; }
 #machines .switch[aria-checked=true] { background: var(--ok); }
 .pressure-lines { display: grid; gap: 9px; }
 .pressure-line { display: grid; grid-template-columns: minmax(118px, .85fr) 1fr auto; align-items: center; gap: 6px; }
 .pressure-line > span:first-child { color: var(--dim); }
-.protection .gauge { border-top: 1px solid var(--line); padding-top: 12px; }
 .record-note { display: block; margin-top: 3px; }
 .recording .intervals button { min-width: 44px; }
 #machines .recording .intervals button:disabled { color: var(--dim); background: var(--raised); cursor: default; }
@@ -91,7 +83,6 @@
   #machines .overview:not(:has(.gpu)) .disk.metric { grid-column: 1 / -1; min-height: 0; }
   .pressure-line { grid-template-columns: 1fr auto; gap: 2px; }
   .pressure-line b { grid-column: 1 / -1; grid-row: 2; }
-  .machine-tabs { gap: 15px; }
   #machines header { flex-wrap: wrap; }
   #machines .part { gap: 10px; }
   #machines .recording .setting > div:first-child { flex: 1 1 165px; }

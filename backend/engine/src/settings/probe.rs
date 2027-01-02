@@ -13,6 +13,8 @@ use std::process::Command;
 pub(crate) struct Description {
     pub system: String,
     pub chip: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub core_groups: Vec<comsolq_shared::settings::CoreGroup>,
     pub cores: u32,
     pub memory_mb: u32,
     pub gpu: Option<(String, u32)>,
@@ -31,6 +33,7 @@ pub(crate) fn description(computer: &Computer) -> Description {
     Description {
         system: computer::system(),
         chip: computer.chip.clone(),
+        core_groups: computer.core_groups.clone(),
         cores: computer.cores,
         memory_mb: computer.memory_mb,
         gpu: computer.gpu.clone(),
@@ -99,6 +102,12 @@ fn ssh(host: &str) -> Result<Command> {
 
 pub(crate) fn validate(info: &Description) -> Result<()> {
     let valid = |s: &str| !s.trim().is_empty() && !s.chars().any(char::is_control);
+    if !info.core_groups.is_empty()
+        && (info.core_groups.iter().any(|g| !valid(&g.name) || g.cores == 0 || g.threads < g.cores)
+            || info.core_groups.iter().map(|g| u64::from(g.cores)).sum::<u64>() != u64::from(info.cores))
+    {
+        return Err("Invalid CPU layout from the runner.".into());
+    }
     if info.cores == 0
         || info.memory_mb < 1024
         || !valid(&info.system)

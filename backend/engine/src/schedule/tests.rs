@@ -8,6 +8,7 @@ fn machine(id: &str) -> Machine {
         name: id.into(),
         address: None,
         system: "Windows".into(),
+        core_groups: Vec::new(),
         chip: String::new(),
         cores: 24,
         core_limit: 20,

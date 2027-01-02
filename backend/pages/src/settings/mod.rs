@@ -186,7 +186,11 @@ pub struct Card {
     pub connection: Vec<MachineSetting>,
     pub can_remove: bool,
     pub busy: String,
-    pub limits_help: String,
+    pub core_bands: Vec<CoreBand>,
+    pub physical_fraction: f64,
+    pub physical_label: String,
+    pub virtual_label: String,
+    pub booked_fraction: f64,
     pub normal: String,
     pub bands: Vec<ThresholdField>,
     pub core_gauge: Gauge,
@@ -200,11 +204,19 @@ pub struct Card {
     pub interval: u8,
     pub recording_hint: String,
     pub pressure_help: String,
-    pub stop_gauge: Gauge,
-    pub ram_fill: f64,
     pub gpu: Gpu,
     pub disk: Disk,
     pub takes_jobs: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct CoreBand {
+    pub label: String,
+    pub cores: u32,
+    /// Number of visible thread cells per core. Missing topology gets one neutral cell.
+    pub rows: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -228,15 +240,8 @@ pub struct Gauge {
     pub text: String,
     pub value: u32,
     pub most: u32,
-    pub slider_value: u32,
-    pub slider_min: u32,
-    pub input_max: u32,
-    pub entry_suffix: Option<String>,
-    /// Parts of the bar, from 0 to 1, and the same in words.
-    pub ours: f64,
-    pub others: f64,
-    pub ours_text: String,
-    pub others_text: String,
+    pub entry_suffix: String,
+    pub usage: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -394,6 +399,10 @@ impl Memory {
         let levels = machine.thresholds;
         let booked = machine.booked_memory(&state.jobs);
         let budget = self.value(machine, Limit::Memory, machine.memory_limit);
+        let most = settings::budget_ceiling(machine.memory);
+        let fraction = |gb: u32| (f64::from(gb) / f64::from(most)).min(1.);
+        let core_limit = self.value(machine, Limit::Cores, machine.core_limit);
+        let threads = machine.core_groups.iter().map(|group| i64::from(group.threads)).sum::<i64>();
         let bands: Vec<_> = [
             (Limit::MemoryHold, "Hold", levels.memory_hold_percent),
             (Limit::MemoryFreeze, "Freeze", levels.memory_freeze_percent),
@@ -416,6 +425,7 @@ impl Memory {
             about: words::listed([
                 &*machine.chip,
                 &words::plural(machine.cores, "core"),
+                &if threads > 0 { words::plural(threads, "thread") } else { String::new() },
                 &words::gb(machine.memory.into()),
                 gpu.map_or("", |gpu| &gpu.name),
                 &machine.system,
@@ -429,10 +439,13 @@ impl Memory {
             } else {
                 "History paused. Live readings and protection stay on.".into()
             },
-            stop_gauge: self.gauge(machine, Limit::MemoryStop, state.now),
+            core_bands: core_bands(machine),
+            physical_fraction: fraction(machine.memory),
+            physical_label: format!("{} GB physical", machine.memory),
+            virtual_label: format!("+{} GB virtual", most.saturating_sub(machine.memory)),
+            booked_fraction: fraction(booked),
             pressure_help: "Hold delays new starts. A job over its own booking gets a warning. Only those jobs can be frozen or stopped."
                 .into(),
-            ram_fill: machine.live_ram(state.now).map_or(0., settings::Ram::fraction),
             resources: resources(state, machine),
             helper: HelperControl::of(state, machine),
             connection: connection(machine),
@@ -444,15 +457,24 @@ impl Memory {
                 _ => "",
             }
             .into(),
-            limits_help: "Each active job counts at its booked size. Type a budget above installed RAM to allow overlapping bookings.".into(),
             budget_summary: format!("{booked} of {budget} GB booked"),
             booked: format!("{booked} GB booked"),
-            remaining: format!("{} GB available to book", budget.saturating_sub(booked)),
-            core_gauge: self.gauge(machine, Limit::Cores, state.now),
+            remaining: format!("{} GB left", budget.saturating_sub(booked)),
+            core_gauge: Gauge {
+                limit: Limit::Cores, name: "CPU cores".into(), value: core_limit, most: machine.cores,
+                text: format!("{core_limit} of {}", machine.cores),
+                entry_suffix: format!("of {} cores", machine.cores),
+                usage: if machine.live_percent(state.now, machine.cpu_load).is_some() {
+                    format!("In use · Jobs {} · Others {}", machine.ours.cores.round(), machine.others.cores.round())
+                } else {
+                    "In use · Jobs — · Others —".into()
+                },
+            },
             budget_gauge: Gauge {
-                ours: (f64::from(booked) / f64::from(machine.memory.max(1))).min(1.),
-                ours_text: String::new(), others_text: String::new(),
-                ..self.gauge(machine,Limit::Memory,state.now)
+                limit: Limit::Memory, name: "Memory budget".into(), value: budget, most,
+                text: format!("{budget} GB of {most} GB"),
+                entry_suffix: format!("GB of {most} GB"),
+                usage: String::new(),
             },
             gpu: Gpu {
                 text: gpu.map_or("None that COMSOL can use".into(), |gpu| {
@@ -478,53 +500,21 @@ impl Memory {
     fn value(&self, machine: &Machine, limit: Limit, value: u32) -> u32 {
         self.dragged.as_ref().filter(|d| d.machine == machine.id && d.limit == limit).map_or(value, |d| d.value)
     }
+}
 
-    fn gauge(&self, machine: &Machine, limit: Limit, now: f64) -> Gauge {
-        let (name, value, most, usage) = match limit {
-            Limit::Cores => (
-                "Cores",
-                machine.core_limit,
-                machine.cores,
-                machine.live_percent(now, machine.cpu_load).map(|_| (machine.ours.cores, machine.others.cores)),
-            ),
-            Limit::Memory => ("Budget", machine.memory_limit, machine.memory, None),
-            Limit::MemoryHold | Limit::MemoryFreeze => unreachable!("These thresholds have no slider"),
-            Limit::MemoryStop => (
-                "System RAM",
-                machine.thresholds.memory_stop_percent,
-                100,
-                machine.live_ram(now).map(|ram| {
-                    let total = ram.fraction() * 100.;
-                    let jobs = (machine.ours.memory * 102400. / f64::from(ram.total_mb.max(1))).min(total);
-                    (jobs, total - jobs)
-                }),
-            ),
-        };
-        let value = self.value(machine, limit, value);
-        let entry_suffix = match limit {
-            Limit::Cores => Some(format!("of {most}")),
-            Limit::Memory => Some(format!("GB · {most} GB installed")),
-            _ => None,
-        };
-        let suffix = if limit == Limit::MemoryStop { "%" } else { "" };
-        let part = |used: f64| (used / f64::from(most)).clamp(0.0, 1.0);
-        Gauge {
-            limit,
-            name: name.into(),
-            text: entry_suffix.as_ref().map_or_else(|| format!("Stop above {value}%"), |s| format!("{value} {s}")),
-            entry_suffix,
-            input_max: if limit == Limit::Memory { settings::MAX_BUDGET_GB } else { most },
-            slider_min: if limit == Limit::MemoryStop { machine.thresholds.memory_freeze_percent + 1 } else { 1 },
-            slider_value: value.min(most),
-            value,
-            most,
-            ours: usage.map_or(0., |(ours, _)| part(ours)),
-            others: usage.map_or(0., |(_, others)| part(others)),
-            ours_text: usage.map_or_else(|| "Jobs —".into(), |(ours, _)| format!("Jobs {}{suffix}", ours.round())),
-            others_text: usage
-                .map_or_else(|| "others —".into(), |(_, others)| format!("others {}{suffix}", others.round())),
-        }
+fn core_bands(machine: &Machine) -> Vec<CoreBand> {
+    if machine.core_groups.is_empty() {
+        return vec![CoreBand { label: words::plural(machine.cores, "core"), cores: machine.cores, rows: 1 }];
     }
+    machine
+        .core_groups
+        .iter()
+        .map(|group| CoreBand {
+            label: format!("{} {} · {}", group.cores, group.name, words::plural(group.threads, "thread")),
+            cores: group.cores,
+            rows: if group.threads == group.cores.saturating_mul(2) { 2 } else { 1 },
+        })
+        .collect()
 }
 
 fn status(machine: &Machine, now: f64) -> Remark {

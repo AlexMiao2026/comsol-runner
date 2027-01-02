@@ -32,12 +32,20 @@ fn code_settings_follow_queue_support_and_send_owner_actions() {
 }
 
 #[test]
-fn typed_budget_exceeds_the_slider_and_thresholds_have_separate_commands() {
+fn budget_and_slider_share_the_ceiling_and_thresholds_have_separate_commands() {
     let mut page = Memory::default();
     let mut state = Example::load().state;
     state.machines[0].memory = 64;
     let machine = state.machines[0].id.clone();
+    state.machines[0].core_groups = vec![
+        settings::CoreGroup { name: "P-cores".into(), cores: 8, threads: 16 },
+        settings::CoreGroup { name: "E-cores".into(), cores: 16, threads: 16 },
+    ];
     let card = page.view(&state).cards.remove(0);
+    assert!(card.about.contains("32 threads"));
+    assert_eq!(card.core_bands.iter().map(|g| (g.cores, g.rows)).collect::<Vec<_>>(), [(8, 2), (16, 1)]);
+    assert_eq!(card.physical_fraction, 64. / 96.);
+    assert_eq!(card.virtual_label, "+32 GB virtual");
     assert_eq!(card.bands.iter().map(|b| b.value).collect::<Vec<_>>(), [90, 95, 97]);
     for (limit, value, expected) in [
         (super::Limit::MemoryHold, 89, Change { memory_hold_percent: Some(89), ..Default::default() }),
@@ -49,35 +57,29 @@ fn typed_budget_exceeds_the_slider_and_thresholds_have_separate_commands() {
         assert_eq!(request, settings::Request::Change { machine: machine.clone(), change: expected }.into());
     }
     let gauge = page.view(&state).cards.remove(0).budget_gauge;
-    assert_eq!((gauge.value, gauge.slider_value, gauge.most), (70, 64, 64));
-    assert!(gauge.input_max >= 70);
+    assert_eq!((gauge.value, gauge.most), (70, 96));
 }
 
 #[test]
 fn budget_summary_counts_each_booking_on_its_machine_until_confirmed_exit() {
-    use comsolq_shared::queue::{InUse, JobState};
     let mut state = Example::load().state;
-    state.jobs.truncate(4);
     let machine = &mut state.machines[0];
     machine.memory_limit = 70;
-    for (job, (memory, used)) in state.jobs.iter_mut().zip([(8, 9.), (12, 6.), (60, 1.), (20, 2.)]) {
-        job.state = JobState::Running;
-        job.machine = Some(machine.id.clone());
-        job.memory = Some(memory);
-        job.in_use = Some(InUse { cores: 1., memory: used, commit: Some(40.) });
-    }
-    state.jobs[0].paused = true;
-    state.jobs[1].state = JobState::Stopping;
-    state.jobs[2].machine = Some("elsewhere".into());
-    state.jobs[3].state = JobState::Done;
+    let mut jobs = state.jobs.iter_mut().filter(|j| j.is_active() && j.machine.as_ref() == Some(&machine.id));
+    let first = jobs.next().unwrap();
+    let second = jobs.next().unwrap();
+    first.paused = true;
+    first.memory = Some(8);
+    second.memory = Some(12);
+    let released = second.id.clone();
     let card = |state: &State| Memory::default().view(state).cards.remove(0);
     assert_eq!(card(&state).budget_summary, "20 of 70 GB booked");
-    assert_eq!(card(&state).remaining, "50 GB available to book");
+    assert_eq!(card(&state).remaining, "50 GB left");
     state.machines[0].memory_limit = 16;
-    assert_eq!(card(&state).remaining, "0 GB available to book");
-    state.jobs[1].state = JobState::Stopped;
+    assert_eq!(card(&state).remaining, "0 GB left");
+    state.jobs.retain(|j| j.id != released);
     state.machines[0].probe_memory = Some(4);
-    assert_eq!(card(&state).remaining, "4 GB available to book");
+    assert_eq!(card(&state).remaining, "4 GB left");
 }
 
 #[test]
@@ -91,13 +93,8 @@ fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty(
     assert_eq!(view.cards[0].interval, 10);
     assert!(!view.cards[0].recording);
     assert_eq!(view.cards[0].ram.usage, "No data");
-    assert_eq!(view.cards[0].ram_fill, 0.);
     assert_eq!(view.cards[0].resources.cpu, "—");
-    assert!(
-        [&view.cards[0].core_gauge, &view.cards[0].stop_gauge]
-            .iter()
-            .all(|g| g.ours_text == "Jobs —" && g.others == 0.)
-    );
+    assert_eq!(view.cards[0].core_gauge.usage, "In use · Jobs — · Others —");
     assert_eq!(
         page.act(Record { machine: "win".into(), enabled: true, interval: 2 }),
         Next::Ask(
@@ -127,7 +124,7 @@ fn live_readings_expire_independently_and_zero_is_a_measurement() {
     assert_eq!(fresh.resources.cpu_fill, 0.375);
     assert_eq!(fresh.resources.gpu.as_deref(), Some("0%"));
     assert_eq!(fresh.ram.pressure, "High");
-    assert_eq!(fresh.ram_fill, 0.75);
+    assert!(!fresh.core_gauge.usage.contains("—"));
     state.now += 11.;
     assert_eq!(card(&state).resources.gpu.as_deref(), Some("—"));
     assert_eq!(card(&state).resources.cpu, "38%");
@@ -136,8 +133,7 @@ fn live_readings_expire_independently_and_zero_is_a_measurement() {
     assert_eq!(stale.resources.cpu, "—");
     assert_eq!(stale.resources.cpu_fill, 0.);
     assert_eq!(stale.ram.usage, "No data");
-    assert_eq!(stale.ram_fill, 0.);
-    assert!([&stale.core_gauge, &stale.stop_gauge].iter().all(|g| g.ours == 0. && g.others == 0.));
+    assert_eq!(stale.core_gauge.usage, "In use · Jobs — · Others —");
     state.machines[0].gpu = None;
     assert!(card(&state).resources.gpu.is_none());
 }

@@ -11,7 +11,6 @@ public struct SettingsPage: View {
     let timelineOptions: TimelineOptions
     let timeline: (QueueIntent) -> Void
     let act: (SettingsIntent) -> Void
-    @State private var tab: ComputerTab = .memory
     @State private var selection: Selection?
 
     public init(view: SettingsView, timelineOptions: TimelineOptions, timeline: @escaping (QueueIntent) -> Void,
@@ -105,7 +104,7 @@ public struct SettingsPage: View {
         switch selected {
         case .computer(let id):
             if let card = view.cards.first(where: { $0.id == id }) {
-                Computer(card: card, intervals: Array(view.intervals), codes: view.codes, tab: $tab, act: act)
+                Computer(card: card, intervals: Array(view.intervals), codes: view.codes, act: act)
             }
         case .projectCodes:
             if let codes = view.codes {

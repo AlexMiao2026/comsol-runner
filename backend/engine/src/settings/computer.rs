@@ -16,6 +16,7 @@ pub struct Computer {
     pub gpu_used_mb: Option<u64>,
     pub gpu_free_mb: Option<u64>,
     pub cores: u32,
+    pub core_groups: Vec<comsolq_shared::settings::CoreGroup>,
     pub memory_mb: u32,
     /// Free and total Windows Commit, sampled alongside RAM.
     pub commit_mb: Option<(u64, u64)>,
@@ -47,8 +48,10 @@ impl Computer {
         let gpu = card.and_then(|c| {
             Some((c.model()?.replace("NVIDIA ", "").replace("GeForce ", ""), u32::try_from(total?).ok()?))
         });
+        let cores = u32::try_from(System::physical_core_count()?).unwrap_or(u32::MAX);
         let computer = Self {
-            cores: u32::try_from(System::physical_core_count()?).unwrap_or(u32::MAX),
+            cores,
+            core_groups: super::topology::read(cores, system.cpus().len() as u32),
             memory_mb: u32::try_from(system.total_memory() / MB).unwrap_or(u32::MAX),
             commit_mb: comsolq_engine::runs::worker::commit_mb(),
             measured_at: crate::shared::now(),
@@ -69,6 +72,7 @@ impl Computer {
             let queue = comsolq_shared::connection::home().ends_with("q");
             return Ok(Self {
                 cores: 16,
+                core_groups: Vec::new(),
                 memory_mb: 32 * 1024,
                 gpu: queue.then(|| ("Replay GPU".to_owned(), 8192)),
                 cards: None,

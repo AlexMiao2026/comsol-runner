@@ -17,7 +17,6 @@ export function Settings({ view, timelineOptions }: Props) {
   const card = view.cards.find(item => section === `computer:${item.id}`)
     ?? (preference ? undefined : view.cards[0]);
   const current = card ? `computer:${card.id}` : preference?.[0] ?? "timeline";
-  const [tab, setTab] = useState("Memory");
   const addButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   function cancel() {
@@ -60,7 +59,7 @@ export function Settings({ view, timelineOptions }: Props) {
       </aside>
       <div className="settings-detail" key={view.add ? "adding" : current}>
         {view.add ? <AddComputer form={view.add} cancel={cancel} />
-          : card ? <Computer card={card} view={view} tab={tab} setTab={setTab} />
+          : card ? <Computer card={card} view={view} />
           : view.codes && current === "projectCodes" ? <ProjectCodes codes={view.codes} />
           : <Timeline timelineOptions={timelineOptions} />}
       </div>
@@ -139,16 +138,15 @@ function Timeline({ timelineOptions }: Pick<Props, "timelineOptions">) {
   );
 }
 
-function Metric({ name, value, hint, fill }: { name: string; value: string; hint: ReactNode; fill: number }) {
+function Metric({ name, value, hint }: { name: string; value: string; hint: ReactNode }) {
   return (
     <div className="metric">
       <span>{name}</span><b>{value}</b><small>{hint}</small>
-      <div className="meter" aria-hidden="true"><i style={{ width: `${fill * 100}%` }} /></div>
     </div>
   );
 }
 
-function Computer({ card, view, tab, setTab }: { card: Card; view: SettingsView; tab: string; setTab: (name: string) => void }) {
+function Computer({ card, view }: { card: Card; view: SettingsView }) {
   const { id: machine, gpu, disk, helper, ram, resources } = card;
   return (
     <section className="card" id="computer" aria-label={card.name}>
@@ -165,83 +163,97 @@ function Computer({ card, view, tab, setTab }: { card: Card; view: SettingsView;
         )}
       </header>
       <div className="machine-summary">
-        <Metric name="CPU used" value={resources.cpu} hint="System CPU use" fill={resources.cpuFill} />
+        <Metric name="CPU used" value={resources.cpu} hint="System CPU use" />
         {resources.gpu !== null &&
-          <Metric name="GPU used" value={resources.gpu} hint="CUDA GPU use" fill={resources.gpuFill} />}
-        <Metric name="RAM used" value={ram.usage} fill={card.ramFill}
+          <Metric name="GPU used" value={resources.gpu} hint="CUDA GPU use" />}
+        <Metric name="RAM used" value={ram.usage}
           hint={<span title={ram.about} className={ram.tone}>{ram.percent}{ram.pressure && ` · ${ram.pressure} pressure`}</span>} />
-        <Metric name="Disk free" value={resources.diskFree} hint={`of ${resources.diskTotal}`} fill={resources.diskFill} />
+        <Metric name="Disk free" value={resources.diskFree} hint={`of ${resources.diskTotal}`} />
       </div>
-      <div className="machine-tabs" role="group" aria-label="Computer settings">
-        {["Resources", "Memory", "Connection"].map(name =>
-          <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+      <Resources card={card} />
+      <div className="part">
+        <h3>Scheduling</h3>
+        <Preference name="Accept new jobs" hint="Current jobs keep running when paused.">
+          <Switch label="Accept new jobs" on={card.takesJobs} set={jobs => act({ takes: { machine, jobs } })} />
+        </Preference>
+        <Preference name="GPU" hint={gpu.text}>
+          {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
+        </Preference>
+        <Preference name="Keep disk space free" hint="Minimum free space before starting a job">
+          <Keep gb={disk.keep} set={gb => act({ keep: { machine, gb } })} />
+        </Preference>
+        {resources.commitFree && <div className="pressure-line">
+          <span>Windows Commit</span><b>{resources.commitFree.text} free of {resources.commitTotal}</b>
+          <span className={resources.commitFree.tone}>{resources.commitStatus}</span>
+        </div>}
       </div>
-      {tab === "Resources" && <>
-        <div className="part">
-          <h3>Resource limits</h3>
-          <Limit machine={machine} gauge={card.coreGauge} />
-          <Preference name="Memory budget" hint={card.budgetSummary}>
-            <button type="button" className="small" onClick={() => setTab("Memory")}>Edit budget</button>
-          </Preference>
-          <Preference name="GPU" hint={gpu.text}>
-            {gpu.usable && <Switch label="COMSOL may use the GPU" on={gpu.allowed} set={allowed => act({ gpu: { machine, allowed } })} />}
-          </Preference>
-          <Preference name="Keep disk space free" hint="Minimum free space before starting a job">
-            <Keep gb={disk.keep} set={gb => act({ keep: { machine, gb } })} />
-          </Preference>
-          {resources.commitFree && <div className="pressure-line">
-            <span>Windows Commit</span><b>{resources.commitFree.text} free of {resources.commitTotal}</b>
-            <span className={resources.commitFree.tone}>{resources.commitStatus}</span>
-          </div>}
+      <Recording card={card} intervals={view.intervals} />
+      <fieldset className="part" disabled={Boolean(card.busy)}>
+        <div className="connection">
+          <h3>Connection</h3>
+          <small role="status">{card.busy}</small>
+          <button type="button" className="small" onClick={() => act({ check: { machine } })}>Check</button>
+          {card.canRemove && <button type="button" className="small plain" aria-label={`Remove ${card.name}`}
+            onClick={() => act({ remove: { machine } })}>Remove</button>}
         </div>
-        <div className="part">
-          <h3>Scheduling</h3>
-          <Preference name="Accept new jobs" hint="Current jobs keep running when paused.">
-            <Switch label="Accept new jobs" on={card.takesJobs} set={jobs => act({ takes: { machine, jobs } })} />
-          </Preference>
-        </div>
-      </>}
-      {tab === "Memory" && <MemorySettings card={card} intervals={view.intervals} />}
-      {tab === "Connection" && <>
-        <fieldset className="part" disabled={Boolean(card.busy)}>
-          <div className="connection">
-            <h3>Connection</h3>
-            <small role="status">{card.busy}</small>
-            <button type="button" className="small" onClick={() => act({ check: { machine } })}>Check</button>
-            {card.canRemove && <button type="button" className="small plain" aria-label={`Remove ${card.name}`}
-              onClick={() => act({ remove: { machine } })}>Remove</button>}
-          </div>
-          {card.connection.map(item => <Setting key={item.name} machine={machine} item={item} />)}
-        </fieldset>
-        {view.codes && <MachineCode card={card} codes={view.codes} />}
-      </>}
+        {card.connection.map(item => <Setting key={item.name} machine={machine} item={item} />)}
+      </fieldset>
+      {view.codes && <MachineCode card={card} codes={view.codes} />}
     </section>
   );
 }
 
-function MemorySettings({ card, intervals }: { card: Card; intervals: number[] }) {
-  const { id: machine, ram, recording, interval } = card;
-  return <>
-    <section className="part">
-      <h3>Scheduling budget</h3>
-      <Limit machine={machine} gauge={card.budgetGauge} />
-      <div className="booking-totals"><strong>{card.booked}</strong><span>{card.remaining}</span></div>
-      <small>{card.limitsHelp}</small>
-    </section>
-    <section className="part protection">
-      <h3>Physical RAM protection</h3>
-      <div className="pressure-line">
-        <span>RAM used</span><b>{ram.usage}</b><span className={`state ${ram.tone}`}>{ram.pressure || "—"}</span>
+function Resources({ card }: { card: Card }) {
+  const { id: machine, ram, coreGauge, coreBands, budgetGauge } = card;
+  const [preview, setPreview] = useState<{ limit: Gauge["limit"]; value: number }>();
+  const bands = card.bands.map(band => ({
+    ...band, position: preview?.limit === band.limit ? preview.value : band.value,
+  }));
+  return (
+    <section className="part limits" style={{
+      "--physical": (100 * card.physicalFraction) + "%", "--used": card.bookedFraction,
+      "--first": (100 * coreBands[0].cores / coreGauge.most) + "%",
+    } as CSSProperties}>
+      <h3>Resource limits</h3>
+      <Limit machine={machine} gauge={coreGauge} kind="cpu"
+        detail={<small className="in-use">{coreGauge.usage}</small>}
+        cells={coreBands.map((group, index) => Array.from({ length: group.cores }, (_, core) =>
+          <span key={index + "-" + core} className={"core type" + index}>
+            {Array.from({ length: group.rows }, (_, row) => <i key={row} />)}
+          </span>))}>
+        <div className="core-labels">{coreBands.map((group, index) =>
+          <span key={index} className={"type" + index}>{group.label}</span>)}</div>
+      </Limit>
+      <Limit machine={machine} gauge={budgetGauge} kind="ram"
+        detail={<div className="booking-totals"><strong>{card.booked}</strong><span>{card.remaining}</span></div>}
+        marks={bands.map(band => <i key={band.limit} className={"mark " + band.limit} aria-hidden="true"
+          style={{ left: (band.position * card.physicalFraction) + "%" }} />)}>
+        <div className="zone-labels">
+          <span>{card.physicalLabel}</span>
+          <span className="virtual-label" title="Extra booking capacity above physical RAM.">{card.virtualLabel}</span>
+        </div>
+      </Limit>
+      <div className="ram-section">
+        <h4>Physical RAM protection</h4>
+        <span className="ram-now" title={ram.about}><b>{ram.usage}</b>
+          <span className={ram.tone}>{ram.percent}{ram.pressure && " · " + ram.pressure}</span>
+        </span>
       </div>
-      <Limit machine={machine} gauge={card.stopGauge} />
       <div className="pressure-fields">
         <span>{card.normal}</span>
-        {card.bands.map(band => <label key={band.limit}>{band.name} &gt;
-          <LimitInput machine={machine} {...band} max={100} />%
+        {bands.map(band => <label key={band.limit} className={band.limit}>{band.name} &gt;
+          <LimitInput machine={machine} {...band} max={100}
+            preview={value => setPreview(value ? { limit: band.limit, value } : undefined)} />%
         </label>)}
       </div>
       <small>{card.pressureHelp}</small>
     </section>
+  );
+}
+
+function Recording({ card, intervals }: { card: Card; intervals: number[] }) {
+  const { id: machine, recording, interval } = card;
+  return (
     <section className="part recording">
       <h3>Memory recording</h3>
       <Preference name="Record memory use and pressure" hint={card.recordingHint}>
@@ -257,7 +269,7 @@ function MemorySettings({ card, intervals }: { card: Card; intervals: number[] }
         </div>
       </Preference>
     </section>
-  </>;
+  );
 }
 
 /** A live update must not replace a path that is being typed or send a stale value on blur. */
@@ -319,71 +331,78 @@ function AddComputer({ form: { connecting, help }, cancel }: { form: NewComputer
   );
 }
 
-function LimitInput({ machine, limit, name, value, max }: Pick<Gauge, "limit" | "name" | "value"> & { machine: string; max: number }) {
+function LimitInput({ machine, limit, name, value, max, preview }: Pick<Gauge, "limit" | "name" | "value"> & { machine: string; max: number; preview?: (value?: number) => void }) {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (field.current && document.activeElement !== field.current) field.current.value = String(value);
   }, [value]);
   return <input ref={field} type="number" min={1} max={max} step={1} required aria-label={name}
+    onInput={({ currentTarget }) => preview?.(currentTarget.validity.valid ? currentTarget.valueAsNumber : undefined)}
     defaultValue={value} onKeyDown={({ key, currentTarget }) => {
       if (key === "Escape") currentTarget.value = String(value);
       if (key === "Enter" || key === "Escape") currentTarget.blur();
     }}
     onBlur={({ currentTarget: input }) => {
+      preview?.();
       const next = input.valueAsNumber;
       if (input.validity.valid && next !== value) act({ limit: { machine, limit, value: next } });
       input.value = String(value);
     }} />;
 }
 
-function Limit({ machine, gauge }: { machine: string; gauge: Gauge }) {
-  const { limit, name, text, sliderValue, sliderMin, most } = gauge;
+function Limit({ machine, gauge, kind, detail, cells, marks, children }: {
+  machine: string; gauge: Gauge; kind: "cpu" | "ram"; detail: ReactNode;
+  cells?: ReactNode; marks?: ReactNode; children: ReactNode;
+}) {
+  const { limit, name, text, value, most } = gauge;
   const handle = useRef<HTMLInputElement>(null);
   const held = useRef(false);
   useEffect(() => {
-    if (handle.current && !held.current) handle.current.value = String(sliderValue);
+    if (handle.current && !held.current) handle.current.value = String(value);
   });
   useEffect(() => {
     const input = handle.current;
     // Native change commits the drag on release.
     const drop = () => {
       held.current = false;
-      if (input) act({ limit: { machine, limit, value: chosen(input, sliderMin) } });
+      if (input) act({ limit: { machine, limit, value: chosen(input) } });
     };
     input?.addEventListener("change", drop);
     return () => input?.removeEventListener("change", drop);
-  }, [machine, limit, sliderMin]);
+  }, [machine, limit]);
   return (
-    <div className={most > 40 ? "gauge fine" : "gauge"} style={{ "--total": most, "--limit": sliderValue / most, "--used": gauge.ours, "--others": gauge.others } as CSSProperties}>
+    <div className={"gauge " + kind + "-budget"} style={{ "--total": most, "--limit": value / most } as CSSProperties}>
       <div className="gauge-head">
         <h4>{name}</h4>
-        {gauge.entrySuffix && <LimitInput machine={machine} {...gauge} max={gauge.inputMax} />}
-        <output>{gauge.entrySuffix ?? text}</output>
-        {gauge.oursText && <small className="in-use">In use: <i className="key used" />{gauge.oursText} <i className="key others" />{gauge.othersText}</small>}
+        <LimitInput machine={machine} {...gauge} max={most} />
+        <output>{gauge.entrySuffix}</output>
+        {detail}
       </div>
       <div className="gauge-body">
-        <div className="gauge-bar" aria-hidden="true" />
+        <div className="gauge-bar" aria-hidden="true">{cells}</div>
+        {marks}
         <input
           ref={handle}
           type="range"
           min={0}
           max={most}
-          defaultValue={sliderValue}
+          defaultValue={value}
           aria-label={name + " slider"}
           aria-valuetext={text}
           onInput={(event) => {
             held.current = true;
-            act({ drag: { machine, limit, value: chosen(event.currentTarget, sliderMin) } });
+            act({ drag: { machine, limit, value: chosen(event.currentTarget) } });
           }}
         />
       </div>
+      {children}
     </div>
   );
 }
 
-/** Zero aligns the handle with the bar. The backend supplies the lowest valid choice. */
-function chosen(handle: HTMLInputElement, minimum: number) {
-  const value = Math.max(minimum, Number(handle.value));
+/** Zero aligns the handle with the bar. */
+function chosen(handle: HTMLInputElement) {
+  const value = Math.max(1, Number(handle.value));
   handle.value = String(value);
   return value;
 }

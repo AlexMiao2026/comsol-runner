@@ -5,6 +5,7 @@ pub(crate) mod probe;
 pub(crate) mod python;
 mod record;
 pub mod recording;
+mod topology;
 
 pub use manage::{Prepared, Source, commit, prepare, resolve};
 pub use paths::isolated_folder;
@@ -16,7 +17,7 @@ pub use computer::Computer;
 
 use crate::shared::history::{self, By};
 use crate::shared::{Result, now, seconds};
-use comsolq_shared::settings::{Change, GpuCard, MAX_BUDGET_GB, Machine, Thresholds, Usage};
+use comsolq_shared::settings::{Change, GpuCard, MAX_BUDGET_GB, Machine, Thresholds, Usage, budget_ceiling};
 use comsolq_shared::{Answer, words};
 use rusqlite::types::Value as Column;
 use rusqlite::{Connection, Row, Transaction, params};
@@ -88,6 +89,7 @@ pub fn read(db: &Connection, computer: &Computer) -> Result<Vec<Machine>> {
 
 pub fn update_usage(machines: &mut [Machine], computer: &Computer) {
     for machine in machines.iter_mut().filter(|m| m.address.is_none()) {
+        machine.core_groups.clone_from(&computer.core_groups);
         (machine.disk, machine.disk_total) = computer.disk(Path::new(&machine.folder));
         machine.others = computer.in_use();
         machine.others.cores = (machine.others.cores - machine.ours.cores).max(0.);
@@ -95,8 +97,11 @@ pub fn update_usage(machines: &mut [Machine], computer: &Computer) {
     }
 }
 
+fn gb(mb: u32) -> u32 {
+    (f64::from(mb) / 1024.0).round() as u32
+}
+
 fn machine(row: &Row) -> rusqlite::Result<Machine> {
-    let gb = |mb: u32| (f64::from(mb) / 1024.0).round() as u32;
     let record = Record::read(row)?;
     let info = record.info;
     Ok(Machine {
@@ -107,6 +112,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         helper: None,
         address: record.address,
         system: info.system,
+        core_groups: Vec::new(),
         chip: info.chip,
         cores: info.cores,
         core_limit: record.core_limit,
@@ -116,7 +122,7 @@ fn machine(row: &Row) -> rusqlite::Result<Machine> {
         commit: None,
         cpu_load: None,
         gpu_load: None,
-        memory_limit: gb(record.memory_limit_mb),
+        memory_limit: gb(record.memory_limit_mb).min(budget_ceiling(gb(info.memory_mb))),
         probe_memory: None,
         thresholds: record.thresholds,
         recording: comsolq_shared::settings::Recording {
@@ -198,8 +204,13 @@ fn validate_memory(current: Thresholds, change: &Change) -> Result<()> {
 
 fn refused(has: &Record, change: &Change) -> Option<String> {
     let name = &has.name;
+    let ceiling = budget_ceiling(gb(has.info.memory_mb));
     if change.core_limit.is_some_and(|n| n == 0 || n > has.info.cores) {
         Some(format!("{name} has 1 to {} to give.", words::plural(has.info.cores, "core")))
+    } else if let Some(gb) = change.memory_limit
+        && gb > ceiling
+    {
+        Some(format!("Jobs on {name} can book at most {ceiling} GB (1.5 times installed RAM)."))
     } else if let Err(error) = validate_memory(has.thresholds, change) {
         Some(error.to_string())
     } else if change.gpu_allowed == Some(true) && has.info.gpu.is_none() {
@@ -362,7 +373,15 @@ mod tests {
         let mut db = crate::shared::database::for_test();
         let mut computer = Computer::read().unwrap();
         computer.cores = 24;
+        computer.memory_mb = 64 * 1024;
         register(&mut db, &computer).unwrap();
+        for (gb, accepted) in [(96, true), (97, false)] {
+            let change_budget = Change { memory_limit: Some(gb), ..Change::default() };
+            assert_eq!(
+                matches!(change(&mut db, OWNER, computer::id(), &change_budget).unwrap(), Answer::Done { .. }),
+                accepted
+            );
+        }
         let limit = Change {
             core_limit: Some(20),
             memory_limit: Some(70),

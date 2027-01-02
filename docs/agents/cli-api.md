@@ -1184,7 +1184,8 @@ uses generic hardware and paths. Treat paths, addresses and logs as local inform
 |---|---|
 | `id`, `name`, `address` | Stable machine ID, editable display name and SSH destination. `null` address identifies the queue computer. |
 | `system`, `chip`, `cores`, `coreLimit` | Operating system, CPU description, physical cores and allowed cores. |
-| `memory`, `memoryMb`, `memoryLimit` | Rounded RAM in GB, capacity in MB and concurrent booking budget in GB. The budget may exceed installed RAM. |
+| `coreGroups` | Detected CPU groups with name, physical core count and logical thread count, when available. |
+| `memory`, `memoryMb`, `memoryLimit` | Rounded RAM in GB, capacity in MB and concurrent booking budget in GB. The budget may reach 1.5 times installed RAM, rounded down to whole GB. |
 | `memoryHoldPercent`, `memoryFreezePercent`, `memoryStopPercent` | System RAM used, in whole percentages. Defaults are 90, 95 and 97. Hold delays starts. Freeze and Stop require a job currently above its own RAM booking. |
 | `probeMemory` | Optional GB reserved by local mesh probes. Include these alongside the bookings of active jobs on this computer. |
 | `ram` | Optional current [RAM reading](#recording). |
