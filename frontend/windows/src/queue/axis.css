@@ -2,17 +2,17 @@
 #history button { display: flex; align-items: center; justify-content: center; font-size: 12px; padding: 0 7px;
   min-height: 27px; border-radius: 6px; gap: 6px; color: var(--dim); background: none; border: none; }
 #history .icon { width: 14px; height: 14px; stroke-width: 1.2; }
-#history :is(#compress-idle,#live-time)[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--ok) 11%, transparent); color: var(--ok);
-}
-#history .segments { display: flex; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); }
-#history .segments button:not(#live-time) { width: 29px; padding: 0; font-size: 15px; }
 #history button:enabled:hover { background: var(--hover); color: var(--text); }
-#history .segments button:disabled { cursor: default; color: var(--dim); background: var(--panel); }
-#history #live-time { padding-inline: 11px; }
-#live-time::before { content: ""; height: 7px; width: 7px; border-radius: 50%; background: currentColor; }
-#history select { border-radius: 0; padding: 0 21px 0 9px; border-block: 0; min-height: 27px; margin: 0;
-  background-position: -30px center, right 4px center; max-width: 115px; }
+#history #live-time { padding-inline: 11px; font-weight: 600; background: var(--raised); border-radius: 18px; }
+#history #live-time:enabled:hover { background: var(--hover); }
+#live-time::before { content: ""; height: 8px; width: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
+#live-time:disabled::before { background: currentColor; }
+#history #compress-idle[aria-pressed="true"], #history #live-time:disabled {
+  background: color-mix(in srgb, var(--ok) 12%, var(--panel)); color: var(--ok);
+}
+#axis, .history-grid, .ram-history { user-select: none; touch-action: pan-y; }
+#axis, .history-grid { cursor: grab; }
+#tracks.panning, #tracks.panning * { cursor: grabbing; }
 /* The scale and all lanes share the same left inset and history width. */
 #tracks {
   --inset: 156px;
@@ -29,9 +29,7 @@
 .next-heading { left: var(--next); }
 #axis {
   position: relative; display: block; height: 25px; min-height: 0; width: var(--now);
-  background: none; border: none; padding: 0; cursor: zoom-in;
 }
-#axis:hover { background: var(--panel); }
 #axis span, .scale b { position: absolute; white-space: nowrap; top: 2px; transform: translateX(-50%); }
 .scale b {
   pointer-events: none; top: 0; left: var(--now); width: max-content; background: var(--text); color: var(--page);
@@ -119,9 +117,6 @@
 @media (max-width: 945px) {
   #tracks { --inset: 150px; --progress: 45px; }
 }
-@media (max-width: 860px) {
-  #history { flex-basis: 100%; justify-content: space-between; }
-}
 @media (max-width: 620px) {
   #tracks { --inset: 0px; --progress: 40px; --gap: 10px; }
   .computer-heading { display: none; }
@@ -135,9 +130,7 @@
 @media (max-width: 520px) {
   #history { gap: 4px; }
   #history button { padding-inline: 4px; }
-  #history .segments button:not(#live-time) { width: 22px; }
   #history #live-time { padding-inline: 6px; }
-  #history select { max-width: 85px; }
 }
 
 /* The timeline keeps its current column width at each breakpoint. */

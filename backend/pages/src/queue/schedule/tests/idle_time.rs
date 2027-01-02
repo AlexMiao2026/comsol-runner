@@ -123,7 +123,7 @@ fn detached_history_keeps_its_end_as_the_clock_moves() {
     assert_eq!(later.clock, format!("Now {}", &words::stamp(state.now)[11..]));
     page.axis.pan(true);
     let edge = view(&mut page, &state);
-    assert!(edge.show_now && !edge.live && !edge.later);
+    assert!(edge.show_now && edge.live && !edge.later);
     assert!(edge.marks.iter().all(|mark| mark.gone));
 }
 

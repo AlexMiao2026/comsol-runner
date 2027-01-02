@@ -33,13 +33,15 @@ Both desktop apps include Projects. Use `comsolq projects [NAME]` to browse from
 Jobs and file times are simulated. Time runs at normal speed. No new jobs arrive on their own.
 The [screenshots](design/previews/) are static references at 1464 × 916. Edit the linked HTML pages below.
 
-Queen starts with the last 15 minutes. Pick 15 minutes, 1 hour, 4 hours or 24 hours, or scroll
-over the timeline to zoom around the pointer. The window remembers custom ranges too.
+Queen starts with the last 15 minutes. Scroll or pinch to zoom. While **Live** is green,
+the right edge follows **Now** at every zoom level. Drag the ruler or a run to the right
+to look back, then zoom around the pointer. Drag left to the latest time or click **Live**
+to follow again. Settings offers preset ranges. The window remembers custom ranges too.
 **Compress idle** folds time when every computer was idle into thin bands, including the gap
 after the last run. Hover over a band to see its duration.
 
-**Now** shows the current time and progress even when you look back. Choose **Live** to follow
-the clock again. CPU, GPU and Memory show current use across the whole computer. Turn on
+**Now** shows the current time and progress even when you look back.
+CPU, GPU and Memory show current use across the whole computer. Turn on
 **Show RAM bars** in Settings to compare earlier readings across computers.
 
 Each concurrent job gets a row. The count below the computer name shows booked cores and the

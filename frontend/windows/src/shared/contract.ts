@@ -278,7 +278,7 @@ export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu"
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "timelineLook": { look: Look, } } | { "timelineProject": { name: string, } } | { "timelineFind": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleRunning" | "toggleQueued" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { expected: string, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "timelineLook": { look: Look, } } | { "timelineProject": { name: string, } } | { "timelineFind": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | { "dragTimeline": { start: number | null, offset: number, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "wheel": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleRunning" | "toggleQueued" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { expected: string, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
 export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.
@@ -386,7 +386,7 @@ tiles: Array<Tile>, };
  */
 export type Schedule = { now: number, showNow: boolean, live: boolean, compressIdle: boolean, clock: string, range: string, shortRange: string, earlier: boolean, later: boolean,
 /**
- * Anchor for zoom buttons. The wheel uses the pointer instead.
+ * Default zoom position for commands without an explicit anchor.
  */
 zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: Array<Mark>, gaps: Array<Gap>, lanes: Array<Lane>, };
 /**

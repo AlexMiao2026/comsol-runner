@@ -22,7 +22,7 @@ export function Queue({ view, options }: { view: QueueView; options: TimelineOpt
             <PauseQueue paused={view.paused} finish={view.finish} />
           </div>
           <Filters timeline projects={view.timelineProjects} counts={view.timelineCounts} find={view.timelineFind} />
-          <TimelineControls options={options} schedule={view.schedule} />
+          <TimelineControls schedule={view.schedule} />
         </div>
         <Schedule schedule={view.schedule} options={options} hasBulk={!!view.bulk} />
       </div>

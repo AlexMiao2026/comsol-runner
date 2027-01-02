@@ -2,19 +2,12 @@ import Backend
 import Shared
 import SwiftUI
 
-public struct TimelineControls: View {
+struct TimelineControls: View {
     let schedule: Schedule
-    let options: TimelineOptions
     let act: Act
 
-    public init(schedule: Schedule, options: TimelineOptions, act: @escaping (QueueIntent) -> Void) {
-        self.schedule = schedule
-        self.options = options
-        self.act = act
-    }
-
-    public var body: some View {
-        HStack(spacing: 10) {
+    var body: some View {
+        HStack(spacing: 8) {
             Button("Compress idle", systemImage: "arrow.down.right.and.arrow.up.left") {
                 act(.compressIdle(enabled: !schedule.compressIdle))
             }
@@ -22,25 +15,20 @@ public struct TimelineControls: View {
             .foregroundStyle(schedule.compressIdle ? Palette.text : Palette.dim)
             .accessibilityAddTraits(schedule.compressIdle ? .isSelected : [])
             .help("Shorten idle time to thin bands where no computer was running a job.")
-            HStack(spacing: 2) {
-                Button("Zoom out", systemImage: "minus") { act(.zoom(at: schedule.zoomAt, inward: false)) }
-                    .labelStyle(.iconOnly).help("Zoom out").disabled(!schedule.canZoomOut)
-                TimelineMenu(options: options, act: act)
-                Button("Zoom in", systemImage: "plus") { act(.zoom(at: schedule.zoomAt, inward: true)) }
-                    .labelStyle(.iconOnly).help("Zoom in").disabled(!schedule.canZoomIn)
+            Button { act(.live) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: schedule.live ? "circle.fill" : "circle").font(.system(size: 8))
+                    Text("Live").font(.small.weight(.semibold))
+                }
+                .foregroundStyle(schedule.live ? Palette.ok : Palette.dim)
+                .padding(.horizontal, 11).frame(minHeight: 28)
+                .background(schedule.live ? Palette.ok.opacity(0.12) : Palette.raised, in: .capsule)
+                .contentShape(.capsule)
             }
-            HStack(spacing: 2) {
-                Button("Earlier", systemImage: "arrow.left") { act(.pan(forward: false)) }
-                    .labelStyle(.iconOnly).help("Earlier").disabled(!schedule.earlier)
-                Button("Later", systemImage: "arrow.right") { act(.pan(forward: true)) }
-                    .labelStyle(.iconOnly).help("Later").disabled(!schedule.later)
-                Button("Live", systemImage: "circle.fill") { act(.live) }
-                    .foregroundStyle(schedule.live ? Palette.ok : Palette.dim)
-                    .buttonStyle(PlainButton(picked: schedule.live))
-                    .accessibilityAddTraits(schedule.live ? .isSelected : [])
-                    .help("Follow the latest run")
-            }
+            .buttonStyle(.plain)
+            .disabled(schedule.live)
+            .accessibilityLabel(schedule.live ? "Live, following the latest runs" : "Live, return to now")
+            .help(schedule.live ? "Following the latest runs" : "Return to now and follow new runs")
         }
-        .buttonStyle(PlainButton())
     }
 }

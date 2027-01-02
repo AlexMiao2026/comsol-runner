@@ -15,7 +15,6 @@ struct ScheduleView: View {
     @State private var ramColumn: Int?
     @State private var preview: LanePreview?
     @State private var detailHeight: CGFloat = 0
-    @State private var axisHovered = false
 
     private let axisHeight: CGFloat = 26
     private let labelWidth: CGFloat = 146
@@ -26,7 +25,7 @@ struct ScheduleView: View {
     private var historyWidth: CGFloat { max(0, plotWidth - progressWidth - nextGap - nextWidth) }
     private var nextLeft: CGFloat { historyWidth + progressWidth + nextGap }
     private var nextWidth: CGFloat { options.showNext ? min(plotWidth * 0.2, 200) : 0 }
-    private let zoomHelp = "Scroll or pinch anywhere on the timeline to zoom. Hold Shift to scroll instead."
+    private let zoomHelp = "Scroll or pinch to zoom. Drag left or right to move through time. Hold Shift to scroll vertically."
 
     private func fraction(_ x: CGFloat) -> Double {
         Double(min(1, max(0, x / max(1, historyWidth))))
@@ -67,9 +66,7 @@ struct ScheduleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             TimeRulerInput(zoom: { x, inward in
-                if inward ? schedule.canZoomIn : schedule.canZoomOut {
-                    act(.zoom(at: fraction(x - labelWidth - labelGap), inward: inward))
-                }
+                act(.wheel(at: fraction(x - labelWidth - labelGap), inward: inward))
             }, scrollLanes: scrollLanes)
             .allowsHitTesting(false)
         }
@@ -105,7 +102,7 @@ struct ScheduleView: View {
 
     private var ruler: some View {
         ZStack(alignment: .topLeading) {
-            (axisHovered ? Palette.panel : Color.clear)
+            Color.clear
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { pixels in
                     act(.width(pixels: Double(pixels)))
                 }
@@ -122,15 +119,22 @@ struct ScheduleView: View {
         }
         .frame(width: historyWidth, height: axisHeight)
         .contentShape(.rect)
-        .onTapGesture { point in act(.focus(at: fraction(point.x))) }
-        .onHover { axisHovered = $0 }
+        .modifier(TimelinePan(width: historyWidth, act: act))
         .focusable()
-        .onKeyPress(keys: [.space, .return]) { _ in act(.focus(at: 0.5)); return .handled }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .end, "+", "=", "-"]) { key in
+            guard key.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+            switch key.key {
+            case .end: act(.live)
+            case .leftArrow, .rightArrow:
+                act(.dragTimeline(start: 0.5, offset: key.key == .leftArrow ? 0.25 : -0.25))
+            default: act(.wheel(at: 0.5, inward: key.key != "-"))
+            }
+            return .handled
+        }
         .accessibilityElement()
-        .accessibilityLabel("Zoom in on the time axis")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { act(.focus(at: 0.5)) }
-        .help("Click to focus on a time. \(zoomHelp)")
+        .accessibilityLabel("Time axis")
+        .accessibilityAdjustableAction { act(.wheel(at: 0.5, inward: $0 == .increment)) }
+        .help(zoomHelp)
     }
 
     private func ram(_ lane: Lane) -> some View {
@@ -141,6 +145,7 @@ struct ScheduleView: View {
             MemoryStrip(bars: lane.bars, ramColumn: ramColumn).equatable()
             .frame(width: historyWidth, height: 16)
             .contentShape(.rect)
+            .modifier(TimelinePan(width: historyWidth, act: act))
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
                     ramColumn = min(lane.bars.count - 1, Int(fraction(point.x) * Double(lane.bars.count)))
@@ -197,6 +202,7 @@ struct ScheduleView: View {
         }
         .frame(width: plotWidth, height: height, alignment: .topLeading)
         .clipped()
+        .modifier(TimelinePan(width: historyWidth, act: act))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Runs on \(lane.name)")
     }
@@ -297,5 +303,36 @@ private struct MemoryStrip: View, Equatable {
                 }
             }
         }
+    }
+}
+
+/// The plot stays mounted as runs leave the window. A short click still belongs to the run.
+private struct TimelinePan: ViewModifier {
+    let width: CGFloat
+    let act: Act
+    @GestureState private var dragging = false
+    @State private var lastOffset: CGFloat?
+
+    func body(content: Content) -> some View {
+        content.highPriorityGesture(
+            DragGesture(minimumDistance: 4)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged(move)
+                .onEnded { value in
+                    move(value)
+                    lastOffset = nil
+                }
+        )
+        .onChange(of: dragging) { if !dragging { lastOffset = nil } }
+    }
+
+    private func move(_ value: DragGesture.Value) {
+        let x = value.startLocation.x
+        let delta = value.translation.width
+        guard width > 0, x >= 0, x <= width, lastOffset != delta,
+              lastOffset != nil || abs(delta) >= 4 else { return }
+        let start = lastOffset == nil ? Double(x / width) : nil
+        lastOffset = delta
+        act(.dragTimeline(start: start, offset: Double(delta / width)))
     }
 }

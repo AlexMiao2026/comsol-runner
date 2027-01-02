@@ -20,6 +20,7 @@ pub(crate) struct Axis {
     span_width: i64,
     /// A timestamp and its position across history. None follows Now.
     anchor: Option<(i64, f64)>,
+    grab: Option<Grab>,
     pub compress_idle: bool,
     shown: Option<Window>,
     pub(super) slots: slots::Assignments,
@@ -32,11 +33,19 @@ impl Default for Axis {
             width: 0,
             span_width: 0,
             anchor: None,
+            grab: None,
             compress_idle: false,
             shown: None,
             slots: slots::Assignments::default(),
         }
     }
+}
+
+#[derive(Debug)]
+struct Grab {
+    time: i64,
+    at: f64,
+    from_live: bool,
 }
 
 #[derive(Debug)]
@@ -47,7 +56,6 @@ pub(super) struct Window {
     limit: f64,
     /// An instant at Now must stay exactly on the edge even after fractional bands.
     live_edge: Option<i64>,
-    zoom_at: f64,
 }
 
 impl Axis {
@@ -89,9 +97,26 @@ impl Axis {
 
     pub fn live(&mut self) {
         self.anchor = None;
+        self.grab = None;
+    }
+
+    pub fn drag(&mut self, start: Option<f64>, offset: f64) {
+        if let Some(at) = start {
+            self.grab = self.shown.as_ref().filter(|_| (0.0..=1.0).contains(&at)).map(|shown| Grab {
+                time: shown.time(at),
+                at,
+                from_live: self.anchor.is_none(),
+            });
+        }
+        let Some(grab) = &self.grab else { return };
+        if offset.is_finite() {
+            // A clock tick during the drag must not move the user's return point.
+            self.anchor = (!(grab.from_live && offset <= 0.0)).then_some((grab.time, grab.at + offset));
+        }
     }
 
     pub fn pan(&mut self, forward: bool) {
+        self.grab = None;
         if let Some(shown) = &self.shown
             && if forward { shown.live_edge.is_none() } else { shown.origin > 0.0 }
         {
@@ -100,6 +125,7 @@ impl Axis {
     }
 
     pub fn focus(&mut self, at: f64) {
+        self.grab = None;
         if let Some(shown) = &self.shown
             && (0.0..=1.0).contains(&at)
             && shown.width > MIN_WINDOW
@@ -109,12 +135,20 @@ impl Axis {
         }
     }
 
+    pub fn wheel(&mut self, at: f64, inward: bool) {
+        if (0.0..=1.0).contains(&at) {
+            self.zoom(if self.anchor.is_none() { 1.0 } else { at }, inward);
+        }
+    }
+
     pub fn zoom(&mut self, at: f64, inward: bool) {
+        self.grab = None;
         let Some(shown) = &self.shown else { return };
         if !(0.0..=1.0).contains(&at) {
             return;
         }
-        let old = shown.width;
+        // Several wheel steps can arrive before the next view is drawn.
+        let old = if self.width == 0 { shown.scale.fit } else { (self.width as f64).min(shown.limit) };
         let width = if inward && old > MIN_WINDOW {
             (old / 2.0).round().max(MIN_WINDOW)
         } else if !inward && old < shown.limit {
@@ -127,7 +161,7 @@ impl Axis {
             self.span(0);
             return;
         }
-        if self.anchor.is_some() || at != shown.zoom_at {
+        if self.anchor.is_some() || at != 1.0 {
             self.anchor = Some((shown.time(at), at));
         }
         self.width = width as i64;
@@ -151,25 +185,29 @@ impl Axis {
         // Summing the same bands in a different order can leave a fraction of a pixel.
         let latest = if width == scale.fit { latest.min(0.0) } else { latest };
         let earliest = latest.min(0.0);
-        let origin =
-            self.anchor.map_or(latest, |(time, at)| (scale.project(time) - at * width).clamp(earliest, latest));
-        let live = self.anchor.is_none();
-        let zoom_at = if live { 1.0 } else { 0.5 };
-        let show_now = origin == latest;
+        let desired = self.anchor.map_or(latest, |(time, at)| scale.project(time) - at * width);
+        // The last pixel may span several rounded timestamps, especially inside a compressed gap.
+        let show_now = latest - desired <= width / self.pixels || earliest == latest;
+        let origin = if show_now {
+            self.anchor = None;
+            latest
+        } else {
+            desired.max(earliest)
+        };
         let live_edge = show_now.then_some(now);
-        let window = self.shown.insert(Window { scale, origin, width, limit, live_edge, zoom_at });
+        let window = self.shown.insert(Window { scale, origin, width, limit, live_edge });
         let precise = width < MINUTE as f64;
         let gaps = window.gaps();
         let (start, end) = (window.time(0.0), window.time(1.0));
         let schedule = Schedule {
             now: 1.0,
             show_now,
-            live,
+            live: show_now,
             compress_idle: self.compress_idle,
             clock: format!("Now {}", &stamp(now, precise)[11..]),
             earlier: origin > earliest,
             later: origin < latest,
-            zoom_at,
+            zoom_at: if show_now { 1.0 } else { 0.5 },
             can_zoom_in: width > MIN_WINDOW,
             can_zoom_out: width < limit,
             range: range(start, end, precise),

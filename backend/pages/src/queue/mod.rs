@@ -129,6 +129,11 @@ pub enum QueueIntent {
     Pan {
         forward: bool,
     },
+    /// The first move supplies the grab point. Offset is always measured from that point.
+    DragTimeline {
+        start: Option<f64>,
+        offset: f64,
+    },
     Live,
     CompressIdle {
         enabled: bool,
@@ -139,6 +144,11 @@ pub enum QueueIntent {
     },
     /// Halve or double the visible duration around a fraction of the time axis.
     Zoom {
+        at: f64,
+        inward: bool,
+    },
+    /// Wheel and pinch keep Now fixed while following, and the pointer fixed in history.
+    Wheel {
         at: f64,
         inward: bool,
     },
@@ -412,10 +422,12 @@ impl Memory {
             TimelineFind { text } => self.timeline_filters.find = text,
             Span { minutes } => self.axis.span(minutes),
             Pan { forward } => self.axis.pan(forward),
+            DragTimeline { start, offset } => self.axis.drag(start, offset),
             Live => self.axis.live(),
             CompressIdle { enabled } => self.axis.compress_idle = enabled,
             Focus { at } => self.axis.focus(at),
             Zoom { at, inward } => self.axis.zoom(at, inward),
+            Wheel { at, inward } => self.axis.wheel(at, inward),
             Width { pixels } => self.axis.width(pixels),
             ResizeLanes { heights } => self.lane_heights.resize(heights),
             Open { id } => {

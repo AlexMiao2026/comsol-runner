@@ -308,8 +308,8 @@ fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
     assert!(!restored_options.show_ram && !restored_options.show_next);
     assert!(picked(&preset, 60) && preset.schedule.compress_idle);
     seen.queue(QueueIntent::Span { minutes: 1440 });
-    let zoom = seen.queue(QueueIntent::Zoom { at: 0.25, inward: true });
-    assert!(!zoom.schedule.live && zoom.spans.iter().all(|s| !s.choice.picked));
+    let zoom = seen.queue(QueueIntent::Wheel { at: 0.25, inward: true });
+    assert!(zoom.schedule.live && zoom.spans.iter().all(|s| !s.choice.picked));
     drop(seen);
 
     let (seen, restored) = open(now + 600.0);
@@ -317,7 +317,7 @@ fn timeline_view_reopens_live_with_the_last_scale_and_idle_setting() {
     assert!(restored.schedule.live && restored.schedule.compress_idle && restored.schedule.can_zoom_out);
     let clock = comsolq_shared::words::clock;
     assert_eq!(restored.schedule.short_range, format!("{} – {}", clock(now + 600.0 - 43_200.0), clock(now + 600.0)));
-    assert!(picked(&seen.queue(QueueIntent::Zoom { at: 1.0, inward: false }), 1440));
+    assert!(picked(&seen.queue(QueueIntent::Wheel { at: 0.5, inward: false }), 1440));
     seen.queue(QueueIntent::Span { minutes: 0 });
     drop(seen);
 

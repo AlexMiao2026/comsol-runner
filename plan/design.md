@@ -697,7 +697,11 @@ Projects. Every page has a plain dark header without artwork.
   Next up uses the smaller of 20% of the plot and 200 pixels. Hiding it returns the space to history.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
-  Choose 15 minutes, 1 hour, 4 hours or 24 hours, or scroll over the timeline to zoom around the pointer.
+  Scroll or pinch to zoom around Now while following, or around the pointer when looking back.
+  Drag the ruler, history or RAM strip horizontally. Reaching the latest time resumes following.
+  Live shows the status and returns to Now in one click. It cannot turn following off.
+  The ruler accepts left and right arrows, + and − for zoom and End for Now.
+  Settings offers 15 minutes, 1 hour, 4 hours or 24 hours.
   The initial range is 15 minutes. The window saves the current range, including custom wheel zoom,
   idle compression and visibility of RAM and Next up in `timeline-view.json`. It reopens at the live edge.
 - **Timeline height** changes independently for each computer. Drag the line below it or use the

@@ -33,7 +33,7 @@ pub struct Schedule {
     pub short_range: String,
     pub earlier: bool,
     pub later: bool,
-    /// Anchor for zoom buttons. The wheel uses the pointer instead.
+    /// Default zoom position for commands without an explicit anchor.
     pub zoom_at: f64,
     pub can_zoom_in: bool,
     pub can_zoom_out: bool,

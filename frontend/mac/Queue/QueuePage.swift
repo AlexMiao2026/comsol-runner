@@ -40,11 +40,11 @@ public struct QueuePage: View {
                         HStack {
                             timelineHeading
                             Spacer()
-                            TimelineControls(schedule: view.schedule, options: options, act: act)
+                            TimelineControls(schedule: view.schedule, act: act)
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             timelineHeading
-                            TimelineControls(schedule: view.schedule, options: options, act: act)
+                            TimelineControls(schedule: view.schedule, act: act)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
