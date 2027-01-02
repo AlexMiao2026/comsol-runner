@@ -9,6 +9,7 @@
   const selections = [];
 
   const jobOf = (id) => panel.jobs.get(id);
+  panel.runtime = job => job.replay ? "Replay" : job.python ? "Python" : "COMSOL";
   const displayId = job => job.experiment?.displayId || job.originalId || job.id;
   const jobHint = job => [job.experiment?.displayId, job.label || job.id].filter(Boolean).join(" · ");
   const numeric = new Intl.Collator("en", { numeric: true });
@@ -79,7 +80,7 @@
       const id = run.source ? JSON.stringify([run.source, run.id]) : run.id;
       all.set(id, {
         ...run, id, originalId: run.id, label: [run.id, run.source].filter(Boolean).join(" · "), archive: true,
-        agent: run.replay ? "Replay" : "COMSOL", file: "", params: [], own: [],
+        agent: panel.runtime(run), file: "", params: [], own: [],
         start: run.startMs === null ? null : run.startMs / 1000, endedAt: run.endMs / 1000,
         error: "", warning: "", why: "", percent: run.state === "done" ? 100 : 0,
       });
@@ -145,7 +146,7 @@
 
   function matchesText(entry, text) {
     if (!text) return true;
-    const words = [entry.id, entry.name, entry.label, entry.project, entry.agent, STATUS[entry.state],
+    const words = [entry.id, entry.name, entry.label, entry.project, entry.agent, panel.runtime(entry), STATUS[entry.state],
       entry.experiment?.taskKey, entry.experiment?.parameterKey, entry.experiment?.machineCode,
       PRIORITY[entry.priority], machineOf(entry.machine || entry.set?.machine)?.name,
       ...entry.jobs.flatMap((j) => [j.id, j.file, ...j.params.flat()])].join(" ").toLowerCase();
@@ -162,7 +163,7 @@
       machine: entry.machineName || machineOf(machine)?.name || machine || (request ? "Any" : "—"),
       cores: cores ? plural(cores, "core") : request ? "Auto" : "—",
       memory: memory ? gb(memory) : request ? "Auto" : "—",
-      gpu: request ? ({ on: "On", off: "Off" }[request.gpu] || "Auto")
+      gpu: entry.python ? "—" : request ? ({ on: "On", off: "Off" }[request.gpu] || "Auto")
         : entry.start == null || entry.gpu == null ? "—" : entry.gpu ? "On" : "Off",
     };
   }

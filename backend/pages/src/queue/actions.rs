@@ -42,7 +42,7 @@ impl PendingStop {
         }
         let label = format!("Tell {} why", agents.join(" and "));
         Some(Self {
-            prompt: StopPrompt { title, text, label },
+            prompt: StopPrompt { title, text, label, can_keep: running.iter().all(|job| !job.is_python()) },
             jobs: jobs.iter().map(|job| (job.id.clone(), job.state)).collect(),
         })
     }
@@ -197,6 +197,9 @@ impl Memory {
 
     pub(super) fn confirm(&mut self, state: &State, keep: bool, note: String) -> Next {
         let Some(stop) = self.stop.take().filter(|stop| stop.valid(state)) else { return Next::Draw };
+        if keep && !stop.prompt.can_keep {
+            return Next::Refuse("This run cannot keep solved steps.".into());
+        }
         let jobs = stop.jobs.into_iter().map(|(id, _)| id).collect();
         let note = note.trim();
         let note = (!note.is_empty()).then(|| note.chars().take(200).collect());

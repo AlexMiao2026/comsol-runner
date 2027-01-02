@@ -7,6 +7,8 @@ Try `FN8` in Queen or Jobs to see numbered work alongside the older J IDs. In th
 [forecast scene](app.html#scene=forecast), search for `FN8.1.10` to compare two computers.
 The label shows the computer only after launch. Hover for the J ID used by actions and files.
 Settings lets you register a project code and change the suffix for future runs.
+In the [Python scene](app.html#scene=python), search Queen or Jobs for `Python` or `COMSOL`.
+Inspect a fit to see its environment, parameters and log. Open the completed fit's files to see its output.
 
 ```text
 index.html   viewport, theme, layout checks and A/B

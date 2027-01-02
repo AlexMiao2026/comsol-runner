@@ -136,7 +136,7 @@ impl Workers {
                     sample.gpu_free_mb,
                 )
             };
-            // Use the whole-system sample before splitting off COMSOL's own worker estimates.
+            // Use the whole-system sample before splitting off the runner's own worker estimates.
             let cores = if local { computer.cores } else { machine.cores };
             let percent = usage.cores / f64::from(cores) * 100.;
             if (0.0..=100.).contains(&percent) {
@@ -212,7 +212,7 @@ impl Workers {
                 {
                     continue;
                 }
-                let cap = if m.first_over { late } else { mb + budget.early_free };
+                let cap = if m.share_memory() { late } else { mb + budget.early_free };
                 if m.cap.is_none_or(|n| n > cap || cap - n >= 16 || n < mb) {
                     let _ = active.controls.send(Control::Cap(cap));
                     m.cap = Some(cap);
@@ -387,7 +387,7 @@ impl Active {
             };
             (decision, source, observed)
         } else {
-            (room.watching(booked, used, cap, m.first_over && others), "current use", used)
+            (room.watching(booked, used, cap, m.share_memory() && others), "current use", used)
         };
         let freeze = matches!(decision, Decision::Freeze(_));
         let new = match decision {
@@ -405,7 +405,7 @@ impl Active {
                     observed_mb: used_mb.max(m.measured.map_or(0, |(mb, _)| mb)),
                     limit_gb: room.largest,
                 };
-                self.request_stop(db, attempt, &serde_json::to_string(&failure)?, &failure.message())?;
+                self.request_stop(db, attempt, &serde_json::to_string(&failure)?, &failure.message_for(m.python))?;
                 return Ok(true);
             }
             Decision::Retry { .. } => {
@@ -429,7 +429,7 @@ impl Active {
                 params![i64::from(new) * 1024, why, attempt],
             )?;
             // Bookings grow in whole GB. A single extra unit needs no warning.
-            if m.first_over && used > f64::from(booked) + 1.0 {
+            if m.share_memory() && used > f64::from(booked) + 1.0 {
                 Checks { attempt, job: &job.id }.memory(&tx, used, booked)?;
             }
             record(&tx, &job.id, "memory", &format!("{} now books {new} GB {why}.", job.id))?;

@@ -82,11 +82,13 @@ fn job(row: &Row) -> Result<Job> {
     let state = job_state(row)?;
     let detail = row.get::<_, Option<String>>("error_detail")?.and_then(crate::operations::error_stage);
     let error = [text("error_title")?, detail.unwrap_or_default()].join(" ");
-    let word = one_of(
+    let file: String = row.get("script")?;
+    let python = comsolq_shared::python::is_script(&file);
+    let word = if python { "" } else { one_of(
         row,
         "kind",
         &[("sweep", "Frequency"), ("eigen", "Eigenvalue"), ("load", "Load step"), ("images", "Image")],
-    )?;
+    )? };
     Ok(Job {
         experiment: crate::experiments::from_row(row)?,
         id: row.get("id")?,
@@ -98,8 +100,8 @@ fn job(row: &Row) -> Result<Job> {
         name: row.get("name")?,
         project: row.get("project")?,
         agent: row.get("agent")?,
-        file: row.get("script")?,
-        params: params(row)?,
+        file,
+        params: params(row, python)?,
         own: Vec::new(),
         state,
         attempts: row.get("attempts")?,
@@ -107,7 +109,7 @@ fn job(row: &Row) -> Result<Job> {
         priority: crate::shared::database::priority(row)?,
         restart_after: None,
         order: row.get("place")?,
-        keep_model: Some(row.get("keep_model")?),
+        keep_model: if python { None } else { Some(row.get("keep_model")?) },
         set: Fixed {
             machine: row.get("asked_machine")?,
             cores: row.get("asked_cores")?,
@@ -128,7 +130,7 @@ fn job(row: &Row) -> Result<Job> {
             total: row.get("steps_total")?,
         },
         stage: match (state, &*text("stage")?) {
-            (JobState::Running, "start") => super::BUILDING.into(),
+            (JobState::Running, "start") if !python => super::BUILDING.into(),
             (JobState::Running, "collect") => super::COLLECTING.into(),
             (JobState::Running, "check") => "Checking the files".into(),
             _ => String::new(),
@@ -151,12 +153,16 @@ fn one_of<T: Copy>(row: &Row, column: &str, meanings: &[(&str, T)]) -> rusqlite:
 }
 
 /// `{"gap": "0.4[mm]"}` as gap and 0.4 mm, in the order in which they were given.
-fn params(row: &Row) -> rusqlite::Result<Vec<Param>> {
+fn params(row: &Row, python: bool) -> rusqlite::Result<Vec<Param>> {
     let text: String = row.get("params")?;
     let values: Map<String, Value> =
         serde_json::from_str(&text).map_err(|error| Error::FromSqlConversionFailure(0, Type::Text, error.into()))?;
     let plain = |value: &Value| {
-        value.as_str().map_or_else(|| value.to_string(), |text| text.replace('[', " ").replace(']', ""))
+        match value.as_str() {
+            Some(text) if python => text.to_owned(),
+            Some(text) => text.replace('[', " ").replace(']', ""),
+            None => value.to_string(),
+        }
     };
     Ok(values.iter().map(|(name, value)| (name.clone(), plain(value))).collect())
 }

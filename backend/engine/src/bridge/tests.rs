@@ -105,6 +105,33 @@ fn a_missing_identity_must_not_switch_a_helper_to_queue_mode() -> Result<()> {
 }
 
 #[test]
+fn a_connection_sends_python_packages_only_on_change_and_clears_removed_environments() -> Result<()> {
+    use crate::settings::python::Advertisement;
+    use std::sync::Arc;
+
+    let legacy = Report::read(json!({"usage":{"cores":0.0,"memory":0.0},"disk":10.0,"total":20.0}))?;
+    assert!(legacy.python_environments.is_none());
+    let environments = Arc::new(vec![PythonEnvironment {
+        name: "science".into(),
+        version: "3.13".into(),
+        platform: "linux".into(),
+        packages: [("numpy".into(), "2.0".into())].into(),
+        error: None,
+    }]);
+    let mut connection = Advertisement::default();
+    let mut report = |current| {
+        let python_environments = connection.update(current);
+        json!(Report { sample: legacy.sample, python_environments })
+    };
+    let first = Report::read(report(environments.clone()))?;
+    assert_eq!(first.python_environments.as_ref(), Some(environments.as_ref()));
+    assert!(report(environments.clone()).get("python_environments").is_none());
+    assert_eq!(Report::read(report(Arc::default()))?.python_environments, Some(vec![]));
+    assert!(Advertisement::default().update(environments).is_some());
+    Ok(())
+}
+
+#[test]
 fn malformed_usage_cannot_add_capacity() -> Result<()> {
     let sample = json!({
         "usage":{"cores":2.0,"memory":4.0},
@@ -112,7 +139,7 @@ fn malformed_usage_cannot_add_capacity() -> Result<()> {
         "commit_free_mb":1024, "commit_total_mb":4096,
         "gpu_used_mb":null, "gpu_free_mb":null
     });
-    assert!(Sample::read(sample.clone())?.gpu_load_at(1_000).is_none());
+    assert!(Report::read(sample.clone())?.sample.gpu_load_at(1_000).is_none());
     for (key, invalid) in [
         ("disk", json!(101.0)),
         ("commit_free_mb", json!(5000)),
@@ -123,7 +150,7 @@ fn malformed_usage_cannot_add_capacity() -> Result<()> {
     ] {
         let mut value = sample.clone();
         value[key] = invalid;
-        assert!(Sample::read(value).is_err());
+        assert!(Report::read(value).is_err());
     }
     Ok(())
 }

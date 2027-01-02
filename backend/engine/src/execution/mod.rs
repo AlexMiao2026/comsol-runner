@@ -271,7 +271,8 @@ impl Workers {
             return Ok(());
         }
         let mut query = db.prepare_cached(
-            "SELECT a.id,j.keep_model,CASE WHEN j.state='stopping' THEN i.force_stop OR a.cutoff_id IS NOT NULL END
+            "SELECT a.id,j.python IS NULL AND j.keep_model,
+                    CASE WHEN j.state='stopping' THEN i.force_stop OR a.cutoff_id IS NOT NULL END
              FROM attempt a JOIN job j ON j.id=a.job_id JOIN job_input i ON i.job_id=j.id
              WHERE a.ended_at IS NULL",
         )?;

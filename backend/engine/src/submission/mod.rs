@@ -10,7 +10,7 @@ pub(crate) mod tests;
 
 use crate::gateway::Intake;
 use crate::shared::{Result, history};
-pub(crate) use check::{file_name as input_name, script as inspect_script};
+pub(crate) use check::{file_name as input_name, python as inspect_python, script as inspect_script};
 use comsolq_shared::{
     State,
     settings::Machine,
@@ -94,6 +94,9 @@ pub fn prepare(source: Source, machine: &Machine) -> Result<Prepared> {
         && let Some(keep) = change.keep_model
     {
         for item in &mut items {
+            if item.python.is_some() {
+                return Err("Python jobs have no model to keep.".into());
+            }
             item.keep = keep;
         }
     }

@@ -13,6 +13,7 @@ pub struct StopPrompt {
     pub title: String,
     pub text: String,
     pub label: String,
+    pub can_keep: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

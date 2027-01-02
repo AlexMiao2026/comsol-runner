@@ -3,6 +3,7 @@
 Start with `comsolq show ID`. It names the stage, the reason and, for a running job, every check.
 `comsolq show ID --log` adds the last log lines. The examples below illustrate possible causes.
 Use `comsolq wait ID` for updates. [External notices](README.md#being-told) need setup.
+For Python, check [environment, script and output errors](python.md#troubleshooting).
 
 ## Warnings while a job runs
 

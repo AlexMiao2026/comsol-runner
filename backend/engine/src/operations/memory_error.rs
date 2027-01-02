@@ -12,11 +12,16 @@ fn gb(mb: u64) -> String {
 }
 
 impl MemoryError {
-    pub(crate) fn message(&self) -> String {
+    pub(crate) fn message_for(&self, python: bool) -> String {
         match *self {
             Self::TooLarge { earlier, request_mb, observed_mb, limit_gb } => {
                 let mut text = String::from("Too large for every computer.");
-                let subject = if earlier { "An earlier solve" } else { "The solver" };
+                let subject = match (python, earlier) {
+                    (true, true) => "An earlier Python run",
+                    (true, false) => "The Python script",
+                    (false, true) => "An earlier solve",
+                    (false, false) => "The solver",
+                };
                 if let Some(request) = request_mb {
                     text.push_str(&format!(" {subject} requested {} of RAM.", gb(request)));
                 }
@@ -24,8 +29,13 @@ impl MemoryError {
                     let subject = if request_mb.is_some() { "It" } else { subject };
                     text.push_str(&format!(" {subject} needed at least {}.", gb(observed_mb)));
                 }
-                format!("{text} COMSOL could use at most {limit_gb} GB.")
+                let program = if python { "Python" } else { "COMSOL" };
+                format!("{text} {program} could use at most {limit_gb} GB.")
             }
+            Self::Refused { cap_mb } if python => format!(
+                "Python ran out of memory. Windows refused an allocation at the {} limit. Try a larger memory booking.",
+                gb(u64::from(cap_mb))
+            ),
             Self::Refused { cap_mb } => format!(
                 "Out of memory. Windows refused an allocation at the {} limit. The run needed more. Try a coarser mesh, symmetry or an iterative solver.",
                 gb(u64::from(cap_mb))

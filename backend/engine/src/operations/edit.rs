@@ -21,6 +21,8 @@ struct Row {
     priority: u8,
     place: i64,
     fixed: Fixed,
+    #[serde(default)]
+    python: bool,
     keep: bool,
     paused: Option<String>,
     why: Option<String>,
@@ -50,6 +52,7 @@ impl Row {
                         memory: r.get::<_, Option<u32>>("asked_memory_mb")?.map(|mb| mb.div_ceil(1024)),
                         gpu: r.get::<_, Option<bool>>("asked_gpu")?.map(|on| if on { Gpu::On } else { Gpu::Off }),
                     },
+                    python: comsolq_shared::python::is_script(r.get::<_, String>("script")?),
                     keep: r.get("keep_model")?,
                     paused: r.get("paused_by")?,
                     why: r.get("paused_why")?,
@@ -271,6 +274,12 @@ pub fn change(
     let mut jobs = Vec::new();
     for (index, id) in ids.iter().enumerate() {
         let row = Row::read(&tx, id)?;
+        if let Action::Set { change, .. } | Action::GuardedSet { change, .. } = &request.action
+            && change.keep_model.is_some()
+            && row.python
+        {
+            return Err(format!("{id} runs Python. Keep model applies only to COMSOL. No jobs changed.").into());
+        }
         let applicable =
             match &request.action {
                 Action::GuardedSet { expected, change } => {
@@ -305,6 +314,8 @@ pub fn change(
     let mut removed = vec![];
     let mut undoable = vec![];
     let mut changed = vec![];
+    let mut stop_python = false;
+    let mut stop_comsol = false;
     let time = now();
     let verb = match &request.action {
         Action::Move { place, priority, .. } => {
@@ -349,13 +360,15 @@ pub fn change(
                     removed.push(row.id.clone());
                 } else {
                     row.state = "stopping".into();
+                    stop_python |= row.python;
+                    stop_comsol |= !row.python;
                     // A Cutoff has already sent the immediate stop. Make it final without
                     // dropping the handover and letting the scheduler stop another worker.
                     forced = tx.execute(
                         "UPDATE job_input SET force_stop=1 WHERE job_id=?1 AND force_stop=0
                          AND (?2 OR EXISTS (SELECT 1 FROM attempt WHERE job_id=?1
                                              AND ended_at IS NULL AND cutoff_id IS NOT NULL))",
-                        params![row.id, !keep],
+                        params![row.id, row.python || !keep],
                     )? > 0;
                 }
             }
@@ -389,7 +402,10 @@ pub fn change(
         if !removed.is_empty() {
             text.push_str(&format!(" Removed {} from the queue.", removed.join(", ")));
         }
-        if changed.len() > removed.len() {
+        if stop_python {
+            text.push_str(" Stop Python immediately.");
+        }
+        if stop_comsol {
             text.push_str(if *keep { " Keep the solved steps." } else { " Stop immediately and keep nothing." });
         }
     }

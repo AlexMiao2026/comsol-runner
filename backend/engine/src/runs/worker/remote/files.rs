@@ -12,6 +12,10 @@ fn local(root: &Path, name: &str) -> PathBuf {
 }
 
 pub(super) fn inputs(spec: &Spec) -> io::Result<Manifest> {
+    if let Some(files) = spec.python_inputs()? {
+        let names = files.into_iter().map(|name| format!("original/{name}")).collect();
+        return transfer::manifest(&spec.folder, names).map_err(io::Error::other);
+    }
     let mut names = Vec::new();
     for (folder, prefix, compiled) in [
         (spec.folder.join("original"), "original/".into(), false),
@@ -29,6 +33,13 @@ pub(super) fn inputs(spec: &Spec) -> io::Result<Manifest> {
 
 pub(super) fn validate_inputs(spec: &Spec, list: &Manifest) -> io::Result<()> {
     transfer::validate(list).map_err(io::Error::other)?;
+    if let Some(files) = spec.python_inputs()? {
+        let originals = list.iter().map(|entry| entry.path.strip_prefix("original/"));
+        if !originals.eq(files.iter().map(|name| Some(name.as_str()))) {
+            return Err(io::Error::other("The Python inputs do not match the declared files."));
+        }
+        return Ok(());
+    }
     let compiled = format!("other/{}", spec.relative(""));
     let mut class = false;
     let mut script = false;
@@ -63,7 +74,7 @@ pub(super) fn outputs(spec: &Spec, end: &End) -> io::Result<Manifest> {
         match f.category.as_str() {
             "other" if name.starts_with(&attempt) => {}
             "logs" if [command::BATCH_LOG, command::SCRIPT_LOG, paths::RUNNER, paths::USAGE].contains(&name) => {}
-            "model" if name == "partial.mph" || name == collect::model_name(spec)? => {}
+            "model" if spec.python.is_none() && (name == "partial.mph" || name == collect::model_name(spec)?) => {}
             "results" => {
                 paths::leaf(name)?;
                 if f.sha256.is_none() && f.problem.is_some() && f.bytes == 0 {

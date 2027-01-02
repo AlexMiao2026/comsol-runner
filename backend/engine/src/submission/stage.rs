@@ -7,9 +7,9 @@ use crate::shared::Result;
 use comsolq_engine::runs::{
     command::{Comsol, Invocation, RUN_MODEL, SCRIPT_LOG},
     logs::{Logs, Model},
-    worker::ensure_folder,
+    worker::{check_folder, ensure_folder, open_regular},
 };
-use comsolq_shared::{experiment::ExperimentSpec, settings::Machine};
+use comsolq_shared::{experiment::ExperimentSpec, python::PythonJob, settings::Machine};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -98,7 +98,8 @@ fn snapshot(batch: &mut Batch, item: &Item, input: &Path, intake: &Intake) -> Re
     if !path.is_absolute() || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!("Cannot find a regular input file at {}.", path.display()).into());
     }
-    let mut reader = File::open(path)?;
+    check_folder(path.parent().ok_or("Missing input folder.")?)?;
+    let mut reader = open_regular(&path)?;
     let mut output = File::create_new(batch.folder.path().join("original").join(name))?;
     let mut hash = Sha256::new();
     let mut buf = vec![0_u8; 128 * 1024];
@@ -244,7 +245,19 @@ pub(crate) fn path_relative_to(script: &Path, input: &str) -> Result<PathBuf> {
     Ok(script.parent().ok_or("The script needs a folder.")?.join(input))
 }
 
-fn digest(value: impl serde::Serialize) -> Result<String> {
+fn stage_python(batch: &mut Batch, item: &Item, options: &PythonJob, intake: &Intake) -> Result<usize> {
+    let name = leaf(&item.file)?;
+    let source = fs::read_to_string(batch.folder.path().join("original").join(name))?;
+    let settings = check::python(&source, name, options)?;
+    for input in &settings.inputs {
+        snapshot(batch, item, &path_relative_to(&item.file, input)?, intake)?;
+    }
+    let index = batch.scripts.len();
+    batch.scripts.push(Script { name: name.into(), class: name.into(), settings, classes: vec![] });
+    Ok(index)
+}
+
+pub(super) fn digest(value: impl serde::Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
 
@@ -254,15 +267,18 @@ pub(crate) fn input_signature(
     study: Option<&str>,
     params: &BTreeMap<&str, &str>,
     files: &BTreeMap<&str, &str>,
+    python: Option<&PythonJob>,
 ) -> Result<String> {
-    digest((script, study, params, files))
+    match python {
+        Some(job) => digest((script, job, params, files)),
+        None => digest((script, study, params, files)),
+    }
 }
 
 pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &Intake) -> Result<Batch> {
     if machine.address.is_some() || !Path::new(&machine.folder).is_absolute() {
         return Err("Set the local job folder first.".into());
     }
-    let comsol = Comsol::new(Path::new(&machine.comsol))?;
     ensure_folder(Path::new(&machine.folder))?;
     let folder = tempfile::Builder::new().prefix(".submit-").tempdir_in(&machine.folder)?;
     for category in
@@ -270,12 +286,17 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
     {
         fs::create_dir(folder.path().join(category))?;
     }
-    let mut compiler = Compiler {
-        comsol,
-        folder: tempfile::tempdir_in(&machine.folder)?,
-        models: HashMap::new(),
-        scripts: HashMap::new(),
+    let mut compiler = if items.iter().any(|item| item.python.is_none()) {
+        Some(Compiler {
+            comsol: Comsol::new(Path::new(&machine.comsol))?,
+            folder: tempfile::tempdir_in(&machine.folder)?,
+            models: HashMap::new(),
+            scripts: HashMap::new(),
+        })
+    } else {
+        None
     };
+    let mut python_scripts = HashMap::new();
     let mut batch = Batch {
         project,
         folder,
@@ -287,7 +308,19 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
     let identity = batch.project.identity();
     for item in items {
         let primary = snapshot(&mut batch, &item, &item.file, intake)?;
-        let index = compiler.load(&mut batch, &item, intake).map_err(|e| format!("{}: {e}", item.file.display()))?;
+        let index = if let Some(options) = &item.python {
+            if let Some(&index) = python_scripts.get(&item.file) {
+                index
+            } else {
+                let index = stage_python(&mut batch, &item, options, intake)
+                    .map_err(|e| format!("{}: {e}", item.file.display()))?;
+                python_scripts.insert(item.file.clone(), index);
+                index
+            }
+        } else {
+            compiler.as_mut().ok_or("Missing COMSOL compiler.")?.load(&mut batch, &item, intake)
+                .map_err(|e| format!("{}: {e}", item.file.display()))?
+        };
         let script = &batch.scripts[index];
         script.settings.validate(&item.params, item.keep)?;
         let mut files = BTreeMap::new();
@@ -298,13 +331,21 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
         }
         let sorted = item.params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<BTreeMap<_, _>>();
         // The scientific inputs must agree on both hosts, even when the project roots differ.
+        let python = script.settings.python.as_ref();
         let experiment = if let Some(spec) = item.experiment {
-            Some((spec, input_signature(&script.name, script.settings.study.as_deref(), &sorted, &files)?))
+            Some((spec, input_signature(&script.name, script.settings.study.as_deref(), &sorted, &files, python)?))
         } else {
             None
         };
-        let setup = digest((&identity, &script.name, &script.settings.study, sorted))?;
-        let fingerprint = digest((&setup, files, &machine.version))?;
+        let (setup, fingerprint) = if let Some(job) = python {
+            let setup = digest((&identity, &script.name, job, sorted))?;
+            let fingerprint = digest((&setup, files))?;
+            (setup, fingerprint)
+        } else {
+            let setup = digest((&identity, &script.name, &script.settings.study, sorted))?;
+            let fingerprint = digest((&setup, files, &machine.version))?;
+            (setup, fingerprint)
+        };
         let params = serde_json::to_string(
             &item.params.into_iter().map(|(k, v)| (k, v.into())).collect::<serde_json::Map<_, _>>(),
         )?;
@@ -312,6 +353,7 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
         fs::create_dir(&stage)?;
         for (name, _) in &script.classes {
             let path = stage.join(name);
+            let compiler = compiler.as_ref().ok_or("Missing COMSOL compiler.")?;
             fs::copy(compiler.folder.path().join(index.to_string()).join(name), &path)?;
             File::options().write(true).open(path)?.sync_all()?;
         }

@@ -42,6 +42,7 @@ the root is an array. A [report](#responses-and-exit-codes) puts its payload und
 | [History and import](#timeline) | `comsolq timeline --json` or `timeline import` | `runs[]`, `total` or `message` |
 | [Slot diagram](#timeline-slots) | `comsolq timeline --slots --json` | `schedule.lanes[]`, `active`, `rows`, `finished` |
 | [Computers and helpers](#machine) | `comsolq machine --json` | `machines[]` |
+| [Python environments](#python-environments) | `comsolq python --json` | `pythonVersion`, `pythonEnvironments` |
 | [RAM and pressure](#recording) | `comsolq recording --json` | `current`, `memoryHistory` |
 | [Local installation](#engine) | `engine log`, `start`, `stop`, `restart`, `install`, `uninstall` | `home`, `lines` or `message` |
 | [Discover commands](#help-and-version) | `comsolq help --json`, `comsolq --version` | `help` or plain text |
@@ -448,6 +449,7 @@ exceed 60. Use `list --ended` or `timeline` for history and `progress` for total
 | Field | Type | Meaning |
 |---|---|---|
 | `id`, `batch` | string, string? | Run ID and parent submission ID. A single run has `batch: null`. |
+| `runtime` | string | `python` or `comsol`. Replayed entries from an older engine can omit this field. |
 | `experiment` | object, optional | [Experiment and display numbers](#experiment-numbers) shared across computers. |
 | `name`, `project` | strings | Run title and displayed project name. |
 | `state` | string | `waiting`, `running`, `stopping`, `done`, `failed` or `stopped`. The last three are terminal. |
@@ -470,7 +472,7 @@ other computers. An offline computer has no capacity readings.
 | Hold field | Meaning |
 |---|---|
 | `machine`, `gpu` | Computer ID and whether this option uses the GPU. A computer-wide reason appears once. |
-| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed`, `experimentBusy` or `noRoom`. A helper reason includes its `state`. `experimentBusy` means the same experiment is already booked on that computer. |
+| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `python`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed`, `experimentBusy` or `noRoom`. A helper reason includes its `state`. A Python reason includes `detail` about the environment. `experimentBusy` means the same experiment is already booked on that computer. |
 | `required`, `available` | When known, counts for cores and GPU slots, otherwise GB. `pressure` compares the free RAM reserve to free RAM. `commit` measures memory Windows can reserve. Watch readings are from the last status event. |
 | `limit` | For `coreLimit` and `memoryLimit`, the maximum cores or GB allowed even when idle. `available` still gives current room. |
 | `blockingJob` | Optional ID of the run holding the GPU. |
@@ -523,6 +525,7 @@ Here is one `data.jobs[]` item from `list --ended`.
 |---|---|
 | `id`, `name`, `project`, `file`, `agent`, `state`, `priority` | Run identity, input, sender and status as in [job fields](#job-fields). |
 | `params` | Object of original parameter names and values. |
+| `runtime`, `python` | `runtime` is `comsol` or `python`. Python jobs include a `python` object with `environment` (name), `requires`, `inputs` and `outputs` (arrays of strings). Read a caller's seed ID from `params.seed_id` if supplied. |
 | `machine`, `start`, `endedAt`, `cores`, `memory`, `peakMemory` | Machine ID, times, cores, booked and peak RAM in GB. Unavailable values are `null`. |
 | `error`, `detail`, `note` | Failure title, failure detail or phase, and caller's stop note. Each can be `null`. |
 | All `show` calls | Add `stage` (phase string), `percent` and `step` with nullable `done` and `total`. This step object has no `word`. |
@@ -682,7 +685,7 @@ Submitting or rerunning can start real work. Use `--dry-run` to inspect the prop
 
 Use regular files on local storage. Avoid hard links, symbolic links and directory junctions.
 Keep source files stable until the CLI replies. For `submit` and file-based `measure`, the local
-engine or helper copies all inputs, including `//RUN in` files and any `--runs` table, before
+engine or helper copies all inputs, including declared modules and any `--runs` table, before
 queueing a check or transfer. Later edits do not change the queued copy. A full queue returns
 `Too many pending checks or transfers. Try again shortly.` Retry that refusal after a delay.
 If the connection drops without a reply, check existing jobs before resubmitting. Disconnecting
@@ -693,12 +696,16 @@ comsolq submit TipSweep.java "length=60[mm]" --machine win --dry-run --json
 comsolq submit TipSweep.java --project fan-noise --name "Tip sweep" --each "length=60[mm],70[mm]" --machine win --json
 comsolq submit plate.mph --study std1 --runs plan.csv --tell each --dry-run --json
 comsolq submit A.java B.java --cores 4 --memory 8 --gpu off --dry-run --json
+comsolq submit solve.py seed_id=S001 --output result.json --request-id fan-S001 --dry-run --json
 comsolq again J142.4 --machine win --priority medium --dry-run --json
 ```
 
 | Argument | Meaning |
 |---|---|
-| One or more `.java` or `.mph` files | Inputs are checked and copied at submission. Multiple files or parameter combinations form a batch of up to 10,000 runs. Parameters must work for every file. |
+| One or more `.java` or `.mph` files, or [Python scripts](python.md) in a separate submission | Inputs are checked and copied at submission. Multiple files or parameter combinations form a batch of up to 10,000 runs. Parameters must work for every file. |
+| `--python NAME`, `--requires numpy,scipy` | Choose a [registered environment](#python-environments) and require installed distributions by name. |
+| `--input FILE`, `--output PATTERN` | Repeat each option as needed. Include Python modules and data beside the script. Declare at least one output here or in the script. |
+| `--request-id KEY` | Give this submission a stable key in the originating project. Reuse it only for an identical retry. |
 | `name=value` | Fixed parameter, one argument per pair. Quote values containing brackets in the shell. |
 | `--each name=a,b` | Repeat for a Cartesian product. The last parameter varies fastest within each CSV row, file by file. |
 | `--runs CSV` | Parameter names in the first row and one set of values per following row. |
@@ -724,6 +731,7 @@ comsolq again J142.4 --machine win --priority medium --dry-run --json
 | `id` | For new work, save the submission ID for `show`, `wait`, `progress --batch` and `fetch`. For all-duplicate input it can be a matching run ID, a whole batch ID or `null`. |
 | `jobs` | Newly submitted run ID strings, or proposed IDs in a preview. Preview IDs are not reserved. |
 | `duplicates` | Existing run IDs that matched. A partial duplicate submits only new work. Track existing IDs separately. |
+| `requestId` | Echo of a supplied request key. Store it alongside the entire reply, including duplicate IDs. |
 | `project`, `name`, `dryRun` | Display project, title and preview flag. These can be absent for an entirely duplicate request. |
 | `plan` | Optional preview of the waiting queue, using [list job objects](#job-fields). It can include other jobs. |
 
@@ -732,6 +740,14 @@ two separate submissions can give `{"id":null,"jobs":[],"duplicates":["J141","J1
 A single matching member can give `"id":"J142.4"`. Use `wait J142.4` for that run or
 `progress --batch J142` for its whole batch. Avoid resubmitting a timed-out request with
 `--again` before checking the queue.
+
+**Lost reply.** Persist the key and inputs before sending `submit`. Use 1 to 128 bytes without
+whitespace or control characters. Keys are scoped to the originating project root. Include a
+client or experiment prefix if several producers use the same checkout. A preview consumes no
+key. Repeat the original submission from that root, including the same files, parameters, options
+and `--again` flag if used. A matching key and request return the stored reply. A conflicting
+request is refused. Read `show` for current state because a saved reply describes the original
+submission. A new key still goes through ordinary duplicate checks.
 
 `again JOB ...` creates new work from the original inputs and parameters. It stops a running
 selection first and starts the replacement from the beginning. Store the **new** IDs. Keep
@@ -778,7 +794,7 @@ once. Without a time limit it can keep waiting even in a session with no active 
 | Field in `data` | Meaning |
 |---|---|
 | `pending` | True when the command would keep waiting for news. False can also mean an intermediate message, warning or question. Inspect `code`. |
-| `jobs[]` | Selected runs. `id`, `state`, nullable `start` and `endedAt`, nullable `error` and `note`, `paused`, nullable pause reason `why` and original `params` object. |
+| `jobs[]` | Selected runs. `id`, `runtime`, `state`, nullable `start` and `endedAt`, nullable `error` and `note`, `paused`, nullable pause reason `why` and original `params` object. |
 | `jobs[].files`, `jobs[].warnings` | Number of ready result files and array of warning titles for the run. |
 | `messages[]` | Notifications delivered with this result. `inbox` returns a report containing only this array inside `data`. |
 
@@ -852,7 +868,7 @@ comsolq undo 812 --dry-run --json
 | `move JOB ...` | Keep selected waiting jobs together. Supply exactly one of `--first`, `--last`, `--before JOB`, `--after JOB`. Optional `--machine` and `--priority`. Priority must fit the new neighbors. |
 | `pause JOB ...`, `resume JOB ...` | Hold waiting jobs or release them. A running solve continues. |
 | `pause`, `resume` | Owner control for starting new jobs across the queue. Existing solves continue. |
-| `stop JOB ...` or `stop --mine` | Remove waiting jobs or request stops while preserving partial work where possible. `--mine` includes other sessions at this project root. |
+| `stop JOB ...` or `stop --mine` | Remove waiting jobs, request a COMSOL stop or terminate Python. Python has no automatic checkpoint. `--mine` includes other sessions at this project root. |
 | Stop options | `--waiting-only` refuses if the selection is no longer entirely waiting. `--kill` requests immediate termination without preserving partial work. `--note TEXT` explains the stop to the submitter. |
 | `undo NUMBER` | Reverse the change with that `undo` number if still possible. Queue edits can become irreversible when jobs start. A clean can be restored as a whole for ten minutes. |
 
@@ -1094,6 +1110,29 @@ by the desktop. `tickAll` is the selection checkbox. `bulk` carries `text` and `
 These optional controls can be `null`. For the full display types see the
 [queue view](../../backend/pages/src/queue/mod.rs), [slot layout](../../backend/pages/src/queue/schedule.rs)
 and [row controls](../../backend/pages/src/shared/job.rs).
+
+## Python environments
+
+`comsolq python --json` returns a top-level object. This example shows one computer.
+
+```json
+{
+  "pythonVersion": 1,
+  "pythonEnvironments": {
+    "win": [
+      {"name": "science", "version": "3.12.8", "platform": "win-amd64",
+       "packages": {"numpy": "2.2.0", "scikit-image": "0.25.0"}}
+    ]
+  }
+}
+```
+
+`pythonVersion` identifies this API. Each machine ID maps to its last reported array.
+Check machine connectivity separately. Check `error` first on each entry. When present,
+it explains a failed probe. Otherwise `version` is the interpreter version, `platform`
+is Python's platform tag and `packages` maps normalized distribution names to installed
+versions. An empty list can mean discovery is pending or disabled. This command returns
+no interpreter paths as configuration choices. See [environment setup](python.md#environment-setup).
 
 ## Machine
 

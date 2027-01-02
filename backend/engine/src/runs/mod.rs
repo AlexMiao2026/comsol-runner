@@ -1,6 +1,7 @@
 pub mod command;
 pub mod logs;
 pub mod outputs;
+pub mod python;
 pub mod transfer;
 pub mod worker;
 

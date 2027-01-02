@@ -129,13 +129,16 @@
       send(Object.assign({ action: "stop", jobs: list, keep }, note.value.trim() ? { note: note.value.trim() } : {}));
     };
     const [first] = running;
+    const canKeep = running.every(job => !job.python);
     const waiting = jobs.length - running.length;
     dialog.replaceChildren(
       el("h2", { id: "stop-title" }, jobs.length === 1 ? `Stop ${first.name}?` : `Stop ${plural(jobs.length, "run")}?`),
       el("p", null, running.length === 1 ? `${first.id} has run for ${span(panel.state.now - first.start)} and is at ${first.percent}%.` : `${running.length} of them run now.`,
         waiting ? ` ${waiting} ${waiting === 1 ? "waits and leaves" : "wait and leave"} the queue.` : ""),
       el("label", null, `Tell ${[...new Set(jobs.map((j) => j.agent))].join(" and ")} why`, note),
-      el("div", { class: "buttons" }, button("Cancel", "", () => dialog.close()), button("Stop, keep nothing", "danger", () => stop(false)), button("Stop, keep the solved steps", "danger solid", () => stop(true))));
+      el("div", { class: "buttons" }, button("Cancel", "", () => dialog.close()),
+        button(canKeep ? "Stop, keep nothing" : "Stop", "danger", () => stop(false)),
+        canKeep ? button("Stop, keep the solved steps", "danger solid", () => stop(true)) : ""));
     dialog.showModal();
   }
 

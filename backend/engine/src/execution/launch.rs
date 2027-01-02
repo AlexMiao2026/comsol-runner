@@ -156,6 +156,7 @@ fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
     };
     let id: String = row.get("id")?;
     let machine: String = row.get("machine_id")?;
+    let python = row.get::<_, Option<String>>("python")?.as_deref().map(serde_json::from_str).transpose()?;
     let spec = Spec {
         display_id: crate::experiments::read(db, &id, Some(&machine))?.map(|e| e.display_id),
         id,
@@ -174,15 +175,16 @@ fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
         gpu: row.get("gpu")?,
         gpu_able: row.get("gpu_able")?,
         java_io: row.get("java_io")?,
-        keep_model: row.get("keep_model")?,
+        keep_model: python.is_none() && row.get("keep_model")?,
+        python,
         resume: resume.then_some(identity),
     };
     let stop = (row.get::<_, String>("state")? == "stopping").then_some(row.get("force_stop")?);
     Ok(Run {
         attempt,
+        monitor: Monitor::load(db, row, attempt, spec.python.is_some())?,
         spec,
         stop,
         heard: u64::try_from(row.get::<_, i64>("heard")?)?,
-        monitor: Monitor::load(db, row, attempt)?,
     })
 }

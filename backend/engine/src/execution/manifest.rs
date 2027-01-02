@@ -58,7 +58,7 @@ pub fn next(db: &Connection) -> Result<Option<Snapshot>> {
         "SELECT k.name,k.value,s.folder,
            json_object('id','J'||s.id,'name',s.name,'project',s.project,'submittedAt',s.submitted_at,
            'jobs',json((SELECT json_group_array(json_object(
-                'id',j.id,'script',j.script,'params',json(j.params),'study',j.study,'kind',j.kind,
+                'id',j.id,'script',j.script,'params',json(j.params),'study',j.study,'kind',j.kind,'python',json(j.python),
                 'fingerprint',j.fingerprint,'state',j.state,'endedAt',j.ended_at,'error',j.error_title,
                 'attempts',json((SELECT json_group_array(json_object(
                     'number',a.number,'machine',a.machine_id,'cores',a.cores,'gpu',a.gpu,

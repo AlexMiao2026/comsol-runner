@@ -33,7 +33,8 @@ pub(super) fn snapshot(spec: &Spec, end: &End) -> io::Result<()> {
         writeln!(runner, "{} attempt {} with {} cores.", spec.id, spec.number, spec.cores)?;
     }
     if let Some(code) = end.exit {
-        writeln!(runner, "COMSOL exit code: {code}.")?;
+        let program = if spec.python.is_some() { "Python" } else { "COMSOL" };
+        writeln!(runner, "{program} exit code: {code}.")?;
     }
     files.insert(RUNNER.into(), identity(runner.as_file())?);
     runner.persist_noclobber(spec.work.join(RUNNER))?;

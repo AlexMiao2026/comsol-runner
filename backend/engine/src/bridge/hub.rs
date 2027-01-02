@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod tests;
 
-use super::{COMMAND, Helper, Pin, Sample, TIMEOUT, lifecycle, registered, transport};
-use crate::settings::{self, probe::Description};
+use super::{COMMAND, Helper, Pin, Report, Sample, TIMEOUT, lifecycle, registered, transport};
+use crate::settings::{self, probe::Description, python::Environments};
 use crate::shared::doors::Order;
 use crate::shared::history;
 use crate::shared::{Result, now, seconds};
@@ -35,6 +35,7 @@ struct Slot {
     stop: Sender<()>,
     link: Link,
     last: Option<(i64, Sample)>,
+    python: Option<Environments>,
     connecting: bool,
 }
 
@@ -52,8 +53,8 @@ pub struct Update {
 }
 
 enum Event {
-    Up(Peer, Box<Description>, Sample, Sender<()>),
-    Usage(Sample),
+    Up(Peer, Box<Description>, Report, Sender<()>),
+    Usage(Report),
     Down(String),
     Shutdown(std::result::Result<HelperState, String>),
 }
@@ -131,8 +132,10 @@ impl<T: Send + 'static> Hub<T> {
             let supervisor =
                 Supervisor { target: target.clone(), orders: self.orders.clone(), allowed: allowed.clone(), cancel };
             thread::Builder::new().spawn(move || supervisor.run(connecting))?;
-            self.slots
-                .insert(machine.id.clone(), Slot { target, link: link.clone(), stop, allowed, last: None, connecting });
+            self.slots.insert(
+                machine.id.clone(),
+                Slot { target, link: link.clone(), stop, allowed, last: None, python: None, connecting },
+            );
             current.insert(machine.id.clone(), link);
         }
         self.slots.retain(|id, _| current.contains_key(id));
@@ -174,26 +177,31 @@ impl<T: Send + 'static> Hub<T> {
             return Ok(false);
         };
         match update.event {
-            Event::Up(peer, info, sample, accepted) => {
+            Event::Up(peer, info, report, accepted) => {
                 if peer.alive() {
                     settings::connected(db, id, *info)?;
                     if slot.connecting || lifecycle::state(db, id)? == Some(HelperState::Failed) {
                         lifecycle::save(db, id, None)?;
                         slot.connecting = false;
                     }
-                    slot.last = Some((now(), sample));
+                    slot.last = Some((now(), report.sample));
+                    slot.python = report.python_environments.map(Arc::new);
                     slot.link.set(Some(peer));
                     let _ = accepted.send(());
                     return Ok(true);
                 }
             }
-            Event::Usage(sample) => {
+            Event::Usage(report) => {
                 if slot.link.peer().is_some() {
-                    slot.last = Some((now(), sample));
+                    slot.last = Some((now(), report.sample));
+                    if let Some(list) = report.python_environments {
+                        slot.python = Some(Arc::new(list));
+                    }
                 }
             }
             Event::Down(reason) => {
                 slot.link.set(None);
+                slot.python = None;
                 if let Some((last, _)) = slot.last {
                     db.execute("UPDATE machine SET seen_at=? WHERE id=?", rusqlite::params![last, id])?;
                 }
@@ -222,6 +230,12 @@ impl<T: Send + 'static> Hub<T> {
             }
         }
         Ok(false)
+    }
+
+    pub fn python_environments(&self, id: &str) -> Option<Environments> {
+        let slot = self.slots.get(id)?;
+        slot.link.peer()?;
+        slot.python.clone()
     }
 
     pub fn samples(&self, machines: &mut [Machine]) -> HashMap<String, Sample> {
@@ -328,7 +342,7 @@ impl<T: Send + 'static> Supervisor<T> {
         }
         while self.wait(1) {
             let sample = peer.call("helper.sample", Value::Null, TIMEOUT)?;
-            self.send(Event::Usage(Sample::read(sample)?))?;
+            self.send(Event::Usage(Report::read(sample)?))?;
         }
         Ok(())
     }
@@ -336,7 +350,7 @@ impl<T: Send + 'static> Supervisor<T> {
     fn attach(&self, peer: &Peer, helper: Helper) -> Result<()> {
         let sample = peer.call("helper.attach", json!(helper.pin), TIMEOUT)?;
         let (accepted, ready) = mpsc::channel();
-        self.send(Event::Up(peer.clone(), Box::new(helper.info), Sample::read(sample)?, accepted))?;
+        self.send(Event::Up(peer.clone(), Box::new(helper.info), Report::read(sample)?, accepted))?;
         ready.recv_timeout(TIMEOUT).map_err(|_| "Could not register the helper.")?;
         Ok(())
     }

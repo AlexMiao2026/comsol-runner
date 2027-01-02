@@ -108,32 +108,34 @@ fn progress_at(
     percent: Option<u8>,
     time: i64,
 ) -> Result<Change> {
-    let (prior, start, gpu, frozen): (u32, i64, bool, f64) =
-        tx.query_row("SELECT steps_done,started_at,gpu,frozen_s FROM attempt WHERE id=?", [attempt], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-    let alert = Checks { attempt, job: id }.log(tx, p, gpu)?;
+    let (prior, start, gpu, frozen, python): (u32, i64, bool, f64, bool) = tx.query_row(
+        "SELECT a.steps_done,a.started_at,a.gpu,a.frozen_s,j.python IS NOT NULL
+         FROM attempt a JOIN job j ON j.id=a.job_id WHERE a.id=?",
+        [attempt],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
+    let alert = !python && Checks { attempt, job: id }.log(tx, p, gpu)?;
     let peak = i64::try_from(p.peak_memory_mb)?;
     let reserved = i64::try_from(p.peak_reserved_mb)?;
     let first = reserved.max(peak);
-    let first = (p.first_solve_over && first > 0).then_some(first);
+    let first = (!python && p.first_solve_over && first > 0).then_some(first);
     tx.execute(
         "UPDATE attempt SET steps_done=max(steps_done,?1),steps_total=coalesce(?2,steps_total),
          percent=CASE WHEN ?3 IS NULL THEN percent ELSE max(coalesce(percent,0),?3) END,
          peak_memory_mb=nullif(max(coalesce(peak_memory_mb,0),?4),0),
          peak_reserved_mb=nullif(max(coalesce(peak_reserved_mb,0),?5),0),
-         first_solve_mb=coalesce(first_solve_mb,?6),used_cudss=max(coalesce(used_cudss,0),?7)
+         first_solve_mb=coalesce(first_solve_mb,?6),used_cudss=CASE WHEN ?7 IS NOT NULL THEN max(coalesce(used_cudss,0),?7) END
          WHERE id=?8",
-        params![p.done, p.total, percent, peak, reserved, first, p.used_cudss, attempt],
+        params![p.done, p.total, percent, peak, reserved, first, (!python).then_some(p.used_cudss), attempt],
     )?;
-    if p.elements.is_some() || p.unknowns.is_some() {
+    if !python && (p.elements.is_some() || p.unknowns.is_some()) {
         tx.execute(
             "UPDATE job SET elements=coalesce(?1,elements),unknowns=nullif(max(coalesce(unknowns,0),coalesce(?2,0)),0)
              WHERE id=?3 AND ((?1 IS NOT NULL AND elements IS NOT ?1) OR ?2>coalesce(unknowns,0))",
             params![p.elements.map(i64::try_from).transpose()?, p.unknowns.map(i64::try_from).transpose()?, id],
         )?;
     }
-    if p.done > prior {
+    if !python && p.done > prior {
         // Several steps can arrive together, especially on recovery. Only the last boundary was observed.
         let previous: f64 =
             tx.query_row("SELECT coalesce(sum(seconds),0.) FROM step WHERE attempt_id=?", [attempt], |r| r.get(0))?;
@@ -156,16 +158,16 @@ fn progress_at(
 }
 
 fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time: i64) -> Result<()> {
-    let (submission, start): (i64, i64) = tx.query_row(
-        "SELECT j.submission_id,a.started_at FROM job j JOIN attempt a ON j.id=a.job_id WHERE a.id=?",
+    let (submission, start, python): (i64, i64, bool) = tx.query_row(
+        "SELECT j.submission_id,a.started_at,j.python IS NOT NULL FROM job j JOIN attempt a ON j.id=a.job_id WHERE a.id=?",
         [attempt],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let time = time.max(start);
-    let (state, error, memory, requeue) = match retry::outcome(tx, attempt, end)? {
+    let (state, error, memory, requeue) = match retry::outcome(tx, attempt, end, python)? {
         Outcome::Done => ("done", None, None, None),
         Outcome::Failed(error) => ("failed", Some(error), None, None),
-        Outcome::Memory(failure) => ("failed", Some(failure.message()), Some(failure), None),
+        Outcome::Memory(failure) => ("failed", Some(failure.message_for(python)), Some(failure), None),
         Outcome::Stopped => ("stopped", None, None, None),
         Outcome::Retry(reason) => ("waiting", None, None, Some(reason)),
         Outcome::Interrupted => ("waiting", None, None, Some("restart")),
@@ -200,7 +202,7 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
     if let Some(reason) = requeue {
         return record(tx, id, "requeued", &format!("{id} waits again because of {reason}."));
     }
-    if state == "failed" {
+    if state == "failed" && !python {
         retry::machine_failure(tx, attempt, id)?;
     }
     let message = match error {

@@ -26,6 +26,8 @@ impl Pulse {
     pub fn between(old: &State, new: &State) -> Option<Self> {
         if old.paused != new.paused
             || old.experiment_version != new.experiment_version
+            || old.python_version != new.python_version
+            || old.python_environments != new.python_environments
             || old.project_codes != new.project_codes
             || old.machine_codes != new.machine_codes
             || old.projects != new.projects
@@ -88,7 +90,7 @@ impl Pulse {
 fn a_registration_or_protocol_upgrade_restarts_the_snapshot() {
     let old = State::default();
     let legacy = serde_json::to_value(&old).unwrap();
-    for key in ["experimentVersion", "projectCodes", "machineCodes"] {
+    for key in ["experimentVersion", "pythonVersion", "pythonEnvironments", "projectCodes", "machineCodes"] {
         assert!(legacy.get(key).is_none());
     }
     let mut new: State = serde_json::from_value(legacy).unwrap();
@@ -98,6 +100,23 @@ fn a_registration_or_protocol_upgrade_restarts_the_snapshot() {
     new.project_codes.insert("FN".into(), "fan-noise".into());
     assert!(Pulse::between(&old, &new).is_none());
     new.project_codes.clear();
+    new.python_version = 1;
+    assert!(Pulse::between(&old, &new).is_none());
+    new.python_version = 0;
+    new.python_environments.insert(
+        "win".into(),
+        vec![crate::python::PythonEnvironment {
+            name: "default".into(),
+            version: "3.13".into(),
+            platform: "win32".into(),
+            ..Default::default()
+        }],
+    );
+    assert!(Pulse::between(&old, &new).is_none());
+    let wire = serde_json::to_value(&new).unwrap();
+    assert_eq!(wire["pythonEnvironments"]["win"][0]["version"], "3.13");
+    assert_eq!(serde_json::from_value::<State>(wire).unwrap(), new);
+    new.python_environments.clear();
     new.experiment_version = 1;
     assert!(Pulse::between(&old, &new).is_none());
 }

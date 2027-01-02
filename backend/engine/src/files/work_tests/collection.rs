@@ -59,6 +59,26 @@ fn numbered_fetch_stages_the_sidecar_before_publishing_any_outputs() {
 }
 
 #[test]
+fn a_finished_python_member_can_be_fetched_before_its_batch_ends() -> Result<()> {
+    let mut c = Case::new();
+    c.db.execute(
+        "UPDATE job SET script='force.py',python='{}',params=json_object('seed_id','00'||run) WHERE submission_id=2",
+        [],
+    )?;
+    let report = c.run(c.fetch("J2.1", false))?;
+    assert_eq!(report.code, 0);
+    let out = c.root.join("out");
+    assert_eq!(fs::read_to_string(out.join("J2.1/force.csv"))?, "J2.1");
+    assert!(!out.join("J2.2").exists());
+    assert_eq!(c.count("SELECT count(fetched_at) FROM file"), 1);
+    let rows = csv::Reader::from_path(out.join("runs.csv"))?.records().collect::<csv::Result<Vec<_>>>()?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((&rows[0][0], &rows[0][1], &rows[0][2]), ("J2.1", "force.py", "done"));
+    assert_eq!(rows[0].get(4), Some(r#"{"seed_id":"001"}"#));
+    Ok(())
+}
+
+#[test]
 fn partial_collection_changes_the_folder_even_when_other_results_are_unfetched() {
     let mut c = Case::new();
     let batch = |c: &Case| super::read(&c.db).unwrap().into_iter().find(|f| f.id == "J2").unwrap();

@@ -63,7 +63,7 @@ impl Sizing {
          JOIN job_input i ON i.job_id=j.id
          JOIN submission_source s ON s.submission_id=j.submission_id
          WHERE j.latest=1 AND j.state='waiting' AND j.paused_by IS NULL
-           AND j.kind<>'images' AND j.unknowns IS NULL
+           AND j.python IS NULL AND j.kind<>'images' AND j.unknowns IS NULL
            AND NOT EXISTS(SELECT 1 FROM mesh WHERE fingerprint=j.fingerprint)
            AND NOT EXISTS(SELECT 1 FROM job same WHERE same.fingerprint=j.fingerprint
                          AND same.state IN ('running','stopping','done'))
@@ -288,4 +288,29 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+#[test]
+fn python_loads_its_booking_and_history_without_a_mesh_probe() -> Result<()> {
+    let db = crate::shared::example::database();
+    db.execute_batch(
+        r#"INSERT INTO submission_source VALUES (2, 'snap-clip');
+           INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','sample.py',0,'[]');
+           UPDATE job SET kind='sweep',gpu_able=0 WHERE submission_id=2;
+           UPDATE job SET script='sample.py',python='{"environment":"science"}' WHERE id='J2.3';
+           UPDATE job SET setup='s4' WHERE id='J2.1';
+           UPDATE attempt SET peak_memory_mb=8192, frozen_s=5 WHERE id=2;"#,
+    )?;
+    let mut sizing = Sizing::default();
+    sizing.reload(&db)?;
+    assert!(sizing.candidates.is_empty());
+    let inputs = planning::inputs(&db)?;
+    let demand = &inputs.jobs["J2.3"];
+    assert_eq!(demand.python.as_ref().unwrap().environment, "science");
+    assert_eq!((demand.cpu.gb, demand.cpu.seconds), (1, None));
+    db.execute("UPDATE job SET script='sample.py',python='{}' WHERE id='J2.1'", [])?;
+    let inputs = planning::inputs(&db)?;
+    let estimate = &inputs.jobs["J2.3"].cpu;
+    assert_eq!((estimate.gb, estimate.seconds), (11, Some(50.)));
+    Ok(())
 }

@@ -13,9 +13,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn signature(db: &Connection, job: &str) -> Result<String> {
-    let (batch, script, study, params, mixed) = db.query_row(
+    let (batch, script, study, params, mixed, python) = db.query_row(
         "SELECT submission_id,script,study,params,
-            EXISTS(SELECT 1 FROM job k WHERE k.submission_id=j.submission_id AND k.script<>j.script)
+            EXISTS(SELECT 1 FROM job k WHERE k.submission_id=j.submission_id AND k.script<>j.script), j.python
          FROM job j WHERE id=?",
         [job],
         |row| {
@@ -25,6 +25,7 @@ fn signature(db: &Connection, job: &str) -> Result<String> {
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, bool>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         },
     )?;
@@ -47,7 +48,8 @@ fn signature(db: &Connection, job: &str) -> Result<String> {
     }
     let saved: BTreeMap<String, String> = serde_json::from_str(&params)?;
     let values = saved.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    submission::input_signature(&script, study.as_deref(), &values, &files)
+    let python = python.as_deref().map(serde_json::from_str).transpose()?;
+    submission::input_signature(&script, study.as_deref(), &values, &files, python.as_ref())
 }
 
 pub fn link(db: &mut Connection, by: history::By, job: &str, number: &str, ctx: &Context) -> Result<Report> {

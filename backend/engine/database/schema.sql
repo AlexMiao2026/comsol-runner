@@ -46,13 +46,13 @@ CREATE TABLE submission (
 
 CREATE INDEX submission_project ON submission (project);
 
--- One COMSOL run in the queue: what was asked for, and how it ended.
+-- One run in the queue: what was asked for, and how it ended.
 CREATE TABLE job (
   id              TEXT PRIMARY KEY,                     -- 'J141', or 'J142.4' for run 4 of a batch
   submission_id   INTEGER NOT NULL REFERENCES submission ON DELETE CASCADE,
   run             INTEGER NOT NULL CHECK (run >= 0),    -- 0 for a single job
   name            TEXT NOT NULL,
-  script          TEXT NOT NULL,                        -- RingSweep.java, or plate.mph; the runs of a batch can have different ones
+  script          TEXT NOT NULL,                        -- RingSweep.java, plate.mph or sweep.py
   study           TEXT,                                 -- of a model file, the study to solve; NULL for a script
   kind            TEXT NOT NULL CHECK (kind IN ('sweep', 'eigen', 'load', 'images')),
   gpu_able        INTEGER NOT NULL CHECK (gpu_able IN (0, 1)),
@@ -265,7 +265,7 @@ CREATE INDEX file_by_job ON file (job_id, category, state) WHERE job_id IS NOT N
 -- Only a job with these checked inputs can start.
 CREATE TABLE job_input (
   job_id        TEXT PRIMARY KEY REFERENCES job ON DELETE CASCADE,
-  class         TEXT NOT NULL,                         -- name of the compiled script
+  class         TEXT NOT NULL,                         -- compiled class or Python script name
   java_io       INTEGER NOT NULL CHECK (java_io IN (0, 1)),
   patterns      TEXT NOT NULL CHECK (json_valid(patterns)),  -- expected output files
   min_memory_mb INTEGER CHECK (min_memory_mb > 0),
@@ -507,3 +507,19 @@ CREATE VIEW current_experiment AS
     AND (a.ended_at IS NULL OR (j.ended_at IS NOT NULL AND a.cutoff_id IS NULL));
 
 PRAGMA user_version = 9;
+
+-- Upgrade from version 9
+ALTER TABLE job ADD COLUMN python TEXT CHECK (
+  python IS NULL OR (json_valid(python) AND json_type(python)='object')
+); -- checked environment, packages, inputs and outputs. NULL for COMSOL.
+
+-- An accepted request can refer entirely to existing work, even across several submissions.
+CREATE TABLE submission_receipt (
+  root        TEXT NOT NULL,                           -- same ownership boundary as submission_source
+  request_id  TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 128),
+  signature   TEXT NOT NULL CHECK (length(signature)=64),
+  report      TEXT NOT NULL CHECK (json_valid(report) AND json_type(report)='object'),
+  PRIMARY KEY (root, request_id)
+) STRICT, WITHOUT ROWID;
+
+PRAGMA user_version = 10;

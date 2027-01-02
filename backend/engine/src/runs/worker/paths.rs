@@ -1,6 +1,7 @@
 //! Treat every entry written by the run as untrusted, including the logs.
 use super::Spec;
 use crate::runs::command::{BATCH_LOG, SAVED_MODEL, SCRIPT_LOG, STATUS};
+use crate::runs::transfer;
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io;
@@ -211,7 +212,46 @@ impl Spec {
         Ok(())
     }
 
+    /// A helper and a local worker must stage exactly the same flat set. Never
+    /// discover extra modules or compiled files by scanning a Python job folder.
+    pub(super) fn python_inputs(&self) -> io::Result<Option<BTreeSet<String>>> {
+        if self.python.is_some() != comsolq_shared::python::is_script(&self.script) {
+            return Err(io::Error::other("The script and its runtime do not match."));
+        }
+        let Some(job) = &self.python else { return Ok(None) };
+        job.validate().map_err(io::Error::other)?;
+        if self.class != self.script
+            || self.patterns != job.outputs
+            || self.kind != "sweep"
+            || self.study.is_some()
+            || self.java_io
+            || self.gpu
+            || self.gpu_able
+            || self.keep_model
+        {
+            return Err(io::Error::other("Check the Python script, declared results and run settings."));
+        }
+        let names = std::iter::once(&self.script).chain(&job.inputs);
+        transfer::names(names.clone().map(String::as_str)).map_err(io::Error::other)?;
+        for name in names.clone() {
+            leaf(name)?;
+            if reserved(name) {
+                return Err(io::Error::other(format!("{name} is reserved by the runner.")));
+            }
+        }
+        Ok(Some(names.cloned().collect()))
+    }
+
     pub(super) fn inputs(&self) -> io::Result<BTreeSet<String>> {
+        if let Some(names) = self.python_inputs()? {
+            if self.resume.is_none() {
+                let original = self.folder.join("original");
+                for name in &names {
+                    transfer::copy_stable(&original.join(name), &self.work.join(name))?;
+                }
+            }
+            return Ok(names);
+        }
         inputs(
             &self.folder.join("original"),
             &self.category("other"),

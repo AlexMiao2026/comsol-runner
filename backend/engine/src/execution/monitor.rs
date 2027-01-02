@@ -12,6 +12,7 @@ pub(super) struct Monitor {
     pub id: String,
     pub machine: String,
     pub remote: bool,
+    pub python: bool,
     pub unconfirmed: Option<String>,
     pub retry_at: Option<Instant>,
     pub retry_delay: Duration,
@@ -44,11 +45,12 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
-    pub fn load(db: &Connection, row: &Row, attempt: i64) -> Result<Self> {
+    pub fn load(db: &Connection, row: &Row, attempt: i64, python: bool) -> Result<Self> {
         let mut monitor = Self {
             id: row.get("id")?,
             machine: row.get("machine_id")?,
             remote: row.get("remote")?,
+            python,
             gpu_before: row.get::<_, Option<u32>>("gpu_before_mb")?.map(u64::from),
             first_over: row.get::<_, Option<i64>>("first_solve_mb")?.is_some(),
             collecting: matches!(row.get::<_, String>("stage")?.as_str(), "collect" | "check"),
@@ -64,10 +66,17 @@ impl Monitor {
             unknowns: row.get::<_, Option<i64>>("unknowns")?.unwrap_or(0) as u64,
             ..Self::default()
         };
-        monitor.previous_steps =
-            db.query_row("SELECT coalesce(sum(seconds),0.) FROM step WHERE attempt_id=?", [attempt], |r| r.get(0))?;
-        monitor.usual = monitor.usual_step(db, attempt)?;
+        if !python {
+            monitor.previous_steps =
+                db.query_row("SELECT coalesce(sum(seconds),0.) FROM step WHERE attempt_id=?", [attempt], |r| r.get(0))?;
+            monitor.usual = monitor.usual_step(db, attempt)?;
+        }
         Ok(monitor)
+    }
+
+    /// Python has no first solve. Share spare memory from the first reading.
+    pub fn share_memory(&self) -> bool {
+        self.python || self.first_over
     }
 
     pub fn gpu(&self, current: Option<u64>) -> Option<u64> {
@@ -100,6 +109,10 @@ impl Monitor {
         }
         self.peak_ram = self.peak_ram.max(p.peak_memory_mb);
         self.peak_commit = self.peak_commit.max(p.peak_reserved_mb);
+        self.collecting |= p.all_done || p.error.is_some();
+        if self.python {
+            return Ok(false);
+        }
         if let Some(size) = p.unknowns.filter(|u| *u > self.unknowns) {
             self.unknowns = size;
             self.first_over = false;
@@ -131,7 +144,6 @@ impl Monitor {
             self.done = p.done;
             self.usual = self.usual_step(db, attempt)?;
         }
-        self.collecting |= p.all_done || p.error.is_some();
         Ok(alert)
     }
 

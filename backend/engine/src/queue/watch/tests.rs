@@ -52,6 +52,31 @@ fn changes_are_scoped_at_the_time_of_the_event_and_survive_restart() -> Result<(
 }
 
 #[test]
+fn a_finished_python_member_is_replayed_while_another_is_waiting() -> Result<()> {
+    let mut db = example::database();
+    db.execute("UPDATE job SET script='force.py',python='{}' WHERE submission_id=2", [])?;
+    let queue = crate::queue::read(&db)?;
+    let mut state = State { jobs: queue.jobs, projects: queue.projects, ..State::default() };
+    let mut journal = Journal::default();
+    journal.record(&mut db, &state)?;
+    let cursor = journal.head.clone();
+    db.execute_batch(
+        "UPDATE attempt SET ended_at=99000 WHERE job_id='J2.2';
+         UPDATE job SET state='done',ended_at=99000 WHERE id='J2.2';",
+    )?;
+    state.jobs = crate::queue::read(&db)?.jobs;
+    journal.record(&mut db, &state)?;
+    let page = data(journal.read(&db, &state, None, Some(&cursor))?);
+    let jobs = page["events"][0]["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0]["id"], "J2.2");
+    assert_eq!(jobs[0]["runtime"], "python");
+    assert_eq!(jobs[0]["state"], "done");
+    assert_eq!(jobs[0]["percent"], 100);
+    Ok(())
+}
+
+#[test]
 fn pages_advance_strictly_and_an_expired_cursor_reports_a_gap() -> Result<()> {
     let mut db = database::for_test();
     let mut state = State::default();

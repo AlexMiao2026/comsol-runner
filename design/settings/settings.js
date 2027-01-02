@@ -1,4 +1,4 @@
-/* Settings: one card for each computer, with how it is reached and the most that COMSOL may use of it.
+/* Settings: one card for each computer, with how it is reached and the most that jobs may use of it.
  * Every bar shows the limit and what is in use now. A change counts at once and can be undone. */
 (function () {
   "use strict";
@@ -9,7 +9,7 @@
 
   // ------------------------------------------------------------------ parts of a card
 
-  /* A bar with a handle: the handle is the limit for COMSOL, the fill is what is in use. */
+  /* The handle marks the limit for jobs. The fill shows what is in use. */
   function gauge(name, unit, save) {
     const value = el("output");
     const use = el("small", { class: "in-use" });
@@ -33,12 +33,12 @@
       update({ total, limit, used, others }) {
         last = { total };
         range.max = total;
-        range.setAttribute("aria-label", `Most ${name.toLowerCase()} for COMSOL`);
+        range.setAttribute("aria-label", `Most ${name.toLowerCase()} for jobs`);
         node.style.setProperty("--total", total);
         node.style.setProperty("--used", Math.min(1, used / total));
         node.style.setProperty("--others", Math.min(1, others / total));
         node.classList.toggle("fine", total > 40);
-        redraw(use, [Math.round(used), Math.round(others)], () => ["In use:", el("i", { class: "key used" }), `COMSOL ${Math.round(used)}`, el("i", { class: "key others" }), `others ${Math.round(others)}`]);
+        redraw(use, [Math.round(used), Math.round(others)], () => ["In use:", el("i", { class: "key used" }), `Jobs ${Math.round(used)}`, el("i", { class: "key others" }), `others ${Math.round(others)}`]);
         if (busy) return;
         if (Number(range.value) !== limit) range.value = limit;
         show(limit);
@@ -180,7 +180,7 @@
     const [name, tone] = ram ? { normal: ["Normal", "good"], hold: ["High", "warn"],
       freeze: ["Very high", "warn"], stop: ["Critical", "bad"] }[ram.pressure] : ["", "plain"];
     return [
-      metric("COMSOL CPU use", m.online ? `${cpu} of ${m.cores} cores` : "No data", m.online ? `Other apps use ${plural(Math.round(m.others.cores), "core")}` : "—", cpu / m.cores),
+      metric("Job CPU use", m.online ? `${cpu} of ${m.cores} cores` : "No data", m.online ? `Other apps use ${plural(Math.round(m.others.cores), "core")}` : "—", cpu / m.cores),
       metric("RAM used", ram ? `${(ram.usedMb / 1024).toFixed(1)} / ${gb(ram.totalMb / 1024)}` : "No data",
         el("span", { class: tone }, ram ? `${Math.round(percent * 100)}% · ${name} pressure` : "—"), percent),
       metric("Free disk space", `${gb(m.disk)} of ${gb(m.diskTotal)}`, `${Math.round(100 * m.disk / m.diskTotal)}% free`, m.disk / m.diskTotal),
@@ -221,7 +221,7 @@
     return {
       node: el("section", { class: "card", "data-machine": id }, head, stats,
         el("div", { class: "part" }, el("h3", null, "Resource limits"),
-          el("small", null, "Drag the white line to set the most COMSOL may use."), cores.node, memory.node, gpuLine, diskLine),
+          el("small", null, "Drag the white line to set the most jobs may use."), cores.node, memory.node, gpuLine, diskLine),
         el("div", { class: "part" }, el("h3", null, "Scheduling"),
           preference("Accept new jobs", "Current jobs keep running when paused.", takes.node),
           preference("Memory recording", recordSummary, button("Configure", "small", () => choose("recording")))),

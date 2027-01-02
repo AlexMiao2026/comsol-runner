@@ -99,5 +99,6 @@ fn finish_times<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, f64> 
 // Keep the full Cargo test names stable for existing exact filters.
 include!("tests/dispatch.rs");
 include!("tests/capacity.rs");
+include!("tests/python.rs");
 include!("tests/cutoff.rs");
 include!("tests/seeded_queues.rs");

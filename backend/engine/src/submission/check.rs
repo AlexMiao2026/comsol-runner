@@ -1,13 +1,14 @@
-//! Inspect Java before asking the compiler. Ignore examples in comments and quoted Java text.
+//! Inspect declarations without running user code.
 
 use crate::shared::Result;
-use comsolq_engine::runs::{logs::Model, outputs, worker};
-use comsolq_shared::queue::Param;
+use comsolq_engine::runs::{logs::Model, outputs, transfer, worker};
+use comsolq_shared::{State, python::{PythonJob, package_key}, queue::Param};
 use std::collections::HashSet;
 
 #[derive(Default)]
 pub struct Settings {
     pub kind: String,
+    pub python: Option<PythonJob>,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
     pub study: Option<String>,
@@ -49,6 +50,12 @@ impl Settings {
     }
 
     pub fn validate(&self, params: &[Param], keep: bool) -> Result<()> {
+        if self.python.is_some() {
+            if keep {
+                return Err("Python jobs have no model to keep.".into());
+            }
+            return Ok(());
+        }
         if self.kind.is_empty() {
             return Err("Add //RUN kind sweep, eigen, load or images.".into());
         }
@@ -84,6 +91,81 @@ pub fn file_name(file: &str) -> Result<()> {
         || file.to_ascii_lowercase().ends_with(".class")
     {
         return Err(format!("Choose another file name for {file}.").into());
+    }
+    Ok(())
+}
+
+/// Read only the comment header. A line inside a multi-line string is never an input grant.
+pub fn python(source: &str, script: &str, options: &PythonJob) -> Result<Settings> {
+    let mut job = options.clone();
+    for line in source.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if !line.is_empty() && !line.starts_with('#') {
+            break;
+        }
+        let mut words = line.split_whitespace();
+        if words.next() != Some("#RUN") {
+            continue;
+        }
+        match words.next() {
+            Some("in") if words.clone().next().is_some() => job.inputs.extend(words.map(String::from)),
+            Some("out") if words.clone().next().is_some() => job.outputs.extend(words.map(String::from)),
+            Some("requires") if words.clone().next().is_some() => {
+                job.requires.extend(words.flat_map(|s| s.split(',')).map(String::from));
+            }
+            _ => return Err(format!("Check the Python header line {line}.").into()),
+        }
+    }
+    job.validate()?;
+    for name in &mut job.requires {
+        *name = package_key(name);
+    }
+    // A rerun already includes the merged declarations. Order does not affect the work.
+    for values in [&mut job.inputs, &mut job.outputs, &mut job.requires] {
+        values.sort();
+        values.dedup();
+    }
+    if job.outputs.is_empty() {
+        return Err("List Python results with --output or #RUN out.".into());
+    }
+    file_name(script)?;
+    if script.starts_with('-') {
+        return Err("Choose a Python script name that does not start with '-'.".into());
+    }
+    for input in &job.inputs {
+        file_name(input)?;
+    }
+    for output in &job.outputs {
+        file_name(output)?;
+        outputs::pattern(output)?;
+    }
+    // Use the same portable paths and alias checks as the helper transfer.
+    transfer::names(std::iter::once(script).chain(job.inputs.iter().map(String::as_str)).chain(
+        job.outputs.iter().filter(|name| !name.contains(['*', '?', '['])).map(String::as_str),
+    ))?;
+    Ok(Settings {
+        kind: "sweep".into(),
+        inputs: job.inputs.clone(),
+        outputs: job.outputs.clone(),
+        python: Some(job),
+        ..Settings::default()
+    })
+}
+
+pub fn target(settings: &Settings, machine: Option<&str>, state: &State) -> Result<()> {
+    let Some(job) = &settings.python else { return Ok(()) };
+    let hosts = &state.python_environments;
+    if let Some(id) = machine {
+        let environments = hosts.get(id).map(Vec::as_slice).unwrap_or_default();
+        job.check_on(environments).map_err(|error| format!("{id}: {error}"))?;
+    } else if !hosts.is_empty() {
+        let mut failures = Vec::new();
+        for (id, environments) in hosts {
+            match job.check_on(environments) {
+                Ok(()) => return Ok(()),
+                Err(error) => failures.push(format!("{id}: {error}")),
+            }
+        }
+        return Err(failures.join("\n").into());
     }
     Ok(())
 }

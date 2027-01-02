@@ -216,7 +216,7 @@ private struct FactsView: View {
 
     private var log: some View {
         VStack(alignment: .leading, spacing: 9) {
-            heading("Solver log", "terminal", Palette.ok)
+            heading("Run log", "terminal", Palette.ok)
             if facts.log.isEmpty {
                 Text("Nothing yet.").foregroundStyle(Palette.dim)
             } else {

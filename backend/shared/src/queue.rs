@@ -58,6 +58,9 @@ impl RunCounts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunRecord {
+    /// Older timelines contain only COMSOL runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub python: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<crate::experiment::Experiment>,
     /// Empty for this queue. The source and job ID together identify a run.
@@ -109,7 +112,7 @@ pub struct Batch {
 /// A name and a value, such as `gap` and `0.4 mm`.
 pub type Param = (String, String);
 
-/// One COMSOL run: a job of its own, or one run of a batch.
+/// One run: a job of its own, or one run of a batch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
@@ -170,6 +173,14 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn is_python(&self) -> bool {
+        crate::python::is_script(&self.file)
+    }
+
+    pub fn runtime(&self) -> &'static str {
+        crate::python::runtime(&self.file)
+    }
+
     pub fn display_id(&self) -> &str {
         self.experiment.as_ref().map_or(&self.id, |experiment| &experiment.display_id)
     }

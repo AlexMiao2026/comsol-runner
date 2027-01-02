@@ -1,6 +1,7 @@
 //! The command line names jobs and inputs. The engine checks them and builds the runs.
 
 use crate::shared::{Args, Failure, Output, Runner, absolute, job};
+use comsolq_shared::python::{PythonJob, is_script};
 use comsolq_shared::queue::{Gpu, Param, Priority, Request};
 use comsolq_shared::work::{Action, Changes, Choice, EditState, Measure, ModelKind, Place, Submit, Tell};
 use std::time::Duration;
@@ -163,9 +164,18 @@ fn machine(args: &mut Args) -> Result<Option<Choice<String>>, Failure> {
 
 pub fn submit(runner: &Runner, args: Args) -> Result<Output, Failure> {
     let submit = submission(&runner.context.project, args)?;
-    // A pre-experiment engine would silently ignore the new fields, including target computers.
-    if submit.experiment.is_some() && runner.state()?.experiment_version != 1 {
-        return Err(Failure::refused("This engine does not support experiment numbers. Nothing was submitted."));
+    // Older engines silently ignore new fields, including target computers and request IDs.
+    let needs_python = submit.python.is_some() || submit.request_id.is_some();
+    if submit.experiment.is_some() || needs_python {
+        let state = runner.state()?;
+        if submit.experiment.is_some() && state.experiment_version != 1 {
+            return Err(Failure::refused("This engine does not support experiment numbers. Nothing was submitted."));
+        }
+        if needs_python && state.python_version != 1 {
+            return Err(Failure::refused(
+                "This engine does not support Python jobs or request IDs. Nothing was submitted.",
+            ));
+        }
     }
     runner.work(Action::Submit(submit))
 }
@@ -176,6 +186,7 @@ pub(crate) fn submission(root: &str, mut args: Args) -> Result<Submit, Failure> 
     let mut project = args.value("--project")?;
     let experiment = crate::experiments::submission(root, &mut args, &mut project, change.machine.is_some())?;
     let study = args.value("--study")?;
+    let request_id = args.value("--request-id")?;
     let again = args.flag("--again");
     let tell = match args.value("--tell")?.as_deref() {
         None | Some("end") => Tell::End,
@@ -193,9 +204,12 @@ pub(crate) fn submission(root: &str, mut args: Args) -> Result<Submit, Failure> 
         }
         each.push((key, values));
     }
+    let python = python_flags(&mut args)?;
     let (files, params) = inputs(args)?;
-    Ok(Submit {
+    let mut submit = Submit {
         experiment: experiment.map(Box::new),
+        python,
+        request_id,
         files,
         params,
         each,
@@ -206,7 +220,29 @@ pub(crate) fn submission(root: &str, mut args: Args) -> Result<Submit, Failure> 
         tell,
         again,
         change,
-    })
+    };
+    submit.python = submit.python_options().map_err(Failure::refused)?.map(Box::new);
+    Ok(submit)
+}
+
+fn python_flags(args: &mut Args) -> Result<Option<Box<PythonJob>>, Failure> {
+    let environment = args.value("--python")?;
+    let mut job = PythonJob::default();
+    if let Some(packages) = args.value("--requires")? {
+        job.requires = packages.split(',').map(|name| name.trim().to_owned()).collect();
+    }
+    while let Some(file) = args.value("--input")? {
+        job.inputs.push(file);
+    }
+    while let Some(pattern) = args.value("--output")? {
+        job.outputs.push(pattern);
+    }
+    if let Some(name) = environment {
+        job.environment = name;
+    } else if job.requires.is_empty() && job.inputs.is_empty() && job.outputs.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Box::new(job)))
 }
 
 pub fn measure(mut args: Args) -> Result<Action, Failure> {
@@ -226,6 +262,9 @@ pub fn measure(mut args: Args) -> Result<Action, Failure> {
     let study = args.value("--study")?;
     let (files, params) = inputs(args)?;
     let [file] = files.try_into().map_err(|_| Failure::refused("Measure one script or model at a time."))?;
+    if is_script(&file) {
+        return Err(Failure::refused("Measure accepts only COMSOL files. Use submit for a Python script."));
+    }
     Ok(Action::Measure(Measure::File { file, params, study }))
 }
 
@@ -241,7 +280,7 @@ fn inputs(mut args: Args) -> Result<(Vec<String>, Vec<Param>), Failure> {
     }
     args.done()?;
     if files.is_empty() {
-        return Err(Failure::refused("Name a Java script or a model file (.mph)."));
+        return Err(Failure::refused("Name a script or a model file."));
     }
     Ok((files, params))
 }

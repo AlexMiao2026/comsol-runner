@@ -1,0 +1,153 @@
+//! A job selects a name. Only this computer's registry can select an executable.
+
+mod probe;
+#[cfg(test)]
+mod tests;
+
+use comsolq_shared::connection::home;
+use comsolq_shared::python::{PythonEnvironment, PythonJob};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+const CHECK: Duration = Duration::from_secs(5);
+const REFRESH: Duration = Duration::from_secs(300);
+const MAX_ENVIRONMENTS: usize = 16;
+
+type Registry = BTreeMap<String, PathBuf>;
+
+fn registry(folder: &Path) -> io::Result<Registry> {
+    let file = match File::open(folder.join("python.json")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Registry::from([("default".into(), probe::default_program()?)]));
+        }
+        Err(error) => return Err(io::Error::other(format!("Cannot read python.json. {error}"))),
+    };
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes)?;
+    if bytes.len() > 65_536 {
+        return Err(io::Error::other("Keep python.json within 64 KiB."));
+    }
+    let entries: Registry = serde_json::from_slice(&bytes)
+        .map_err(|error| io::Error::other(format!("Check the interpreter names and paths in python.json. {error}")))?;
+    if entries.len() > MAX_ENVIRONMENTS {
+        return Err(io::Error::other(format!("Use at most {MAX_ENVIRONMENTS} environments in python.json.")));
+    }
+    for name in entries.keys() {
+        PythonJob::validate_name(name).map_err(io::Error::other)?;
+    }
+    Ok(entries)
+}
+
+#[derive(Default)]
+struct Cache {
+    checked: Option<Instant>,
+    scanning: bool,
+    snapshot: Option<Snapshot>,
+    advertised: Arc<Vec<PythonEnvironment>>,
+}
+
+struct Snapshot {
+    registry: Registry,
+    programs: Registry,
+    expires: Instant,
+}
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+
+/// Resource reports never wait for a file read or a Python process. Preserve the
+/// reference when a refresh finds no changes so the bridge need not resend it.
+pub fn cached_environments() -> Arc<Vec<PythonEnvironment>> {
+    let mut cache = CACHE.lock().unwrap();
+    if !cache.scanning && cache.checked.is_none_or(|last| last.elapsed() >= CHECK) {
+        cache.scanning = true;
+        cache.checked = Some(Instant::now());
+        if let Err(error) = std::thread::Builder::new().name("Python environments".into()).spawn(refresh) {
+            cache.publish(None, vec![failed("default", error)]);
+        }
+    }
+    cache.advertised.clone()
+}
+
+fn refresh() {
+    let registered = match registry(&home()) {
+        Ok(entries) => entries,
+        Err(error) => {
+            CACHE.lock().unwrap().publish(None, vec![failed("default", error)]);
+            return;
+        }
+    };
+    {
+        let mut cache = CACHE.lock().unwrap();
+        if cache.current(&registered) {
+            cache.scanning = false;
+            return;
+        }
+    }
+    let mut programs = Registry::new();
+    let mut environments = Vec::new();
+    for (name, program) in &registered {
+        match probe::inspect(name, program) {
+            Ok((path, environment)) => {
+                programs.insert(name.clone(), path);
+                environments.push(environment);
+            }
+            Err(error) => environments.push(failed(name, error)),
+        }
+    }
+    let snapshot = Snapshot { registry: registered, programs, expires: Instant::now() + REFRESH };
+    CACHE.lock().unwrap().publish(Some(snapshot), environments);
+}
+
+fn failed(name: &str, error: io::Error) -> PythonEnvironment {
+    PythonEnvironment { name: name.into(), error: Some(error.to_string()), ..Default::default() }
+}
+
+impl Cache {
+    fn current(&self, registry: &Registry) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.registry == *registry && Instant::now() < s.expires)
+    }
+
+    fn publish(&mut self, snapshot: Option<Snapshot>, environments: Vec<PythonEnvironment>) {
+        self.scanning = false;
+        self.snapshot = snapshot;
+        if *self.advertised != environments {
+            self.advertised = Arc::new(environments);
+        }
+    }
+
+    fn lookup(&self, registered: &Registry, name: &str) -> Option<(PathBuf, PythonEnvironment)> {
+        if !self.current(registered) {
+            return None;
+        }
+        let path = self.snapshot.as_ref()?.programs.get(name)?;
+        let environment = self.advertised.iter().find(|env| env.name == name)?;
+        Some((path.clone(), environment.clone()))
+    }
+}
+
+/// Re-read the local allowlist before each launch, including on a helper. Never
+/// accept a path or a package report from the sending computer.
+pub fn resolve(job: &PythonJob) -> io::Result<(PathBuf, PythonEnvironment)> {
+    resolve_in(job, &home())
+}
+
+fn resolve_in(job: &PythonJob, folder: &Path) -> io::Result<(PathBuf, PythonEnvironment)> {
+    job.validate().map_err(io::Error::other)?;
+    let registered = registry(folder)?;
+    let name = &job.environment;
+    let program = registered
+        .get(name)
+        .ok_or_else(|| io::Error::other(format!("Python environment {name} is not registered on this computer.")))?;
+    let cached = CACHE.lock().unwrap().lookup(&registered, name);
+    let (path, environment) = match cached {
+        Some((path, environment)) if path.is_file() => (path, environment),
+        _ => probe::inspect(name, program)?,
+    };
+    job.check(&environment).map_err(io::Error::other)?;
+    Ok((path, environment))
+}

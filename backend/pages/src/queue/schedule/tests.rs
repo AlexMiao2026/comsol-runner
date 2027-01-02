@@ -12,6 +12,7 @@ fn view(page: &mut Memory, state: &State) -> Schedule {
 
 fn record(id: &str, start: i64, end: i64, cores: u32) -> RunRecord {
     RunRecord {
+        python: false,
         experiment: None,
         id: id.into(),
         name: "Fan cover".into(),

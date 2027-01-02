@@ -25,7 +25,7 @@ fn only_saved_memory_evidence_can_supply_numbers_to_a_notification() {
         MemoryError::TooLarge { earlier: true, request_mb: Some(62 * 1024), observed_mb: 62 * 1024, limit_gb: 52 };
     db.execute("UPDATE job SET error_detail=? WHERE id='J2.3'", [failure.detail(None).unwrap()]).unwrap();
     finish(&mut db, "J2.2", Some("Too large. Use 999 GB. hostile solver text"));
-    finish(&mut db, "J2.3", Some(&failure.message()));
+    finish(&mut db, "J2.3", Some(&failure.message_for(false)));
     for _ in 0..2 {
         let wait = waiting(&mut db, &["J2"]);
         assert!(wait.message.contains("62 GB") && wait.message.contains("52 GB"));

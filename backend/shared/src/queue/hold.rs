@@ -14,13 +14,14 @@ pub struct Hold {
     pub blocking_job: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "camelCase")]
 pub enum HoldReason {
     Offline,
     Helper { state: HelperState },
     Paused,
     NoComsol,
+    Python { detail: String },
     Disk { required: u32, available: f64 },
     Pressure { required: f64, available: f64 },
     CoreLimit { required: u32, available: u32, limit: u32 },
@@ -39,7 +40,7 @@ pub enum HoldReason {
 
 impl HoldReason {
     /// Live capacity comes before configuration problems and unreachable computers.
-    fn rank(self) -> u8 {
+    fn rank(&self) -> u8 {
         match self {
             Self::GpuBusy { .. } | Self::ExperimentBusy => 0,
             Self::CoreLimit { .. } | Self::Cores { .. } => 1,
@@ -49,15 +50,16 @@ impl HoldReason {
             Self::Pressure { .. } => 5,
             Self::Disk { .. } => 6,
             Self::Paused => 7,
-            Self::NoComsol | Self::NoRoom => 8,
+            Self::NoComsol | Self::Python { .. } | Self::NoRoom => 8,
             Self::Helper { .. } => 9,
             Self::Offline => 10,
             Self::GpuDisabled | Self::GpuFailed | Self::GpuUnavailable => 11,
         }
     }
 
-    pub(super) fn without_sample(mut self) -> Self {
-        match &mut self {
+    pub(super) fn without_sample(&self) -> Self {
+        let mut reason = self.clone();
+        match &mut reason {
             Self::CoreLimit { available, .. }
             | Self::MemoryLimit { available, .. }
             | Self::Cores { available, .. }
@@ -71,14 +73,15 @@ impl HoldReason {
             | Self::GpuMemory { available, .. } => *available = 0.,
             _ => {}
         }
-        self
+        reason
     }
 
-    pub fn summary(self, name: &str) -> String {
+    pub fn summary(&self, name: &str) -> String {
         match self {
             Self::Offline => format!("{name} is offline."),
             Self::Helper { state } => format!("{name} · {}", state.description()),
             Self::Paused => format!("{name} takes no new jobs."),
+            Self::Python { detail } => format!("{name} · {detail}"),
             Self::NoComsol => format!("COMSOL was not found on {name}."),
             Self::Disk { .. } => format!("Too little free disk on {name}."),
             Self::Pressure { .. } => format!("Less than 10% of memory is free on {name}."),
@@ -142,6 +145,7 @@ impl Hold {
             Offline => format!("{name} · Offline. Capacity unknown."),
             Helper { state } => format!("{prefix} · {}", state.description()),
             Paused => format!("{prefix} takes no new jobs."),
+            Python { ref detail } => format!("{prefix} · {detail}"),
             NoComsol => format!("{prefix} · COMSOL was not found."),
             GpuDisabled => format!("{prefix} use is turned off."),
             GpuUnavailable => format!("{name} · No suitable GPU."),

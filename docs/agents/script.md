@@ -1,6 +1,7 @@
 # Scripts and model files for the runner
 
-Usually a script. A finished model file works too: [below](#a-model-file-instead-of-a-script).
+For Python, see the [Python job guide](python.md). For COMSOL, use Java or a
+[finished model file](#a-model-file-instead-of-a-script).
 
 A script is one COMSOL Java file. It reads its parameters from the command line, prints three
 lines, and writes its results into the folder it is started in. [TipSweep.java](TipSweep.java) is a

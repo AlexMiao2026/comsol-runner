@@ -44,21 +44,22 @@ pub fn verify(folder: &Path, patterns: &[String]) -> Result<Vec<String>, String>
         }
     }
     for name in &matched {
-        check(&folder.join(name), name)?;
+        check(&folder.join(name), name, true)?;
     }
     Ok(matched.into_iter().collect())
 }
 
-pub(super) fn check(path: &Path, name: &str) -> Result<(), String> {
+pub(super) fn check(path: &Path, name: &str, comsol: bool) -> Result<(), String> {
     let read_error = |error: io::Error| format!("Cannot read {name}. {error}");
-    let info = path.symlink_metadata().map_err(read_error)?;
-    if !info.is_file() {
-        return Err(format!("{name} is not a regular file."));
-    }
-    if info.len() == 0 {
+    let file = super::worker::open_regular(path).map_err(read_error)?;
+    if file.metadata().map_err(read_error)?.len() == 0 {
         return Err(format!("{name} is empty."));
     }
-    let file = BufReader::new(File::open(path).map_err(read_error)?);
+    // Python scripts can write labels, binary arrays and uniform images.
+    if !comsol {
+        return Ok(());
+    }
+    let file = BufReader::new(file);
     let extension = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
     if extension == "png" {
         if !picture(file).map_err(|error| format!("Cannot read the picture {name}. {error}"))? {

@@ -35,6 +35,8 @@ impl PartialEq for Holds<'_> {
 pub struct Status<'a> {
     pub id: Cow<'a, str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Cow<'a, str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<Cow<'a, crate::experiment::Experiment>>,
     pub batch: Option<Cow<'a, str>>,
     pub name: Cow<'a, str>,
@@ -65,6 +67,7 @@ impl<'a> Status<'a> {
         }
         Self {
             id: Cow::Borrowed(&job.id),
+            runtime: Some(Cow::Borrowed(job.runtime())),
             experiment: job.experiment.as_ref().map(Cow::Borrowed),
             batch: job.batch.as_deref().map(Cow::Borrowed),
             name: Cow::Borrowed(&job.name),

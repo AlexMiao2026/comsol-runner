@@ -10,7 +10,7 @@
   const sum = files => files.reduce((n,f) => n + f.mb, 0);
   const selected = files => files.filter(f => checked.has(f.path));
   const toggle = (set, id) => set.has(id) ? set.delete(id) : set.add(id);
-  const names = { java:"Java source", class:"Java class", mph:"COMSOL model", mphbin:"COMSOL geometry",
+  const names = { py:"Python script", java:"Java source", class:"Java class", mph:"COMSOL model", mphbin:"COMSOL geometry",
     json:"JSON", csv:"CSV table", png:"PNG image", gif:"GIF image", log:"Log file", txt:"Text file" };
   function fileType(name) {
     if (!name.includes(".")) return "File";

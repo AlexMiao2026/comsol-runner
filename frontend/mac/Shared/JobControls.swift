@@ -208,10 +208,12 @@ public struct StopSheet: View {
             HStack(spacing: 8) {
                 Button("Cancel") { act(.cancelStop) }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Stop, keep nothing") { act(.confirmStop(keep: false, note: note)) }
+                Button(prompt.canKeep ? "Stop, keep nothing" : "Stop") { act(.confirmStop(keep: false, note: note)) }
                     .foregroundStyle(Palette.bad)
-                Button("Stop, keep the solved steps") { act(.confirmStop(keep: true, note: note)) }
-                    .foregroundStyle(Palette.bad)
+                if prompt.canKeep {
+                    Button("Stop, keep the solved steps") { act(.confirmStop(keep: true, note: note)) }
+                        .foregroundStyle(Palette.bad)
+                }
             }
             .buttonStyle(PlainButton())
         }

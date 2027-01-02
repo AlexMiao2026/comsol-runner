@@ -16,7 +16,8 @@ use std::process::ExitCode;
 
 const HELP: &str = "\
 comsolq submit FILE ... [name=value ...] [--project NAME] [--name TITLE]
-                   [--each name=a,b] [--runs CSV] [--tell end|first|each]
+                   [--each name=a,b] [--runs CSV] [--tell end|first|each] [--request-id KEY]
+                   [--python NAME] [--requires numpy,scipy] [--input FILE] ... [--output PATTERN] ...
                    [--experiment ID | --round N | --new-round] [--project-code CODE]
                    [--task N] [--set N] [--task-key KEY] [--set-key KEY] [--machines win,mac]
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
@@ -47,6 +48,7 @@ comsolq files [JOB] [--mine|--project NAME] [--older 30d] [--search TEXT] [--sor
 comsolq fetch JOB ... [KIND ...] --to DIR [--replace]
 comsolq clean JOB ...|--older 30d KIND ... [--unfetched] [--preview TOKEN]
 comsolq clean --file PATH [--file PATH ...] [--unfetched] (--dry-run | --preview TOKEN)
+comsolq python [--json]                 Python environments on each computer
 comsolq machine [NAME]                  the computers and their limits
 comsolq machine NAME --code CODE
 comsolq machine NAME [--cores N] [--memory GB] [--gpu on|off] [--keep-free GB] [--pause|--resume]
@@ -111,6 +113,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("files") => files::files(&runner, args).map(Output::success),
         Some("fetch") => runner.work(files::fetch(args)?),
         Some("clean") => runner.work(files::clean(args)?),
+        Some("python") => settings::python(&runner, args),
         Some("machine") => settings::machine(&runner, args),
         Some("recording") => settings::recording(&runner, args),
         Some("engine") => settings::engine(&runner, args),

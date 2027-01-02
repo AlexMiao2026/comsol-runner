@@ -8,6 +8,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
+pub(super) const PYTHON_MEMORY_ERROR: &str = "Python ran out of memory. See script.log.";
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Model {
     pub params: Vec<Param>,
@@ -77,6 +79,24 @@ impl Logs {
         let batch = self.batch.read(&folder.join(BATCH_LOG), ended, |line| p.batch(line))?;
         let script = self.script.read(&folder.join(SCRIPT_LOG), ended, |line| p.script(line))?;
         Ok(batch || script)
+    }
+
+    /// Python writes a single stream. Ordinary script output has no COMSOL meaning.
+    pub(super) fn read_python(&mut self, folder: &Path, ended: bool) -> io::Result<bool> {
+        let p = &mut self.progress;
+        self.script.read(&folder.join(SCRIPT_LOG), ended, |line| {
+            p.started = true;
+            p.lines += 1;
+            if line == "COMSOLQ_COMPLETED" {
+                p.all_done = true;
+            } else if line == "COMSOLQ_MEMORY_ERROR" {
+                p.error = Some(PYTHON_MEMORY_ERROR.into());
+            } else if let Some(text) = line.strip_prefix("COMSOLQ_PROGRESS ")
+                && let Some(value @ 0..=100) = text.split_whitespace().next().and_then(|n| n.parse::<u8>().ok())
+            {
+                p.script_percent = p.script_percent.max(Some(value));
+            }
+        })
     }
 
     /// RunModel's "look" prints the model description without solving or printing ALL DONE.
