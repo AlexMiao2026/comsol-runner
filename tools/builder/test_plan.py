@@ -199,6 +199,7 @@ class Selection(unittest.TestCase):
         manual = ["backend/engine/src/restart_probe.rs", "tools/desktop/sample.ps1",
                   "research/memory_cases.py", "research/measure_history.py",
                   "tools/python_jobs/check.py", "tools/python_jobs/dual.py", "tools/python_jobs/probe.py",
+                  "tools/python_jobs/field_ops.py", "tools/python_jobs/science.py",
                   "tools/python_bench/run.py", "tools/python_bench/workload.py"]
         unknown = ["research/new.py", "tools/desktop/new.m"]
         selection = plan([*manual, *unknown, "tools/builder/plan.py"])
