@@ -54,7 +54,7 @@ struct Cache {
     checked: Option<Instant>,
     worker: Option<SyncSender<()>>,
     snapshot: Option<Snapshot>,
-    advertised: Arc<Vec<PythonEnvironment>>,
+    advertised: Option<Arc<Vec<PythonEnvironment>>>,
 }
 
 struct Snapshot {
@@ -67,7 +67,8 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 
 /// Resource reports never wait for a file read or a Python process. Preserve the
 /// reference when a refresh finds no changes so the bridge need not resend it.
-pub fn cached_environments() -> Arc<Vec<PythonEnvironment>> {
+/// None means the first check is still pending. An empty report disables Python.
+pub fn cached_environments() -> Option<Arc<Vec<PythonEnvironment>>> {
     let mut cache = CACHE.lock().unwrap();
     if cache.checked.is_none_or(|last| last.elapsed() >= CHECK) {
         cache.checked = Some(Instant::now());
@@ -136,8 +137,8 @@ impl Cache {
 
     fn publish(&mut self, snapshot: Option<Snapshot>, environments: Vec<PythonEnvironment>) {
         self.snapshot = snapshot;
-        if *self.advertised != environments {
-            self.advertised = Arc::new(environments);
+        if self.advertised.as_deref() != Some(&environments) {
+            self.advertised = Some(Arc::new(environments));
         }
     }
 
@@ -146,7 +147,7 @@ impl Cache {
             return None;
         }
         let path = self.snapshot.as_ref()?.programs.get(name)?;
-        let environment = self.advertised.iter().find(|env| env.name == name)?;
+        let environment = self.advertised.as_ref()?.iter().find(|env| env.name == name)?;
         Some((path.clone(), environment.clone()))
     }
 }

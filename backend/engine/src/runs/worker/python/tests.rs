@@ -19,6 +19,9 @@ fn staged(script: &str) -> Result<(tempfile::TempDir, Spec)> {
         Some(PythonJob { inputs: vec!["blade.py".into()], outputs: spec.patterns.clone(), ..Default::default() });
     fs::write(spec.folder.join("original").join(&spec.script), script)?;
     fs::write(spec.folder.join("original/blade.py"), "VALUE = 17\n")?;
+    spec.python_originals = crate::runs::transfer::manifest(
+        &spec.folder, vec!["original/blade.py".into(), format!("original/{}", spec.script)]
+    )?;
     Ok((root, spec))
 }
 
@@ -89,6 +92,36 @@ Path("tip.csv").write_text("3,4")
 }
 
 #[test]
+fn short_python_jobs_report_final_cpu_and_peak_memory() -> Result {
+    let (_root, spec) = staged(
+        r#"
+from pathlib import Path
+data = bytearray(16 * 1024 * 1024)
+for offset in range(0, len(data), 4096):
+    data[offset] = 1
+score = sum(i * i for i in range(400000))
+Path("tip.csv").write_text(f"{len(data)},{score}")
+"#,
+    )?;
+    let (_tx, rx) = channel();
+    let mut last = None;
+    let end = run_checked(spec.clone(), rx, |event| {
+        if let Event::Progress { progress, .. } = event {
+            last = Some(progress);
+        }
+        true
+    })?;
+    assert!(end.error.is_none() && !end.stopped, "{end:?}");
+    let last = last.unwrap();
+    assert!(last.cpu_seconds.is_some_and(|cpu| cpu > 0.) && last.peak_memory_mb >= 16, "{last:?}");
+    let usage = fs::read_to_string(spec.category("logs").join("usage.csv"))?;
+    assert!(usage.lines().next().unwrap().ends_with("cpu_seconds,peak_memory_mb,peak_reserved_mb"), "{usage}");
+    let cpu = usage.lines().last().unwrap().rsplit(',').nth(2).unwrap();
+    assert!(cpu.parse::<f64>()? > 0., "{usage}");
+    Ok(())
+}
+
+#[test]
 fn memory_failure_is_safe_to_report_and_eligible_for_retry() -> Result {
     let (_root, spec) = staged("raise MemoryError('test details')\n")?;
     let (_tx, rx) = channel();
@@ -135,5 +168,44 @@ fn only_python_progress_counts_and_completion_cannot_mask_a_failure() -> Result 
     assert!(failure(&logs.progress, Some(2), true).is_some());
     assert!(diagnostic("Python exited with code 2. See script.log.\nother").is_none());
     assert!(diagnostic("Python exited with code 0. See script.log.").is_none());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unjoined_python_child_is_stopped_before_collection_even_after_detach() -> Result {
+    use std::time::{Duration, Instant};
+
+    for detached in [false, true] {
+        let (_root, mut spec) = staged(
+            r#"
+import fcntl, subprocess
+with open("tip.csv", "w") as output:
+    output.write("1,2")
+    fcntl.flock(output.fileno(), fcntl.LOCK_EX)
+    subprocess.Popen(["/bin/sleep", "10"], pass_fds=(output.fileno(),))
+"#,
+        )?;
+        if detached {
+            let (_tx, rx) = channel();
+            let first = run_checked(spec.clone(), rx, |event| !matches!(event, Event::Started { .. }));
+            assert!(matches!(first, Err(RunError::Unconfirmed(_))), "{first:?}");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !matches!(spec.recover((0, 0)), Ok(None)) {
+                assert!(Instant::now() < deadline, "the detached process group did not finish");
+                std::thread::park_timeout(Duration::from_millis(10));
+            }
+            spec.resume = Some((0, 0));
+        }
+        let (_tx, rx) = channel();
+        let end = run_checked(spec.clone(), rx, |event| {
+            assert!(!matches!(event, Event::Collecting));
+            true
+        })?;
+        assert_eq!(end.error.as_deref().and_then(diagnostic), Some(PYTHON_GROUP_ERROR), "{end:?}");
+        assert!(!spec.category("results").join("tip.csv").exists());
+        // The child inherited this lock. Its descriptor must already be closed.
+        fs::File::open(spec.work.join("tip.csv"))?.try_lock()?;
+    }
     Ok(())
 }

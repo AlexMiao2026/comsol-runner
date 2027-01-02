@@ -38,6 +38,8 @@ pub struct Spec {
     pub number: u32,
     pub comsol: PathBuf,
     pub python: Option<PythonJob>,
+    /// Sizes and SHA-256 values saved at submission, relative to the job folder.
+    pub python_originals: super::transfer::Manifest,
     pub class: String,
     pub script: String,
     pub kind: String,
@@ -168,6 +170,8 @@ impl Spec {
             requests.cap.take(),
             launched,
         )?;
+        #[cfg(unix)]
+        let run = run.watch_python_group(self.python.is_some());
         if let Err(e) = serde_json::to_writer(&mut journal, run.identity())
             .map_err(io::Error::other)
             .and_then(|()| journal.sync_all())
@@ -192,6 +196,10 @@ impl Spec {
             return Err(io::Error::other("The saved process does not match this attempt."));
         }
         // It may have finished while the engine was down. Never start it again.
+        #[cfg(unix)]
+        if self.python.is_some() {
+            return Run::recover_python(&id);
+        }
         Run::recover(&id)
     }
 
@@ -318,6 +326,9 @@ fn monitor(
             && let Some(child) = &process
         {
             usage.tick(child, requests, &mut logs.progress, start, send)?;
+        }
+        if ended && spec.python.is_some() && let Some(child) = &process {
+            usage.final_sample(child, &mut logs.progress);
         }
         match read_logs {
             Ok(changed) => {

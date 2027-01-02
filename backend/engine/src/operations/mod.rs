@@ -13,10 +13,10 @@ pub use edit::undo;
 pub use mail::alerts;
 pub(crate) use memory_error::{MemoryError, stage as error_stage};
 pub use messages::ended;
-pub(crate) use selection::members;
 pub use selection::{
     Selection, choices, resolve as resolve_machine, select, select_current, select_folders, select_named,
 };
+pub(crate) use selection::{members, python_target};
 
 use crate::shared::{Result, history};
 use comsolq_shared::{

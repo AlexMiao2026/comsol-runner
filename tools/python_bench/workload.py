@@ -8,9 +8,9 @@ import json
 import os
 from pathlib import Path
 import platform
-import signal
 import subprocess
 import sys
+import threading
 
 LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_THREAD_LIMIT",
           "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_MAX_THREADS")
@@ -56,17 +56,23 @@ def kernel(operation, iterations):
                 cpuPerWall=process / wall, value=float(output[0, 0].real))
 
 
-def compute(seed, scale):
+def compute(seed, scale, start_at):
     np, scipy, imports = libraries()
     rng = np.random.default_rng(seed)
     a, b = rng.random((2, 768, 768))
     product = np.empty_like(a)
     field = rng.random((512, 512))
+    ready = time.time_ns()
+    if start_at > ready:
+        delay = (start_at - ready) / 1e9
+        if delay > 30:
+            raise RuntimeError("The synchronized start exceeds the trial deadline")
+        threading.Event().wait(delay)
     start = time.time_ns()
     multiply = kernel(lambda: np.matmul(a, b, out=product), max(1, round(96 * scale)))
     transform = kernel(lambda: scipy.fft.rfft2(field), max(1, round(1024 * scale)))
     end = time.time_ns()
-    return dict(startNs=start, endNs=end, matmul=multiply, fft=transform, imports=imports,
+    return dict(readyNs=ready, startNs=start, endNs=end, matmul=multiply, fft=transform, imports=imports,
                 numpy=np.__version__, scipy=scipy.__version__, pools=pools(),
                 numpyBlas=blas(np), scipyBlas=blas(scipy))
 
@@ -94,21 +100,17 @@ def child():
 
 
 def process(seeds):
-    # Exactly one numerical child, no grandchildren.
+    # Stay in the runner's process group so cancelling a job also stops its numerical child.
     requests = "".join(json.dumps(seed) + "\n" for seed in seeds)
     command = [sys.executable, "-I", "-B", "-u", str(Path(__file__).resolve()), "--child"]
     started = time.perf_counter()
     launch = time.time_ns()
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                          start_new_session=os.name == "posix") as proc:
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
             stdout, _ = proc.communicate(requests, timeout=30)
         finally:
             if proc.poll() is None:
-                if os.name == "posix":
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
+                proc.kill()
                 proc.wait(timeout=5)
     wall = (time.perf_counter() - started) * 1000
     rows = [json.loads(line) for line in stdout.splitlines()]
@@ -140,7 +142,7 @@ def main():
     params = json.loads(os.environ["COMSOLQ_PARAMS"])
     seed = int(params["seed_id"])
     if params["phase"] == "throughput":
-        result = compute(seed, float(params["scale"]))
+        result = compute(seed, float(params["scale"]), int(params["start_at"]))
     elif params["phase"] == "worker":
         result = workers()
     elif params["phase"] == "transfer":

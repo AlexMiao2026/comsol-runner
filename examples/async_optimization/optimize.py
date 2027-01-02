@@ -57,7 +57,9 @@ def collect(runner, folder, event, proposal):
     report = runner.fetch(job, destination)
     if report["code"] != 0:
         raise RuntimeError(f"Fetch failed for {job}: {report['notes']}")
-    result = json.loads((destination / "result.json").read_text(encoding="utf-8"))
+    # A grouped replacement can share its seed folder with an earlier single run.
+    output = destination / job if "." in job else destination
+    result = json.loads((output / "result.json").read_text(encoding="utf-8"))
     if (any(result[key] != value for key, value in proposal.items())
             or not math.isfinite(result["value"]) or not 0 <= result["residual"] <= 1e-10):
         raise ValueError(f"Invalid or mismatched FEM result from {job}.")

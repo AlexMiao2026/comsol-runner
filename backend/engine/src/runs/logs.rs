@@ -9,6 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub(super) const PYTHON_MEMORY_ERROR: &str = "Python ran out of memory. See script.log.";
+pub(super) const PYTHON_GROUP_ERROR: &str = "Python left child processes running. Wait for them before exiting.";
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Model {
@@ -40,6 +41,8 @@ pub struct Progress {
     pub elements: Option<u64>,
     pub unknowns: Option<u64>,
     pub peak_memory_mb: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_seconds: Option<f64>,
     pub peak_reserved_mb: u64,
     pub first_solve_over: bool,
     pub iterations: u32,
@@ -89,6 +92,8 @@ impl Logs {
             p.lines += 1;
             if line == "COMSOLQ_COMPLETED" {
                 p.all_done = true;
+            } else if line == "COMSOLQ_UNFINISHED_CHILDREN" {
+                p.error = Some(PYTHON_GROUP_ERROR.into());
             } else if line == "COMSOLQ_MEMORY_ERROR" {
                 p.error = Some(PYTHON_MEMORY_ERROR.into());
             } else if let Some(text) = line.strip_prefix("COMSOLQ_PROGRESS ")

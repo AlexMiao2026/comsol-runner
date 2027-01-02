@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MB: u64 = 1024 * 1024;
 const QUARTER: Duration = Duration::from_millis(250);
+const PYTHON_TOTALS: &str = ",cpu_seconds,peak_memory_mb,peak_reserved_mb";
 
 #[derive(Default)]
 pub(super) struct Monitor {
@@ -18,6 +19,7 @@ pub(super) struct Monitor {
     watch: RequestWatch,
     unknowns: Option<u64>,
     sample: Sample,
+    python: bool,
     file: Option<File>,
     paused_at: Option<Instant>,
     paused: Duration,
@@ -32,10 +34,12 @@ impl Monitor {
         } else {
             File::create_new(path)?
         };
+        let python = spec.python.is_some();
         if file.metadata()?.len() == 0 {
-            writeln!(file, "unix_ms,cores,memory_mb,reserved_mb,gpu_mb,request_mb,cap_mb,frozen")?;
+            let totals = if python { PYTHON_TOTALS } else { "" };
+            writeln!(file, "unix_ms,cores,memory_mb,reserved_mb,gpu_mb,request_mb,cap_mb,frozen{totals}")?;
         }
-        Ok(Self { file: Some(file), ..Default::default() })
+        Ok(Self { file: Some(file), python, ..Default::default() })
     }
 
     pub fn warning(&mut self, text: String) {
@@ -117,14 +121,39 @@ impl Monitor {
         }
     }
 
-    fn record(&mut self, now: Instant, cpu: f64) {
+    /// A Python script can start and exit between two ordinary samples.
+    pub fn final_sample(&mut self, child: &Run, progress: &mut Progress) {
+        match child.final_counters() {
+            Ok(Some(totals)) => self.record_totals(Instant::now(), totals, progress),
+            Ok(None) => {}
+            Err(e) => self.warning(format!("Cannot read the final resource counters. {e}")),
+        }
+    }
+
+    fn record_totals(&mut self, at: Instant, totals: Counters, progress: &mut Progress) {
+        progress.cpu_seconds = Some(totals.cpu);
+        progress.peak_memory_mb = progress.peak_memory_mb.max(totals.memory.div_ceil(MB));
+        progress.peak_reserved_mb = progress.peak_reserved_mb.max(totals.peak_commit.unwrap_or_default().div_ceil(MB));
+        self.record(at, totals.cpu, Some(progress));
+    }
+
+    fn record(&mut self, now: Instant, cpu: f64, totals: Option<&Progress>) {
         let Some(file) = self.file.as_mut() else { return };
         // Report CPU averaged across the CSV interval. The first row has no baseline.
         let cores = self
             .csv_cpu
             .replace((now, cpu))
             .and_then(|(at, before)| (now > at && cpu >= before).then(|| (cpu - before) / (now - at).as_secs_f64()));
-        if let Err(e) = write_sample(file, &self.sample, now, cores) {
+        let extra = match totals {
+            Some(p) => format!(",{cpu:.7},{},{}", p.peak_memory_mb,
+                (p.peak_reserved_mb > 0).then(|| p.peak_reserved_mb.to_string()).unwrap_or_default()),
+            None if self.python => ",,,".into(),
+            None => String::new(),
+        };
+        // A completed process has no live allocation. Its peaks have separate columns.
+        let ended = Sample::default();
+        let sample = if totals.is_some() { &ended } else { &self.sample };
+        if let Err(e) = write_sample(file, sample, now, cores, &extra) {
             self.file = None;
             self.warning(format!("Cannot write usage.csv. {e}"));
         }
@@ -134,7 +163,7 @@ impl Monitor {
         if let Some((at, cpu)) = self.cpu
             && self.csv_cpu.is_none_or(|(written, _)| at > written)
         {
-            self.record(at, cpu);
+            self.record(at, cpu, None);
         }
         let pending_cap = self.sent.as_ref().is_some_and(|(_, last)| last.cap_mb != self.sample.cap_mb);
         if (pending_cap || self.sample.warning.is_some()) && !send(Event::Usage(self.sample.clone())) {
@@ -169,7 +198,7 @@ impl Monitor {
                     crate::lab::reading(child.identity().pid, &mut self.sample)?;
                 }
                 if self.csv_cpu.is_none_or(|(at, _)| now - at >= Duration::from_secs(5)) {
-                    self.record(now, cpu);
+                    self.record(now, cpu, None);
                 }
             }
             Err(e) => self.warning(format!("Cannot read the run's memory and processor use. {e}")),
@@ -204,12 +233,12 @@ fn changed(a: &Sample, b: &Sample) -> bool {
         || a.reserved_mb.unwrap_or(0).abs_diff(b.reserved_mb.unwrap_or(0)) >= 64
 }
 
-fn write_sample(file: &mut File, s: &Sample, at: Instant, cores: Option<f64>) -> io::Result<()> {
+fn write_sample(file: &mut File, s: &Sample, at: Instant, cores: Option<f64>, extra: &str) -> io::Result<()> {
     let time = (SystemTime::now() - at.elapsed()).duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
     let field = |mb: Option<u64>| mb.map(|n| n.to_string()).unwrap_or_default();
     writeln!(
         file,
-        "{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{},{},{},{}{extra}",
         time.as_millis(),
         cores.map(|value| format!("{value:.3}")).unwrap_or_default(),
         s.memory_mb,
@@ -253,13 +282,33 @@ mod tests {
         let path = dir.path().join(paths::USAGE);
         let mut monitor = Monitor { file: Some(File::create_new(&path)?), ..Default::default() };
         let end = Instant::now();
-        monitor.record(end - Duration::from_secs(2), 1.);
+        monitor.record(end - Duration::from_secs(2), 1., None);
         monitor.cpu = Some((end, 4.));
         monitor.sample.memory_mb = 123;
         monitor.finish(&mut |_| false)?;
         let csv = std::fs::read_to_string(path)?;
         let fields: Vec<_> = csv.lines().map(|s| s.split_once(',').unwrap().1).collect();
         assert_eq!(fields, [",0,,,,,false", "1.500,123,,,,,false"]);
+        Ok(())
+    }
+
+    #[test]
+    fn exit_counters_cover_a_script_shorter_than_one_sample() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(paths::USAGE);
+        let mut monitor = Monitor { python: true, file: Some(File::create_new(&path)?), ..Default::default() };
+        let mut p = Progress::default();
+        p.peak_reserved_mb = 64;
+        let totals = Counters { cpu: 0.0625, memory: 16 * MB + 1, peak_commit: Some(30 * MB), ..Default::default() };
+        let end = Instant::now();
+        monitor.record(end - Duration::from_millis(100), 0., None);
+        monitor.record_totals(end, totals, &mut p);
+        monitor.finish(&mut |_| false)?;
+        assert_eq!(p.cpu_seconds, Some(0.0625));
+        assert_eq!((p.peak_memory_mb, p.peak_reserved_mb), (17, 64));
+        let csv = std::fs::read_to_string(path)?;
+        let fields: Vec<_> = csv.lines().map(|s| s.split_once(',').unwrap().1).collect();
+        assert_eq!(fields, [",0,,,,,false,,,", "0.625,0,,,,,false,0.0625000,17,64"]);
         Ok(())
     }
 

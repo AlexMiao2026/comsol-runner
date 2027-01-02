@@ -446,6 +446,8 @@ mod tests {
             let db = open(home.path())?;
             assert_eq!(version(&db), VERSION);
             assert_eq!(db.query_row("SELECT count(*) FROM job WHERE python IS NULL", [], |r| r.get::<_, u32>(0))?, 4);
+            assert!(!db.prepare("SELECT 1 FROM attempt WHERE cpu_seconds IS NOT NULL")?.exists([])?);
+            assert!(db.execute("UPDATE attempt SET cpu_seconds=-1", []).is_err());
             assert_eq!(db.query_row("SELECT experiment_id FROM job WHERE id='J1'", [], |r| r.get::<_, i64>(0))?, 1);
             assert!(!db.prepare("SELECT 1 FROM submission_receipt")?.exists([])?);
             for invalid in ["bad", "null", "[]"] {

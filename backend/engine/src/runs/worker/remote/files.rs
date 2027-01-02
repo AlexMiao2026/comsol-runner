@@ -12,9 +12,12 @@ fn local(root: &Path, name: &str) -> PathBuf {
 }
 
 pub(super) fn inputs(spec: &Spec) -> io::Result<Manifest> {
-    if let Some(files) = spec.python_inputs()? {
-        let names = files.into_iter().map(|name| format!("original/{name}")).collect();
-        return transfer::manifest(&spec.folder, names).map_err(io::Error::other);
+    if spec.python_inputs()?.is_some() {
+        // A rejoining queue needs the saved order even if the local copy has since changed.
+        if spec.resume.is_none() {
+            transfer::verify(&spec.folder, &spec.python_originals).map_err(io::Error::other)?;
+        }
+        return Ok(spec.python_originals.clone());
     }
     let mut names = Vec::new();
     for (folder, prefix, compiled) in [
@@ -33,11 +36,7 @@ pub(super) fn inputs(spec: &Spec) -> io::Result<Manifest> {
 
 pub(super) fn validate_inputs(spec: &Spec, list: &Manifest) -> io::Result<()> {
     transfer::validate(list).map_err(io::Error::other)?;
-    if let Some(files) = spec.python_inputs()? {
-        let originals = list.iter().map(|entry| entry.path.strip_prefix("original/"));
-        if !originals.eq(files.iter().map(|name| Some(name.as_str()))) {
-            return Err(io::Error::other("The Python inputs do not match the declared files."));
-        }
+    if spec.python_inputs()?.is_some() {
         return Ok(());
     }
     let compiled = format!("other/{}", spec.relative(""));

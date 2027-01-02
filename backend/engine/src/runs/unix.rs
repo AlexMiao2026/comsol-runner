@@ -1,4 +1,6 @@
 //! Each solver leads its own process group. A restarted engine cannot wait for another parent's child.
+mod final_sample;
+mod group;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -23,16 +25,25 @@ pub(super) struct Identity {
 pub(super) struct Run {
     identity: Identity,
     child: Option<Child>,
+    output: Option<File>,
+    python: bool,
+    final_sample: Option<super::Counters>,
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else { return };
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if !self.python && matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
+        let output = self.output.take().filter(|_| self.python);
         // The monitor detached. Only this parent can reap its child, even if another monitor takes over.
         let result = std::thread::Builder::new().name("wait for detached worker".into()).spawn(move || {
+            if let Some(log) = output
+                && let Err(error) = group::finish_detached(child.id(), &log)
+            {
+                eprintln!("Cannot finish the detached Python process group. {error}");
+            }
             if let Err(error) = child.wait() {
                 eprintln!("Cannot wait for the detached worker. {error}");
             }
@@ -70,7 +81,7 @@ impl Run {
             .current_dir(folder)
             .stdin(Stdio::null())
             .stderr(log.try_clone()?)
-            .stdout(log)
+            .stdout(log.try_clone()?)
             .process_group(0)
             .spawn()?;
         *launched = true;
@@ -84,7 +95,21 @@ impl Run {
                 return Err(error);
             }
         };
-        Ok(Self { identity: Identity { pid, created, job: job.into() }, child: Some(child) })
+        Ok(Self {
+            identity: Identity { pid, created, job: job.into() },
+            child: Some(child),
+            output: Some(log),
+            python: false,
+            final_sample: None,
+        })
+    }
+
+    pub(super) fn watch_python_group(mut self, python: bool) -> Self {
+        self.python = python;
+        if !python {
+            self.output = None;
+        }
+        self
     }
 
     pub fn identity(&self) -> &Identity {
@@ -124,11 +149,21 @@ impl Run {
     }
 
     pub fn recover(identity: &Identity) -> io::Result<Option<Self>> {
-        let run = Self { identity: identity.clone(), child: None };
+        let run = Self { identity: identity.clone(), child: None, output: None, python: false, final_sample: None };
         match run.verify() {
             Ok(_) => Ok(Some(run)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
+        }
+    }
+
+    pub(super) fn recover_python(identity: &Identity) -> io::Result<Option<Self>> {
+        match Self::recover(identity)? {
+            Some(run) => Ok(Some(run.watch_python_group(true))),
+            None => {
+                group::confirm_gone(identity.pid)?;
+                Ok(None)
+            }
         }
     }
 
@@ -144,6 +179,14 @@ impl Run {
     }
 
     pub fn poll(&mut self) -> io::Result<Poll<Option<u32>>> {
+        if self.python && let Some(child) = &self.child {
+            // Keep our leader unreaped while checking and signalling its group. Its PID cannot be reused.
+            if !leader(child.id())?.zombie {
+                return Ok(Poll::Pending);
+            }
+            group::finish(child.id(), self.output.as_ref().unwrap())?;
+            return self.reap_python();
+        }
         if let Some(child) = self.child.as_mut() {
             return Ok(match child.try_wait()? {
                 None => Poll::Pending,
@@ -152,7 +195,12 @@ impl Run {
         }
         match self.verify() {
             Ok(_) => Ok(Poll::Pending),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Poll::Ready(None)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if self.python {
+                    group::confirm_gone(self.identity.pid)?;
+                }
+                Ok(Poll::Ready(None))
+            }
             Err(e) => Err(e),
         }
     }
@@ -192,7 +240,7 @@ fn signal(pid: u32, kind: i32) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn leader(pid: u32) -> io::Result<Leader> {
+fn bsd_info(pid: u32) -> io::Result<libc::proc_bsdinfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = size_of::<libc::proc_bsdinfo>() as i32;
     // Include zombies so a quick exit does not hide the leader before we read its last log lines.
@@ -206,7 +254,12 @@ fn leader(pid: u32) -> io::Result<Leader> {
         return Err(if error.raw_os_error() == Some(libc::ESRCH) { io::ErrorKind::NotFound.into() } else { error });
     }
     // SAFETY: The size was checked above.
-    let info = unsafe { info.assume_init() };
+    Ok(unsafe { info.assume_init() })
+}
+
+#[cfg(target_os = "macos")]
+fn leader(pid: u32) -> io::Result<Leader> {
+    let info = bsd_info(pid)?;
     if info.pbi_pid != pid || info.pbi_pgid != pid {
         return Err(io::Error::other("The process is not the leader of the saved group."));
     }

@@ -513,6 +513,9 @@ ALTER TABLE job ADD COLUMN python TEXT CHECK (
   python IS NULL OR (json_valid(python) AND json_type(python)='object')
 ); -- checked environment, packages, inputs and outputs. NULL for COMSOL.
 
+-- User and kernel time at exit. An unobserved exit has no final reading.
+ALTER TABLE attempt ADD COLUMN cpu_seconds REAL CHECK (cpu_seconds >= 0);
+
 -- An accepted request can refer entirely to existing work, even across several submissions.
 CREATE TABLE submission_receipt (
   root        TEXT NOT NULL,                           -- same ownership boundary as submission_source

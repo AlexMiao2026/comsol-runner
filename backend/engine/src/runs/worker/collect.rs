@@ -181,7 +181,7 @@ fn model(spec: &Spec, end: &mut End, requests: &Requests) -> io::Result<()> {
     transfer(spec, end, saved, "model", &name, problem)
 }
 
-fn other(spec: &Spec, end: &mut End) -> io::Result<()> {
+fn visit_attempt(spec: &Spec, mut visit: impl FnMut(String) -> io::Result<()>) -> io::Result<()> {
     let mut folders = vec![format!("attempt-{}", spec.number)];
     while let Some(folder) = folders.pop() {
         let dir = spec.category("other").join(&folder);
@@ -190,11 +190,22 @@ fn other(spec: &Spec, end: &mut End) -> io::Result<()> {
             if is_dir {
                 folders.push(relative);
             } else {
-                end.files.push(record(spec, "other", &relative, None)?);
+                visit(relative)?;
             }
         }
     }
     Ok(())
+}
+
+/// Validate the whole attempt before moving results. A helper cannot replace
+/// a terminal journal entry if a wildcard or an extra file makes it undeliverable.
+fn portable_attempt(spec: &Spec) -> io::Result<()> {
+    let mut files = Vec::new();
+    visit_attempt(spec, |relative| {
+        files.push(format!("other/{}", spec.relative(&relative)));
+        Ok(())
+    })?;
+    crate::runs::transfer::names(files.iter().map(String::as_str)).map_err(io::Error::other)
 }
 
 pub(super) fn finish(
@@ -208,6 +219,14 @@ pub(super) fn finish(
     super::recovery::snapshot(spec, end)?;
     requests.receive(controls)?;
     end.stopped |= requests.stopped();
+    let portable = if spec.python.is_some()
+        && let Err(error) = portable_attempt(spec)
+    {
+        end.error = Some(format!("Cannot transfer the Python files. {error}"));
+        false
+    } else {
+        true
+    };
     // Leave incomplete exports in their attempt folder. A retry needs the same result names.
     let collect_results = if spec.python.is_some() {
         !end.stopped && end.error.is_none()
@@ -232,5 +251,11 @@ pub(super) fn finish(
             transfer(spec, end, name, "logs", name, None)?;
         }
     }
-    other(spec, end)
+    if portable {
+        visit_attempt(spec, |relative| {
+            end.files.push(record(spec, "other", &relative, None)?);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

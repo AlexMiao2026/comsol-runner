@@ -29,14 +29,18 @@ Coordinator -> CLI submit -> Queen -> independent one-core scripts -> Queen
   or all. A combined trial submits one batch to each computer before waiting for both.
   Each member multiplies 768 by 768 double matrices 96 times and performs 1,024 real
   512 by 512 FFTs. One warmup per kernel precedes timing. Use the same --scale multiplier
-  for every group compared. Increase it if a group finishes before all workers start.
+  for every group compared. The target is a few seconds of numerical work per job.
   Use --repeats for independent trials. Never infer concurrency from batch size.
 - **Overlap** measures the intervals from the beginning of the first kernel through
   the end of the second. Read hosts for the peak and time with every member active.
   For combinedLowerBound the helper's clock offset is bounded by Queen dispatch before
-  script entry and the coordinator's wait return after script exit. Each helper interval
+  script entry and the Queen's recorded end event after script exit. Each helper interval
   is shortened to the portion guaranteed to overlap its possible placements. This assumes
   a stable clock offset during one trial. Zero means overlap could not be confirmed.
+  When fullOverlap is false the same jobs run once more with a common future start,
+  using the midpoint of each clock range. This extra overlap trial records the actual
+  intervals again. It has no throughput figure because it waits before computation.
+  If full concurrency still cannot be verified, the check fails after saving the evidence.
 - **Thread use** reports environment limits, package versions, BLAS build metadata where
   available, and process CPU, main thread CPU and wall seconds for each kernel. cpuPerWall
   measures average occupied cores across native threads, including Accelerate. It cannot
@@ -66,6 +70,13 @@ Coordinator -> CLI submit -> Queen -> independent one-core scripts -> Queen
   a trusted fixed operation, private input and output per request, explicit RNG seeds,
   limits on age and memory, and replacement on failure or cancellation. Arbitrary scripts
   retain process isolation. This microbenchmark does not change production execution.
+- **History** runs last in the private two-host harness only. It times the Queen schedule
+  returned by `timeline --slots` before and after importing 12,000 synthetic Python runs.
+  Each sample includes CLI startup, all 60-row page requests, Rust view construction,
+  serialization and stdout transfer. Python JSON parsing and desktop rendering are excluded.
+  Compare firstMs and the median of three further calls at each size. Check total and
+  clips to confirm that the larger history was loaded and displayed in the view data.
+  The import adds history only to the disposable lab. Use a new lab for every measurement.
 
-Use --phase throughput, transfer, worker or database for a single measurement. The default
-runs all four. Compare measurements from the same build and workload on idle hosts.
+Use --phase throughput, transfer, worker, database or history for a single measurement.
+The default runs all applicable phases. Compare the same build and workload on idle hosts.

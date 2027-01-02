@@ -61,7 +61,7 @@ pub fn next(db: &Connection) -> Result<Option<Snapshot>> {
                 'id',j.id,'script',j.script,'params',json(j.params),'study',j.study,'kind',j.kind,'python',json(j.python),
                 'fingerprint',j.fingerprint,'state',j.state,'endedAt',j.ended_at,'error',j.error_title,
                 'attempts',json((SELECT json_group_array(json_object(
-                    'number',a.number,'machine',a.machine_id,'cores',a.cores,'gpu',a.gpu,
+                    'number',a.number,'machine',a.machine_id,'cores',a.cores,'gpu',a.gpu,'cpuSeconds',a.cpu_seconds,
                     'memoryMB',a.memory_mb,'peakMemoryMB',a.peak_memory_mb,'peakReservedMB',a.peak_reserved_mb,
                     'peakGpuMemoryMB',a.peak_gpu_memory_mb,'requestMB',a.request_mb,'requestRamMB',a.request_ram_mb,
                     'refusedMB',a.refused_mb,'frozenSeconds',a.frozen_s,'requeued',a.requeued_why,'cutoff',a.cutoff_id,

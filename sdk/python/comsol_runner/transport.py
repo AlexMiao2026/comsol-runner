@@ -3,7 +3,16 @@
 import json
 import os
 import subprocess
+import sys
 from threading import Event, Timer
+
+
+# Windows counts the terminating NUL in its 32,767 UTF-16 code unit limit.
+_MAX_COMMAND = 32_766
+
+
+def _units(argv):
+    return len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2
 
 
 class RunnerError(RuntimeError):
@@ -35,12 +44,32 @@ class Command:
                             env=None if env is None else {**os.environ, **env})
         self.timeout = timeout
 
+    def show_groups(self, ids, flags):
+        """Keep the executable, flags and each entire ID within one command line."""
+        budget = _MAX_COMMAND - _units([self.executable, "show", *flags, "--json"])
+        start = used = 0
+        for index, key in enumerate(ids):
+            size = len(key) + 1  # Validated J numbers are ASCII and never quoted.
+            if size > budget:
+                raise ValueError("The executable path or a job ID is too long for comsolq show.")
+            if used + size > budget:
+                yield ids[start:index]
+                start, used = index, 0
+            used += size
+        yield ids[start:]
+
     def call(self, *args, accepted=(0,), timeout=None):
+        argv = [self.executable, *args, "--json"]
+        if sys.platform == "win32" and _units(argv) > _MAX_COMMAND:
+            if args[0] in ("wait", "fetch", "stop", "again"):
+                raise ValueError(
+                    f"comsolq {args[0]} exceeds the Windows command limit. "
+                    "Use a batch ID or select fewer jobs per call."
+                )
+            raise ValueError(f"comsolq {args[0]} exceeds the Windows command limit.")
         try:
-            result = subprocess.run(
-                [self.executable, *args, "--json"], stderr=subprocess.PIPE,
-                timeout=self.timeout if timeout is None else timeout, **self.options,
-            )
+            result = subprocess.run(argv, stderr=subprocess.PIPE,
+                                    timeout=self.timeout if timeout is None else timeout, **self.options)
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError(f"comsolq {args[0]} did not reply in time.") from exc
         value = decode(result.stdout, result.returncode, result.stderr)

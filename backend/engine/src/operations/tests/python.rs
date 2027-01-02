@@ -13,6 +13,7 @@ fn python_batch() -> Result<Connection> {
 #[test]
 fn python_keeps_parameters_and_environment_across_reports_and_timeline() -> Result<()> {
     let mut db = python_batch()?;
+    db.execute("UPDATE attempt SET cpu_seconds=0.125,peak_memory_mb=28 WHERE job_id='J2.1'", [])?;
     let state = State { jobs: crate::queue::read(&db)?.jobs, ..State::default() };
     let member = state.jobs.iter().find(|j| j.id == "J2.1").unwrap();
     assert_eq!(member.keep_model, None);
@@ -20,12 +21,16 @@ fn python_keeps_parameters_and_environment_across_reports_and_timeline() -> Resu
     assert!(member.step.word.is_empty());
     let shown = reports::show(&db, &["J2.1".into()], None, false, &state)?;
     assert!(shown.message.contains("Python environment science"));
+    assert!(shown.message.contains("0.125 CPU seconds"));
+    assert!(shown.message.contains("28 MB peak RAM"));
     assert!(shown.data["jobs"][0]["editState"]["keepModel"].is_null());
     let history = reports::history(&db, &context(), None, None, None, Some("force.py"), None)?;
     for report in [shown, history] {
         let job = &report.data["jobs"][0];
         assert_eq!(job["id"], "J2.1");
         assert_eq!(job["runtime"], "python");
+        assert_eq!(job["cpuSeconds"], 0.125);
+        assert_eq!(job["peakMemory"], 28. / 1024.);
         assert_eq!(job["params"]["seed_id"], "trial[1]");
         assert_eq!(
             job["python"],
@@ -63,6 +68,30 @@ fn python_refuses_model_edits_and_stops_without_waiting_for_solved_steps() -> Re
     back(&mut db, &report)?;
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE state='waiting' AND python IS NOT NULL"), 1);
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE state='stopping' AND python IS NOT NULL"), 1);
+    Ok(())
+}
+
+#[test]
+fn python_resource_edits_need_a_matching_environment_even_on_auto() -> Result<()> {
+    use comsolq_engine::schedule::Inputs;
+    use comsolq_shared::python::{PythonEnvironment, PythonJob};
+
+    let mut db = python_batch()?;
+    let mut inputs = Inputs::default();
+    inputs.jobs.entry("J2.3".into()).or_default().python =
+        Some(PythonJob { environment: "science".into(), requires: vec!["numpy".into()], ..Default::default() });
+    let mut state = State::default();
+    state
+        .python_environments
+        .insert("win".into(), vec![PythonEnvironment { name: "science".into(), ..Default::default() }]);
+    let change = Changes { cores: Some(Choice::Fixed(8)), ..Default::default() };
+    let request = Request { context: context(), action: Action::Set { jobs: vec!["J2.3".into()], change } };
+    let error = act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default()).unwrap_err();
+    assert!(error.to_string().contains("numpy"));
+    assert_eq!(number(&db, "SELECT count(*) FROM job WHERE asked_cores IS NOT NULL"), 0);
+    state.python_environments.get_mut("win").unwrap()[0].packages.insert("numpy".into(), "2".into());
+    act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default())?;
+    assert_eq!(number(&db, "SELECT asked_cores FROM job WHERE id='J2.3'"), 8);
     Ok(())
 }
 

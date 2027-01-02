@@ -32,9 +32,9 @@ impl Inventory {
             let current = if machine.address.is_none() {
                 comsolq_engine::runs::python::cached_environments()
             } else {
-                let Some(current) = remote(&machine.id) else { continue };
-                current
+                remote(&machine.id)
             };
+            let Some(current) = current else { continue };
             let mut advertised = previous.remove(&machine.id).unwrap_or_default();
             if let Some(list) = advertised.update(current) {
                 state.python_environments.insert(machine.id.clone(), list);

@@ -128,7 +128,9 @@ Changing `machine.code` later leaves saved attempts unchanged. A display label m
 several runs. File ownership, result transfers and recovery still use job and attempt IDs.
 
 Version 10 adds `job.python`. It holds the checked environment name, required packages, inputs
-and output patterns as JSON. Existing jobs keep NULL. The queue checks a submission's
+and output patterns as JSON. Existing jobs keep NULL. For Python, `attempt.cpu_seconds`
+records total user and kernel CPU time when the worker can read the exit counters. An
+unobserved exit leaves it NULL. The queue checks a submission's
 `--request-id` within its original project folder, including the helper identity for remote
 projects. It saves the input signature and full reply in `submission_receipt` in the same
 transaction as the jobs, even when every requested run already exists. A retry with the same

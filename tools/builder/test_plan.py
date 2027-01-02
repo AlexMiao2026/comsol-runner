@@ -432,18 +432,21 @@ class Routes(unittest.TestCase):
 
     def test_test_leaves_keep_their_owner_without_unrelated_consumers(self):
         root = Path(host.ROOT)
-        leaves = {"backend/engine/src/schedule/tests": (4, ["schedule"]),
-                  "backend/engine/src/operations/tests": (6, ["operations"]),
-                  "backend/engine/src/files/work_tests": (4, ["files"]),
-                  "backend/pages/src/queue/tests": (6, ["page-queue"]),
-                  "backend/pages/src/queue/schedule/tests": (4, ["page-queue"])}
-        for folder, (count, checks) in leaves.items():
-            files = sorted((root / folder).glob("*.rs"))
-            self.assertEqual(len(files), count, folder)
+        leaves = {"backend/engine/src/schedule/tests": ["schedule"],
+                  "backend/engine/src/operations/tests": ["operations"],
+                  "backend/engine/src/files/work_tests": ["files"],
+                  "backend/pages/src/queue/tests": ["page-queue"],
+                  "backend/pages/src/queue/schedule/tests": ["page-queue"]}
+        for folder, checks in leaves.items():
+            directory = root / folder
+            files = sorted(directory.glob("*.rs"))
+            self.assertTrue(files, folder)
+            parent = directory.with_suffix(".rs").read_text(encoding="utf-8")
+            included = re.findall(r'^include!\("([^"]+\.rs)"\);', parent, re.MULTILINE)
+            self.assertCountEqual(included, [f"{directory.name}/{file.name}" for file in files], folder)
             for file in files:
                 path = file.relative_to(root).as_posix()
                 self.assertEqual(plan([path])["checks"], checks, path)
-                self.assertIn(file.stem + ".rs", (file.parent.parent / (file.parent.name + ".rs")).read_text())
             # A removed or renamed leaf keeps the whole owning filter, never an empty selection.
             gone = [f"{folder}/gone.rs", f"{folder}/{files[0].name}"]
             self.assertEqual(plan(gone)["checks"], checks)

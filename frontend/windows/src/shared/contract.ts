@@ -141,7 +141,7 @@ sizes: Array<Size>, all: string,
 inside: Contents | null, };
 export type Gap = { left: number, width: number, label: string, about: string, };
 /**
- * A bar for what a computer has, with the limit for COMSOL and what is in use now.
+ * A bar for what a computer has, with the limit for jobs and what is in use now.
  */
 export type Gauge = { limit: Limit, name: string,
 /**

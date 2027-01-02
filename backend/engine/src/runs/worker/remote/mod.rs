@@ -154,6 +154,7 @@ impl Order {
             class: self.class.clone(),
             script: self.script.clone(),
             python: self.python.clone(),
+            python_originals: if self.python.is_some() { self.inputs.clone() } else { vec![] },
             kind: self.kind.clone(),
             study: self.study.clone(),
             params: self.params.clone(),

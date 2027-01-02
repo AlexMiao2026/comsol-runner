@@ -30,7 +30,14 @@ impl Sidebar {
                 id: m.id.clone(),
                 name: m.name.clone(),
                 system: System::of(&m.system),
-                connection: if !m.online { "Offline" } else if m.address.is_some() { "SSH" } else { "Local" }.into(),
+                connection: if !m.online {
+                    "Offline"
+                } else if m.address.is_some() {
+                    "SSH"
+                } else {
+                    "Local"
+                }
+                .into(),
                 online: m.online,
             })
             .collect();

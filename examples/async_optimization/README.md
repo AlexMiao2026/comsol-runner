@@ -65,7 +65,8 @@ sequence number. The seed also serves as the submission request ID.
 
 After a lost reply the client repeats the same request to recover its J number.
 It resumes known jobs by ID and accepts a replacement only for the same seed.
-Each result goes to `<state>/<seed_id>/result.json`. The checkpoint records
+Single results go to `<state>/<seed_id>/result.json`. A replacement in a batch
+has a member folder, for example `<state>/<seed_id>/J3.1/result.json`. The checkpoint records
 the measured value and releases the slot together. Completed searches print
 their saved answers without submitting new work. Use a new folder for a new run.
 

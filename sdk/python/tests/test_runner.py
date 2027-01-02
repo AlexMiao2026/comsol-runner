@@ -38,6 +38,54 @@ def member(index, state):
 
 class Commands(unittest.TestCase):
     @patch("subprocess.run")
+    def test_ten_thousand_duplicate_matches_are_read_in_bounded_groups(self, run):
+        ids = [f"J7.{index}" for index in range(1, 10_001)]
+        groups = []
+
+        def show(args, **kwargs):
+            self.assertEqual(args[1], "show")
+            length = len(subprocess.list2cmdline(args).encode("utf-16-le")) // 2
+            self.assertLessEqual(length, 32_766)
+            group = args[2:args.index("--log" if "--log" in args else "--json")]
+            groups.append(group)
+            rows = [{"id": key, "state": "done"} for key in group]
+            # A batch selector and a later selector can have the same replacement.
+            rows.append({"id": ids[0], "state": "done"})
+            return result({"jobs": rows})
+
+        run.side_effect = show
+        client = Runner("test folder/runner.exe")
+        self.assertEqual([row["id"] for row in client.query(ids + ids, log=True)], ids)
+        self.assertGreater(len(groups), 1)
+        self.assertEqual([key for group in groups for key in group], ids)
+        groups.clear()
+        self.assertEqual([row["id"] for row in client.completed(ids)], ids)
+        self.assertEqual([key for group in groups for key in group], ids)
+
+    @patch("subprocess.run")
+    def test_show_groups_share_one_deadline(self, run):
+        ids = [f"J7.{index}" for index in range(1, 10_001)]
+        run.return_value = result({"jobs": []})
+        with patch("comsol_runner.client.monotonic", side_effect=[0, 1, 4]):
+            with self.assertRaises(TimeoutError):
+                Runner(timeout=3).query(ids)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout"], 2)
+
+    @patch("sys.platform", "win32")
+    @patch("subprocess.run")
+    def test_windows_atomic_commands_refuse_long_selections_before_launch(self, run):
+        client = Runner()
+        ids = [f"J7.{index}" for index in range(1, 10_001)]
+        for call in (client.wait, client.cancel, client.retry, lambda jobs: client.fetch(jobs, "out")):
+            with self.assertRaisesRegex(ValueError, "batch ID"):
+                call(ids)
+        run.assert_not_called()
+        run.return_value = result({"jobs": [], "messages": []})
+        client.wait(["J7"] * 10_000, timeout=0)
+        self.assertEqual(run.call_args.args[0], ["comsolq", "wait", "J7", "--for", "0s", "--json"])
+
+    @patch("subprocess.run")
     def test_submit_preserves_request_and_project(self, run):
         response = {"id": "J7", "jobs": ["J7"], "duplicates": [], "requestId": "round-1"}
         run.return_value = result(response)
@@ -110,6 +158,18 @@ class Commands(unittest.TestCase):
 
 
 class Subscriptions(unittest.TestCase):
+    @patch("subprocess.Popen")
+    @patch("subprocess.run")
+    def test_replayed_stop_that_was_undone_does_not_end_the_watch(self, run, popen):
+        run.return_value = result({"jobs": [member(1, "waiting")]})
+        popen.return_value = process(
+            frame("b", [member(1, "stopped")], replayed=True),
+            frame("c", [member(1, "waiting")], replayed=True),
+            frame("d", [member(1, "done")]),
+        )
+        self.assertEqual(list(Runner().completed("J7", cursor="a" * 32)), [member(1, "done")])
+        self.assertEqual(run.call_count, 2)
+
     @patch("subprocess.Popen")
     def test_independent_readers_resume_on_demand(self, popen):
         one = frame("a", [member(1, "done"), {"id": "J70"}], replayed=True)

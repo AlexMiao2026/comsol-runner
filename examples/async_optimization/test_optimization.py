@@ -19,6 +19,7 @@ class Queue:
         self.calls = []
         self.windows = []
         self.interrupt = None
+        self.replacements = {}
 
     def submit(self, script, proposal, *, request_id, **options):
         self.calls.append(request_id)
@@ -32,11 +33,13 @@ class Queue:
 
     def completed(self, jobs, *, timeout):
         self.windows.append(jobs)
-        job = jobs[-1]
+        job = self.replacements.get(jobs[-1], jobs[-1])
         yield dict(id=job, state="done", params=self.jobs[job])
 
     def fetch(self, job, destination):
-        destination.mkdir(exist_ok=True)
+        if "." in job:
+            destination = destination / job
+        destination.mkdir(parents=True, exist_ok=True)
         proposal = self.jobs[job]
         value = proposal["x"] ** 2 + proposal["y"] ** 2
         result = dict(proposal, value=value, residual=0.0)
@@ -81,6 +84,21 @@ class OptimizationTests(unittest.TestCase):
             self.assertEqual(len(rows), 3)
             for i, row in enumerate(rows):
                 self.assertEqual((row["x"], row["y"]), STRATEGIES[name](rows[:i]))
+
+    def test_grouped_replacement_ignores_old_single_result_after_restart(self):
+        options = dict(budget=1, inflight=1, strategy="compass")
+        self.queue.interrupt = "copy"
+        with self.assertRaises(TimeoutError):
+            optimize(self.queue, self.folder, **options)
+        proposal = self.queue.jobs["J1"]
+        old = self.folder / proposal["seed_id"] / "result.json"
+        old.write_text(json.dumps(dict(proposal, value=99, residual=0)), encoding="utf-8")
+        self.queue.replacements["J1"] = "J3.1"
+        self.queue.jobs["J3.1"] = proposal
+        result = optimize(self.queue, self.folder, **options)["compass"]
+        self.assertEqual(result["job"], "J3.1")
+        self.assertEqual(result["value"], 0.5)
+        self.assertEqual(self.queue.calls, [proposal["seed_id"]])
 
     def test_bad_result_and_changed_settings_are_rejected(self):
         self.queue.interrupt = "mismatch"

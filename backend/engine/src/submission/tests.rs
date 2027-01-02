@@ -556,17 +556,47 @@ fn python_header_and_cli_share_one_portable_input_contract() -> Result<()> {
     ] {
         assert!(check::python(line, "fan.py", &options).is_err(), "{line}");
     }
-    let mut state = State::default();
+    Ok(())
+}
+
+#[test]
+fn python_needs_one_computer_with_both_the_requested_resources_and_packages() -> Result<()> {
+    use crate::operations::python_target;
+    use comsolq_shared::queue::Fixed;
+
+    let db = example::database();
+    db.execute_batch(
+        "INSERT INTO machine (id,name,address,comsol_path,job_folder,system,chip,cores,memory_mb,core_limit,memory_limit_mb)
+         VALUES ('mac','Mac','remote','','','macOS','CPU',8,16000,4,12000);",
+    )?;
+    let mut helper = local(Path::new("jobs"));
+    helper.id = "mac".into();
+    helper.address = Some("remote".into());
+    helper.core_limit = 4;
+    helper.memory_limit = 12;
+    let mut state = State { machines: vec![local(Path::new("jobs")), helper], ..State::default() };
+    let job = PythonJob { environment: "science".into(), requires: vec!["scipy".into()], ..Default::default() };
+    let auto = Fixed::default();
+    let pin = |id: &str| Fixed { machine: Some(id.into()), ..Fixed::default() };
+    python_target(&db, &job, &auto, &state)?;
+    python_target(&db, &job, &pin("win"), &state)?;
+    assert!(python_target(&db, &job, &pin("unknown"), &state).is_err());
+    state.python_environments.insert("win".into(), vec![]);
+    assert!(python_target(&db, &job, &pin("win"), &state).unwrap_err().to_string().contains("not registered"));
+    python_target(&db, &job, &auto, &state)?;
     let mut env = PythonEnvironment { name: "science".into(), ..Default::default() };
-    env.packages.insert("numpy".into(), "2".into());
     state.python_environments.insert("win".into(), vec![env.clone()]);
-    assert!(check::target(&settings, None, &state).unwrap_err().to_string().contains("scipy"));
+    state.machines[1].online = false;
+    assert!(python_target(&db, &job, &auto, &state).unwrap_err().to_string().contains("scipy"));
+    state.machines[1].online = true;
     env.packages.insert("scipy".into(), "1".into());
     state.python_environments.insert("mac".into(), vec![env]);
-    check::target(&settings, None, &state)?;
-    check::target(&settings, Some("mac"), &state)?;
-    assert!(check::target(&settings, Some("win"), &state).is_err());
-    assert!(check::target(&settings, Some("unknown"), &state).is_err());
+    python_target(&db, &job, &auto, &state)?;
+    python_target(&db, &job, &pin("mac"), &state)?;
+    assert!(python_target(&db, &job, &pin("win"), &state).is_err());
+    for fixed in [Fixed { cores: Some(5), ..Default::default() }, Fixed { memory: Some(13), ..Default::default() }] {
+        assert!(python_target(&db, &job, &fixed, &state).unwrap_err().to_string().contains("scipy"));
+    }
     Ok(())
 }
 

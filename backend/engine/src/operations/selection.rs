@@ -1,4 +1,6 @@
 use crate::shared::Result;
+use comsolq_shared::State;
+use comsolq_shared::python::PythonJob;
 use comsolq_shared::queue::{Fixed, Gpu};
 use comsolq_shared::work::{Changes, Choice, Context};
 use rusqlite::{Connection, params};
@@ -214,15 +216,8 @@ pub(super) fn choices_for(
     if cores == Some(0) || memory == Some(0) {
         return Err("Cores and memory must be positive.".into());
     }
-    let fits = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM machine WHERE removed_at IS NULL AND (?1 IS NULL OR id = ?1)
-           AND (?2 IS NULL OR core_limit >= ?2)
-           AND (?3 IS NULL OR round(memory_limit_mb / 1024.0) >= ?3)
-           AND (NOT ?4 OR (gpu_allowed AND gpu_name IS NOT NULL)))",
-        params![machine, cores, memory, needs_gpu],
-        |r| r.get::<_, bool>(0),
-    )?;
-    if !fits {
+    let fixed = Fixed { machine, cores, memory, gpu };
+    if !fits(db, &fixed, |_| true)? {
         if let Some(Choice::Fixed(id)) = &change.machine
             && matches!(matching, MachineMatch::ExactId)
             && !db.prepare_cached("SELECT 1 FROM machine WHERE id=? AND removed_at IS NULL")?.exists([id])?
@@ -234,5 +229,50 @@ pub(super) fn choices_for(
         }
         return Err("No matching computer allows these cores, memory and GPU. See comsolq machine.".into());
     }
-    Ok(Fixed { machine, cores, memory, gpu })
+    Ok(fixed)
+}
+
+fn fits(db: &Connection, fixed: &Fixed, mut accepts: impl FnMut(&str) -> bool) -> Result<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT id FROM machine WHERE removed_at IS NULL AND (?1 IS NULL OR id = ?1)
+           AND (?2 IS NULL OR core_limit >= ?2)
+           AND (?3 IS NULL OR round(memory_limit_mb / 1024.0) >= ?3)
+           AND (NOT ?4 OR (gpu_allowed AND gpu_name IS NOT NULL))",
+    )?;
+    let mut rows = query.query(params![fixed.machine, fixed.cores, fixed.memory, fixed.gpu == Some(Gpu::On)])?;
+    while let Some(row) = rows.next()? {
+        if accepts(row.get_ref(0)?.as_str()?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A job may wait for an online computer's first report. An empty report is
+/// conclusive. Only computers that allow the requested resources can qualify.
+pub(crate) fn python_target(db: &Connection, job: &PythonJob, fixed: &Fixed, state: &State) -> Result<()> {
+    let mut failures = Vec::new();
+    let allowed = fits(db, fixed, |id| {
+        let Some(environments) = state.python_environments.get(id) else {
+            if state.machines.iter().any(|m| m.id == id && m.online) {
+                return true;
+            }
+            failures.push(format!("{id}: No current Python environment report."));
+            return false;
+        };
+        match job.check_on(environments) {
+            Ok(()) => true,
+            Err(error) => {
+                failures.push(format!("{id}: {error}"));
+                false
+            }
+        }
+    })?;
+    if allowed {
+        return Ok(());
+    }
+    if failures.is_empty() {
+        return Err("No computer matches the requested Python resources.".into());
+    }
+    Err(failures.join("\n").into())
 }

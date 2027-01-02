@@ -27,20 +27,23 @@ fn only_named_interpreters_from_the_local_registry_are_eligible() -> io::Result<
 #[test]
 fn refresh_reuses_equal_reports_but_never_reuses_a_removed_interpreter() {
     let mut cache = Cache::default();
+    assert!(cache.advertised.is_none());
+    cache.publish(None, vec![]);
+    assert!(cache.advertised.as_ref().unwrap().is_empty());
     let registered = Registry::from([("science".into(), "local".into())]);
     let snapshot = |expires| Snapshot { registry: registered.clone(), programs: registered.clone(), expires };
     let report = PythonEnvironment { name: "science".into(), version: "3.13".into(), ..Default::default() };
     cache.publish(Some(snapshot(Instant::now() + REFRESH)), vec![report.clone()]);
-    let original = cache.advertised.clone();
+    let original = cache.advertised.clone().unwrap();
     assert_eq!(cache.lookup(&registered, "science").unwrap().1, report);
     assert!(cache.lookup(&Registry::new(), "science").is_none());
     let changed = Registry::from([("science".into(), "other".into())]);
     assert!(cache.lookup(&changed, "science").is_none());
     cache.publish(Some(snapshot(Instant::now())), vec![report]);
-    assert!(Arc::ptr_eq(&original, &cache.advertised));
+    assert!(Arc::ptr_eq(&original, cache.advertised.as_ref().unwrap()));
     assert!(cache.lookup(&registered, "science").is_none());
     cache.publish(None, vec![]);
-    assert!(!Arc::ptr_eq(&original, &cache.advertised));
+    assert!(!Arc::ptr_eq(&original, cache.advertised.as_ref().unwrap()));
 }
 
 #[test]

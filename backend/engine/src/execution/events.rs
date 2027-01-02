@@ -124,9 +124,10 @@ fn progress_at(
          percent=CASE WHEN ?3 IS NULL THEN percent ELSE max(coalesce(percent,0),?3) END,
          peak_memory_mb=nullif(max(coalesce(peak_memory_mb,0),?4),0),
          peak_reserved_mb=nullif(max(coalesce(peak_reserved_mb,0),?5),0),
-         first_solve_mb=coalesce(first_solve_mb,?6),used_cudss=CASE WHEN ?7 IS NOT NULL THEN max(coalesce(used_cudss,0),?7) END
+         first_solve_mb=coalesce(first_solve_mb,?6),used_cudss=CASE WHEN ?7 IS NOT NULL THEN max(coalesce(used_cudss,0),?7) END,
+         cpu_seconds=coalesce(?9,cpu_seconds)
          WHERE id=?8",
-        params![p.done, p.total, percent, peak, reserved, first, (!python).then_some(p.used_cudss), attempt],
+        params![p.done, p.total, percent, peak, reserved, first, (!python).then_some(p.used_cudss), attempt, p.cpu_seconds],
     )?;
     if !python && (p.elements.is_some() || p.unknowns.is_some()) {
         tx.execute(

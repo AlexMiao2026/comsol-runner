@@ -391,7 +391,9 @@ pub fn publish(
     }
     for job in &jobs {
         let script = &batch.scripts[batch.runs[job.index].script];
-        super::check::target(&script.settings, job.fixed.machine.as_deref(), state)?;
+        if let Some(python) = &script.settings.python {
+            operations::python_target(&tx, python, &job.fixed, state)?;
+        }
     }
     let name = match name {
         Some(name) if name.trim().is_empty() || name.chars().any(char::is_control) => {

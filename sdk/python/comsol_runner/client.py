@@ -20,7 +20,16 @@ def _ids(job):
     ids = _items(job)
     if not ids or any(not re.fullmatch(r"J[1-9][0-9]*(?:\.[1-9][0-9]*)?", i) for i in ids):
         raise ValueError("Choose one or more job IDs such as J141 or J142.4.")
-    return ids
+    return tuple(dict.fromkeys(ids))
+
+
+def _remaining(deadline):
+    if deadline is None:
+        return None
+    seconds = deadline - monotonic()
+    if seconds <= 0:
+        raise TimeoutError("The job query or watch reached its deadline.")
+    return seconds
 
 
 def _options(**options):
@@ -99,9 +108,19 @@ class Runner:
         """Return detailed records, including jobs outside the recent list."""
         return self._query(_ids(job), log=log)
 
-    def _query(self, ids, *, log=False, timeout=None):
+    def _query(self, ids, *, log=False, deadline=None):
         flags = ["--log"] if log else []
-        return self._cli.call("show", *ids, *flags, timeout=timeout)["data"]["jobs"]
+        limit = deadline
+        if self._cli.timeout is not None:
+            command_deadline = monotonic() + self._cli.timeout
+            limit = command_deadline if deadline is None else min(command_deadline, deadline)
+        records = {}
+        for group in self._cli.show_groups(ids, flags):
+            reply = self._cli.call("show", *group, *flags, timeout=_remaining(limit))
+            # Multiple selectors can resolve to the same member or replacement.
+            for row in reply["data"]["jobs"]:
+                records[row["id"]] = row
+        return list(records.values())
 
     def wait(self, job, *, timeout=1500):
         """Read one wait report, including its status code and intermediate notices."""
@@ -163,20 +182,10 @@ class Runner:
         delivered = set()
         pending = {}
 
-        def remaining():
-            if deadline is None:
-                return None
-            seconds = deadline - monotonic()
-            if seconds <= 0:
-                raise TimeoutError("The job watch reached its deadline.")
-            return seconds
-
         def reconcile():
             # A recent snapshot can omit ended members. Show also resolves replacements.
             pending.clear()
-            budget = remaining()
-            limit = None if budget is None else min(self._cli.timeout, budget)
-            for row in self._query(ids, timeout=limit):
+            for row in self._query(ids, deadline=deadline):
                 key = row["id"]
                 if key in delivered:
                     continue
@@ -189,9 +198,13 @@ class Runner:
         yield from reconcile()
         if not pending:
             return
-        with closing(self.watch(cursor=cursor, timeout=remaining())) as events:
+        with closing(self.watch(cursor=cursor, timeout=_remaining(deadline))) as events:
             for event in events:
-                if event["type"] == "snapshot" or not pending.keys().isdisjoint(event["removed"]):
+                # A replayed stop may already have been undone while this client was offline.
+                check_stop = event.get("replayed") and any(
+                    row["id"] in pending and row["state"] == "stopped" for row in event["jobs"]
+                )
+                if check_stop or event["type"] == "snapshot" or not pending.keys().isdisjoint(event["removed"]):
                     yield from reconcile()
                 else:
                     for row in event["jobs"]:

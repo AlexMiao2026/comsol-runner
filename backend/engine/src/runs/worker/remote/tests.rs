@@ -31,7 +31,63 @@ pub(super) fn python_job(dir: &Path) -> Result<Spec> {
         ..Default::default()
     });
     fs::write(spec.folder.join("original").join(&spec.script), "print('ready')")?;
+    spec.python_originals = crate::runs::transfer::manifest(
+        &spec.folder,
+        vec![format!("original/{}", spec.script), "original/input.csv".into()],
+    )?;
     Ok(spec)
+}
+
+#[test]
+fn changed_python_originals_cannot_run_locally_or_become_a_new_upload() -> Result {
+    for name in ["fan-noise.py", "input.csv"] {
+        let root = tempfile::tempdir_in(command::replay_home()?.unwrap_or_else(std::env::temp_dir))?;
+        let mut spec = python_job(root.path())?;
+        let order = Order::from_spec(&spec)?;
+        let helper = order.local(root.path(), Path::new(""))?;
+        assert_eq!(helper.python_originals, spec.python_originals);
+        let file = spec.folder.join("original").join(name);
+        let mut data = fs::read(&file)?;
+        data[0] ^= 1;
+        fs::write(file, data)?;
+        assert!(matches!(Order::from_spec(&spec), Err(e) if e.to_string().contains("checksum")));
+        fs::create_dir(&spec.work)?;
+        assert!(spec.inputs().unwrap_err().to_string().contains("checksum"));
+        spec.resume = Some((12, 345));
+        assert_eq!(Order::from_spec(&spec)?.inputs, order.inputs);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reserved_python_result_or_extra_leaves_a_deliverable_failure_and_logs() -> Result {
+    for declared in [true, false] {
+        let root = tempfile::tempdir()?;
+        let mut spec = python_job(root.path())?;
+        if declared {
+            spec.patterns = vec!["*.json".into()];
+            spec.python.as_mut().unwrap().outputs.clone_from(&spec.patterns);
+        }
+        spec.validate()?;
+        fs::create_dir(&spec.work)?;
+        let inputs = spec.inputs()?;
+        fs::write(spec.work.join("job.json"), "keep this")?;
+        fs::write(spec.work.join("data.npz"), "keep this too")?;
+        fs::write(spec.work.join("labels.csv"), "ok")?;
+        fs::write(spec.work.join(command::SCRIPT_LOG), "ready")?;
+        let mut end = End { exit: Some(0), ..End::default() };
+        let (_tx, rx) = channel();
+        worker::collect::finish(&spec, &inputs, &mut end, &mut worker::Requests::default(), &rx)?;
+        assert!(end.error.as_deref().unwrap().contains("Cannot transfer"));
+        let manifest = files::outputs(&spec, &end)?;
+        assert!(manifest.iter().all(|file| file.path.starts_with("logs/")));
+        assert!(manifest.iter().any(|file| file.path.ends_with("script.log")));
+        crate::runs::transfer::verify(&spec.folder, &manifest)?;
+        assert_eq!(fs::read_to_string(spec.work.join("job.json"))?, "keep this");
+        assert_eq!(fs::read_to_string(spec.work.join("data.npz"))?, "keep this too");
+        assert!(fs::read_to_string(spec.category("logs").join(paths::RUNNER))?.contains("Cannot transfer"));
+    }
+    Ok(())
 }
 
 #[test]

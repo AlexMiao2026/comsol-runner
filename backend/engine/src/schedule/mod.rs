@@ -140,7 +140,7 @@ pub fn probe_fits(state: &State, inputs: &Inputs, count: u32) -> bool {
     if state.paused {
         return false;
     }
-    let mut computer = Computer::new(machine, inputs, &[]);
+    let mut computer = Computer::new(machine, inputs, None);
     for job in state.jobs.iter().filter(|j| j.is_active() && j.machine.as_ref() == Some(&machine.id)) {
         let default = Demand::default();
         let estimate = inputs.jobs.get(&job.id).unwrap_or(&default).estimate(job.gpu);
@@ -168,7 +168,7 @@ fn computers<'a>(
     machines
         .iter()
         .filter(|m| !inputs.replay || m.address.is_none() || inputs.replay_helpers.contains(&m.id))
-        .map(|m| Computer::new(m, inputs, environments.get(&m.id).map_or(&[], Vec::as_slice)))
+        .map(|m| Computer::new(m, inputs, environments.get(&m.id).map(Vec::as_slice)))
         .collect()
 }
 

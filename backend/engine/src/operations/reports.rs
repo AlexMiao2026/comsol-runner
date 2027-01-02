@@ -35,6 +35,7 @@ fn details(r: &Row) -> Result<Value> {
     });
     if let Some(python) = text("python")? {
         job["python"] = serde_json::to_value(serde_json::from_str::<PythonJob>(&python)?)?;
+        job["cpuSeconds"] = json!(r.get::<_, Option<f64>>("cpu_seconds")?);
     }
     if let Some(experiment) = crate::experiments::from_row(r)? {
         job["displayId"] = json!(experiment.display_id);
@@ -64,6 +65,12 @@ fn description(job: &Value) -> String {
     );
     if let Some(environment) = job["python"]["environment"].as_str() {
         text.push_str(&format!("  Python environment {environment}"));
+        if let Some(seconds) = job["cpuSeconds"].as_f64() {
+            text.push_str(&format!("  {seconds:.3} CPU seconds"));
+        }
+        if let Some(peak) = job["peakMemory"].as_f64() {
+            text.push_str(&format!("  {:.0} MB peak RAM", peak * 1024.));
+        }
     }
     for key in ["error", "detail", "note"] {
         if let Some(line) = job[key].as_str() {
@@ -107,7 +114,7 @@ pub fn history(
                                               s.project||' '||j.params||' '||s.agent),lower(?5)))>0)
            ORDER BY last_end DESC,j.submission_id DESC LIMIT ?8
          )
-         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,shown.last_end,
+         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,a.cpu_seconds,shown.last_end,
                 p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number
          FROM shown JOIN job j ON j.submission_id=shown.submission_id JOIN submission s ON s.id=j.submission_id
          LEFT JOIN experiment e ON e.id=j.experiment_id
@@ -257,7 +264,7 @@ pub fn show(db: &Connection, names: &[String], lines: Option<u32>, follow: bool,
     let single = ids.len() == 1;
     // A finished attempt may still have a control row while the helper waits for its receipt.
     let mut query=db.prepare_cached(
-        "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,
+        "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,a.cpu_seconds,
           p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number,
           a.percent,a.stage,a.steps_done,a.steps_total,a.why,a.memory_from,c.folder AS scratch
          FROM json_each(?) ids JOIN job j ON j.id=ids.value JOIN submission s ON s.id=j.submission_id

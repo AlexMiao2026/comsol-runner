@@ -7,7 +7,11 @@ fn python_job() -> Result<Connection> {
            UPDATE job SET script='sample.py',kind='sweep',gpu_able=0,params='{"seed_id":"007"}',
              python='{"environment":"science","requires":["numpy"],"inputs":["data.csv"],"outputs":["force.csv"]}'
            WHERE id='J2.3';
-           UPDATE job_input SET class='sample.py' WHERE job_id='J2.3'"#,
+           UPDATE job_input SET class='sample.py' WHERE job_id='J2.3';
+           INSERT INTO file(submission_id,category,path,source,state,bytes,sha256) VALUES
+             (2,'original','sample.py','sample.py','ready',42,lower(hex(zeroblob(32)))),
+             (2,'original','data.csv','data.csv','ready',7,lower(hex(zeroblob(32)))),
+             (2,'original','extra.py','extra.py','ready',1,lower(hex(zeroblob(32))))"#,
     )?;
     Ok(db)
 }
@@ -24,6 +28,11 @@ fn python_recovery_keeps_the_same_inputs_process_and_stop_request() -> Result<()
     assert_eq!(python.environment, "science");
     assert_eq!(python.requires, ["numpy"]);
     assert_eq!(python.inputs, ["data.csv"]);
+    assert_eq!(spec.python_originals.len(), 2);
+    assert_eq!(spec.python_originals[0].path, "original/data.csv");
+    assert_eq!(spec.python_originals[1].path, "original/sample.py");
+    assert_eq!(spec.python_originals[1].bytes, 42);
+    assert_eq!(spec.python_originals[1].sha256, "0".repeat(64));
     assert_eq!(python.outputs, spec.patterns);
     assert!(!spec.keep_model && !spec.java_io && !spec.gpu);
     assert!(run.monitor.share_memory());
@@ -33,6 +42,7 @@ fn python_recovery_keeps_the_same_inputs_process_and_stop_request() -> Result<()
     let mut resumed = launch::recover(&db)?.pop().unwrap();
     assert_eq!(resumed.spec.group, spec.group);
     assert_eq!(resumed.spec.python, spec.python);
+    assert_eq!(resumed.spec.python_originals, spec.python_originals);
     assert_eq!(resumed.spec.resume, Some((125, 987654)));
     assert_eq!(resumed.stop, Some(false));
     resumed.monitor.usage(&mut db, attempt, &worker::Sample::default(), None, Instant::now())?;
@@ -54,12 +64,13 @@ fn python_progress_records_peaks_without_solver_metrics_and_writes_the_manifest(
     let run = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
     let mut p = Progress::default();
     p.started = true;
+    p.cpu_seconds = Some(0.0625);
     p.peak_memory_mb = 33;
     p.peak_reserved_mb = 51;
     let update = Update::Event(Event::Progress { progress: Box::new(p), percent: Some(100) });
     events::save(&mut db, run.attempt, &update)?;
     let observed: bool = db.query_row(
-        "SELECT stage='run' AND percent=99 AND peak_memory_mb=33 AND peak_reserved_mb=51
+        "SELECT stage='run' AND percent=99 AND peak_memory_mb=33 AND peak_reserved_mb=51 AND cpu_seconds=0.0625
                 AND used_cudss IS NULL AND first_solve_mb IS NULL AND steps_total IS NULL
          FROM attempt WHERE id=?",
         [run.attempt],
@@ -74,6 +85,7 @@ fn python_progress_records_peaks_without_solver_metrics_and_writes_the_manifest(
     assert_eq!(job["python"], serde_json::to_value(&run.spec.python)?);
     assert_eq!(job["attempts"][0]["cores"], 2);
     assert_eq!(job["attempts"][0]["peakMemoryMB"], 33);
+    assert_eq!(job["attempts"][0]["cpuSeconds"], 0.0625);
     Ok(())
 }
 

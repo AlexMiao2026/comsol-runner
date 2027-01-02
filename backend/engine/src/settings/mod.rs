@@ -198,8 +198,8 @@ fn values(has: &Record, change: &Change, who: &str) -> Vec<(&'static str, Column
 
 fn sentences(Record { name, .. }: &Record, change: &Change) -> Vec<String> {
     [
-        change.core_limit.map(|n| format!("COMSOL may use {} on {name}.", words::plural(n, "core"))),
-        change.memory_limit.map(|gb| format!("COMSOL may use {gb} GB on {name}.")),
+        change.core_limit.map(|n| format!("Jobs may use {} on {name}.", words::plural(n, "core"))),
+        change.memory_limit.map(|gb| format!("Jobs may use {gb} GB on {name}.")),
         change.gpu_allowed.map(|on| {
             if on {
                 format!("COMSOL may use the GPU of {name}.")
@@ -285,7 +285,7 @@ mod tests {
         };
         assert_eq!(
             message,
-            "COMSOL may use 20 cores on Windows. COMSOL may use 64 GB on Windows. COMSOL leaves the GPU of Windows alone. Windows takes no new jobs. Running ones go on."
+            "Jobs may use 20 cores on Windows. Jobs may use 64 GB on Windows. COMSOL leaves the GPU of Windows alone. Windows takes no new jobs. Running ones go on."
         );
         assert_eq!(limits(&db), (20, 65_277, false, Some("owner".into())), "64 GB are all that it has");
 

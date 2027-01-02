@@ -374,6 +374,14 @@ pub fn change(
             }
             _ => unreachable!(),
         }
+        if row.python && row.fixed != was.fixed {
+            let python = inputs
+                .jobs
+                .get(&row.id)
+                .and_then(|demand| demand.python.as_ref())
+                .ok_or_else(|| format!("Missing Python settings for {}.", row.id))?;
+            super::python_target(&tx, python, &row.fixed, state)?;
+        }
         if row != was || forced {
             row.save(&tx)?;
             changed.push(row.id.clone());

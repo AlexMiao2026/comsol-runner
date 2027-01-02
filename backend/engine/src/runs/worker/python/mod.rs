@@ -2,7 +2,7 @@
 use super::{
     Spec,
     command::Invocation,
-    logs::{PYTHON_MEMORY_ERROR, Progress},
+    logs::{PYTHON_GROUP_ERROR, PYTHON_MEMORY_ERROR, Progress},
 };
 use comsolq_shared::python::PythonJob;
 use std::ffi::OsString;
@@ -49,6 +49,7 @@ fn arguments(spec: &Spec, environment: &str, requires: &[String]) -> io::Result<
 
 pub(super) fn failure(progress: &Progress, exit: Option<u32>, recovered: bool) -> Option<String> {
     match exit {
+        _ if progress.error.as_deref() == Some(PYTHON_GROUP_ERROR) => progress.error.clone(),
         Some(0) => None,
         // A detached process can finish while the engine is down. Its exit code may be lost.
         None if recovered && progress.all_done => None,
@@ -60,7 +61,7 @@ pub(super) fn failure(progress: &Progress, exit: Option<u32>, recovered: bool) -
 
 /// Only worker messages may enter the inbox. Never forward text printed by the script.
 pub fn diagnostic(error: &str) -> Option<&str> {
-    if matches!(error, UNKNOWN_EXIT | PYTHON_MEMORY_ERROR) {
+    if matches!(error, UNKNOWN_EXIT | PYTHON_MEMORY_ERROR | PYTHON_GROUP_ERROR) {
         return Some(error);
     }
     let code = error.strip_prefix(EXIT_PREFIX)?.strip_suffix(EXIT_SUFFIX)?.parse::<u32>().ok()?;

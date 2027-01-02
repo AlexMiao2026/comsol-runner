@@ -6,7 +6,7 @@ pub mod transfer;
 pub mod worker;
 
 /// Cumulative CPU seconds and current memory for the managed process group.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Counters {
     cpu: f64,
     memory: u64,

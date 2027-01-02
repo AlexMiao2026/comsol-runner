@@ -186,7 +186,8 @@ impl Service {
         let (reply, sample) = mpsc::sync_channel(1);
         self.orders.send(Order::Finished(Box::new(reply))).map_err(|_| "The helper stopped.")?;
         let sample = sample.recv_timeout(TIMEOUT).map_err(|_| "No usage reading.")?;
-        let python_environments = session.python.lock().unwrap().update(python::cached_environments());
+        let python_environments =
+            python::cached_environments().and_then(|env| session.python.lock().unwrap().update(env));
         Ok(json!(Report { sample, python_environments }))
     }
 

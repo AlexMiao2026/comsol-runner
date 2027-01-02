@@ -2,7 +2,10 @@
 
 use super::{Monitor, record};
 use crate::shared::{Result, now};
-use comsolq_engine::runs::worker::Spec;
+use comsolq_engine::runs::{
+    transfer::{Entry, Manifest},
+    worker::Spec,
+};
 use comsolq_engine::schedule::Start;
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
@@ -127,6 +130,20 @@ pub(super) fn resume(db: &Connection, attempt: i64) -> Result<Run> {
     read(db, attempt, true)
 }
 
+/// A batch can contain different scripts. Pin only this member's original files.
+fn python_originals(db: &Connection, id: &str) -> Result<Manifest> {
+    let mut query = db.prepare_cached(
+        "SELECT 'original/' || f.path, f.bytes, f.sha256
+         FROM job j JOIN file f ON f.submission_id=j.submission_id
+         WHERE j.id=? AND f.category='original' AND f.state='ready'
+           AND f.path IN (SELECT j.script UNION ALL SELECT value FROM json_each(j.python,'$.inputs'))
+         ORDER BY f.path",
+    )?;
+    let files =
+        query.query_map([id], |row| Ok(Entry { path: row.get(0)?, bytes: row.get(1)?, sha256: row.get(2)? }))?;
+    Ok(files.collect::<rusqlite::Result<_>>()?)
+}
+
 fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
     let mut query = db.prepare_cached(
         "SELECT j.*, i.class, i.java_io, i.patterns, i.force_stop OR a.cutoff_id IS NOT NULL AS force_stop,
@@ -159,6 +176,7 @@ fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
     let python = row.get::<_, Option<String>>("python")?.as_deref().map(serde_json::from_str).transpose()?;
     let spec = Spec {
         display_id: crate::experiments::read(db, &id, Some(&machine))?.map(|e| e.display_id),
+        python_originals: if python.is_some() { python_originals(db, &id)? } else { vec![] },
         id,
         folder: row.get::<_, String>("folder")?.into(),
         work: row.get::<_, String>("work")?.into(),

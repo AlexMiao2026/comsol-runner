@@ -22,7 +22,7 @@ struct Stopping {
 pub(super) struct Computer<'a> {
     pub machine: &'a Machine,
     comsol: bool,
-    python: &'a [PythonEnvironment],
+    python: Option<&'a [PythonEnvironment]>,
     candidates: Vec<Candidate>,
     stopping: HashMap<String, Stopping>,
     capacity: Resources,
@@ -64,7 +64,7 @@ impl<'a> Computer<'a> {
         self.closed.is_none() && self.capacity.shortage(self.active, minimum).is_none()
     }
 
-    pub fn new(machine: &'a Machine, inputs: &Inputs, python: &'a [PythonEnvironment]) -> Self {
+    pub fn new(machine: &'a Machine, inputs: &Inputs, python: Option<&'a [PythonEnvironment]>) -> Self {
         let limits = inputs.machines.get(&machine.id);
         let left = |total: u32, used: f64, limit: u32| limit.min((f64::from(total) - used.max(0.)).floor() as u32);
         let gpu = machine.gpu.as_ref().map_or(0., |card| f64::from(card.memory));
@@ -213,7 +213,10 @@ impl<'a> Computer<'a> {
     ) -> Result<Choice, [Option<HoldReason>; 2]> {
         let booked = job.experiment.as_ref().is_some_and(|e| self.experiments.contains(&e.id));
         let runtime = || match &demand.python {
-            Some(request) => request.check_on(self.python).err().map(|detail| HoldReason::Python { detail }),
+            Some(request) => match self.python {
+                None => Some(HoldReason::Python { detail: "Waiting for the Python environment report.".into() }),
+                Some(environments) => request.check_on(environments).err().map(|detail| HoldReason::Python { detail }),
+            },
             None => (!self.comsol).then_some(HoldReason::NoComsol),
         };
         if let Some(reason) = self.closed.clone().or_else(runtime).or(booked.then_some(HoldReason::ExperimentBusy)) {

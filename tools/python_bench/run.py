@@ -63,7 +63,7 @@ def overlap(intervals):
     return dict(peak=peak, allActiveMs=max(0, common) / 1e6)
 
 
-def concurrency(rows, local, completed_ns):
+def concurrency(rows, local):
     by_host = {}
     intervals = []
     for machine in sorted({r["machine"] for r in rows}):
@@ -75,12 +75,28 @@ def concurrency(rows, local, completed_ns):
         else:
             # Bound Queen minus helper clock using events bracketing each script.
             low = max(r["dispatchMs"] * 1_000_000 - r["entryNs"] for r in jobs)
-            high = min(completed_ns - r["beforeWriteNs"] for r in jobs)
+            # The Queen timestamps its end event in whole milliseconds on receipt.
+            high = min((r["receiptMs"] + 1) * 1_000_000 - r["beforeWriteNs"] for r in jobs)
             if low > high:
                 raise RuntimeError("Inconsistent clocks. Repeat with stable clocks.")
             by_host[machine]["clockOffsetBoundsMs"] = [low / 1e6, high / 1e6]
             intervals.extend((start + high, end + low) for start, end in raw)
     return dict(hosts=by_host, combinedLowerBound=overlap(intervals) if len(by_host) > 1 else None)
+
+
+def full_overlap(trial):
+    per_host = all(trial["hosts"][batch["machine"]]["peak"] == len(batch["jobs"])
+                   for batch in trial["batches"])
+    combined = trial["combinedLowerBound"]
+    return per_host and (combined is None or combined["peak"] == len(trial["runs"]))
+
+
+def synchronized_start(trial):
+    # Keep a synchronization wait out of the reported throughput, even for short jobs.
+    lead_ms = min(15000, max(2000, 1000 + trial["submitToWaitMs"]))
+    target = time.time_ns() + round(lead_ms * 1e6)
+    return {name: target - round(statistics.mean(host.get("clockOffsetBoundsMs", [0])) * 1e6)
+            for name, host in trial["hosts"].items()}
 
 
 class Bench:
@@ -101,7 +117,7 @@ class Bench:
             raise RuntimeError((args, result.returncode, result.stdout[:2000], result.stderr[:2000]))
         return json.loads(result.stdout), elapsed
 
-    def submit(self, machine, phase, count, payload):
+    def submit(self, machine, phase, count, payload, start_at):
         token = uuid.uuid4().hex
         flags = ["--python", self.args.environment, "--cores", "1", "--memory", "1",
                  "--machine", machine, "--project", "fan-noise", "--request-id", token,
@@ -111,7 +127,7 @@ class Bench:
         else:
             flags.extend(["--requires", "numpy,scipy"])
         reply, elapsed = self.call("submit", "workload.py", f"phase={phase}", f"trial={token}",
-                                   f"scale={self.args.scale}", *flags)
+                                   f"scale={self.args.scale}", f"start_at={start_at}", *flags)
         data = reply["data"]
         self.active.update(data["jobs"])
         if len(data["jobs"]) != count or data["duplicates"]:
@@ -146,12 +162,14 @@ class Bench:
             row = json.loads(raw)
             job = batch["jobs"][row["seed"] - 1]
             attempt, = self.db.execute("""
-                SELECT a.machine_id,a.cores,a.peak_memory_mb,a.started_at,s.submitted_at,f.sha256
+                SELECT a.machine_id,a.cores,a.peak_memory_mb,a.started_at,s.submitted_at,f.sha256,
+                       (SELECT max(e.time) FROM event_job ej JOIN event e ON e.id=ej.event_id
+                        WHERE ej.job_id=j.id AND e.kind='ended')
                 FROM attempt a JOIN job j ON j.id=a.job_id JOIN submission s ON s.id=j.submission_id
                 JOIN file f ON f.job_id=j.id AND f.category='results'
                 WHERE a.job_id=? AND a.purpose='solve' AND (f.path='result.json' OR f.path LIKE '%/result.json')
                 """, (job,))
-            machine, cores, peak, dispatch, submitted, sha256 = attempt
+            machine, cores, peak, dispatch, submitted, sha256, receipt = attempt
             if hashlib.sha256(raw).hexdigest() != sha256:
                 raise RuntimeError(f"{job}: fetched measurement differs from the recorded result")
             if machine != batch["machine"] or cores != 1:
@@ -162,37 +180,77 @@ class Bench:
                             or path.with_name("echo.bin").read_bytes() != payload):
                 raise RuntimeError(f"{job}: payload changed")
             row.update(id=job, machine=machine, cores=cores, peakMb=peak,
-                       dispatchMs=dispatch, queueMs=dispatch - submitted,
+                       dispatchMs=dispatch, receiptMs=receipt, queueMs=dispatch - submitted,
                        scriptMs=(row["beforeWriteNs"] - row["entryNs"]) / 1e6)
             records.append(row)
         if {r["id"] for r in records} != set(batch["jobs"]):
             raise RuntimeError(f"Incorrect seed set for {batch}")
         return records
 
-    def trial(self, phase, machines, count=1, payload=None):
+    def trial(self, phase, machines, count=1, payload=None, starts=None):
         if payload:
             (self.cwd / "payload.bin").write_bytes(payload)
         started = time.perf_counter()
         try:
-            batches = [self.submit(machine, phase, count, payload) for machine in machines]
+            batches = [self.submit(machine, phase, count, payload, starts[machine] if starts else 0)
+                       for machine in machines]
             self.wait(batches)
         finally:
             if self.active:
                 jobs = sorted(self.active)
                 self.call("stop", *jobs, "--kill")
                 self.call("wait", *jobs, "--for", "20s", allowed=(0, 1, 3))
-        completed_ns = time.time_ns()
         elapsed = milliseconds(started)
         rows = [row for batch in batches for row in self.fetch(batch, payload)]
         result = dict(phase=phase, batches=batches, runs=rows, submitToWaitMs=elapsed,
                       jobsPerSecond=len(rows) * 1000 / elapsed)
         if phase == "throughput":
-            result.update(concurrency(rows, self.args.local, completed_ns))
+            result.update(concurrency(rows, self.args.local))
+            result["fullOverlap"] = full_overlap(result)
+            if starts:
+                result.update(phase="overlap", startTargetsNs=starts)
+                del result["jobsPerSecond"]
             result["overBudget"] = [r["id"] for r in rows if any(
                 r[key]["cpuS"] > 1.10 * r[key]["wallS"] + 0.032 for key in ("matmul", "fft"))]
         elif phase == "transfer":
             result["outsideScriptMs"] = elapsed - batches[0]["submitMs"] - rows[0]["scriptMs"]
         return result
+
+
+def history_view(bench, home):
+    """Exercise the same Rust view as the Queen page in a disposable scenario queue."""
+    if (os.getenv("COMSOLQ_LAB") != "solver" or home.name != "q"
+            or not home.parent.name.startswith("cq48-") or bench.args.cli.resolve().parent != home.parent):
+        raise ValueError("History imports require the private two-host test harness.")
+    db = bench.db
+    if db.execute("SELECT count(*) FROM timeline WHERE source<>''").fetchone()[0]:
+        raise RuntimeError("Use a fresh test harness without imported history.")
+
+    def sample():
+        total, = db.execute("SELECT count(*) FROM timeline").fetchone()
+        durations = []
+        for _ in range(4):
+            view, elapsed = bench.call("timeline", "--slots", timeout=120)
+            clips = sum(len(lane["clips"]) for lane in view["schedule"]["lanes"])
+            durations.append(elapsed)
+        return dict(total=total, clips=clips, firstMs=durations[0], warmMs=durations[1:],
+                    medianMs=statistics.median(durations[1:]))
+
+    before = sample()
+    now = time.time_ns() // 1_000_000
+    runs = []
+    for n in range(1, check.JOBS + 1):
+        end = now - n * 1000
+        runs.append(dict(source="", id=f"J{n}", name=f"Seed {n}", project="fan-noise", python=True,
+                         machine=bench.args.local, machineName="Lab", cores=1, startMs=end - 900, endMs=end,
+                         state="done", replay=False))
+    path = bench.cwd / "history.json"
+    path.write_text(json.dumps(dict(total=len(runs), runs=runs)), encoding="utf-8")
+    _, elapsed = bench.call("timeline", "import", path.name, "--source", "Load test", "--as", "owner", timeout=120)
+    after = sample()
+    if after["total"] != before["total"] + len(runs) or after["clips"] <= before["clips"]:
+        raise RuntimeError(f"Missing history in schedule: {before} -> {after}")
+    return dict(added=len(runs), importMs=elapsed, before=before, after=after)
 
 
 def measure(args, record):
@@ -222,12 +280,13 @@ def measure(args, record):
                 raise ValueError(f"Unexpected machine ID or location: {target}")
         bench = Bench(args, db)
 
-        def trial(*params):
-            result = bench.trial(*params)
+        def trial(*params, **kwargs):
+            result = bench.trial(*params, **kwargs)
             record["trials"].append(result)
             save()
             print(result["phase"], [b["batch"] for b in result["batches"]],
                   f'{result["submitToWaitMs"]:.1f} ms', result.get("hosts", ""), file=sys.stderr, flush=True)
+            return result
 
         for _ in range(args.repeats):
             if args.phase in ("all", "worker"):
@@ -242,9 +301,16 @@ def measure(args, record):
             if args.phase in ("all", "throughput"):
                 for group in groups:
                     for count in args.counts:
-                        trial("throughput", group, count)
+                        natural = trial("throughput", group, count)
+                        if not natural["fullOverlap"]:
+                            trial("throughput", group, count, starts=synchronized_start(natural))
+        if args.phase == "history" or (args.phase == "all" and os.getenv("COMSOLQ_LAB") == "solver"):
+            record["history"] = history_view(bench, home)
+            save()
     if any(t.get("overBudget") for t in record["trials"]):
         raise RuntimeError("Numerical work exceeded the single-core budget. See overBudget in results.json.")
+    if any(t["phase"] == "overlap" and not t["fullOverlap"] for t in record["trials"]):
+        raise RuntimeError("The synchronized jobs did not all overlap. See results.json.")
 
 
 def main():
@@ -255,7 +321,8 @@ def main():
     parser.add_argument("--remote")
     parser.add_argument("--environment", default="default")
     parser.add_argument("--host", choices=["local", "remote", "combined", "all"])
-    parser.add_argument("--phase", choices=["all", "worker", "transfer", "throughput", "database"], default="all")
+    parser.add_argument("--phase", choices=["all", "worker", "transfer", "throughput", "database", "history"],
+                        default="all")
     parser.add_argument("--counts", type=lambda s: list(map(int, s.split(","))), default=[1, 2, 4, 8])
     parser.add_argument("--scale", type=float, default=1)
     parser.add_argument("--repeats", type=int, default=1)

@@ -42,7 +42,9 @@ batch = runner.submit_batch(
     "sample.py", [{"seed_id": "a", "x": 2}, {"seed_id": "b", "x": 3}],
     request_id="sample-round-1", outputs=["result.json"], cores=1,
 )
-targets = ([batch["id"]] if batch["jobs"] else []) + batch["duplicates"]
+targets = [batch["id"]] if batch["id"] else batch["duplicates"]
+if batch["jobs"]:
+    targets += batch["duplicates"]
 with closing(runner.completed(targets, timeout=300)) as finished:
     for row in finished:
         key = row["id"]
@@ -65,8 +67,9 @@ in `inputs` are relative to the script. The runner never installs packages.
 
 Both calls return the submission report's `data`. Keep `id` for the new submission,
 `jobs` for its new member IDs and `duplicates` for any existing matches. An
-all-duplicate reply can have a null `id`. Use the batch ID for a large batch to
-keep command lines short. Options include `name`, `project`, `machine`, `cores`,
+all-duplicate reply can have a null `id` when matches span several submissions.
+When all matches cover a single batch, its `id` selects that entire batch.
+Use that ID to keep command lines short. Options include `name`, `project`, `machine`, `cores`,
 `memory` in GB, `priority`, `environment` (default `default`), `requires`, `inputs`,
 `outputs`, `request_id`, `force` and `dry_run`.
 
@@ -76,11 +79,13 @@ keep command lines short. Options include `name`, `project`, `machine`, `cores`,
   Choose 1 to 128 UTF-8 bytes without whitespace or control characters. If a reply
   is lost, send the identical submission from the same project root with the same
   ID. Queen returns the first report. A changed request conflicts. `force=True`
-  requests another run of otherwise duplicate work and still honors the request
-  ID. A preview does not reserve an ID. `seed_id` is an ordinary script parameter.
+  requests another run of completed work and still honors the request ID. The
+  queue can reuse an active match. A preview does not reserve an ID. `seed_id`
+  is an ordinary script parameter.
 - `completed(job, cursor=None, timeout=None)` yields each terminal member once per
   call, including `failed` and `stopped`. It queries history on entry, on replacement
-  snapshots and when a pending ID leaves the live list. Use `id`, `state` and
+  snapshots and when a pending ID leaves the live list. It checks replayed
+  stops against history in case the stop was undone. Use `id`, `state` and
   `params` on each row. Query for full details. Save processed IDs with your
   results across restarts. Previously completed jobs can be delivered again.
 - `watch(job=None, cursor=None, timeout=None)` yields the CLI's
@@ -102,6 +107,14 @@ keep command lines short. Options include `name`, `project`, `machine`, `cores`,
 the command, a project folder, overrides for the child environment and a command
 timeout in seconds. Options after the executable are keyword-only. Pass a single
 J number, batch ID or nonempty list of them wherever a job is required.
+
+`query` and `completed` split long ID lists into bounded `show` commands. Each
+history read shares a deadline across its commands and returns each resolved
+ID once. The queue can change between reads. `wait` can consume notices, and
+`fetch`, `cancel` and `retry` can change files or jobs. Each uses one command.
+If that command exceeds the Windows limit, the SDK raises `ValueError` before
+launch. Use a batch ID or explicitly select smaller groups. For large selections
+across batches, `completed` can track all members through one subscription.
 
 | Call | Returns or changes |
 |---|---|

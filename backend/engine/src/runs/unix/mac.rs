@@ -13,11 +13,10 @@ fn only_exiting(leader: &Leader, pid: i32, group: &[i32]) -> bool {
 impl Run {
     pub(super) fn only_exiting_leader(&self) -> io::Result<bool> {
         let leader = self.measurement_leader()?;
-        Ok(only_exiting(&leader, self.identity.pid as i32, &self.group_pids()?))
+        Ok(only_exiting(&leader, self.identity.pid as i32, &Self::group_pids(self.identity.pid)?))
     }
 
-    fn group_pids(&self) -> io::Result<Vec<i32>> {
-        let group = self.identity.pid;
+    pub(super) fn group_pids(group: u32) -> io::Result<Vec<i32>> {
         let mut pids = vec![0i32; 8];
         loop {
             // SAFETY: libproc takes a byte size and returns the number of PIDs in this group.
@@ -43,7 +42,7 @@ impl Run {
         let group = self.identity.pid;
         let mut ticks = 0;
         let mut result = Counters::default();
-        for pid in self.group_pids()? {
+        for pid in Self::group_pids(group)? {
             let mut info = std::mem::MaybeUninit::<libc::proc_taskallinfo>::uninit();
             let size = size_of_val(&info) as i32;
             // SAFETY: The bsd identity and task counters are read together into one matching buffer.

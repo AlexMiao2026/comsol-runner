@@ -3,7 +3,6 @@
 use crate::shared::Result;
 use comsolq_engine::runs::{logs::Model, outputs, transfer, worker};
 use comsolq_shared::{
-    State,
     python::{PythonJob, package_key},
     queue::Param,
 };
@@ -155,25 +154,6 @@ pub fn python(source: &str, script: &str, options: &PythonJob) -> Result<Setting
         python: Some(job),
         ..Settings::default()
     })
-}
-
-pub fn target(settings: &Settings, machine: Option<&str>, state: &State) -> Result<()> {
-    let Some(job) = &settings.python else { return Ok(()) };
-    let hosts = &state.python_environments;
-    if let Some(id) = machine {
-        let environments = hosts.get(id).map(Vec::as_slice).unwrap_or_default();
-        job.check_on(environments).map_err(|error| format!("{id}: {error}"))?;
-    } else if !hosts.is_empty() {
-        let mut failures = Vec::new();
-        for (id, environments) in hosts {
-            match job.check_on(environments) {
-                Ok(()) => return Ok(()),
-                Err(error) => failures.push(format!("{id}: {error}")),
-            }
-        }
-        return Err(failures.join("\n").into());
-    }
-    Ok(())
 }
 
 pub fn model(model: &Model, study: Option<&str>) -> Result<Settings> {

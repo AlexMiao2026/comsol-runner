@@ -17,6 +17,20 @@ fn python_queue(count: i64) -> (State, Inputs) {
 }
 
 #[test]
+fn python_waits_for_the_first_report_then_obeys_the_registered_environments() {
+    let (mut state, inputs) = python_queue(1);
+    let registered = state.python_environments.remove("win").unwrap();
+    assert!(plan_checked(&mut state, &inputs).is_empty());
+    assert!(state.jobs[0].why.contains("Waiting for the Python environment report"));
+    assert!(forecast(&state, &inputs).is_empty());
+    state.python_environments.insert("win".into(), vec![]);
+    assert!(plan_checked(&mut state, &inputs).is_empty());
+    assert!(state.jobs[0].why.contains("not registered"));
+    state.python_environments.insert("win".into(), registered);
+    assert_eq!(plan_checked(&mut state, &inputs).starts[0].id, "J1");
+}
+
+#[test]
 fn python_and_comsol_check_their_own_runtime_before_booking_or_forecasting() {
     use comsolq_shared::queue::HoldReason;
 

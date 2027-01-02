@@ -239,7 +239,12 @@ impl Spec {
                 return Err(io::Error::other(format!("{name} is reserved by the runner.")));
             }
         }
-        Ok(Some(names.cloned().collect()))
+        let names: BTreeSet<_> = names.cloned().collect();
+        let originals = self.python_originals.iter().map(|entry| entry.path.strip_prefix("original/"));
+        if !originals.eq(names.iter().map(|name| Some(name.as_str()))) {
+            return Err(io::Error::other("The saved Python inputs do not match the declared files."));
+        }
+        Ok(Some(names))
     }
 
     pub(super) fn inputs(&self) -> io::Result<BTreeSet<String>> {
@@ -249,6 +254,17 @@ impl Spec {
                 for name in &names {
                     transfer::copy_stable(&original.join(name), &self.work.join(name))?;
                 }
+                // Verify the private copies that Python will actually open.
+                let staged = names
+                    .iter()
+                    .zip(&self.python_originals)
+                    .map(|(name, entry)| transfer::Entry {
+                        path: name.clone(),
+                        bytes: entry.bytes,
+                        sha256: entry.sha256.clone(),
+                    })
+                    .collect();
+                transfer::verify(&self.work, &staged).map_err(io::Error::other)?;
             }
             return Ok(names);
         }

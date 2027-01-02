@@ -16,6 +16,14 @@ use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_I
 
 const MB: usize = 1024 * 1024;
 
+fn process_memory(process: &OwnedHandle) -> io::Result<PROCESS_MEMORY_COUNTERS_EX> {
+    let mut info =
+        PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+    // SAFETY: cb selects the extended counters. The process handle stays open throughout the call.
+    check(unsafe { K32GetProcessMemoryInfo(process.as_raw_handle(), (&raw mut info).cast(), info.cb) })?;
+    Ok(info)
+}
+
 fn limits(job: &OwnedHandle) -> io::Result<JOBOBJECT_EXTENDED_LIMIT_INFORMATION> {
     let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     // SAFETY: The handle is live and its output matches the requested class.
@@ -135,10 +143,7 @@ impl Run {
             if member == 0 {
                 continue;
             }
-            let mut info =
-                PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
-            // SAFETY: cb selects the extended counters. The process handle stays open throughout the call.
-            check(unsafe { K32GetProcessMemoryInfo(process.as_raw_handle(), (&raw mut info).cast(), info.cb) })?;
+            let info = process_memory(&process)?;
             memory += info.WorkingSetSize as u64;
             committed += info.PrivateUsage as u64;
         }
@@ -150,6 +155,14 @@ impl Run {
             cap_mb: (limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY != 0)
                 .then_some((limits.JobMemoryLimit / MB) as u64),
         })
+    }
+
+    pub(in crate::runs) fn final_counters(&self) -> io::Result<Option<Counters>> {
+        // The empty job still owns its lifetime CPU and commit totals. The retained leader
+        // handle supplies the peak working set, even if we missed every live sample.
+        let mut counters = self.counters()?;
+        counters.memory = process_memory(&self.process)?.PeakWorkingSetSize as u64;
+        Ok(Some(counters))
     }
 
     pub(in crate::runs) fn awake(&self) -> io::Result<Awake> {
