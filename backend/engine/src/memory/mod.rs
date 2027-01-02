@@ -73,6 +73,11 @@ pub fn booking(gb: f64) -> u32 {
     (gb * 1.3).ceil().max(1.) as u32
 }
 
+/// Keep headroom for the next allocation even after a solver releases its buffers.
+pub fn commit_with_margin(mb: u64) -> u64 {
+    mb.saturating_add(mb.saturating_mul(3).div_ceil(10))
+}
+
 fn median(runs: &[&Peak]) -> Option<f64> {
     let mut times: Vec<_> = runs.iter().map(|r| r.seconds).filter(|s| *s > 0. && s.is_finite()).collect();
     times.sort_unstable_by(f64::total_cmp);

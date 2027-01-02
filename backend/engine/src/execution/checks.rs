@@ -11,6 +11,17 @@ pub(super) struct Checks<'a> {
 }
 
 impl Checks<'_> {
+    /// Allocation failures can arrive before the next alert scan or while a run is frozen.
+    pub fn notify_memory(&self, tx: &Transaction, text: &str) -> Result<()> {
+        let message = format!("{} warning. {text}", self.job);
+        tx.execute(
+            "INSERT INTO message(submission_id,kind,text,created_at)
+             SELECT submission_id,'warning',?,? FROM job WHERE id=?",
+            params![message, now(), self.job],
+        )?;
+        record(tx, self.job, "warning", &message)
+    }
+
     fn warn(&self, tx: &Transaction, code: &str, title: &str, advice: &str) -> Result<bool> {
         let new = tx.execute(
             "INSERT INTO warning(attempt_id,code,title,advice,raised_at) VALUES(?,?,?,?,?)

@@ -5,6 +5,11 @@ built. Later bookings use the highest comparable working-set peak plus 30%, roun
 whole GiB. For example, a stable 1.4 GiB peak needs 2 GiB. Windows Commit is a separate
 limit. The runner checks system Commit headroom and never adds private Commit to RAM.
 
+At 80% of a Windows job's Commit limit, the queue warns in the job view and inbox.
+It can pause a run while others continue. It keeps the observed Commit peak plus 30%
+in the plan even when a solver temporarily releases memory. A single large allocation
+can fail between readings. The peak and the last limit can come from different times.
+
 ## What decides it
 
 | | Effect |

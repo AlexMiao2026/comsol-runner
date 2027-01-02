@@ -640,6 +640,15 @@ fn repeated_commit_requeues_leave_room_for_other_work_and_do_not_grow_ram() -> R
     }
     inputs.machines.get_mut("win").unwrap().commit_gb = Some(9.);
     assert_eq!(planning::plan(&mut state, &inputs).starts[0].memory, 4);
+    db.execute(
+        "UPDATE attempt SET requeued_why='out of memory',commit_retry_mb=10400 WHERE job_id='J2.3' AND number=2",
+        [],
+    )?;
+    let retry = planning::inputs(&db)?;
+    let demand = &retry.jobs["J2.3"];
+    assert_eq!(demand.estimate("win", false).commit_mb(4, None), 10400);
+    assert_eq!(demand.estimate("win", false).needed_gb, 0);
+    assert_eq!(demand.estimate("other", false).commit_mb(4, None), 4096);
     Ok(())
 }
 

@@ -42,6 +42,7 @@ pub(super) struct Monitor {
     done: u32,
     usual: Option<f64>,
     warning: Option<String>,
+    commit_alerted: bool,
 }
 
 impl Monitor {
@@ -77,6 +78,14 @@ impl Monitor {
     /// Python has no first solve. Share spare memory from the first reading.
     pub fn share_memory(&self) -> bool {
         self.python || self.first_over
+    }
+
+    pub fn commit_warning(&self) -> Option<String> {
+        let sample = self.sample.as_ref().filter(|s| s.near_commit_cap())?;
+        Some(format!(
+            "Windows Commit is near the job limit ({} of {} MiB). Free memory or reduce concurrent work.",
+            sample.reserved_mb?, sample.cap_mb?
+        ))
     }
 
     pub fn gpu(&self, current: Option<u64>) -> Option<u64> {
@@ -177,6 +186,7 @@ impl Monitor {
         })? {
             return Ok(Change::None);
         }
+        let was_near = self.sample.as_ref().is_some_and(Sample::near_commit_cap);
         if sample.unavailable {
             self.sample = None;
             self.sample_ms = None;
@@ -186,7 +196,7 @@ impl Monitor {
                 record(tx, &self.id, "warning", &format!("{} {warning}", self.id))?;
             }
             self.warning.clone_from(&sample.warning);
-            return Ok(Change::Usage);
+            return Ok(if was_near { Change::Stage } else { Change::Usage });
         }
         let measured = sample.request_mb.filter(|n| *n > self.request);
         let ram = measured.map(|_| sample.memory_mb).filter(|n| *n > 0);
@@ -264,6 +274,15 @@ impl Monitor {
         self.idle_since = since;
         self.last_sample = Some(at);
         self.sample = Some(sample.clone());
+        if was_near != sample.near_commit_cap() {
+            alert = true;
+            if !self.commit_alerted
+                && let Some(text) = self.commit_warning()
+            {
+                check.notify_memory(tx, &text)?;
+                self.commit_alerted = true;
+            }
+        }
         Ok(if alert || measured.is_some() { Change::Stage } else { Change::Usage })
     }
 }

@@ -158,6 +158,7 @@ on each target to catch missing native libraries and numerical differences.
 |---|---|
 | Submission refused or job waiting | Compare `comsolq python --json` with the requested name and distributions. Check `show ID --json` for `why` and `holds`. Check the helper link and machine limits. |
 | Import, parameter or runtime error | Use `show ID --log` and `fetch ID logs --to diagnostics/ID`. Read the combined stdout and stderr in `script.log`. Check `COMSOLQ_RUNTIME`, the traceback and spelling of staged modules. |
+| Memory allocation failed | An uncaught `MemoryError` or SuperLU allocation error can retry once from the start. On Windows the queue uses the observed Commit peak and reports the last job limit when available. Check `script.log` and reduce concurrent work or the problem size if it fails again. |
 | Process finished but no usable result | Compare the names written with each output pattern. Check for empty files and transfer errors. Only consume `done` results. Leave unconfirmed helper files in place. |
 | Need to defer work | Use `pause ID` and `resume ID` for waiting jobs. Neither suspends running Python on Windows or Mac. |
 | Need to cancel or retry | `stop ID` terminates running Python. Check the final state. `again ID` reruns saved inputs from the start with a new J number. For code or input changes make a new submission. |

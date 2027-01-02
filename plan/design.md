@@ -368,12 +368,14 @@ RAM grows in whole GiB. A large overrun records the sample time, measured RAM an
 A new sample within the booking clears the warning. If a run needs more physical RAM than a
 machine can provide, it may retry elsewhere. Only observed RAM can prove a job too large.
 
-On Windows, each job needs the greater of its live Commit and its estimated Commit peak with
-a 30% margin. Without history, use its booking as the initial Commit estimate. Add managed
+On Windows, keep the larger of the initial Commit estimate and this attempt's observed
+Commit peak plus 30%. The next solve can need the same buffers again. Without history,
+use the RAM booking as the initial Commit estimate. Add managed
 Commit back to system free once, keep 4 GiB for other programs, then deduct each job and probe
 once. Share remaining Commit equally across job caps, including simultaneous starts. Recompute
-when use changes. At 90% of a cap a run can pause while others continue. A Commit refusal
-raises the retry requirement on that computer alone. Repeated requeues never claim all RAM.
+when use changes. At 80% of a cap, warn even when a run is alone. With other runs active,
+the worker can pause until there is room. A Commit refusal raises the retry requirement
+on that computer alone. Repeated requeues never claim all RAM.
 
 ### The whole computer
 

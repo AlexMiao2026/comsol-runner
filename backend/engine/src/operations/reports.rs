@@ -198,7 +198,7 @@ fn log(r: &Row, count: u32) -> Result<Vec<String>> {
     Ok(log_lines(source, count)?)
 }
 
-fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<String>> {
+fn more(db: &Connection, id: &str, r: &Row, job: &mut Value, live_warning: Option<&str>) -> Result<Vec<String>> {
     let events: Vec<String> = db
         .prepare_cached(
             "SELECT e.time,e.who,e.text FROM event_job j JOIN event e ON e.id=j.event_id WHERE j.job_id=?
@@ -214,13 +214,16 @@ fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<Strin
             Ok(format!("{}  {}  {text}", words::stamp(seconds(r.get(0)?)), r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let warnings: Vec<String> = db
+    let mut warnings: Vec<String> = db
         .prepare_cached(
             "SELECT w.title||' '||w.advice FROM warning w JOIN attempt a ON a.id=w.attempt_id
          WHERE a.job_id=? AND w.cleared_at IS NULL ORDER BY w.raised_at",
         )?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    if let Some(warning) = live_warning.filter(|s| !s.is_empty() && !warnings.iter().any(|w| w.starts_with(*s))) {
+        warnings.insert(0, warning.into());
+    }
     let files: Vec<String> = db
         .prepare_cached(
             "SELECT category||'/'||path||'  '||state FROM file WHERE submission_id=? AND (job_id=? OR job_id IS NULL)",
@@ -332,7 +335,7 @@ pub fn show(
             }
             text.push(line);
             if single {
-                text.extend(more(db, &id, r, &mut job)?);
+                text.extend(more(db, &id, r, &mut job, live.map(|j| j.warning.as_str()))?);
             }
             if let Some(live) = live {
                 if !single && !live.holds.is_empty() {

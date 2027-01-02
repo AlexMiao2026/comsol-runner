@@ -84,8 +84,23 @@ impl Workers {
                 }
                 let Some(job) = state.jobs.iter_mut().find(|j| j.id == monitor.id && j.is_active()) else { continue };
                 machine.gpu_in_use |= job.gpu;
+                // The booking survives a dip in use. Only live bytes are added back to system free.
+                if monitor.peak_commit > 0
+                    && let Some(demand) = inputs.jobs.get_mut(&job.id)
+                {
+                    let estimates = demand
+                        .by_machine
+                        .entry(machine.id.clone())
+                        .or_insert_with(|| [demand.cpu.clone(), demand.gpu.clone()]);
+                    let estimate = &mut estimates[usize::from(job.gpu)];
+                    let booked = estimate.commit_mb(job.memory.unwrap_or(0), None);
+                    estimate.commit_gb = gb(booked.max(memory::commit_with_margin(monitor.peak_commit)));
+                }
                 if let Some(reason) = &monitor.unconfirmed {
                     job.warning = super::events::confirmation(reason, active.stop.is_some() || monitor.pressure_stop);
+                } else if let Some(warning) = monitor.commit_warning() {
+                    // Leaving the threshold refreshes the row and restores any earlier warning.
+                    job.warning = warning;
                 }
                 job.paused = monitor.frozen_at.is_some();
                 if job.paused {
@@ -176,6 +191,7 @@ impl Workers {
             let Some(commit) = budget.commit else { continue };
             let available = commit.saturating_sub(budget.probes);
             let mut bookings = Vec::new();
+            let mut peaks = Vec::new();
             let mut owners = Vec::new();
             let mut live = Vec::new();
             let need = |job: &str, gpu: bool, memory: u32, used: Option<u64>| {
@@ -192,16 +208,22 @@ impl Workers {
                 let Some(job) = state.jobs.iter().find(|j| j.id == m.id) else { continue };
                 let used = job.in_use.as_ref().and_then(|u| u.commit).map(|n| (n * GB as f64) as u64);
                 bookings.push(need(&job.id, job.gpu, job.memory.unwrap_or(0), used));
+                peaks.push(m.peak_commit.max(used.unwrap_or(0)));
                 live.push(used.unwrap_or(0));
                 owners.push((Some(*attempt), &job.id));
             }
             for start in starts.iter().filter(|s| &s.machine == id) {
-                bookings.push(need(&start.id, start.gpu, start.memory, None));
+                let requested = need(&start.id, start.gpu, start.memory, None);
+                bookings.push(requested);
+                peaks.push(requested);
                 live.push(0);
                 owners.push((None, &start.id));
             }
-            // If outside demand grew, share only what is still free above current use.
-            let caps = memory::caps(available, &bookings).or_else(|| memory::caps(available, &live)).unwrap_or(live);
+            // Give up safety margins before giving up space for a repeat of an observed peak.
+            let caps = memory::caps(available, &bookings)
+                .or_else(|| memory::caps(available, &peaks))
+                .or_else(|| memory::caps(available, &live))
+                .unwrap_or(live);
             for ((attempt, job), cap) in owners.into_iter().zip(caps) {
                 let cap = cap.max(1);
                 let Some(attempt) = attempt else {
@@ -269,7 +291,14 @@ impl Workers {
             })
             .collect();
         let total: u32 = live.iter().filter_map(|j| j.memory).sum();
-        let running = live.iter().filter(|j| !j.paused).count();
+        let mut running = self
+            .active
+            .values()
+            .filter(|a| {
+                let m = &a.monitor;
+                m.machine == machine.id && !m.freeze.unwrap_or(m.frozen_at.is_some())
+            })
+            .count();
         let available = (budget.available / GB) as u32;
         if matches!(pressure, Pressure::Freeze | Pressure::Stop) {
             let jobs: Vec<_> = live
@@ -321,7 +350,8 @@ impl Workers {
             let largest =
                 state.machines.iter().map(|m| m.memory_limit).max().unwrap_or(machine.memory_limit).max(booked);
             let room = Room { here, largest, floor, starts_here: m.starts };
-            let other_running = running > usize::from(!job.paused);
+            let other_running = running > usize::from(!m.freeze.unwrap_or(job.paused));
+            let pending = m.freeze;
             if active.evaluate(
                 db,
                 attempt,
@@ -331,6 +361,14 @@ impl Workers {
                 pressure == Pressure::Normal && total <= available,
             )? {
                 return Ok(true);
+            }
+            // Concurrent approaches to a cap must leave one worker making progress.
+            if pending != active.monitor.freeze {
+                if active.monitor.freeze == Some(true) {
+                    running = running.saturating_sub(1);
+                } else {
+                    running += 1;
+                }
             }
         }
         Ok(false)
@@ -494,12 +532,8 @@ impl Active {
         }
         let pause = if freeze {
             Some(format!("RAM {used_mb} MiB reached 90% of {} MiB available.", u64::from(room.here) * GB))
-        } else if near_commit && others && m.share_memory() {
-            Some(format!(
-                "Commit {} MiB reached 90% of the {} MiB job cap.",
-                sample.reserved_mb.unwrap(),
-                sample.cap_mb.unwrap()
-            ))
+        } else if near_commit && others {
+            m.commit_warning()
         } else {
             None
         };

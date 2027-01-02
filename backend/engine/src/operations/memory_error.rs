@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum MemoryError {
     TooLarge { earlier: bool, request_mb: Option<u64>, observed_mb: u64, limit_gb: u32 },
     Refused { cap_mb: u32 },
+    Allocation { peak_mb: u32, cap_mb: u32 },
 }
 
 fn gb(mb: u64) -> String {
@@ -12,8 +13,19 @@ fn gb(mb: u64) -> String {
 }
 
 impl MemoryError {
+    pub(crate) fn allocation(peak_mb: u32, cap_mb: u32) -> String {
+        format!(
+            "Python could not allocate memory. Windows Commit peaked at {peak_mb} MiB. \
+             The last job limit was {cap_mb} MiB."
+        )
+    }
+
     pub(crate) fn message_for(&self, python: bool) -> String {
         match *self {
+            Self::Allocation { peak_mb, cap_mb } => format!(
+                "{} Reduce concurrent work or the problem size. See script.log.",
+                Self::allocation(peak_mb, cap_mb)
+            ),
             Self::TooLarge { earlier, request_mb, observed_mb, limit_gb } => {
                 let mut text = String::from("Too large for every computer.");
                 let subject = match (python, earlier) {

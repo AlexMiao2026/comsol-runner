@@ -124,12 +124,32 @@ Path("tip.csv").write_text(f"{len(data)},{score}")
 
 #[test]
 fn memory_failure_is_safe_to_report_and_eligible_for_retry() -> Result {
-    let (_root, spec) = staged("raise MemoryError('test details')\n")?;
+    for script in [
+        "raise MemoryError('test details')\n",
+        "raise RuntimeError('SUPERLU_MALLOC fails for buf in int32Malloc() at line 152')\n",
+    ] {
+        let (_root, spec) = staged(script)?;
+        let (_tx, rx) = channel();
+        let end = run_checked(spec, rx, |_| true)?;
+        let error = end.error.as_deref().unwrap();
+        assert_eq!(diagnostic(error), Some(PYTHON_MEMORY_ERROR));
+        assert_eq!(crate::runs::logs::memory_failure(error), Some(false));
+    }
+    let (_root, spec) = staged("raise RuntimeError('Factor is exactly singular')\n")?;
     let (_tx, rx) = channel();
     let end = run_checked(spec, rx, |_| true)?;
-    let error = end.error.as_deref().unwrap();
-    assert_eq!(diagnostic(error), Some(PYTHON_MEMORY_ERROR));
-    assert_eq!(crate::runs::logs::memory_failure(error), Some(false));
+    assert_eq!(end.error.as_deref(), Some("Python exited with code 1. See script.log."));
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn a_single_allocation_larger_than_the_job_cap_reports_memory_failure() -> Result {
+    let (_root, spec) = staged("data = bytearray(256 * 1024 * 1024)\n")?;
+    let (tx, rx) = channel();
+    tx.send(Control::Cap(96))?;
+    let end = run_checked(spec, rx, |_| true)?;
+    assert_eq!(end.error.as_deref(), Some(PYTHON_MEMORY_ERROR));
     Ok(())
 }
 

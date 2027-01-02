@@ -12,6 +12,7 @@ pub(super) enum Outcome {
     Failed(String),
     Memory(MemoryError),
     Retry(&'static str),
+    RetryCommit { peak_mb: u32, cap_mb: u32 },
     Interrupted,
     Done,
 }
@@ -76,7 +77,20 @@ pub(super) fn outcome(tx: &Transaction, attempt: i64, end: &End, python: bool) -
         Some(false) => {
             let booked = r.get::<_, u32>(4)?.div_ceil(1024);
             let limit = r.get::<_, u32>(6)?.div_ceil(1024);
-            if let (Some(cap), Some(peak)) = (r.get::<_, Option<u32>>(5)?, r.get::<_, Option<u32>>(8)?)
+            let commit = r.get::<_, Option<u32>>(5)?.zip(r.get::<_, Option<u32>>(8)?);
+            // A large allocation may fail between samples. The last cap and lifetime peak need not coincide.
+            if python && let Some((cap_mb, peak_mb)) = commit.filter(|&(_, peak)| peak > 0) {
+                if starts < 3 && !r.get::<_, bool>(10)? {
+                    let floor = memory::commit_with_margin(u64::from(peak_mb.max(r.get::<_, u32>(4)?)));
+                    tx.execute(
+                        "UPDATE attempt SET commit_retry_mb=? WHERE id=?",
+                        params![i64::try_from(floor)?, attempt],
+                    )?;
+                    return Ok(Outcome::RetryCommit { peak_mb, cap_mb });
+                }
+                return Ok(Outcome::Memory(MemoryError::Allocation { peak_mb, cap_mb }));
+            }
+            if let Some((cap, peak)) = commit
                 && peak >= cap
             {
                 // A refused Commit allocation says nothing about the physical limit.

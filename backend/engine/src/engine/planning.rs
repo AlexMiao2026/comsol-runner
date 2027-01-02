@@ -41,6 +41,9 @@ pub(crate) fn preview(
         if let Some(current) = state.jobs.iter().find(|old| old.id == job.id) {
             job.in_use.clone_from(&current.in_use);
             job.paused = current.paused;
+            if let (Some(active), Some(preview)) = (live.jobs.get(&job.id), snapshot.jobs.get_mut(&job.id)) {
+                preview.by_machine.clone_from(&active.by_machine);
+            }
         }
     }
     plan(&mut copy, &snapshot);
@@ -270,7 +273,9 @@ fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
         if let Some(mb) = row.get::<_, Option<f64>>(5)?.or(row.get::<_, Option<f64>>(6)?) {
             let pair = demand.by_machine.entry(machine).or_insert_with(|| [demand.cpu.clone(), demand.gpu.clone()]);
             let estimate = &mut pair[index];
-            estimate.commit_gb = estimate.commit_gb.max((mb + 1.) / 1024.);
+            // An allocation retry already includes headroom. A refused limit must be exceeded.
+            let required = if reason == "out of memory" { mb } else { mb + 1. };
+            estimate.commit_gb = estimate.commit_gb.max(required / 1024.);
             continue;
         }
         let fallback = if gpu { &mut demand.gpu } else { &mut demand.cpu };

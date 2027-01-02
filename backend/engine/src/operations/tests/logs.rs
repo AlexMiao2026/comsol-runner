@@ -49,6 +49,21 @@ fn show_tails_the_real_log_files_and_follow_reports_tens() {
 }
 
 #[test]
+fn show_includes_live_commit_pressure_alongside_saved_warnings() -> Result<()> {
+    let db = setup();
+    let mut state = State { jobs: crate::queue::read(&db)?.jobs, ..Default::default() };
+    let job = state.jobs.iter_mut().find(|j| j.id == "J2.2").unwrap();
+    job.warning = "Windows Commit is near the job limit.".into();
+    let shown = reports::show(&db, &["J2.2".into()], None, false, &state, &Default::default())?;
+    assert!(shown.message.contains("Windows Commit"));
+    assert_eq!(
+        shown.data["jobs"][0]["warnings"],
+        json!(["Windows Commit is near the job limit.", "Takes longer than usual. Wait."])
+    );
+    Ok(())
+}
+
+#[test]
 fn show_reports_the_live_reasons_for_each_placement() -> Result<()> {
     use comsolq_shared::queue::{Hold, HoldReason};
     let db = setup();

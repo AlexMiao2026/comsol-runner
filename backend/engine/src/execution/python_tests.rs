@@ -90,6 +90,43 @@ fn python_progress_records_peaks_without_solver_metrics_and_writes_the_manifest(
 }
 
 #[test]
+fn windows_allocation_failure_between_samples_warns_and_retries_commit_once() -> Result<()> {
+    let mut db = python_job()?;
+    let end = Update::End(End {
+        exit: Some(1),
+        error: Some("Python ran out of memory. See script.log.".into()),
+        ..End::default()
+    });
+    for index in 0..2 {
+        let request = Start { memory: 4, ..start() };
+        let mut run = launch::reserve(&mut db, &request, "Free.", None, None, None)?.unwrap();
+        let sample =
+            worker::Sample { memory_mb: 303, reserved_mb: Some(331), cap_mb: Some(5758), ..Default::default() };
+        run.monitor.usage(&mut db, run.attempt, &sample, None, Instant::now())?;
+        let mut p = Progress::default();
+        p.peak_memory_mb = 1243;
+        p.peak_reserved_mb = 4773;
+        events::save(&mut db, run.attempt, &Update::Event(Event::Progress { progress: Box::new(p), percent: None }))?;
+        events::save(&mut db, run.attempt, &end)?;
+        if index == 0 {
+            let retry: u32 = db.query_row(
+                "SELECT commit_retry_mb FROM attempt WHERE id=? AND requeued_why='out of memory'
+                 AND refused_mb IS NULL AND memory_mb=4096",
+                [run.attempt],
+                |r| r.get(0),
+            )?;
+            assert_eq!(retry, 6205);
+            let alert: String = db.query_row("SELECT text FROM message WHERE kind='warning'", [], |r| r.get(0))?;
+            assert!(alert.contains("4773 MiB") && alert.contains("one retry"), "{alert}");
+        }
+    }
+    let text: String = db.query_row("SELECT text FROM message WHERE kind='ended'", [], |r| r.get(0))?;
+    assert!(text.contains("4773 MiB") && text.contains("5758 MiB") && text.contains("script.log"), "{text}");
+    assert!(!text.contains("reached") && !text.contains("mesh"));
+    Ok(())
+}
+
+#[test]
 fn python_allocation_failure_retries_once_without_mesh_advice() -> Result<()> {
     let mut db = python_job()?;
     let error = "Python ran out of memory. See script.log.";

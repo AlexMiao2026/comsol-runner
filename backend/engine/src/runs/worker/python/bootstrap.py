@@ -52,6 +52,11 @@ except SystemExit as error:
 except MemoryError:
     print("\nCOMSOLQ_MEMORY_ERROR", file=sys.stderr, flush=True)
     raise
+except RuntimeError as error:
+    # SciPy reports SuperLU allocation failures as RuntimeError, just like singular matrices.
+    if str(error).startswith("SUPERLU_MALLOC fails "):
+        print("\nCOMSOLQ_MEMORY_ERROR", file=sys.stderr, flush=True)
+    raise
 
 # A restarted worker may no longer be able to read the original exit status.
 print("\nCOMSOLQ_COMPLETED", flush=True)

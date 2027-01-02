@@ -13,10 +13,19 @@ fn a_probe_needs_spare_capacity_even_before_a_solve_sends_its_first_sample() -> 
     let machine = &mut engine.state.machines[0];
     machine.others = Default::default();
     machine.disk = 100.;
+    // Use the fixture's pressure as well as its capacity, independent of other work on this host.
+    machine.commit = Some(comsolq_shared::settings::Commit {
+        at_ms: 0,
+        free_mb: 3000,
+        limit_mb: 40000,
+        pressure: comsolq_shared::settings::Pressure::Hold,
+    });
     // The example has one running solve with eight cores and 10 GB booked.
     machine.core_limit = 10;
     machine.memory_limit = 14;
     engine.inputs.machines.clear();
+    assert!(!engine.room_for_probe());
+    engine.state.machines[0].commit = None;
     assert!(engine.room_for_probe());
     engine.state.machines[0].core_limit = 9;
     assert!(!engine.room_for_probe());

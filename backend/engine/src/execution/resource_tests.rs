@@ -228,7 +228,7 @@ fn every_warning_is_recorded_once_and_freezing_waits_for_confirmation() -> Resul
     assert_eq!(a.monitor.frozen_at, None);
     let count = db.query_row("SELECT count(*) FROM warning WHERE attempt_id=?", [attempt], |r| r.get::<_, u32>(0))?;
     assert_eq!(count, 6);
-    assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 7);
+    assert_eq!(db.query_row("SELECT count(*) FROM event WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 8);
     Ok(())
 }
 
@@ -337,6 +337,100 @@ fn accounting_and_pressure_use_only_this_workers_observations() -> Result<()> {
     }
     assert!(matches!(rx.try_recv(), Ok(Control::Kill)));
     assert!(rx.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn simultaneous_commit_warnings_keep_one_worker_running_until_pause_is_confirmed() -> Result<()> {
+    let mut db = example::database();
+    db.execute("INSERT INTO job_input(job_id,class,java_io,patterns) VALUES ('J2.3','Clip.class',0,'[]')", [])?;
+    let run = start(&mut db, false)?;
+    let attempt = run.attempt;
+    let (a, first) = active(run);
+    let (controls, second) = mpsc::channel();
+    let mut monitor = Monitor::default();
+    monitor.id = "J2.2".into();
+    monitor.machine = "win".into();
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, a);
+    workers.active.insert(3, Active { controls, keep: false, stop: None, monitor });
+    let mut inputs = Inputs::default();
+    for (id, worker) in &mut workers.active {
+        inputs.jobs.insert(worker.monitor.id.clone(), Default::default());
+        let sample = Sample { memory_mb: 1500, reserved_mb: Some(8300), cap_mb: Some(10000), ..Default::default() };
+        worker.monitor.usage(&mut db, *id, &sample, None, Instant::now())?;
+    }
+    let computer = crate::settings::Computer::read()?;
+    let mut state = State {
+        jobs: crate::queue::read(&db)?.jobs,
+        machines: crate::settings::read(&db, &computer)?,
+        ..Default::default()
+    };
+    workers.account(&mut state, &mut inputs, &computer);
+    assert!(state.jobs.iter().filter(|j| j.is_active()).all(|j| j.warning.contains("Windows Commit")));
+    let budget = workers.budgets.get_mut("win").unwrap();
+    budget.available = 32 * 1024;
+    budget.pressure = Some(comsolq_engine::memory::Pressure::Normal);
+    for _ in 0..2 {
+        workers.protect(&mut db, &state, &inputs)?;
+    }
+    let sent: Vec<_> = first.try_iter().chain(second.try_iter()).collect();
+    assert!(matches!(sent.as_slice(), [Control::Freeze(true)]), "{sent:?}");
+    Ok(())
+}
+
+#[test]
+fn commit_warning_precedes_the_cap_and_peak_room_survives_a_dip() -> Result<()> {
+    let mut db = database()?;
+    let run = start(&mut db, false)?;
+    let attempt = run.attempt;
+    let (mut a, rx) = active(run);
+    let tick = Instant::now();
+    let mut sample = Sample { memory_mb: 1200, reserved_mb: Some(7999), cap_mb: Some(10000), ..Default::default() };
+    a.monitor.usage(&mut db, attempt, &sample, None, tick)?;
+    assert!(a.monitor.commit_warning().is_none());
+    sample.reserved_mb = Some(8000);
+    for _ in 0..2 {
+        a.monitor.usage(&mut db, attempt, &sample, None, tick)?;
+    }
+    let message: String = db.query_row("SELECT text FROM message WHERE kind='warning'", [], |r| r.get(0))?;
+    assert!(message.contains("8000 of 10000 MiB"), "{message}");
+    let computer = crate::settings::Computer::read()?;
+    let mut state = State {
+        jobs: crate::queue::read(&db)?.jobs,
+        machines: crate::settings::read(&db, &computer)?,
+        ..Default::default()
+    };
+    let mut inputs = Inputs::default();
+    inputs.jobs.insert("J2.3".into(), Default::default());
+    let mut workers = Workers::default();
+    workers.active.insert(attempt, a);
+    workers.account(&mut state, &mut inputs, &computer);
+    let job = state.jobs.iter().find(|j| j.id == "J2.3").unwrap();
+    assert!(job.warning.contains("Windows Commit"));
+    let a = workers.active.get_mut(&attempt).unwrap();
+    // A lone worker gets a warning too. Another worker allows a pause even during the first solve.
+    a.evaluate(&mut db, attempt, job, room(), false, true)?;
+    assert!(rx.try_recv().is_err());
+    a.evaluate(&mut db, attempt, job, room(), true, true)?;
+    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(true))));
+    sample.frozen = true;
+    sample.cap_mb = Some(11000);
+    assert!(matches!(a.monitor.usage(&mut db, attempt, &sample, None, tick)?, Change::Stage));
+    state.jobs = crate::queue::read(&db)?.jobs;
+    workers.account(&mut state, &mut inputs, &computer);
+    let job = state.jobs.iter().find(|j| j.id == "J2.3").unwrap();
+    assert!(job.paused && job.warning.is_empty());
+    let a = workers.active.get_mut(&attempt).unwrap();
+    a.evaluate(&mut db, attempt, job, room(), true, true)?;
+    assert!(matches!(rx.try_recv(), Ok(Control::Freeze(false))));
+    sample.frozen = false;
+    sample.reserved_mb = Some(150);
+    a.monitor.usage(&mut db, attempt, &sample, None, tick)?;
+    workers.account(&mut state, &mut inputs, &computer);
+    assert_eq!(inputs.jobs["J2.3"].estimate("win", false).commit_mb(8, None), 10400);
+    assert_eq!(inputs.jobs["J2.3"].estimate("other", false).commit_mb(8, None), 8192);
+    assert_eq!(db.query_row("SELECT count(*) FROM message WHERE kind='warning'", [], |r| r.get::<_, u32>(0))?, 1);
     Ok(())
 }
 

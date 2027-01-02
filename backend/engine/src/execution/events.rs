@@ -171,6 +171,16 @@ fn finish(tx: &Transaction, attempt: i64, id: &str, stage: &str, end: &End, time
         Outcome::Memory(failure) => ("failed", Some(failure.message_for(python)), Some(failure), None),
         Outcome::Stopped => ("stopped", None, None, None),
         Outcome::Retry(reason) => ("waiting", None, None, Some(reason)),
+        Outcome::RetryCommit { peak_mb, cap_mb } => {
+            Checks { attempt, job: id }.notify_memory(
+                tx,
+                &format!(
+                    "{} Queued for one retry from the start. See script.log.",
+                    operations::MemoryError::allocation(peak_mb, cap_mb)
+                ),
+            )?;
+            ("waiting", None, None, Some("out of memory"))
+        }
         Outcome::Interrupted => ("waiting", None, None, Some("restart")),
     };
     let checked = state == "done" || (state == "failed" && end.files.iter().any(|f| f.problem.is_some()));

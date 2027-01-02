@@ -92,7 +92,7 @@ impl Sample {
     }
 
     pub fn near_commit_cap(&self) -> bool {
-        self.reserved_mb.zip(self.cap_mb).is_some_and(|(used, cap)| used >= cap - cap / 10)
+        self.reserved_mb.zip(self.cap_mb).is_some_and(|(used, cap)| cap > 0 && used >= cap - cap / 5)
     }
 }
 
@@ -301,6 +301,7 @@ fn monitor(
         }
     }
     let mut last = None;
+    let mut reported_peak = 0;
     loop {
         requests.receive(controls)?;
         let ended = match process.as_mut() {
@@ -339,10 +340,13 @@ fn monitor(
         match read_logs {
             Ok(changed) => {
                 let percent = logs.progress.percent(usage.active(start).as_secs_f64(), None);
-                if (changed || percent != last || ended)
-                    && !send(Event::Progress { progress: Box::new(logs.progress.clone()), percent })
-                {
-                    return Err(detached());
+                // The Windows job can see a short allocation between two live readings.
+                let peak = logs.progress.peak_reserved_mb;
+                if changed || percent != last || ended || peak.saturating_sub(reported_peak) >= 64 {
+                    if !send(Event::Progress { progress: Box::new(logs.progress.clone()), percent }) {
+                        return Err(detached());
+                    }
+                    reported_peak = peak;
                 }
                 last = percent;
             }
