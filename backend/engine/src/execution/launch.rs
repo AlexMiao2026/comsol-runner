@@ -139,9 +139,12 @@ fn python_originals(db: &Connection, id: &str) -> Result<Manifest> {
            AND f.path IN (SELECT j.script UNION ALL SELECT value FROM json_each(j.python,'$.inputs'))
          ORDER BY f.path",
     )?;
-    let files =
-        query.query_map([id], |row| Ok(Entry { path: row.get(0)?, bytes: row.get(1)?, sha256: row.get(2)? }))?;
-    Ok(files.collect::<rusqlite::Result<_>>()?)
+    let mut rows = query.query([id])?;
+    let mut files = Manifest::new();
+    while let Some(row) = rows.next()? {
+        files.push(Entry { path: row.get(0)?, bytes: u64::try_from(row.get::<_, i64>(1)?)?, sha256: row.get(2)? });
+    }
+    Ok(files)
 }
 
 fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {

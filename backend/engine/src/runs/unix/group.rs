@@ -89,7 +89,9 @@ fn has_members(group: u32) -> io::Result<bool> {
         }
         let stat = match std::fs::read(entry.path().join("stat")) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH) => {
+                continue;
+            }
             Err(error) => return Err(error),
         };
         let text = String::from_utf8_lossy(&stat);

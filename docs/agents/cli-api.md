@@ -527,6 +527,7 @@ Here is one `data.jobs[]` item from `list --ended`.
 | `params` | Object of original parameter names and values. |
 | `runtime`, `python` | `runtime` is `comsol` or `python`. Python jobs include a `python` object with `environment` (name), `requires`, `inputs` and `outputs` (arrays of strings). Read a caller's seed ID from `params.seed_id` if supplied. |
 | `machine`, `start`, `endedAt`, `cores`, `memory`, `peakMemory` | Machine ID, times, cores, booked and peak RAM in GB. Unavailable values are `null`. |
+| `cpuSeconds` | Python only. Total user and kernel CPU seconds for the displayed attempt. This can exceed elapsed time when multiple cores run. It is `null` until the worker reports exit counters and can remain `null` after recovery. |
 | `error`, `detail`, `note` | Failure title, failure detail or phase, and caller's stop note. Each can be `null`. |
 | All `show` calls | Add `stage` (phase string), `percent` and `step` with nullable `done` and `total`. This step object has no `word`. |
 | Ordinary `show` | Adds `why` and `memoryFrom` (reason for the booking), each nullable. Live records can add `editState` for guarded edits, `holds`, `set`, `keepModel`, `paused`, `end`, `gpu`, `inUse` and `restartAfter`. Older history can omit these. |
@@ -1131,8 +1132,14 @@ and [row controls](../../backend/pages/src/shared/job.rs).
 Check machine connectivity separately. Check `error` first on each entry. When present,
 it explains a failed probe. Otherwise `version` is the interpreter version, `platform`
 is Python's platform tag and `packages` maps normalized distribution names to installed
-versions. An empty list can mean discovery is pending or disabled. This command returns
-no interpreter paths as configuration choices. See [environment setup](python.md#environment-setup).
+versions. This command returns no interpreter paths as configuration choices.
+See [environment setup](python.md#environment-setup).
+
+An online machine missing from `pythonEnvironments` is still checking its environments.
+An empty array means it reported no environments. Offline machines have no current
+report. The queue can accept submissions and resource edits during that first check. It can start
+a job only when the same computer meets the core and memory requirements and reports
+the named environment with every required package. Auto can use any such computer.
 
 ## Machine
 

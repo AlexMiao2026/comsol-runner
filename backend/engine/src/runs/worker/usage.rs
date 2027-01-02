@@ -145,8 +145,11 @@ impl Monitor {
             .replace((now, cpu))
             .and_then(|(at, before)| (now > at && cpu >= before).then(|| (cpu - before) / (now - at).as_secs_f64()));
         let extra = match totals {
-            Some(p) => format!(",{cpu:.7},{},{}", p.peak_memory_mb,
-                (p.peak_reserved_mb > 0).then(|| p.peak_reserved_mb.to_string()).unwrap_or_default()),
+            Some(p) => format!(
+                ",{cpu:.7},{},{}",
+                p.peak_memory_mb,
+                if p.peak_reserved_mb > 0 { p.peak_reserved_mb.to_string() } else { String::new() }
+            ),
             None if self.python => ",,,".into(),
             None => String::new(),
         };

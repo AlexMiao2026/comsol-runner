@@ -179,7 +179,9 @@ impl Run {
     }
 
     pub fn poll(&mut self) -> io::Result<Poll<Option<u32>>> {
-        if self.python && let Some(child) = &self.child {
+        if self.python
+            && let Some(child) = &self.child
+        {
             // Keep our leader unreaped while checking and signalling its group. Its PID cannot be reused.
             if !leader(child.id())?.zombie {
                 return Ok(Poll::Pending);

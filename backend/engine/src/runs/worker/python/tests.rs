@@ -20,7 +20,8 @@ fn staged(script: &str) -> Result<(tempfile::TempDir, Spec)> {
     fs::write(spec.folder.join("original").join(&spec.script), script)?;
     fs::write(spec.folder.join("original/blade.py"), "VALUE = 17\n")?;
     spec.python_originals = crate::runs::transfer::manifest(
-        &spec.folder, vec!["original/blade.py".into(), format!("original/{}", spec.script)]
+        &spec.folder,
+        vec!["original/blade.py".into(), format!("original/{}", spec.script)],
     )?;
     Ok((root, spec))
 }

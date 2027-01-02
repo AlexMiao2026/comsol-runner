@@ -327,7 +327,10 @@ fn monitor(
         {
             usage.tick(child, requests, &mut logs.progress, start, send)?;
         }
-        if ended && spec.python.is_some() && let Some(child) = &process {
+        if ended
+            && spec.python.is_some()
+            && let Some(child) = &process
+        {
             usage.final_sample(child, &mut logs.progress);
         }
         match read_logs {

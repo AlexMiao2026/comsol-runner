@@ -40,8 +40,8 @@ where to run each candidate. Computers have no optimizer-specific thread pools. 
    in the queue transaction. The Python fingerprint includes declarations and environment
    name. Updating packages under the same name does not create a distinct input. Use a
    new environment name or request an intentional rerun for that comparison.
-5. [Schema version 10](../backend/engine/database/README.md) adds nullable `job.python`
-   and `submission_receipt`. The study kind alone cannot identify the runtime. Python
+5. [Schema version 10](../backend/engine/database/README.md) adds nullable `job.python`,
+   `attempt.cpu_seconds` and the `submission_receipt` table. The study kind alone cannot identify the runtime. Python
    uses the sweep kind and its script name occupies the existing `job_input.class` field.
    Older COMSOL records retain their job and attempt identities.
 6. [Receipts](../backend/engine/src/submission/publish/receipt.rs) store the request
@@ -60,9 +60,12 @@ its own inventory. Losing the link invalidates the helper report. The worker res
 the allowed local interpreter again before launch. Jobs cannot select a remote executable
 path or trigger a package installation by declaring requirements.
 
-- A pinned submission checks the named machine's inventory. Auto can use any matching
-  host. A known incompatible inventory can fail submission. The planner also checks
-  availability at dispatch. See `why` and `holds` for a pending job.
+- An online machine missing from `pythonEnvironments` is waiting for its first report.
+  An empty array confirms that it has no environments. An offline machine loses its
+  report. Submission and resource edits can accept a pending check on an online host.
+  A single host must satisfy the requested cores, memory, environment and packages.
+  A pinned job uses only its named machine. Auto can use any matching host. The planner
+  waits for a matching report before launch. See `why` and `holds` for a pending job.
 - `engine/planning.rs` builds a demand per job. Python bypasses COMSOL mesh sizing.
   It uses one core by default and estimates 1 GB for the first run. Later estimates
   separate Python observations from COMSOL. Explicit bookings use the same resource
@@ -78,10 +81,15 @@ path or trigger a package installation by declaring requirements.
   `NUMEXPR_MAX_THREADS` and `BLIS_NUM_THREADS` before loading site hooks and user code.
   These variables guide libraries that honor them. Scripts can override them, start
   additional pools or call other libraries. They provide no universal CPU quota.
-- Compare booked cores with `show` and `logs/usage.csv` for observed CPU and memory.
-  `script.log` records the interpreter, platform, declared package versions and assigned
-  cores. Sampling can miss a short run or peak. Check representative numerical workloads
-  on each architecture before choosing concurrency.
+- `script.log` records the interpreter, platform, declared package versions and assigned
+  cores. The final Python row in `logs/usage.csv` adds `cpu_seconds`, `peak_memory_mb`
+  and `peak_reserved_mb` when available. `show` and `history` report the displayed
+  attempt's CPU seconds and peak RAM. The exit counters cover short scripts that finish
+  between samples. Windows reads the job's total CPU time and peak commit, plus the
+  interpreter's peak working set. Unix reads the child's CPU time and maximum resident
+  memory at exit. The worker also keeps higher memory peaks seen in live group samples.
+  A short peak across several child processes can still fall between samples. If recovery
+  loses access to the exit counters, CPU seconds remain unknown.
 
 ## Launch, link loss and return
 
