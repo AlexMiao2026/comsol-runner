@@ -42,7 +42,7 @@
   }
 
   function allocate(runs, items) {
-    const laneOf = (machine) => ({ ...machine, slots: [], clips: [], next: 0 });
+    const laneOf = (machine) => ({ ...machine, slots: [], ends: [], clips: [], next: 0, booked: 0, waiting: 0 });
     const lanes = new Map(panel.state.machines.map((machine) => [machine.id, laneOf(machine)]));
     const show = (job) => queue.matches({ ...job, jobs: [job] });
     for (const { job, start, end } of runs) {
@@ -50,6 +50,7 @@
       if (!lanes.has(machine)) lanes.set(machine, laneOf({ id: machine, name: job.machineName, system: job.system, cores: job.machineCores || 0 }));
       const lane = lanes.get(machine);
       const running = isActive(job);
+      if (running) lane.booked += cores;
       const pieces = [];
       for (let i = 0, used = 0; used < cores; i++) {
         if (lane.slots[i] > start) continue;
@@ -62,21 +63,19 @@
       }
       const numbers = pieces.map(({ top, rows }) => rows > 1 ? `${top + 1}–${top + rows}` : top + 1);
       // Crop only after assigning every slot, including those above the new limit.
-      const bands = pieces.filter((band) => band.top < (lane.coreLimit ?? Infinity));
-      for (const band of bands) if (lane.coreLimit) band.rows = Math.min(band.rows, lane.coreLimit - band.top);
-      if (!bands.length) continue;
-      const largest = bands.reduce((a, b) => a.rows >= b.rows ? a : b);
+      if (!pieces.some(band => band.top < (lane.coreLimit ?? Infinity))) continue;
       const times = `${time(start, true)} – ${running && !job.lastSeen ? "now" : time(end, true)}`;
       const about = [panel.jobHint(job), job.name, job.project, job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
         "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start, end)].filter(Boolean).join(" · ");
       if (!show(job)) continue;
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;
-      if (visible) {
-        for (const piece of bands) lane.clips.push({ ...piece, start, end, job, about, kind: "actual" });
-      }
-      if (running && !job.lastSeen) {
-        lane.clips.push({ ...largest, job, about: about + " · " + job.percent + "%", kind: "progress" });
-      }
+      const progress = running && !job.lastSeen;
+      if (!visible && !progress) continue;
+      let top = lane.ends.findIndex(until => until <= start);
+      if (top < 0) top = lane.ends.length;
+      lane.ends[top] = running ? Infinity : Math.max(start + 0.001, end);
+      if (visible) lane.clips.push({ top, rows: 1, start, end, job, about, kind: "actual" });
+      if (progress) lane.clips.push({ top, rows: 1, job, about: about + " · " + job.percent + "%", kind: "progress" });
     }
     // Stack the next group from slot one on each computer, before filtering.
     for (const { id, machine, cores } of items) {
@@ -87,16 +86,10 @@
       if (rows <= 0) continue;
       lane.next += rows;
       const about = ["Next up", panel.jobHint(job), job.name, PRIORITY[job.priority], lane.name, plural(cores, "core")].join(" · ");
-      if (show(job)) lane.clips.push({ top, rows, job, about, kind: "next" });
+      if (show(job)) lane.clips.push({ top: lane.waiting++, rows: 1, job, about, kind: "next" });
     }
     for (const lane of lanes.values()) {
-      const used = new Set();
-      for (const { top, rows } of lane.clips) {
-        for (let i = top; i < top + rows; i++) used.add(i);
-      }
-      lane.numbers = [...used].sort((a, b) => a - b);
-      lane.rows = Math.max(1, lane.numbers.length);
-      for (const clip of lane.clips) clip.top = lane.numbers.indexOf(clip.top);
+      lane.rows = Math.max(1, lane.ends.length, lane.waiting);
     }
     return [...lanes.values()];
   }
@@ -132,6 +125,7 @@
 
   function machineLabel(lane, closed) {
     const offline = lane.online === false;
+    const memory = queue.memoryReading(lane);
     const title = el("h3", null, machineIcon(lane), el("span", { title: lane.name }, lane.name));
     if (offline && lane.address) {
       const dot = panel.button("", "offline", () => panel.show("settings", { machine: lane.id }));
@@ -139,13 +133,16 @@
       dot.setAttribute("aria-label", dot.title);
       title.append(dot);
     }
-    return [title, lane.online && meter("CPU", lane.cpuLoad), lane.online && lane.gpu && meter("GPU", lane.gpuLoad),
-      closed && !(offline && lane.address) && el("p", { class: lane.stopping ? "closed" : "closed warn" }, closed)];
+    const usage = meter("Memory", memory.height ? { percent: memory.height * 100 } : null);
+    usage.title = memory.about;
+    usage.querySelector("b").textContent = memory.percent;
+    return [title, lane.online && el("small", { class: "capacity" }, lane.booked + " / " + lane.coreLimit + " cores"),
+      lane.online && meter("CPU", lane.cpuLoad), lane.online && lane.gpu && meter("GPU", lane.gpuLoad),
+      lane.online && usage, closed && !(offline && lane.address) && el("p", { class: lane.stopping ? "closed" : "closed warn" }, closed)];
   }
 
   function makeLane() {
     const label = el("div", { class: "lane-name" });
-    const slots = el("div", { class: "slots" });
     const grid = el("div", { class: "history-grid" });
     const progress = el("div", { class: "progress-grid" });
     const next = el("div", { class: "next-grid" });
@@ -155,7 +152,7 @@
       "aria-orientation": "horizontal", title: "Drag to resize. Double-click to reset." });
     const plot = el("div", { class: "plot", role: "group" }, grid, progress, next, bars);
     return {
-      node: el("div", { class: "lane" }, label, slots, plot, memory.label, memory.strip, divider),
+      node: el("div", { class: "lane" }, label, plot, memory.label, memory.strip, divider),
       divider,
       highlightMemory: memory.highlight,
       update(lane) {
@@ -164,10 +161,9 @@
         const closed = lane.online === undefined ? "" : closedText(lane);
         lane.cpuLoad = panel.liveSample(lane.cpuLoad);
         lane.gpuLoad = panel.liveSample(lane.gpuLoad);
-        redraw(label, [lane.name, closed, lane.online, lane.cpuLoad?.percent, lane.gpuLoad?.percent],
+        redraw(label, [lane.name, closed, lane.online, lane.cpuLoad?.percent, lane.gpuLoad?.percent, lane.booked, lane.coreLimit, queue.memoryReading(lane).about],
           () => machineLabel(lane, closed));
         plot.style.setProperty("--count", lane.rows);
-        slots.style.setProperty("--count", lane.rows);
         plot.setAttribute("aria-label", "Runs on " + lane.name);
         redraw(grid, [scale.ticks, scale.bands, scale.later], () => [
           ...scale.ticks.filter((tick) => !tick.end).map(({ left }) => el("i", { class: "tick", style: `left:${left}px` })),
@@ -178,13 +174,6 @@
       resize(data, height) {
         const lane = { ...data, core: height / Math.max(1, data.rows), clips: [...data.clips] };
         plot.style.setProperty("--core", lane.core + "px");
-        slots.style.setProperty("--core", lane.core + "px");
-        redraw(slots, [lane.numbers, lane.core], () => {
-          const marks = [];
-          for (let i = 0; i + 1 < lane.rows && (lane.rows - i) * lane.core >= 24; i += 4) marks.push(el("span", { style: `--row:${i}` }, String(lane.numbers[i] + 1)));
-          if (lane.numbers.length) marks.push(el("span", { class: "last" }, String(lane.numbers.at(-1) + 1)));
-          return marks;
-        });
         for (const clip of lane.clips) clip.height = clip.rows * lane.core - 1;
         addCallouts(lane);
         keyed(bars, lane.clips, (clip) => clip.job.id + "/" + clip.top + "/" + clip.kind, makeClip);
@@ -203,19 +192,23 @@
     return (seconds < 60 ? seconds + " s" : panel.span(seconds)) + " elapsed";
   }
 
-  // Every piece shows the same ID. The bar itself never grows to fit its label.
-  function drawLabel(node, job, kind, width, height) {
-    const [name, number] = namesOf(job);
+  function fitLabel(number, width, height) {
     const unit = number.length * 7.5;
     const full = width >= unit + 65 && height >= 13;
     const rotate = !full && height > width * 1.14;
     const length = rotate ? height : width;
     const depth = rotate ? width : height;
-    const size = Math.min(12, depth * 0.87, (length - Math.min(length * 0.08, 6)) * 12 / unit);
+    const size = Math.min(13, depth * 0.87, (length - Math.min(length * 0.08, 6)) * 12 / unit);
+    return { unit, full, rotate, size };
+  }
+
+  function drawLabel(node, job, kind, width, height) {
+    const [name, number] = namesOf(job);
+    const { unit, full, rotate, size } = fitLabel(number, width, height);
     node.classList.toggle("id-only", !full);
     node.classList.toggle("vertical", rotate);
-    redraw(node, [name, number, size, job.priority], () => [
-      panel.svg("svg", { class: "slot-id", "aria-hidden": "true", viewBox: "0 0 " + unit + " 14",
+    redraw(node, [name, number, size, job.priority, job.cores, full, width > 225], () => [
+      size >= 12 && panel.svg("svg", { class: "slot-id", "aria-hidden": "true", viewBox: "0 0 " + unit + " 14",
         width: unit * size / 12, height: size * 1.12, preserveAspectRatio: "none" },
         panel.svg("text", { x: "50%", y: 11, "text-anchor": "middle", textLength: unit - 1,
           lengthAdjust: "spacingAndGlyphs" }, number)),
@@ -234,9 +227,10 @@
       used.push({ left: clip.left, right: clip.left + clip.width, top: clip.top, bottom: clip.top + clip.rows });
     }
     for (const clip of history) {
-      if (clip.width >= 9 && clip.height >= 9) continue;
-      const width = panel.displayId(clip.job).length * 7 + 5;
-      const rows = 14 / lane.core;
+      const number = panel.displayId(clip.job);
+      if (fitLabel(number, clip.width, clip.height).size >= 12) continue;
+      const width = number.length * 8 + 5;
+      const rows = 20 / lane.core;
       const top = Math.max(0, Math.min(lane.rows - rows, clip.top + (clip.rows - rows) / 2));
       const overlaps = used.filter((box) => box.top < top + rows && box.bottom > top);
       let before = clip.left - 3;
@@ -250,7 +244,7 @@
       const left = after + width > scale.width || (before >= width && clip.left - before < after - clip.left - clip.width)
         ? before - width : after;
       if (left < 0 || left + width > scale.width) continue;
-      lane.clips.push({ ...clip, kind: "callout", left, width, top, rows, height: 13 });
+      lane.clips.push({ ...clip, kind: "callout", left, width, top, rows, height: 17 });
       used.push({ left, right: left + width, top, bottom: top + rows });
     }
   }

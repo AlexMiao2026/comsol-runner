@@ -742,9 +742,11 @@ Projects. Every page has a plain dark header without artwork.
   follows the original project folder and computer.
 - **Job queue** puts counts in the state filter beside the project picker. The Status column shows
   progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
-- **History** uses one numbered slot per core on each computer, top to bottom. The configured core
-  limit crops the visible slots after assignment. Raising it reveals the hidden slots in place.
-  Empty slots fold away across history, progress and visible Next up. Labels retain physical slot numbers.
+- **History** assigns numbered slots to booked cores on each computer. The configured core limit
+  hides runs entirely above it. Raising the limit reveals those runs again.
+  The plot uses one row per concurrent job. A job keeps one bar even if it uses separate groups of
+  slots. Hover to see the original slot numbers. A later job can reuse the row when the earlier one ends.
+  The computer label compares booked cores with the configured limit, including jobs hidden by filters.
   Narrow bars keep the job ID even when the name no longer fits.
   A run keeps its slots from its recorded start to its end, or to now while running or stopping.
   A job stopped before starting stays in history without a bar. Zoom, pan and Live apply to all computers.
@@ -755,12 +757,12 @@ Projects. Every page has a plain dark header without artwork.
   give one more space and the other less. Once the lower plot reaches its minimum, the upper plot
   can still grow. Use the up and down arrow keys on a line for small adjustments. The window saves
   each computer's plot height in `timeline-view.json`. Double-click either line to reset all heights.
-- **CPU and GPU** show current use across the whole computer. A GPU meter appears on computers
+- **CPU, GPU and Memory** show current use across the whole computer. A GPU meter appears on computers
   with a supported NVIDIA GPU. A missing or expired reading has a dash.
 - **Last seen** marks a job on a disconnected computer. Its timeline and elapsed time stop at the
   last report. The running count excludes it. The yellow dot opens that computer in Settings,
   where the owner can reconnect the helper.
-- **RAM** uses the same time axis as runs. Hover to compare computers at one position.
+- **Show RAM bars** in Settings adds optional memory history on the same time axis as runs. Hover to compare computers at one position.
   Times without readings stay empty.
 - **Compress idle** combines the busy intervals of all computers before filtering. It shortens only
   the gaps between them and the idle time up to Now. Each band takes at most 20 pixels or 2.5% of the

@@ -33,13 +33,13 @@ export type Cleaning = { canTickAll: boolean, allTicked: boolean, partlyTicked: 
  */
 warning: string, unfetched: boolean, canPreview: boolean, busy: string, error: string, preview: CleanPreview | null, };
 /**
- * A contiguous part of one job. Left and width are fractions of its own column.
+ * One job in the visible time range or a side column. Left and width are fractions of its own column.
  */
 export type Clip = { key: string, job: string, entry: string,
 /**
  * Next up can edit this run even when its queue row contains several runs.
  */
-menu: QueueControls | null, archive: boolean, hue: number, priorityHue: number, look: Look, left: number, width: number, top: number, rows: number, percent: number,
+menu: QueueControls | null, archive: boolean, hue: number, priorityHue: number, look: Look, left: number, width: number, cores: string, top: number, rows: number, percent: number,
 /**
  * Names from long to short. The last is the job number, even for an imported run.
  */
@@ -179,15 +179,15 @@ export type Lane = { id: string, name: string, system: System, closed: string, c
 /**
  * The offline helper's Settings card, when this window can manage it.
  */
-settings: string | null, resources: ResourceUsage, ram: RamReading, bars: Array<RamBar>,
+settings: string | null, resources: ResourceUsage, ram: RamReading, ramFill: number, coreUsage: string, bars: Array<RamBar>,
 /**
- * Occupied rows in the visible columns, or one empty row for an idle computer.
+ * Concurrent job rows, independent of the number of cores per job.
  */
 rows: number,
 /**
  * Plot heights in pixels, excluding the RAM strip and separator.
  */
-plotHeight: number, defaultHeight: number, minHeight: number, slots: Array<SlotMark>,
+plotHeight: number, defaultHeight: number, minHeight: number,
 /**
  * Actual history, followed by two independent columns without a time scale.
  */
@@ -404,12 +404,8 @@ codes: CodeSettings | null,
  * The card requested from Queen. A normal visit opens the full list at the top.
  */
 focus: string | null, recordingFocus: boolean, visit: number, add: NewComputer | null, recording: boolean, interval: number, intervals: Array<number>, summary: string, levels: Array<PressureLevel>, };
-export type SideComputer = { id: string, name: string, system: System, connection: string, online: boolean, usage: string,
-/**
- * One peak per ten seconds. Gaps between samples stay empty.
- */
-peaks: Array<number | null>, };
-export type Sidebar = { computers: Array<SideComputer>, recording: string, };
+export type SideComputer = { id: string, name: string, system: System, connection: string, online: boolean, };
+export type Sidebar = { computers: Array<SideComputer>, };
 export type Size = { marked: boolean,
 /**
  * Empty: there is nothing of this kind.
@@ -419,11 +415,6 @@ text: string,
  * Its part of the largest size on the page, from 0 to 1.
  */
 part: number, };
-export type SlotMark = {
-/**
- * Zero-based row. The text counts from one.
- */
-row: number, text: string, };
 export type SolverChart = { cursor: number, samples: string, batches: string,
 /**
  * Vertical tick labels, from top to bottom.

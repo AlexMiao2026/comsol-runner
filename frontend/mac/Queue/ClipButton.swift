@@ -2,7 +2,7 @@ import Backend
 import Shared
 import SwiftUI
 
-/// A run may occupy several bands. Hovering one lights up the others and its row.
+/// Hovering a bar also highlights its progress and the matching queue row.
 struct ClipButton: View {
     let box: ClipBox
     let showNow: Bool
@@ -73,7 +73,7 @@ struct ClipButton: View {
     }
 
     private var number: some View {
-        Text(box.text).font(.system(size: 11, weight: .semibold).monospacedDigit())
+        Text(box.text).font(.system(size: 13, weight: .semibold).monospacedDigit())
             .foregroundStyle(ink).fixedSize()
     }
 
@@ -87,9 +87,10 @@ struct ClipButton: View {
                 number
                 if let full = clip.names.first, full.hasPrefix(box.text + " · ") {
                     Text(String(full.dropFirst(box.text.count + 3))).lineLimit(1)
-                        .font(.small).foregroundStyle(Palette.text)
+                        .font(.system(size: 13)).foregroundStyle(Palette.text)
                 }
                 Spacer(minLength: 0)
+                if box.frame.width > 225 { Text(clip.cores).font(.system(size: 12)).fixedSize() }
                 if kind == .next { PriorityMark(clip.priorityHue) }
             }
             .padding(.horizontal, 6)

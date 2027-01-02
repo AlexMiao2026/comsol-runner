@@ -75,30 +75,22 @@ pub struct Lane {
     pub settings: Option<String>,
     pub resources: ResourceUsage,
     pub ram: RamReading,
+    pub ram_fill: f64,
+    pub core_usage: String,
     pub bars: Vec<RamBar>,
-    /// Occupied rows in the visible columns, or one empty row for an idle computer.
+    /// Concurrent job rows, independent of the number of cores per job.
     pub rows: u32,
     /// Plot heights in pixels, excluding the RAM strip and separator.
     pub plot_height: u32,
     pub default_height: u32,
     pub min_height: u32,
-    pub slots: Vec<SlotMark>,
     /// Actual history, followed by two independent columns without a time scale.
     pub clips: Vec<Clip>,
     pub progress: Vec<Clip>,
     pub next_up: Vec<Clip>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[cfg_attr(feature = "swift", derive(uniffi::Record))]
-pub struct SlotMark {
-    /// Zero-based row. The text counts from one.
-    pub row: u32,
-    pub text: String,
-}
-
-/// A contiguous part of one job. Left and width are fractions of its own column.
+/// One job in the visible time range or a side column. Left and width are fractions of its own column.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
@@ -115,6 +107,7 @@ pub struct Clip {
     pub look: Look,
     pub left: f64,
     pub width: f64,
+    pub cores: String,
     pub top: u32,
     pub rows: u32,
     pub percent: u8,
@@ -158,75 +151,76 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
     let (window, mut schedule) = axis.layout(runs, now);
     let selected = memory.selected_id();
     let entries: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
-    for Track { mut lane, runs, next, .. } in tracks {
+    for Track { mut lane, runs, next, limit } in tracks {
         if lane.rows == 0 {
             continue;
         }
-        // The engine orders candidates by priority. Hidden jobs still keep their place.
+        // Capacity is global even when the user filters the displayed jobs.
+        if limit.is_some() && lane.settings.is_none() {
+            let booked: u64 = runs.iter().filter(|r| r.look == Look::Running).map(|r| u64::from(r.cores)).sum();
+            lane.core_usage = format!("{booked} / {} cores", lane.rows);
+        }
+        // Hidden candidates still count towards the core limit.
         let mut top = 0;
         for (item, job) in next {
             if top >= lane.rows {
                 break;
             }
-            let start = top;
             top += item.cores.min(lane.rows - top);
             // A held retry can have its own row alongside a group from the same batch.
             let entry = entries.get(job.id.as_str()).or_else(|| entries.get(job.submission()));
             if let Some(entry) = entry
                 && memory.matches_job(state, job)
             {
-                let clip = candidate(data, item, job, entry, &lane.name, start..top, selected == Some(&job.id));
+                let clip = candidate(data, item, job, entry, &lane.name, lane.next_up.len() as u32, selected == Some(&job.id));
                 if clip.picked {
                     schedule.detail.clone_from(&clip.about);
                 }
                 lane.next_up.push(clip);
             }
         }
-        if !memory.hide_ram {
+        if memory.show_ram {
             lane.bars = memory::bars(window, state.memory_history.get(&lane.id).map_or(&[], Vec::as_slice));
         }
+        // Runs are sorted by start time. Reuse a row at an exact handoff, even if the
+        // physical reservation was split. The tooltip retains the complete slot list.
+        let mut ends = Vec::new();
         for run in runs {
-            let rows = lane.rows;
-            let visible = run.slots.iter().filter(|b| b.start < rows).map(|b| b.start..b.end.min(rows));
-            let progress = if run.look == Look::Running && !run.offline {
-                visible.clone().rev().max_by_key(|b| b.len())
-            } else {
-                None
-            };
-            if !run.matches {
+            if !run.matches || !run.slots.iter().any(|band| band.start < lane.rows) {
                 continue;
             }
+            let progress = run.look == Look::Running && !run.offline;
             let picked = selected == Some(&run.key);
             let geometry = window.clip(run.start, run.end);
-            if geometry.is_none() && progress.is_none() && !picked {
+            if geometry.is_none() && !progress && !picked {
                 continue;
             }
-            let clip = run.clip(&lane.name, picked);
+            let mut clip = run.clip(&lane.name, picked);
             if picked {
                 schedule.detail.clone_from(&clip.about);
             }
-            if let Some(band) = progress {
+            if geometry.is_none() && !progress {
+                continue;
+            }
+            let row = ends.iter().position(|&end| end <= run.start).unwrap_or(ends.len());
+            if row == ends.len() {
+                ends.push(run.until());
+            } else {
+                ends[row] = run.until();
+            }
+            clip.top = row as u32;
+            if progress {
                 lane.progress.push(Clip {
                     key: format!("{}/progress", run.key),
-                    top: band.start,
-                    rows: band.end - band.start,
                     about: format!("{} · {}%", clip.about, clip.percent),
                     ..clip.clone()
                 });
             }
-            let Some((left, width)) = geometry else { continue };
-            for (piece, band) in visible.enumerate() {
-                lane.clips.push(Clip {
-                    key: format!("{}/{piece}", run.key),
-                    top: band.start,
-                    rows: band.end - band.start,
-                    left,
-                    width,
-                    ..clip.clone()
-                });
+            if let Some((left, width)) = geometry {
+                lane.clips.push(Clip { key: format!("{}/0", run.key), left, width, ..clip });
             }
         }
-        slots::compact(&mut lane);
+        lane.rows = ends.len().max(lane.next_up.len()).max(1) as u32;
         memory.lane_heights.apply(&mut lane);
         schedule.lanes.push(lane);
     }
@@ -240,7 +234,7 @@ fn candidate(
     job: &Job,
     entry: &str,
     machine: &str,
-    band: std::ops::Range<u32>,
+    row: u32,
     picked: bool,
 ) -> Clip {
     let priority = list::priority(job.priority);
@@ -257,8 +251,9 @@ fn candidate(
         look: Look::Waiting,
         left: 0.0,
         width: 1.0,
-        top: band.start,
-        rows: band.end - band.start,
+        cores: cores.clone(),
+        top: row,
+        rows: 1,
         percent: 0,
         names: names(job),
         more: vec![format!("{priority} · {cores}"), priority.into()],
@@ -293,12 +288,13 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                 settings: HelperControl::can_open_settings(state, machine).then(|| machine.id.clone()),
                 resources: resources(state, machine),
                 ram: ram(state, &machine.id),
+                ram_fill: machine.live_ram(state.now).map_or(0., |sample| sample.fraction()),
+                core_usage: String::new(),
                 bars: vec![],
                 rows: machine.cores,
                 plot_height: 0,
                 default_height: 0,
                 min_height: 0,
-                slots: vec![],
                 clips: vec![],
                 progress: vec![],
                 next_up: vec![],
@@ -332,12 +328,13 @@ fn tracks<'a>(memory: &'a Memory, state: &'a State, records: &'a [RunRecord], no
                     settings: None,
                     resources: ResourceUsage::default(),
                     ram: RamReading::new("RAM".into(), None),
+                    ram_fill: 0.,
+                    core_usage: String::new(),
                     bars: vec![],
                     rows: 0,
                     plot_height: 0,
                     default_height: 0,
                     min_height: 0,
-                    slots: vec![],
                     clips: vec![],
                     progress: vec![],
                     next_up: vec![],
@@ -509,8 +506,9 @@ impl Run<'_> {
             look: self.look,
             left: 0.0,
             width: 1.0,
+            cores,
             top: 0,
-            rows: 0,
+            rows: 1,
             percent,
             names,
             more,

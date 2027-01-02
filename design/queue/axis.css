@@ -27,7 +27,7 @@
 /* All lanes and the scale above them share the same left inset. */
 #tracks {
   --history: 2 / 3; --now: calc(100% * var(--history));
-  --label: 130px; --slots: 26px; --inset: calc(var(--label) + var(--slots));
+  --inset: 156px;
   --progress: 46px; --gap: 16px; --next: calc(var(--now) + var(--progress) + var(--gap));
   --divider: repeating-linear-gradient(to bottom, var(--dim) 0 5px, transparent 5px 8px);
   position: relative; margin: 8px var(--side) 0;
@@ -57,7 +57,7 @@
   position: absolute; inset: 0 0 0 auto; width: 9px; pointer-events: none;
   background: repeating-linear-gradient(120deg, transparent 0 4px, var(--dim) 4px 5px), var(--page);
 }
-.lane { position: relative; display: grid; grid-template-columns: var(--label) var(--slots) minmax(0, 1fr); padding-block: 7px; border-top: 1px solid var(--line); }
+.lane { position: relative; display: grid; grid-template-columns: var(--inset) minmax(0, 1fr); padding-block: 7px; border-top: 1px solid var(--line); }
 .lane-divider {
   position: absolute; inset: auto 0 -5px; height: 10px; z-index: 4; display: grid; place-items: center;
   cursor: ns-resize; touch-action: none; user-select: none; color: var(--edge);
@@ -65,7 +65,7 @@
 .lane-divider::before { content: ""; width: 32px; height: 3px; border-radius: 2px; background: currentColor; }
 .lane-divider:is(:hover, :focus-visible, .resizing) { color: var(--accent); }
 .lane-divider:focus-visible { outline-offset: -1px; }
-.lane-name { min-width: 0; align-self: center; display: grid; gap: 5px; padding-right: 7px; }
+.lane-name { min-width: 0; align-self: center; display: grid; gap: 5px; padding-right: 14px; }
 .lane-name h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; min-width: 0; }
 .lane-name h3 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lane-name h3 .icon { color: var(--dim); }
@@ -73,18 +73,15 @@
 .lane-name .closed.warn { color: var(--warn); }
 .lane-name .offline { flex: none; display: grid; place-items: center; min-height: 22px; width: 22px; padding: 0; border: 0; background: none; }
 .offline::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-.usage { display: grid; grid-template-columns: 23px minmax(0,1fr) 33px; align-items: center; gap: 5px; font-size: 11px; color: var(--dim); }
+.usage { display: grid; grid-template-columns: 50px minmax(0,1fr) 38px; align-items: center; gap: 5px; font-size: 11px; color: var(--dim); }
 .usage b { text-align: right; color: var(--text); }
 .usage span, .usage i { display: block; height: 4px; border-radius: 2px; background: var(--hover); }
 .usage i { background: var(--accent); }
 .usage.gpu i { background: var(--ok); }
-.slots { position: relative; align-self: start; height: calc(var(--count) * var(--core)); }
-.slots span { position: absolute; right: 7px; top: calc(var(--row) * var(--core)); line-height: 12px; font-size: 11px; color: var(--dim); }
-.slots span.last { top: auto; bottom: 0; }
 .plot { position: relative; overflow: hidden; height: calc(var(--count) * var(--core)); }
 .history-grid, .progress-grid, .next-grid {
   position: absolute; top: 0; bottom: 0; overflow: hidden;
-  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(4 * var(--core) - 1px), #283445 calc(4 * var(--core) - 1px) calc(4 * var(--core)));
+  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--core) - 1px), #283445 calc(var(--core) - 1px) var(--core));
 }
 .history-grid { left: 0; width: var(--now); background-color: var(--panel); }
 .progress-grid, .next-grid {
@@ -130,32 +127,31 @@
   container-type: size; left: calc(var(--now) + 2px); width: calc(var(--progress) - 2px); justify-content: center; font-weight: 700;
   background: color-mix(in oklab, var(--hue) 12%, var(--panel)); color: var(--tint); box-shadow: none;
 }
-@container (max-height: 12px) { .clip.progress b { transform: scaleY(.65); } }
 .clip.next, .clip.next:hover:enabled {
   left: calc(var(--next) + 4px); right: 0; width: auto; background: color-mix(in oklab, var(--hue) 7%, var(--page));
   border: 1px dashed color-mix(in oklab, var(--tint) 60%, var(--page)); box-shadow: none;
 }
 .clip.next .priority-mark { margin-left: auto; }
-.clip.callout { background: var(--panel); color: var(--tint); padding: 0; justify-content: center; font-size: 11px; font-weight: 600; box-shadow: none; }
+.clip.callout { background: var(--panel); color: var(--tint); padding: 0; justify-content: center; font-size: 12px; font-weight: 600; box-shadow: none; }
 .clip.failed { box-shadow: inset 0 0 0 1px var(--bad); }
 .clip.warned { box-shadow: inset 0 0 0 1px var(--warn); }
 .clip:is(.lit, .picked, :focus-visible, :hover):enabled { box-shadow: inset 0 0 0 1px var(--text); z-index: 1; }
 
 @media (max-width: 920px) {
-  #tracks { --label: 114px; --progress: 40px; --gap: 12px; }
+  #tracks { --inset: 140px; --progress: 40px; --gap: 12px; }
 }
 @media (max-width: 560px) {
-  #tracks { --label: 0px; --gap: 6px; }
+  #tracks { --inset: 0px; --gap: 6px; }
   .next-heading { font-size: 11px; }
   .scale b { font-size: 11px; padding-inline: 4px; }
-  .lane { grid-template-columns: var(--slots) minmax(0, 1fr); }
+  .lane { grid-template-columns: minmax(0, 1fr); }
   .lane-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 4px 0; flex-wrap: wrap; }
   .usage { width: 104px; }
   .computer-heading, .clip.next span, .clip.next .priority-mark { display: none; }
 }
 #tracks[data-next="false"] { --now: calc(100% - var(--progress)); }
 .ram-label, .ram-strip { margin-top: 4px; color: var(--dim); font-size: 11px; white-space: nowrap; }
-.ram-label { grid-column: 1 / 3; text-overflow: ellipsis; overflow: hidden; padding-right: 3px; }
+.ram-label { grid-column: 1; text-overflow: ellipsis; overflow: hidden; padding-right: 3px; }
 .ram-label b { color: var(--text); font-weight: 600; }
 .ram-strip { display: flex; height: 16px; align-items: center; }
 .ram-history { flex: none; height: 16px; width: var(--now); position: relative; cursor: crosshair; }
@@ -173,6 +169,5 @@
 }
 @media (max-width: 560px) {
   .ram-label, .ram-strip { grid-column: 1 / -1; }
-  .ram-strip { padding-left: var(--slots); }
   .ram-strip strong { font-size: 11px; margin: 0; }
 }

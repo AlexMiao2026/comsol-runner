@@ -93,9 +93,6 @@ input[type="checkbox"]:disabled { cursor: default; }
 .top nav button:focus-visible { outline-offset: -3px; }
 .sample-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--dim); background: var(--panel);
   border-top: 1px solid var(--line); padding: 6px var(--side); font-size: 12px; }
-#recording-summary { border-left: 1px solid var(--edge); padding-left: 12px; }
-#memory-settings { margin-left: auto; color: var(--ok); font-weight: 600; }
-@media (max-width: 600px) { #recording-summary { display: none; } }
 #live { color: var(--text); font-weight: 600; display: flex; align-items: center; gap: 8px; }
 #live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 #live.lost { color: var(--bad); }

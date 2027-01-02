@@ -18,11 +18,11 @@ struct ScheduleView: View {
     @State private var axisHovered = false
 
     private let axisHeight: CGFloat = 26
-    private let labelWidth: CGFloat = 124
-    private let slotsWidth: CGFloat = 30
+    private let labelWidth: CGFloat = 146
+    private let labelGap: CGFloat = 14
     private let progressWidth: CGFloat = 48
     private let nextGap: CGFloat = 16
-    private var plotWidth: CGFloat { max(0, width - 40 - labelWidth - slotsWidth) }
+    private var plotWidth: CGFloat { max(0, width - 40 - labelWidth - labelGap) }
     private var historyWidth: CGFloat { options.showNext ? plotWidth * 2 / 3 : max(0, plotWidth - progressWidth) }
     private var nextLeft: CGFloat { historyWidth + progressWidth + nextGap }
     private var nextWidth: CGFloat { max(0, plotWidth - nextLeft) }
@@ -47,7 +47,7 @@ struct ScheduleView: View {
             }
             .overlay {
                 Canvas { context, size in
-                    let x = labelWidth + slotsWidth + historyWidth
+                    let x = labelWidth + labelGap + historyWidth
                     var line = Path()
                     line.move(to: CGPoint(x: x, y: 0))
                     line.addLine(to: CGPoint(x: x, y: size.height))
@@ -68,7 +68,7 @@ struct ScheduleView: View {
         .background {
             TimeRulerInput(zoom: { x, inward in
                 if inward ? schedule.canZoomIn : schedule.canZoomOut {
-                    act(.zoom(at: fraction(x - labelWidth - slotsWidth), inward: inward))
+                    act(.zoom(at: fraction(x - labelWidth - labelGap), inward: inward))
                 }
             }, scrollLanes: scrollLanes)
             .allowsHitTesting(false)
@@ -80,7 +80,7 @@ struct ScheduleView: View {
             HStack(spacing: 0) {
                 title(lane).frame(width: labelWidth, alignment: .leading)
                 HStack(alignment: .top, spacing: 0) {
-                    slots(lane, step: step).frame(width: slotsWidth)
+                    Spacer().frame(width: labelGap)
                     track(lane, step: step)
                 }
             }
@@ -92,7 +92,7 @@ struct ScheduleView: View {
     private var axis: some View {
         HStack(spacing: 0) {
             Text("Computer").font(.small).foregroundStyle(Palette.dim)
-                .frame(width: labelWidth + slotsWidth, alignment: .leading)
+                .frame(width: labelWidth + labelGap, alignment: .leading)
             ruler
             if options.showNext {
                 Text("Next up").font(.small.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -136,7 +136,7 @@ struct ScheduleView: View {
         let sample = ramColumn.flatMap { lane.bars.indices.contains($0) ? lane.bars[$0].reading : nil } ?? lane.ram
         return HStack(spacing: 0) {
             Text("\(sample.label) \(sample.usage)")
-                .lineLimit(1).frame(width: labelWidth + slotsWidth, alignment: .leading)
+                .lineLimit(1).frame(width: labelWidth + labelGap, alignment: .leading)
             MemoryStrip(bars: lane.bars, ramColumn: ramColumn).equatable()
             .frame(width: historyWidth, height: 16)
             .contentShape(.rect)
@@ -155,7 +155,7 @@ struct ScheduleView: View {
             }
             Spacer(minLength: 0)
         }
-        .font(.system(size: 11).monospacedDigit())
+        .font(.system(size: 12).monospacedDigit())
         .frame(height: 16)
         .help(sample.about)
         .accessibilityElement(children: .ignore)
@@ -182,49 +182,29 @@ struct ScheduleView: View {
                 }
             }
             if lane.settings == nil {
-                meter("CPU", usage.cpu, usage.cpuFill, Palette.accent)
+                Text(lane.coreUsage).font(.system(size: 12)).foregroundStyle(Palette.dim)
+                meter("CPU", usage.cpu, usage.cpuFill, Palette.text)
                 if let gpu = usage.gpu {
-                    meter("GPU", gpu, usage.gpuFill, Palette.ok)
+                    meter("GPU", gpu, usage.gpuFill, Palette.priorityHigh)
                 }
-            }
-            if !options.showRam {
-                Text("\(lane.ram.label) \(lane.ram.usage)").font(.system(size: 11)).help(lane.ram.about)
+                meter("Memory", lane.ram.percent, lane.ramFill, Palette.accent).help(lane.ram.about)
             }
         }
     }
 
     private func meter(_ name: String, _ value: String, _ fill: Double, _ color: Color) -> some View {
         HStack(spacing: 5) {
-            Text(name).foregroundStyle(Palette.dim)
+            Text(name).foregroundStyle(Palette.dim).frame(width: 50, alignment: .leading)
             GeometryReader { box in
                 Palette.hover
                 color.frame(width: box.size.width * fill)
             }
             .frame(height: 4).clipShape(.capsule)
-            Text(value).bold().frame(width: 34, alignment: .trailing)
+            Text(value).bold().frame(width: 40, alignment: .trailing)
         }
-        .font(.system(size: 11).monospacedDigit())
+        .font(.system(size: 12).monospacedDigit())
         .accessibilityElement(children: .combine)
         .help("System \(name) use")
-    }
-
-    private func slots(_ lane: Lane, step: CGFloat) -> some View {
-        let height = CGFloat(lane.rows) * step
-        return ZStack(alignment: .topTrailing) {
-            Color.clear
-            ForEach(lane.slots, id: \.row) { slot in
-                let last = slot.row + 1 == lane.rows
-                let top = CGFloat(slot.row) * step
-                // Keep the last number legible when the final group contains fewer than four slots.
-                if last || CGFloat(lane.rows - slot.row) * step >= 24 {
-                    Text(slot.text).font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.dim)
-                        .fixedSize().frame(height: 12).padding(.trailing, 6)
-                        .offset(y: last ? height - 12 : top)
-                }
-            }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
     }
 
     private func track(_ lane: Lane, step: CGFloat) -> some View {
@@ -259,7 +239,7 @@ struct ScheduleView: View {
             for (x, width) in columns {
                 let column = CGRect(x: x, y: 0, width: width, height: size.height)
                 context.fill(Path(column), with: .color(x == 0 ? Palette.panel : Palette.raised))
-                for row in stride(from: 4, through: Int(lane.rows), by: 4) {
+                for row in stride(from: 1, through: Int(lane.rows), by: 1) {
                     let line = CGRect(x: x, y: CGFloat(row) * step - 1, width: width, height: 1)
                     context.fill(Path(line), with: .color(Color(hex: 0x283445)))
                 }

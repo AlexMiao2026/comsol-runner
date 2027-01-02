@@ -321,7 +321,7 @@ comsolq timeline
 comsolq timeline --json > runs.json
 comsolq timeline --slots --json
 comsolq timeline --slots --json --span 60 --compress-idle
-comsolq timeline --slots --json --lane-height win=128 --lane-height mac=96
+comsolq timeline --slots --json --lane-height win=128 --lane-height mac=120
 comsolq timeline --slots --json --span 5 --earlier
 comsolq timeline --slots --json --zoom 2 --at 0.25
 comsolq timeline --slots --json --focus 0.5 --zoom -1
@@ -343,8 +343,9 @@ Each computer in `schedule.lanes` includes these fields.
 - `plotHeight`, `defaultHeight` and `minHeight` give the preferred, default and minimum plot heights
   in pixels, excluding the RAM strip. Use `--lane-height ID=PIXELS` with the lane's `id`. Repeat it for other lanes.
   This changes only the returned view. The window saves its own heights.
-- `clips` shows actual runs on the shared time axis. One slot represents one booked core. A bar
+- `clips` shows actual runs on the shared time axis. Each concurrent job gets one row. A bar
   starts when a run starts and ends at its finish or at **Now** while running or stopping.
+- `coreUsage` compares booked cores with the limit. History bars have a `cores` label and original slots in `about`.
 - `progress` shows current percentages in a fixed column.
 - `ram` shows current system memory use and pressure. The `bars` cover the same time axis as
   the runs. See [recording](#recording) for the original readings and their units.

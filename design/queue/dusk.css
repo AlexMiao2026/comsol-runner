@@ -42,33 +42,34 @@
 #history button:enabled:hover,#zoom:hover { background:var(--hover); }
 #history button:disabled { color:#a0a0a6; }
 #zoom { padding:0 3px; margin:0; min-width:72px; text-align:center; color:var(--text); }
-#tracks { margin:0; --label:142px; --progress:50px; --slots:29px; --gap:13px; }
+#tracks { margin:0; --inset:171px; --progress:50px; --gap:13px; }
 #tracks.show-now { --divider:#ebebf0; }
 #axis { height:30px; }
 .computer-heading,.next-heading,#axis span { top:6px; }
 .next-heading { font-weight:600; color:#dedee4; padding-left:5px; }
 .scale b { padding:2px 9px 3px; border-radius:6px; }
 .lane { padding-block:9px 10px; }
-.lane-name { gap:7px; padding-right:9px; }
+.lane-name { gap:4px; padding-right:15px; }
 .lane-name h3 { font-size:14px; gap:8px; margin-bottom:3px; }
 .lane-name h3 .icon { color:#dddde5; width:17px; height:17px; }
-.usage { font-size:11.5px; gap:7px; }
+.capacity { font-size:12px; color:var(--dim); }
+.usage { font-size:12px; gap:5px; }
+.usage.memory i { background:var(--accent); }
 .usage span { background:#363639; }
 .usage i { background:#e7e7e9; }
 .usage.gpu i { background:#95b9c8; }
-.slots span { color:#a4a4ae; right:9px; }
 .history-grid,.next-grid,.progress-grid {
   background-color:#19191c;
-  background-image:repeating-linear-gradient(to bottom,transparent 0 calc(4 * var(--core) - 1px),#242426 calc(4 * var(--core) - 1px) calc(4 * var(--core)));
+  background-image:repeating-linear-gradient(to bottom,transparent 0 calc(var(--core) - 1px),#242426 calc(var(--core) - 1px) calc(var(--core)));
 }
 .next-grid { border:0; background:none; }
 .plot .tick { background:#303035; }
-.plot .clip { --tint:color-mix(in srgb,var(--hue) 72%,white); font-size:12.5px; gap:9px; border-radius:6px; height:calc(var(--high) * var(--core) - 3px); min-height:2px; }
+.plot .clip { --tint:color-mix(in srgb,var(--hue) 72%,white); font-size:13px; gap:9px; border-radius:6px; height:calc(var(--high) * var(--core) - 3px); min-height:2px; }
 .plot .clip:not(.id-only,.progress,.callout) { padding-inline:12px; }
 .plot .clip.actual { background:color-mix(in srgb,var(--hue) 11%,var(--panel)); box-shadow:inset 3px 0 var(--hue); }
 .show-now .plot .clip.running.actual { border-radius:6px 0 0 6px; }
 .plot .clip.running.actual { background:linear-gradient(100deg,color-mix(in srgb,var(--hue) 23%,#151517),color-mix(in srgb,var(--hue) 12%,#151517)); }
-.plot .clip.progress { background:color-mix(in srgb,var(--hue) 13%,var(--panel)); border-radius:0 6px 6px 0; font-size:12px; }
+.plot .clip.progress { background:color-mix(in srgb,var(--hue) 13%,var(--panel)); border-radius:0 6px 6px 0; font-size:13px; }
 .plot .clip.next { color:var(--text); border-color:#55555c; background:repeating-linear-gradient(120deg,#ffffff04 0 1px,transparent 1px 7px),#1c1c1f; }
 .plot .clip.next .priority-mark { margin-left:3px; }
 .plot .clip.failed { background:#351f24; box-shadow:inset 3px 0 var(--bad); --tint:#ff9e9b; }
@@ -114,7 +115,7 @@
 #page-queue .act:hover:enabled,#page-queue .inspect:hover:enabled { background:var(--hover); }
 @container (max-width:1180px) {
   #page-queue .cells { grid-template-columns:16px 14px 96px minmax(106px,1.25fr) minmax(83px,1fr) 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:6px; font-size:12px; }
-  #tracks { --label:132px; --gap:10px; }
+  #tracks { --inset:161px; --gap:10px; }
 
   .plot .clip.next small { display:none; }
   .plot .clip.next .priority-mark { margin-left:auto; }
@@ -163,7 +164,7 @@
   #list .row { scroll-margin-top:35px; }
   #page-queue #list { flex:1 0 285px; }
 
-  #tracks { --label:116px; --slots:24px; --progress:41px; --gap:9px; }
+  #tracks { --inset:140px; --progress:41px; --gap:9px; }
   #history { width:auto; }
   .ram-label,.ram-strip { font-size:11px; }
   .ram-label b { margin-left:0; }
@@ -209,10 +210,10 @@
   #page-queue .row .cells .c-gpu select { font-size:11px; }
 }
 @media (max-width:560px) {
-  #tracks { --label:0px; --slots:20px; --gap:5px; --progress:39px; }
-  .lane-name { display:flex; gap:9px; }
+  #tracks { --inset:0px; --gap:5px; --progress:39px; }
+  .lane-name { display:flex; flex-wrap:wrap; gap:9px; }
   .lane-name h3 { margin:0; }
-  .usage { width:90px; gap:5px; }
+  .usage { width:124px; gap:5px; }
   .ram-strip > span { padding-left:0; }
   #page-queue .search-jobs { flex:1; }
   #page-queue #tools h2 { font-size:15px; }

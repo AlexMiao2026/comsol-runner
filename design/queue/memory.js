@@ -11,6 +11,8 @@
   };
   let picked = null;
 
+  queue.memoryReading = lane => reading("Memory", lane.online && panel.liveSample(lane.ram));
+
   function reading(label, sample) {
     if (!sample) return { label, usage: "—", percent: "—", about: label + " · No data", height: 0, tone: "" };
     const { usedMb, totalMb, atMs } = sample;
@@ -72,7 +74,7 @@
       update(lane, scale) {
         label.hidden = strip.hidden = !timeline.showRam;
         if (strip.hidden) { picked = null; return; }
-        current = reading("RAM", lane.online && panel.liveSample(lane.ram));
+        current = queue.memoryReading(lane);
         samples = columns(lane.id, scale);
         samples.forEach(({ tone, height, about }, i) => {
           const bar = bars[i];

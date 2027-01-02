@@ -130,14 +130,11 @@ function Track({ lane, schedule, height, width, options, children }: {
             onClick={() => act({ openSettings: { machine: settings } })} />}
         </h3>
         {!settings && <>
+          <small className="capacity">{lane.coreUsage}</small>
           <Resource name="CPU" value={resources.cpu} fill={resources.cpuFill} />
           {resources.gpu !== null && <Resource name="GPU" value={resources.gpu} fill={resources.gpuFill} />}
+          <Resource name="Memory" value={lane.ram.percent} fill={lane.ramFill} hint={lane.ram.about} />
         </>}
-      </div>
-      <div className="slots">
-        {lane.slots.map(({ row, text }) => (row === lane.rows - 1 || (lane.rows - row) * core >= 24) && (
-          <span key={row} style={{ "--row": row } as CSSProperties}>{text}</span>
-        ))}
       </div>
       <div className="plot" role="group" aria-label={`Runs on ${lane.name}`}>
         <div className="history-grid">
@@ -160,8 +157,8 @@ function Track({ lane, schedule, height, width, options, children }: {
   );
 }
 
-function Resource({ name, value, fill }: { name: string; value: string; fill: number }) {
-  return <div className="resource" title={name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization"}>
+function Resource({ name, value, fill, hint }: { name: string; value: string; fill: number; hint?: string }) {
+  return <div className="resource" data-meter={name} title={hint ?? (name === "GPU" ? "CUDA GPU utilization" : "System CPU utilization")}>
     {name}<span><i style={{ width: percent(fill) }} /></span><b>{value}</b>
   </div>;
 }

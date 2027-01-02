@@ -37,7 +37,8 @@ fn a_waiting_row_moves_to_the_chart_then_keeps_its_slot_and_actions_at_completio
     let clip = &running.schedule.lanes[0].clips[0];
     assert_eq!(clip.hue, waiting.rows[0].hue);
     assert_eq!(clip.hue, running.selected.as_ref().unwrap().hue);
-    assert_eq!(clip.rows, 3);
+    assert_eq!(clip.rows, 1);
+    assert_eq!(clip.cores, "3 cores");
     assert!(clip.picked && !clip.archive);
     let selected = running.selected.unwrap();
     assert_eq!(selected.id, id);

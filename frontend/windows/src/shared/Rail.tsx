@@ -4,28 +4,6 @@ import { Icon } from "./Icon";
 import { send } from "./runner";
 import "./sidebar.css";
 
-const Chart = memo(function Chart({ data }: { data: Sidebar }) {
-  return <button className="memory-card" type="button" onClick={() => send({ preferences: { machine: null } })}
-    title="Open memory recording settings" aria-label="Memory recording settings">
-    <Icon shape="memory" className="compact" />
-    <b>Memory use <span>↗</span></b>
-    <small>{data.recording}</small>
-    <svg viewBox="0 0 90 38" preserveAspectRatio="none" aria-hidden="true">
-      {data.computers.map(({id, peaks}, i) => {
-        let path = "", pen = "M";
-        peaks.forEach((n, x) => {
-          if (n === null) { pen = "M"; return; }
-          path += pen + x + " " + (37 - n * 0.36);
-          pen = "L";
-        });
-        return <path key={id} className={"trace-" + i % 5} d={path} vectorEffect="non-scaling-stroke" />;
-      })}
-    </svg>
-    {data.computers.map(({ id, name, usage }, i) =>
-      <span key={id} className={"trace-" + i % 5}><i />{name}<strong>{usage}</strong></span>)}
-  </button>;
-});
-
 export const Rail = memo(function Rail({ data, tabs, live, example }: { data: Sidebar; tabs: Tab[]; live: string; example: boolean }) {
   const [folded, fold] = useState(false);
   return <header className={"rail" + (folded ? " folded" : "")}>
@@ -35,7 +13,6 @@ export const Rail = memo(function Rail({ data, tabs, live, example }: { data: Si
     </svg><h1>COMSOL runner</h1>
     <button type="button" title={folded ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!folded}
       onClick={() => fold(!folded)}><Icon shape="fold" /></button></div>
-    <Chart data={data} />
     <div className="rail-content">
       <small>Workspace</small>
       <nav aria-label="Pages">{tabs.map(({page, choice}) =>

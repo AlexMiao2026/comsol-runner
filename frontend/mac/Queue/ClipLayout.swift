@@ -14,7 +14,7 @@ struct ClipBox: Identifiable {
     var rotated: Bool { frame.width < textWidth + 2 || frame.height < 11 }
 }
 
-/// Keep the measured start, duration and slot heights even when a label needs more room.
+/// Keep the measured start, duration and job rows even when a label needs more room.
 @MainActor
 struct ClipLayout {
     var boxes: [ClipBox] = []
@@ -35,12 +35,12 @@ struct ClipLayout {
                                  left: CGFloat, width: CGFloat, bands: [CGRect] = []) {
         guard !clips.isEmpty, width > 0 else { return }
         let start = boxes.count
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         var occupied = bands
         for clip in clips {
             let length = max(3, width * clip.width)
             let x = left + min(width * clip.left, max(0, width - length))
-            let frame = CGRect(x: x, y: CGFloat(clip.top) * step, width: length, height: CGFloat(clip.rows) * step - 1)
+            let frame = CGRect(x: x, y: CGFloat(clip.top) * step, width: length, height: CGFloat(clip.rows) * step - 3)
             let text = kind == .progress ? "\(clip.percent)%" : (clip.names.last ?? clip.job)
             let measured = ceil((text as NSString).size(withAttributes: [.font: font]).width)
             boxes.append(ClipBox(clip: clip, kind: kind, frame: frame, text: text, textWidth: measured))

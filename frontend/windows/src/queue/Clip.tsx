@@ -16,8 +16,8 @@ function fit(id: string, w: number, h: number) {
   const length = rotate ? h : w;
   const depth = rotate ? w : h;
   const available = length > unit + 6 ? length - 6 : length * 0.92;
-  const size = Math.min(12, depth * 0.87, available * 14 / unit);
-  return { rotate, full, tiny: size < 11, w: Math.min(available, unit * size / 12), h: size * 1.12 };
+  const size = Math.min(13, depth * 0.87, available * 12 / unit);
+  return { rotate, full, tiny: size < 12, w: Math.min(available, unit * size / 12), h: size * 1.12 };
 }
 
 export const HistoryClips = memo(function HistoryClips({ clips, width, core, height }: {
@@ -27,10 +27,10 @@ export const HistoryClips = memo(function HistoryClips({ clips, width, core, hei
   const { boxes, marks, widths, key } = useMemo(() => {
     const boxes = clips.map(clip => ({
       x: Math.min(width - 2, clip.left * width), w: Math.max(2, clip.width * width),
-      y: clip.top * core + 0.5, h: clip.rows * core - 1,
+      y: clip.top * core + 0.5, h: clip.rows * core - 3,
     }));
     const marks = boxes.map((box, i) => fit(clips[i]!.names.at(-1)!, box.w, box.h));
-    const widths = marks.map((mark, i) => mark.tiny ? 7 * clips[i]!.names.at(-1)!.length + 5 : 0);
+    const widths = marks.map((mark, i) => mark.tiny ? 8 * clips[i]!.names.at(-1)!.length + 5 : 0);
     const key = width && widths.some(Boolean) ? JSON.stringify([width, height, boxes, widths]) : "";
     return { boxes, marks, widths, key };
   }, [clips, width, core, height]);
@@ -75,13 +75,14 @@ export const ClipButton = memo(function ClipButton({ clip, kind, mark, label }: 
   return <>
     <button type="button" className={classes.filter(Boolean).join(" ")} style={style} {...actions}>
       {kind === "progress" ? <b>{clip.percent}%</b> : <>
-        <svg className="clip-id" width={mark?.w ?? unit} height={mark?.h ?? 13}
+        {!mark?.tiny && <svg className="clip-id" width={mark?.w ?? unit} height={mark?.h ?? 15}
           style={{ transform: mark?.rotate ? "rotate(-90deg)" : undefined }}
           viewBox={`0 0 ${unit} 14`} preserveAspectRatio="none" aria-hidden="true">
-          <text x="50%" y="11" textAnchor="middle" fontSize="12" fontWeight="700"
+          <text x="50%" y="11" textAnchor="middle" fontSize="13" fontWeight="700"
             textLength={unit - 1} lengthAdjust="spacingAndGlyphs">{id}</text>
-        </svg>
+        </svg>}
         {(!mark || mark.full) && <span>{name}</span>}
+        {(!mark || mark.full) && <small className="clip-cores">{clip.cores}</small>}
         {kind === "next" && <Priority hue={clip.priorityHue} />}
       </>}
     </button>

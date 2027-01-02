@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const FILE: &str = "timeline-view.json";
 const MAX_LANES: usize = 64;
 const MAX_ID_BYTES: usize = 256;
-const MIN_HEIGHT: u32 = 64;
+const MIN_HEIGHT: u32 = 100;
 const MAX_HEIGHT: u32 = 8192;
 
 /// Plot height in pixels, excluding the RAM strip and separator.
@@ -48,8 +48,8 @@ impl LaneHeights {
     }
 
     pub(super) fn apply(&self, lane: &mut Lane) {
-        lane.min_height = lane.rows.saturating_mul(4).max(MIN_HEIGHT);
-        lane.default_height = lane.rows.saturating_mul(6).max(80);
+        lane.min_height = lane.rows.saturating_mul(26).max(MIN_HEIGHT);
+        lane.default_height = lane.rows.saturating_mul(34).max(104);
         lane.plot_height = self.0.get(&lane.id).copied().unwrap_or(lane.default_height).max(lane.min_height);
     }
 }
@@ -75,10 +75,11 @@ pub(crate) struct TimelineView {
     pub span_ms: i64,
     pub compress_idle: bool,
     #[serde(default)]
-    pub hide_ram: bool,
+    pub show_ram: bool,
     #[serde(default)]
     pub hide_next: bool,
-    #[serde(default)]
+    // Heights saved for the former per-core grid do not fit job rows.
+    #[serde(default, rename = "job_heights")]
     pub(super) lane_heights: LaneHeights,
 }
 
@@ -88,7 +89,7 @@ impl Default for TimelineView {
             width_ms: 900_000,
             span_ms: 900_000,
             compress_idle: false,
-            hide_ram: false,
+            show_ram: false,
             hide_next: false,
             lane_heights: LaneHeights::default(),
         }
@@ -122,7 +123,7 @@ impl Memory {
             super::timeline::duration(width)
         };
         TimelineOptions {
-            show_ram: !self.hide_ram,
+            show_ram: self.show_ram,
             show_next: !self.hide_next,
             compress_idle: self.axis.compress_idle,
             spans: SPANS.map(|(minutes, name)| self.span_choice(minutes, name)).into(),
@@ -173,7 +174,7 @@ mod tests {
         let old: TimelineView = serde_json::from_value(saved.clone()).unwrap();
         assert!(old.lane_heights.0.is_empty());
         assert!(old.hide_next && old.compress_idle && old.width_ms == 3600000);
-        saved["lane_heights"] = json!({"win": 1, "mac": 999999, "bad": "x", "": 90, "x".repeat(MAX_ID_BYTES + 1): 90});
+        saved["job_heights"] = json!({"win": 1, "mac": 999999, "bad": "x", "": 90, "x".repeat(MAX_ID_BYTES + 1): 90});
         let loaded: TimelineView = serde_json::from_value(saved).unwrap();
         assert!(loaded.hide_next && loaded.compress_idle && loaded.width_ms == 3600000);
         assert_eq!(loaded.lane_heights.0, BTreeMap::from([("win".into(), MIN_HEIGHT), ("mac".into(), MAX_HEIGHT)]));

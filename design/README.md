@@ -26,7 +26,7 @@ The app loads only the five pages listed in [shared/start.js](shared/start.js).
 
 | Layout | Files in the same folder |
 |---|---|
-| [Queen](queue/queue.html) | `queue.js` shares filters between the timeline and the queue. `list.js`, `menu.js` and `drag.js` handle rows, actions and ordering. `timeline.js`, `schedule.js`, `memory.js` and `resize.js` draw the time axis, job bars and memory readings and set lane heights. `queue.css`, `axis.css` and `dusk.css` style these parts. |
+| [Queen](queue/queue.html) | `queue.js` shares filters between the timeline and the queue. `list.js`, `menu.js` and `drag.js` handle rows, actions and ordering. `timeline.js`, `schedule.js`, `memory.js` and `resize.js` draw the time axis, job rows, resource meters and memory readings and set lane heights. `queue.css`, `axis.css` and `dusk.css` style these parts. |
 | [Jobs](jobs/jobs.html) | `jobs.js` owns search, selection and the inspector. `detail.js` draws batch runs, parameters, controls and logs. `jobs.css` and `dusk.css` style both panes. |
 | [Projects](projects/projects.html) | `projects.js` and `projects.css` group jobs and storage by project and link to the other pages through the window. |
 | [Files](files/files.html) | `files.js` keeps the same selection across the list, tree and removal review. `files.css` and `dusk.css` style both views. |
@@ -39,7 +39,7 @@ The app loads only the five pages listed in [shared/start.js](shared/start.js).
   so a browser can open local files without fetching them. On a direct visit it opens the app
   with that page selected.
 - `shared/window.js` handles navigation, the time range, commands and undo. `shared/rail.js`
-  draws computer status and memory history. `shared/sample-engine.js` provides the queue and
+  draws computer status. `shared/sample-engine.js` provides the queue and
   [sample scenes](../README.md#look-at-the-design). Switching pages keeps their state.
 - `shared/page.js` builds and updates elements and icons. `shared/words.js` formats values.
   `shared/jobs.js`, `shared/job-controls.js` and `shared/jobs.css` share job groups and actions.

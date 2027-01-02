@@ -41,24 +41,24 @@ fn resizing_follows_computer_ids_without_moving_jobs_or_changing_time() {
     let mut page = Memory::default();
     let mut expected = page.view(&state);
     let lanes = &mut expected.schedule.lanes;
-    assert_eq!((lanes[0].plot_height, lanes[1].plot_height), (96, 80));
+    assert_eq!((lanes[0].plot_height, lanes[1].plot_height), (136, 104));
     let resize = |machine: &str, pixels| QueueIntent::ResizeLanes {
         heights: vec![LaneHeight { machine: machine.into(), pixels }],
     };
-    assert_eq!(page.act(resize(&lanes[0].id, 74), &state), Next::Draw);
+    assert_eq!(page.act(resize(&lanes[0].id, 114), &state), Next::Draw);
     assert_eq!(page.act(resize(&lanes[1].id, 132), &state), Next::Draw);
-    lanes[0].plot_height = 74;
+    lanes[0].plot_height = 114;
     lanes[1].plot_height = 132;
     assert_eq!(page.view(&state), expected);
     state.machines[0].core_limit = 24;
     state.machines.swap(0, 1);
     let changed = view(&mut page, &state);
-    assert_eq!((changed.lanes[0].plot_height, changed.lanes[1].plot_height), (132, 88));
+    assert_eq!((changed.lanes[0].plot_height, changed.lanes[1].plot_height), (132, 130));
     state.machines[1].core_limit = 16;
-    assert_eq!(view(&mut page, &state).lanes[1].plot_height, 74);
+    assert_eq!(view(&mut page, &state).lanes[1].plot_height, 114);
     page.act(QueueIntent::ResizeLanes { heights: vec![] }, &state);
     let reset = view(&mut page, &state);
-    assert_eq!((reset.lanes[0].plot_height, reset.lanes[1].plot_height), (80, 96));
+    assert_eq!((reset.lanes[0].plot_height, reset.lanes[1].plot_height), (104, 136));
 }
 
 #[test]

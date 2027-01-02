@@ -16,7 +16,7 @@ mod timeline;
 pub use crate::shared::job::*;
 pub use drag::QueuePreview;
 pub use preferences::{LaneHeight, TimelineOptions};
-pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule, SlotMark};
+pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule};
 pub use timeline::{RunCard, RunTimeline, RunTrack};
 
 use crate::PageName;
@@ -44,7 +44,7 @@ pub struct Memory {
     find: String,
     all_ended: bool,
     collapsed: bool,
-    hide_ram: bool,
+    show_ram: bool,
     hide_next: bool,
     lane_heights: preferences::LaneHeights,
     axis: schedule::Axis,
@@ -316,7 +316,7 @@ impl Memory {
     pub(crate) fn for_window(home: Option<&std::path::Path>) -> Self {
         let mut view = home.map(preferences::TimelineView::load).unwrap_or_default();
         Self {
-            hide_ram: view.hide_ram,
+            show_ram: view.show_ram,
             hide_next: view.hide_next,
             lane_heights: std::mem::take(&mut view.lane_heights),
             axis: schedule::Axis::restore(view),
@@ -326,7 +326,7 @@ impl Memory {
 
     pub(crate) fn timeline_view(&self) -> preferences::TimelineView {
         preferences::TimelineView {
-            hide_ram: self.hide_ram,
+            show_ram: self.show_ram,
             hide_next: self.hide_next,
             lane_heights: self.lane_heights.clone(),
             ..self.axis.preferences()
@@ -372,7 +372,7 @@ impl Memory {
                 }
             }
             ToggleFinished => self.collapsed = !self.collapsed,
-            ShowRam { enabled } => self.hide_ram = !enabled,
+            ShowRam { enabled } => self.show_ram = enabled,
             ShowNext { enabled } => self.hide_next = !enabled,
             AllEnded => return self.history(),
             OlderRuns => return self.timeline.older(state),

@@ -35,9 +35,12 @@ over the timeline to zoom around the pointer. The window remembers custom ranges
 after the last run. Hover over a band to see its duration.
 
 **Now** shows the current time and progress even when you look back. Choose **Live** to follow
-the clock again. Hover over the RAM bars to compare readings across computers at the same time.
-The CPU and NVIDIA GPU percentages cover the whole computer. The numbered slots follow the
-core limit in Settings. Lowering it hides higher slots while running jobs keep their cores.
+the clock again. CPU, GPU and Memory show current use across the whole computer. Turn on
+**Show RAM bars** in Settings to compare earlier readings across computers.
+
+Each concurrent job gets a row. The count below the computer name shows booked cores and the
+limit in Settings. Hover over a bar to see its original slots. Lowering the limit hides runs
+entirely above it while running jobs keep their cores.
 
 **Next up** shows one group of waiting jobs. Each computer gets
 its full CPU, memory and GPU limits once for this group. The remaining jobs stay in the waiting list.

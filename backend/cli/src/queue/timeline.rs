@@ -96,6 +96,7 @@ fn slots(mut args: Args, load: impl FnOnce() -> Result<State, Failure>) -> Resul
 
     let state = load()?;
     let mut memory = Memory::default();
+    memory.act(QueueIntent::ShowRam { enabled: true }, &state);
     memory.act(QueueIntent::Span { minutes }, &state);
     memory.act(QueueIntent::CompressIdle { enabled: compress_idle }, &state);
     memory.act(QueueIntent::ResizeLanes { heights: heights.clone() }, &state);
@@ -191,8 +192,8 @@ mod tests {
         assert_eq!(compact["schedule"], read("--compress-idle")["schedule"]);
         assert_eq!(compact["schedule"], read("--compress-idle --span 60 --earlier")["schedule"]);
         let lane = &compact["schedule"]["lanes"][0];
-        assert_eq!(lane["minHeight"], 64);
-        assert_eq!(lane["plotHeight"], 80);
+        assert_eq!(lane["minHeight"], 100);
+        assert_eq!(lane["plotHeight"], 104);
         let id = lane["id"].as_str().unwrap();
         let resized = read(&format!("--compress-idle --span 60 --lane-height {id}=145"));
         let mut expected = compact.clone();

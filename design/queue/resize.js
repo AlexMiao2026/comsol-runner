@@ -5,7 +5,7 @@
   const { $ } = panel;
   const queue = panel.page("queue");
   const lanes = $("lanes");
-  const key = "queen.dusk.plotHeights";
+  const key = "queen.dusk.jobHeights";
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   let saved = new Map();
   try {
@@ -71,8 +71,8 @@
       release();
     }
     plots = data;
-    minimum = plots.map(({ rows }) => Math.max(64, rows * 4));
-    const defaults = plots.map(({ rows }) => Math.max(80, rows * 6));
+    minimum = plots.map(({ rows }) => Math.max(100, rows * 26));
+    const defaults = plots.map(({ rows }) => Math.max(104, rows * 34));
     // On small screens the page grows with its contents. Use the viewport in both layouts.
     const top = lanes.getBoundingClientRect().top + scrollY + $("page-queue").scrollTop;
     const controls = $("tools").offsetHeight + $("bulk").offsetHeight;

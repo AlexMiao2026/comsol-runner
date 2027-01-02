@@ -3,7 +3,7 @@ import Shared
 import SwiftUI
 
 struct Rail: View, Equatable {
-    // Timeline ticks do not change navigation or the ten-second history buckets.
+    // Timeline ticks do not change navigation.
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.compact == b.compact && a.locked == b.locked && a.view.tabs == b.view.tabs &&
         a.view.sidebar == b.view.sidebar && a.view.clock == b.view.clock &&
@@ -38,15 +38,6 @@ struct Rail: View, Equatable {
                     Image(systemName: "square.3.layers.3d").foregroundStyle(Palette.accent)
                 }
             }.frame(maxWidth: .infinity).padding(.horizontal, compact ? 0 : 6)
-            Button { send(.preferences(machine: nil)) } label: {
-                if compact {
-                    Image(systemName: "memorychip").frame(maxWidth: .infinity).frame(height: 36).contentShape(.rect)
-                } else {
-                    MiniChart(data: view.sidebar).equatable()
-                }
-            }
-            .help("Memory recording settings")
-            .accessibilityLabel("Memory recording settings")
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     caption("Workspace")
@@ -105,38 +96,5 @@ struct Rail: View, Equatable {
         }
         .accessibilityLabel(name).help(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct MiniChart: View, Equatable {
-    let data: Sidebar
-    private func tint(_ index: Int) -> Color { [Palette.priorityHigh, Palette.accent, Palette.ok, Palette.priorityMid][index % 4] }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack { Text("Memory use").bold(); Spacer(); Image(systemName: "arrow.up.right") }
-            Text(data.recording).font(.small).foregroundStyle(Palette.dim)
-            Canvas { context, size in
-                for (i, computer) in data.computers.enumerated() {
-                    var path = Path()
-                    var drawing = false
-                    for (x, value) in computer.peaks.enumerated() {
-                        guard let value else { drawing = false; continue }
-                        let p = CGPoint(x: CGFloat(x) * size.width / 89, y: (1 - CGFloat(value) / 100) * size.height)
-                        if drawing { path.addLine(to: p) } else { path.move(to: p) }
-                        drawing = true
-                    }
-                    context.stroke(path, with: .color(tint(i)), lineWidth: 1.5)
-                }
-            }.frame(height: 53)
-            ForEach(Array(data.computers.enumerated()), id: \.element.id) { i, machine in
-                HStack {
-                    RoundedRectangle(cornerRadius: 2).fill(tint(i)).frame(width: 8, height: 8)
-                    Text(machine.name).lineLimit(1)
-                    Spacer()
-                    Text(machine.usage).bold()
-                }.font(.small)
-            }
-        }
-        .padding(13).background(Palette.panel, in: .rect(cornerRadius: 14))
     }
 }

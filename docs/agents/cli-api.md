@@ -1040,9 +1040,8 @@ are omitted here. Widths and positions are fractions within their own column.
   "schedule": {
     "now": 1, "showNow": true, "live": true, "compressIdle": false,
     "lanes": [{
-      "id": "win", "name": "Windows", "rows": 16,
-      "slots": [{"row":0,"text":"1"}],
-      "clips": [{"key":"J141/0","job":"J141","entry":"J141","left":0.75,"width":0.25,"top":0,"rows":4}],
+      "id": "win", "name": "Windows", "rows": 1, "coreUsage": "4 / 16 cores",
+      "clips": [{"key":"J141/0","job":"J141","entry":"J141","left":0.75,"width":0.25,"top":0,"rows":1,"cores":"4 cores"}],
       "progress": [{"job":"J141","percent":50}], "nextUp": []
     }]
   }
@@ -1061,10 +1060,10 @@ are omitted here. Widths and positions are fractions within their own column.
 | Navigation | `earlier`, `later`, `canZoomIn` and `canZoomOut` indicate available actions. `zoomAt` is the anchor fraction. |
 | Axis | `marks[]` has position `at`, label `text` and `gone` for past ticks. `gaps[]` has `left`, `width`, `label` and description `about` for compressed intervals. |
 | `schedule.lanes[]` | Computer `id`, `name`, platform `system`, unavailability reason `closed`, severity `closedTone` and nullable settings target `settings`. |
-| Lane resources | `resources.cpu` and nullable `resources.gpu` are labels. `cpuFill` and `gpuFill` are fractions. `ram` has `label`, `usage`, `percent`, `pressure`, `tone` and `about`. Each `bars[]` entry has `left`, `width`, `height` and a RAM `reading` with the same fields. |
-| Lane geometry | `rows` counts core slots. `plotHeight`, `defaultHeight` and `minHeight` are pixels. `slots[]` pairs a zero-based `row` with its visible `text`. |
+| Lane resources | `resources.cpu` and nullable `resources.gpu` are labels. `cpuFill`, `gpuFill` and lane `ramFill` are fractions. `coreUsage` compares booked cores with the limit. `ram` has `label`, `usage`, `percent`, `pressure`, `tone` and `about`. Each `bars[]` entry has `left`, `width`, `height` and a RAM `reading` with the same fields. |
+| Lane geometry | `rows` counts concurrent job rows, with a minimum of one. `plotHeight`, `defaultHeight` and `minHeight` are pixels. |
 | Lane columns | `clips[]` covers actual running time through completion or now. `progress[]` and `nextUp[]` are separate columns for progress and possible placements, with no future time scale. |
-| Clip in any column | `key` identifies a fragment, `job` the run, `entry` the corresponding row. `menu` holds optional controls. `archive` flags history without a local job. `left` and `width` are fractions, `top` and `rows` are the first slot and slot count. |
+| Clip in any column | `key` identifies a bar, `job` the run, `entry` the corresponding row. `menu` holds optional controls. `archive` flags history without a local job. `left` and `width` are fractions, `top` is the zero-based job row and `rows` is one. `cores` labels the allocation. History `about` includes original slot numbers. |
 | Clip labels | `percent` is numeric. `look`, `hue` and `priorityHue` select styling. `names` and `more` contain alternative strings. `warned` and `picked` are flags. `about` is a description. |
 
 ### Row and control fields

@@ -22,11 +22,11 @@
 
   body { background: var(--page); }
   .rail { background: var(--sidebar); border-color: var(--line); }
-  .rail-scroll button, .rail-title, .side-item .icon, .spark-labels .trace { color: var(--dim); }
+  .rail-scroll button, .rail-title, .side-item .icon { color: var(--dim); }
   .rail-scroll button:hover:enabled, .rail-scroll button:is([aria-current="page"], [aria-pressed="true"]) {
     background: var(--hover); color: var(--text);
   }
-  #memory-settings, #find, #projects, input, select, #drop, .priority-menu, #toast p {
+  #find, #projects, input, select, #drop, .priority-menu, #toast p {
     background: var(--panel); color: var(--text); border-color: var(--edge);
   }
   #toast p.bad, .issue { color: var(--bad); background: var(--bad-fill); }
@@ -47,7 +47,7 @@
   .ram-strip > b, .c-machine, .c-time { color: var(--text); }
   #history .segments, .history-grid, .progress-grid,
   #list .row.lit:not(.opened) > .cells, #list .row:hover > .cells, #list .row.opened { background: var(--raised); }
-  #history button:disabled, .slots span, .ram-history i.good, .grip { color: var(--dim); }
+  #history button:disabled, .ram-history i.good, .grip { color: var(--dim); }
   #list .row { border-color: var(--line); }
   #page-queue .table > .head { background: var(--raised); color: var(--dim); }
   #tracks.show-now { --divider: var(--text); }

@@ -326,7 +326,8 @@ fn timeline_exports_all_pages_and_import_sends_the_checked_file() {
     assert_eq!(schedule["live"], true);
     assert_eq!(schedule["now"], 1.0);
     let clips = schedule["lanes"][0]["clips"].as_array().unwrap();
-    assert_eq!(clips.iter().map(|c| c["rows"].as_u64().unwrap()).sum::<u64>(), 61 * 4);
+    assert_eq!(clips.len(), 61);
+    assert!(clips.iter().all(|c| c["rows"] == 1 && c["cores"] == "4 cores"));
     let zoom = slots("--slots --span 1 --focus 0.5 --earlier");
     assert!(zoom["spans"].as_array().unwrap().iter().any(|s| s["minutes"] == 1));
     assert!(zoom["schedule"]["range"].is_string());

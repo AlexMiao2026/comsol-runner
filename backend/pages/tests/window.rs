@@ -87,8 +87,8 @@ fn the_queue_counts_filters_and_opens() {
     assert_eq!(all.rows[4].system, Some(comsolq_pages::shared::System::Mac));
     assert_eq!(all.rows[5].machine, "Any computer");
     assert_eq!(all.rows[5].system, None);
-    assert_eq!(all.schedule.lanes[0].rows, 22);
-    assert_eq!(all.schedule.lanes[1].rows, 12);
+    assert_eq!(all.schedule.lanes[0].core_usage, "22 / 24 cores");
+    assert_eq!(all.schedule.lanes[1].progress.len(), 2);
     assert_eq!(
         all.rows.iter().filter_map(|row| row.place).collect::<Vec<_>>(),
         (1..=15).collect::<Vec<_>>(),

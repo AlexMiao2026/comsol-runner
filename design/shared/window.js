@@ -17,7 +17,7 @@
   const timeline = {
     minutes: query.get("scene") === "cutoff" ? 5 : 15,
     compressIdle: query.get("compact") === "1",
-    showNext: true, showRam: true, focus: null,
+    showNext: true, showRam: false, focus: null,
   };
   timeline.preset = timeline.minutes * 60;
 
@@ -40,7 +40,6 @@
     draw();
   }
 
-  $("memory-settings").addEventListener("click", () => show("settings", { section: "recording" }));
 
   Object.assign(panel, { timeline, timelineOptions, changeTimeline });
 
@@ -76,8 +75,6 @@
     const running = [...panel.jobs.values()].filter((job) => isActive(job) && !job.lastSeen).length;
     const waiting = panel.state.jobs.filter(isWaiting).length;
     document.title = "COMSOL runner · Sample data · " + running + " running, " + waiting + " waiting";
-    const { enabled, interval } = panel.state.recording;
-    setText($("recording-summary"), enabled ? "Last 15 min · Every " + interval + " s" : "Recording paused");
     $("history").hidden = shown !== "queue";
     if (shown === "queue") {
       const { customSpan, spans } = timelineOptions();

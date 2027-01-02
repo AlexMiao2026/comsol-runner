@@ -1,7 +1,7 @@
 //! A slot holds disjoint half-open time intervals. Restore all known pieces first
 //! so that loading earlier pages cannot move a run already on the screen.
 
-use super::{Lane, Look, Run, SlotMark, Track};
+use super::{Look, Run, Track};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -95,7 +95,7 @@ impl Run<'_> {
         (id.clone(), self.start)
     }
 
-    fn until(&self) -> i64 {
+    pub(super) fn until(&self) -> i64 {
         // A start at the current instant still owns its slots. Its plotted width stays zero.
         if self.look == Look::Running { self.end + 1 } else { self.end.max(self.start + 1) }
     }
@@ -164,32 +164,4 @@ pub(super) fn label(bands: &Bands) -> String {
         .collect();
     let word = if bands.len() == 1 && bands[0].len() == 1 { "Slot" } else { "Slots" };
     format!("{word} {}", parts.join(", "))
-}
-
-/// Collapse gaps only after clipping. Reservations and the slot numbers in tooltips stay physical.
-pub(super) fn compact(lane: &mut Lane) {
-    let mut used = vec![false; lane.rows as usize];
-    for clip in lane.clips.iter().chain(&lane.progress).chain(&lane.next_up) {
-        used[clip.top as usize..(clip.top + clip.rows) as usize].fill(true);
-    }
-    let mut positions = Vec::with_capacity(used.len());
-    let mut numbers = Vec::new();
-    for (slot, occupied) in used.into_iter().enumerate() {
-        positions.push(numbers.len() as u32);
-        if occupied {
-            numbers.push(slot + 1);
-        }
-    }
-    for clip in lane.clips.iter_mut().chain(&mut lane.progress).chain(&mut lane.next_up) {
-        clip.top = positions[clip.top as usize];
-    }
-    lane.rows = numbers.len().max(1) as u32;
-    if !numbers.is_empty() {
-        let last = lane.rows - 1;
-        lane.slots = (0..last)
-            .step_by(4)
-            .chain([last])
-            .map(|row| SlotMark { row, text: numbers[row as usize].to_string() })
-            .collect();
-    }
 }
