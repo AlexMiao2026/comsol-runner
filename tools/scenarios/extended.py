@@ -125,17 +125,23 @@ def pressure(lab, source="pressure"):
     lab.submit(15)
     first = lab.ready(15)
     reading = lab.q.home / source
-    atomic(reading, "hold")
+    metric = "commit" if source == "commit-pressure" else "current"
+
+    def set_pressure(level):
+        atomic(reading, level)
+        lab.until(f"Read {metric} {level}", lambda: lab.q.ask("recording")[metric][lab.machines["q"]]["pressure"] == level)
+
     try:
+        set_pressure("hold")
         lab.submit(41)
         lab.q.ask("wait", lab.ids[41], "--for", "2s", code=4)
         require(lab.job(41)["state"] == "waiting" and not lab.attempts(41), "Started under pressure")
         sample = lab.q.home / f"sample-{first['pid']}"
         atomic(sample, "request")
         lab.until("Job overrun", lambda: lab.attempts(15)[0]["peak_memory_mb"] >= 9216)
-        atomic(reading, "freeze")
+        set_pressure("freeze")
         if source == "commit-pressure":
-            atomic(reading, "stop")
+            set_pressure("stop")
             lab.q.ask("wait", lab.ids[15], "--for", "2s", code=4)
             require(not lab.attempts(15)[0]["frozen_at"], "Commit alone froze the job")
             sample.unlink()
@@ -146,7 +152,7 @@ def pressure(lab, source="pressure"):
             return
         lab.until("Pressure freeze", lambda: lab.attempts(15)[0]["frozen_at"])
         require(lab.q.living([first["pid"]]), "Frozen process disappeared")
-        atomic(reading, "stop")
+        set_pressure("stop")
         lab.until("Pressure requeue", lambda: lab.attempts(15)[0]["requeued_why"] == "no room")
         require(not lab.q.living([first["pid"]]), "Pressure stop left a process")
         sample.unlink()
