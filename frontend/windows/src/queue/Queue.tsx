@@ -15,10 +15,12 @@ export function Queue({ view, options }: { view: QueueView; options: TimelineOpt
     <section className="page" id="queue" aria-label="Queen"
       onPointerOver={(event) => highlight(event.target)} onPointerLeave={() => highlight(null)}
       onFocus={(event) => highlight(event.target)} onBlur={() => highlight(null)}>
-      <Summary paused={view.paused} finish={view.finish} />
       <div className="timeline-card">
         <div className="timeline-heading tools">
-          <h2>Run timeline</h2>
+          <div className="timeline-title">
+            <h2>Run timeline</h2>
+            <PauseQueue paused={view.paused} finish={view.finish} />
+          </div>
           <Filters timeline projects={view.timelineProjects} counts={view.timelineCounts} find={view.timelineFind} />
           <TimelineControls options={options} schedule={view.schedule} />
         </div>
@@ -88,16 +90,13 @@ const Filters = memo(function Filters({ projects, counts, find, timeline }: Filt
   );
 });
 
-const Summary = memo(function Summary({ paused, finish }: Pick<QueueView, "paused" | "finish">) {
+const PauseQueue = memo(function PauseQueue({ paused, finish }: Pick<QueueView, "paused" | "finish">) {
   return (
-    <div className="queue-heading tools">
-      <h2>Queen</h2>
-      <button type="button" className="pause" aria-pressed={paused}
-        title={[finish, paused ? "Let the queue go on" : "Start nothing new. Running jobs go on."].join("\n")}
-        onClick={() => act({ pause: { paused: !paused } })}>
-        <Icon shape={paused ? "running" : "paused"} />
-        {paused ? "Resume queue" : "Pause queue"}
-      </button>
-    </div>
+    <button type="button" className="pause" aria-pressed={paused}
+      title={[finish, paused ? "Resume the queue." : "Pause new starts. Running jobs continue."].join("\n")}
+      onClick={() => act({ pause: { paused: !paused } })}>
+      <Icon shape={paused ? "running" : "paused"} />
+      {paused ? "Resume" : "Pause"}
+    </button>
   );
 });

@@ -1,4 +1,4 @@
-#page-settings { grid-template-columns:clamp(235px,25%,296px) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); column-gap:var(--gap-page); }
+#page-settings { grid-template-columns:clamp(235px,25%,296px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); column-gap:var(--gap-page); }
 .settings-nav { border:0; border-radius:var(--radius); padding:11px; }
 .settings-nav h3 { padding:9px 12px 12px; letter-spacing:0; }
 .settings-nav h3:not(:first-child) { margin-top:15px; }

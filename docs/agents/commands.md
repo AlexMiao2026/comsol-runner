@@ -932,7 +932,7 @@ This maps the [app preview](../../design/app.html) to commands.
 | Drag a waiting row or use arrow keys on its handle | `comsolq move J146 --after J145 --priority high` when J145 is in the [High group](#move) |
 | What would happen, while dragging | the same command with `--dry-run` |
 | Several ticked jobs | use several numbers with `comsolq set`, `move`, `pause` or `resume` |
-| "Pause queue", "Resume queue" | `comsolq pause`, `comsolq resume` |
+| "Pause" or "Resume" beside "Run timeline" | `comsolq pause`, `comsolq resume` |
 
 | On the page Jobs | Command |
 |---|---|

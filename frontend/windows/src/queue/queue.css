@@ -9,7 +9,7 @@
 #queue .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 8px var(--side);
   border-top: 1px solid var(--line); background: var(--panel); border-radius: var(--radius) var(--radius) 0 0; font-size: 12px; }
 #queue .tools h2 { font-size: 14px; padding-right: 4px; line-height: 1.3; }
-#queue .tools > button { display: flex; align-items: center; gap: 5px; border-radius: 7px; white-space: nowrap; }
+#queue .timeline-title { display: flex; align-items: center; gap: 5px; }
 #queue .running { --state: var(--accent); }
 #queue .waiting { --state: var(--priority-high); }
 #queue .done { --state: var(--ok); }
@@ -25,7 +25,7 @@
 #queue .tools label .icon { position: absolute; left: 8px; width: 14px; height: 14px; pointer-events: none; color: var(--dim); }
 #queue .tools label :is(input,select), #queue .tools .state-picker { width: 125px; padding-left: 27px; border-radius: 7px; background: #ffffff0a; border-color: #ffffff15; }
 #queue .tools .projects select, #queue .tools .state-picker { cursor: pointer; background: var(--raised); border-color: var(--edge); padding-right: 2px; text-overflow: ellipsis; font-weight: 550; }
-#queue .tools .pause { font-weight: 600; }
+#queue .pause { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 88px; border-radius: 7px; font-weight: 600; }
 #queue .pause[aria-pressed="true"] { color: var(--warn); }
 .pause .icon { width: 14px; height: 14px; stroke-width: 2.2; }
 #bulk { background: var(--panel); border-top: 1px solid var(--line); padding: 6px var(--side); min-height: 40px; }
@@ -182,12 +182,8 @@ dialog .buttons { justify-content: flex-end; }
   #queue .row.opened .cells > .c-time.started { grid-column: 3 / 5; }
   #queue .row.opened .cells > .c-time.ended { grid-column: 5; }
   #queue .row.opened .cells > .c-time.elapsed { grid-column: 6 / 9; }
-  #queue .tools .pause { padding-inline: 6px; }
 }
 
-#queue .queue-heading { background: none; border: 0; padding: 13px 4px; gap: 10px; }
-#queue .queue-heading h2 { margin: 0; border: 0; padding: 0; font-size: 24px; }
-#queue .queue-heading .pause { margin-left: auto; background: var(--raised); border-radius: 20px; padding: 0 13px; min-height: 32px; }
 #queue .tools .state-picker { width: auto; padding: 0 8px; }
 #queue .timeline-card { background: var(--panel); border-radius: var(--radius); margin-bottom: 12px; }
 #queue .timeline-heading { border: 0; padding: 12px var(--side) 0; }
@@ -198,17 +194,12 @@ dialog .buttons { justify-content: flex-end; }
 #queue .timeline-heading .find input { width: 140px; }
 #queue .tools label { min-width: 0; }
 @media (max-width: 760px) {
-  #queue .queue-heading { justify-content: space-between; gap: 5px; }
-  #queue .queue-heading h2 { font-size: 18px; }
-  #queue .queue-heading .pause { padding: 0 6px; }
-  #queue .tools:not(.queue-heading) h2 { flex: 1 0 100%; }
+  #queue :is(.timeline-title, .tools > h2) { flex: 1 0 100%; }
   #queue .tools label { flex: 1 1 120px; }
   #queue .tools .find input, #queue .tools .projects select { width: 100%; min-width: 0; }
 }
 
 @media (max-height: 740px) and (min-width: 760px) {
-  #queue .queue-heading { padding: 6px; }
-  #queue .queue-heading h2 { font-size: 20px; }
   #queue .timeline-heading { padding-top: 7px; }
   #queue .timeline-card { margin-bottom: 7px; }
 }

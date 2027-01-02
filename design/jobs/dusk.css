@@ -1,5 +1,5 @@
 /* One scroll area for the choices and another for the selected run. */
-#page-jobs { grid-template-rows:auto minmax(0,1fr); column-gap:var(--gap-page); }
+#page-jobs { grid-template-rows:minmax(0,1fr); column-gap:var(--gap-page); }
 #page-jobs aside { padding:14px; border:0; border-radius:var(--radius); gap:10px; }
 .job-filters { margin-bottom:3px; }
 .job-choice { padding:10px 9px; border-radius:10px; gap:12px; margin-block:1px; min-height:64px; }
@@ -42,7 +42,7 @@
  .job-choice .identity>span { gap:5px; }
 }
 @media (max-width:810px) {
- #page-jobs { grid-template-rows:auto minmax(145px,30%) minmax(0,1fr); }
+ #page-jobs { grid-template-rows:minmax(145px,30%) minmax(0,1fr); }
  #page-jobs aside { padding:9px; display:grid; grid-template-columns:minmax(0,1fr) minmax(150px,1fr); grid-template-rows:auto minmax(0,1fr); gap:5px; margin-bottom:9px; }
  .job-filters { margin:0; }
  .job-choices { grid-column:1/-1; }

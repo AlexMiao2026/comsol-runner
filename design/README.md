@@ -25,7 +25,8 @@ index.html   viewport, theme, layout checks and A/B
 Each folder contains one current HTML layout. Open a page directly to start the app on that page.
 Edit it in place. Use Git for earlier versions and [test/](test/README.md) for active experiments.
 The app loads only the five pages listed in [shared/start.js](shared/start.js).
-In Queen, hover or focus a computer for its hardware and job limits. Select it to open
+In Queen, choose **Pause** or **Resume** beside **Run timeline** to control new starts. Running jobs continue.
+Hover or focus a computer for its hardware and job limits. Select it to open
 Resources, Memory or Connection. Memory shows the machine booking budget, booked and available
 GB, physical RAM protection thresholds and recording settings. Resources shows Windows Commit
 separately and links to the budget editor.

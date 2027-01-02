@@ -1,4 +1,4 @@
-#page-projects { display:grid; grid-template-columns:clamp(278px,29%,405px) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); column-gap:var(--gap-page); }
+#page-projects { display:grid; grid-template-columns:clamp(278px,29%,405px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); column-gap:var(--gap-page); }
 .project-list,.project-card,.project-jobs { border-radius:var(--radius); background:var(--panel); min-width:0; }
 .project-list { display:flex; flex-direction:column; padding:14px; gap:10px; }
 .project-search { position:relative; }
@@ -91,7 +91,7 @@
   .project-choice { gap:9px; }
 }
 @media (max-width:810px) {
-  #page-projects { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(128px,28%) minmax(0,1fr); }
+  #page-projects { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(128px,28%) minmax(0,1fr); }
   .project-list { display:grid; grid-template-columns:minmax(0,1fr) minmax(175px,1fr); grid-template-rows:auto minmax(0,1fr); gap:6px; margin-bottom:var(--gap-page); }
   .project-choice { padding:8px 10px; }
   #project-options { grid-column:1/-1; }

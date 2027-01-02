@@ -59,8 +59,9 @@
     const known = [...new Set([...projects, ...all.map((job) => job.project)])].filter(Boolean);
     drawTimelineFilters(known, all);
     drawQueueFilters(known, all);
-    redraw($("pause-queue"), paused, () => [icon(paused ? "running" : "paused"), paused ? "Resume queue" : "Pause queue"]);
-    $("pause-queue").title = paused ? "Let the queue go on" : "Start nothing new. Running jobs go on.";
+    $("pause-queue").setAttribute("aria-pressed", String(paused));
+    redraw($("pause-queue"), paused, () => [icon(paused ? "running" : "paused"), paused ? "Resume" : "Pause"]);
+    $("pause-queue").title = paused ? "Resume the queue." : "Pause new starts. Running jobs continue.";
     queue.drawTracks();
     queue.drawList();
   }

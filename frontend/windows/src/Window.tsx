@@ -12,12 +12,10 @@ export function Window() {
   const [view, setView] = useState<View>();
   useEffect(() => attach(setView), []);
   if (!view) return null;
-  const tab = view.tabs.find(t => t.choice.picked);
   return (
     <>
       <Rail data={view.sidebar} tabs={view.tabs} live={view.clock} example={view.example} />
       <div className="workspace">
-        {tab && tab.page !== "queue" && <h2>{tab.choice.name}</h2>}
         {view.lost && <LostLine lost={view.lost} />}
         <main>{view.page && <PageOf page={view.page} timelineOptions={view.timelineOptions} />}</main>
         <div id="toast" role="status">{view.note && <NoteLine note={view.note} />}</div>

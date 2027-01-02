@@ -14,7 +14,7 @@ public struct QueuePage: View {
     @State private var moving = false
     @State private var waitingPosition = ScrollPosition(idType: String.self)
     @State private var headerHeight: CGFloat = 0
-    @State private var summaryHeight: CGFloat = 0
+    @State private var timelineHeadingHeight: CGFloat = 0
     @State private var toolbarHeight: CGFloat = 0
     @State private var pagePosition = ScrollPosition(edge: .top)
     @State private var pageOffset: CGFloat = 0
@@ -36,37 +36,23 @@ public struct QueuePage: View {
             ScrollView {
                 let columns = JobColumns(width: area.size.width)
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: area.size.height < 740 ? 6 : 10) {
+                    ViewThatFits(in: .horizontal) {
                         HStack {
-                            Text("Queen").font(.system(size: 24, weight: .semibold))
+                            timelineHeading
                             Spacer()
-                            Button(view.paused ? "Resume queue" : "Pause queue",
-                                   systemImage: view.paused ? "play.fill" : "pause.fill") {
-                                act(.pause(paused: !view.paused))
-                            }
-                            .buttonStyle(PlainButton())
-                            .foregroundStyle(view.paused ? Palette.warn : Palette.text)
-                            .help(view.paused ? view.finish : "Start nothing new. Running jobs go on.")
+                            TimelineControls(schedule: view.schedule, options: options, act: act)
                         }
-                        ViewThatFits(in: .horizontal) {
-                            HStack {
-                                timelineHeading
-                                Spacer()
-                                TimelineControls(schedule: view.schedule, options: options, act: act)
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                timelineHeading
-                                TimelineControls(schedule: view.schedule, options: options, act: act)
-                            }
+                        VStack(alignment: .leading, spacing: 6) {
+                            timelineHeading
+                            TimelineControls(schedule: view.schedule, options: options, act: act)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 18).padding(.vertical, 9)
-                        .background(Palette.panel, in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
                     }
-                    .padding(.top, 12)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { summaryHeight = $0 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).padding(.vertical, 9)
+                    .background(Palette.panel, in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { timelineHeadingHeight = $0 }
                     ScheduleView(schedule: view.schedule, options: options, hovered: $hovered, width: area.size.width,
-                                 available: area.size.height - toolbarHeight - summaryHeight - minimumListHeight - 12,
+                                 available: area.size.height - toolbarHeight - timelineHeadingHeight - minimumListHeight - 12,
                                  inspect: { jobs(.inspect(id: $0)) }, act: act) { delta in
                         let overflow = headerHeight + minimumListHeight - area.size.height
                         guard overflow > 0 else { return false }
@@ -119,6 +105,12 @@ public struct QueuePage: View {
     private var timelineHeading: some View {
         HStack {
             Text("Run timeline").font(.system(size: 15, weight: .semibold)).fixedSize()
+            Button(view.paused ? "Resume" : "Pause", systemImage: view.paused ? "play.fill" : "pause.fill") {
+                act(.pause(paused: !view.paused))
+            }
+            .buttonStyle(PlainButton())
+            .foregroundStyle(view.paused ? Palette.warn : Palette.text)
+            .help(view.paused ? view.finish : "Pause new starts. Running jobs continue.")
             filters(timeline: true)
             SearchField(text: view.timelineFind, hint: "Find runs", width: 132) { act(.timelineFind(text: $0)) }
         }

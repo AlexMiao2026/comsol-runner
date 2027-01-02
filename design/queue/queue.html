@@ -9,12 +9,12 @@
 <body>
 <template>
   <section class="page" id="page-queue" aria-label="Queen" hidden>
-    <div class="queue-summary">
-      <div class="mast"><h2>Queen</h2><button type="button" id="pause-queue"></button></div>
-    </div>
     <div class="timeline-card">
       <div class="timeline-top">
-        <h2>Run timeline</h2>
+        <div class="timeline-title">
+          <h2>Run timeline</h2>
+          <button type="button" id="pause-queue"></button>
+        </div>
         <label class="project-picker"><select id="timeline-projects" aria-label="Timeline project"></select></label>
         <select class="state-picker" id="timeline-counts" aria-label="Timeline state"></select>
         <label class="search-jobs"><input type="search" id="timeline-find" placeholder="Find runs" aria-label="Timeline search"></label>

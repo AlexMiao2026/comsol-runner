@@ -25,12 +25,9 @@ struct WindowFrame: View {
                     VStack(spacing: 0) {
                         if narrow { top(view) }
                         if let lost = view.lost { line(lost) }
-                        if let tab = view.tabs.first(where: { $0.choice.picked }), tab.page != .queue {
-                            Text(tab.choice.name).font(.system(size: 24, weight: .semibold))
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).padding(.leading, 6)
-                        }
                         page(view.page, options: view.timelineOptions)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .padding(.top, narrow ? 8 : 12)
                     }
                     .padding(.horizontal, narrow ? 0 : 12).padding(.bottom, narrow ? 0 : 12)
                 }
