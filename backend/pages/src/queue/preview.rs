@@ -66,14 +66,14 @@ pub(super) fn facts(page: &Memory, state: &State, row: &Row, id: &str) -> Vec<Fa
     if let Some(note) = [&job.error, &job.warning, &job.why].into_iter().find(|s| !s.is_empty()) {
         facts.push(fact("Note", note));
     }
-    if facts.len() < 5 {
-        facts.push(fact("Runtime", super::runtime(job.is_python())));
-    }
     if facts.len() < 5
         && let Some(details) = details
         && !details.params.is_empty()
     {
         facts.push(fact("Parameters", parameters(&details.params)));
+    }
+    if facts.len() < 5 {
+        facts.push(fact("Runtime", super::runtime(job.is_python())));
     }
     if facts.len() < 5 {
         facts.push(fact("Project", &job.project));

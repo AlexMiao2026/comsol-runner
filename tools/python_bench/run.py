@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1]))
 from backend.engine.database import check
 from builder.direct import standalone
+from run_history import PARENT
 
 
 def milliseconds(start):
@@ -120,15 +121,15 @@ class Bench:
     def wait(self, batches):
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
-            remaining = math.ceil(deadline - time.monotonic())
+            remaining = max(1, math.ceil(deadline - time.monotonic()))
             reply, _ = self.call("wait", *[b["batch"] for b in batches], "--for", f"{remaining}s",
-                                 timeout=remaining + 10, allowed=(0, 4))
+                                 timeout=remaining + 10, allowed=(0, 1, 3, 4))
             rows = reply["data"]["jobs"]
-            for row in rows:
-                if row["endedAt"] is not None:
-                    self.active.discard(row["id"])
-                    if row["state"] != "done":
-                        raise RuntimeError(row)
+            ended = [row for row in rows if row["endedAt"] is not None]
+            self.active.difference_update(row["id"] for row in ended)
+            failed = [row for row in ended if row["state"] != "done"]
+            if failed:
+                raise RuntimeError(failed)
             if not self.active:
                 return
         raise TimeoutError(f"Unfinished jobs: {self.active}")
@@ -141,15 +142,22 @@ class Bench:
             raise RuntimeError(f"Unexpected result files for {batch}: {paths}")
         records = []
         for path in paths:
-            row = json.loads(path.read_bytes())
+            raw = path.read_bytes()
+            row = json.loads(raw)
             job = batch["jobs"][row["seed"] - 1]
             attempt, = self.db.execute("""
-                SELECT a.machine_id,a.cores,a.peak_memory_mb,a.started_at,s.submitted_at
+                SELECT a.machine_id,a.cores,a.peak_memory_mb,a.started_at,s.submitted_at,f.sha256
                 FROM attempt a JOIN job j ON j.id=a.job_id JOIN submission s ON s.id=j.submission_id
-                WHERE a.job_id=? AND a.purpose='solve'""", (job,))
-            machine, cores, peak, dispatch, submitted = attempt
+                JOIN file f ON f.job_id=j.id AND f.category='results'
+                WHERE a.job_id=? AND a.purpose='solve' AND (f.path='result.json' OR f.path LIKE '%/result.json')
+                """, (job,))
+            machine, cores, peak, dispatch, submitted, sha256 = attempt
+            if hashlib.sha256(raw).hexdigest() != sha256:
+                raise RuntimeError(f"{job}: fetched measurement differs from the recorded result")
             if machine != batch["machine"] or cores != 1:
                 raise RuntimeError(f"{job}: unexpected CPU booking {attempt}")
+            if any(limit != str(cores) for limit in row["limits"].values()):
+                raise RuntimeError(f"{job}: missing thread limits {row['limits']}")
             if payload and (row["sha256"] != hashlib.sha256(payload).hexdigest()
                             or path.with_name("echo.bin").read_bytes() != payload):
                 raise RuntimeError(f"{job}: payload changed")
@@ -170,7 +178,9 @@ class Bench:
             self.wait(batches)
         finally:
             if self.active:
-                self.call("stop", *sorted(self.active), "--kill")
+                jobs = sorted(self.active)
+                self.call("stop", *jobs, "--kill")
+                self.call("wait", *jobs, "--for", "20s", allowed=(0, 1, 3))
         completed_ns = time.time_ns()
         elapsed = milliseconds(started)
         rows = [row for batch in batches for row in self.fetch(batch, payload)]
@@ -262,7 +272,7 @@ def main():
     if any((args.root / name).exists() for name in ("results.json", "scratch.db", "fan-noise")):
         parser.error("Use a fresh scratch root.")
     with standalone("python-bench") as history:
-        run = history.run_id if history else os.environ["RUN_HISTORY_PARENT_ID"]
+        run = history.run_id if history else os.environ[PARENT]
         record = dict(run=run, environment=args.environment, scale=args.scale, trials=[])
         measure(args, record)
         print(json.dumps(record, allow_nan=False))

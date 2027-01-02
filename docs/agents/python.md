@@ -48,7 +48,7 @@ unless you explicitly choose `--replace`.
 - Place modules and data beside the script. Add `--input geometry.py --input mesh.npz` and
   import `geometry` normally. JSON, CSV, NPY, NPZ and WKB are regular files. Use portable,
   distinct file names without folders. Treat case and Unicode spelling variants as the same
-  name. Send large arrays as files. The job sees only staged inputs in its working directory.
+  name. Send large arrays as files. Read staged inputs from the working directory.
 - Use `--output result.json --output "field*.npy"` to declare results. Each pattern must match
   at least one new, nonempty regular file in the working folder. The runner checks the files.
   The client checks their meaning, including dimensions, finite values and numerical tolerances.
@@ -66,8 +66,8 @@ unless you explicitly choose `--replace`.
   gives the assigned core count. Avoid secrets in parameters, logs and result files.
 - Print optional progress as `COMSOLQ_PROGRESS N description` with a whole percentage
   from 0 to 100. Flush the line. The runner reserves 100% for checked results. Return normally
-  or exit with status zero. No COMSOL markers, study, mesh measurement, GPU request or model
-  retention are needed. Submit COMSOL files separately.
+  or exit with status zero. Leave out COMSOL markers. Python jobs are CPU only and do
+  not support study selection, mesh measurement or model retention.
 
 ## Batch and continuous use
 
@@ -116,7 +116,7 @@ Keep these identities separate.
 ## Environment setup
 
 The owner chooses local interpreters in `python.json` in each engine's home
-(`~/.comsol-runner` or `COMSOLQ_HOME`). Use a UTF-8 JSON object. For example, on Windows:
+(`~/.comsol-runner` or `COMSOLQ_HOME`). Save a UTF-8 JSON object like this Windows example.
 
 ```json
 {"science": "D:/envs/science/Scripts/python.exe"}

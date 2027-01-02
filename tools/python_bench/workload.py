@@ -12,8 +12,8 @@ import signal
 import subprocess
 import sys
 
-LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
-          "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS")
+LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_THREAD_LIMIT",
+          "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_MAX_THREADS")
 
 
 def libraries():
@@ -27,8 +27,8 @@ def libraries():
 
 
 def blas(module):
-    config = getattr(module.__config__, "CONFIG", {})
-    dependency = config.get("Build Dependencies", {}).get("blas", {})
+    config = getattr(getattr(module, "__config__", None), "CONFIG", {})
+    dependency = config.get("Build Dependencies", {}).get("blas") or {}
     return {key: dependency.get(key) for key in ("name", "version")}
 
 
@@ -73,7 +73,7 @@ def compute(seed, scale):
 
 def child():
     """Consume fixed JSON requests in one interpreter, preserving a deliberate leak."""
-    np, scipy, imports = libraries()
+    np, _, imports = libraries()
     for line in sys.stdin:
         seed = json.loads(line)
         previous = os.environ.get("BENCH_LAST_SEED")
@@ -94,9 +94,9 @@ def child():
 
 
 def process(seeds):
-    # Exactly one numerical child, no grandchildren. An interrupted job also owns this process.
+    # Exactly one numerical child, no grandchildren.
     requests = "".join(json.dumps(seed) + "\n" for seed in seeds)
-    command = [sys.executable, "-B", "-u", str(Path(__file__).resolve()), "--child"]
+    command = [sys.executable, "-I", "-B", "-u", str(Path(__file__).resolve()), "--child"]
     started = time.perf_counter()
     launch = time.time_ns()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
