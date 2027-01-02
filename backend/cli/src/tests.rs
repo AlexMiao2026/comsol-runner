@@ -15,9 +15,92 @@ fn args(line: &str) -> Args {
     Args::new(line.split_whitespace().map(Into::into).collect())
 }
 
+fn parse_submit(args: Args) -> Result<Action, Failure> {
+    queue::submission(".", args).map(Action::Submit)
+}
+
+#[test]
+fn numbered_submissions_use_the_project_config_only_when_requested() {
+    let home = env::temp_dir().join(format!("cq-{}-project", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let root = home.to_str().unwrap();
+    let file = home.join("comsolq.toml");
+    fs::write(&file, "[project]\ncode = 'fn'\nname = 'fan-noise'\n").unwrap();
+    assert_eq!(
+        experiments::command(root, args("register")).unwrap(),
+        Some(Action::RegisterProject { code: "FN".into(), name: "fan-noise".into() })
+    );
+    let plain = queue::submission(root, args("Fan.java --machine win")).unwrap();
+    assert_eq!((plain.project, plain.experiment), (None, None));
+    let submit =
+        queue::submission(root, args("Fan.java --round 8 --task-key base --set-key fine --machines win,mac")).unwrap();
+    assert_eq!(submit.project.as_deref(), Some("fan-noise"));
+    let spec = submit.experiment.unwrap();
+    assert_eq!(spec.code, "FN");
+    assert_eq!(spec.round, 8);
+    assert_eq!(spec.task_key.as_deref(), Some("base"));
+    assert_eq!(spec.parameter_key.as_deref(), Some("fine"));
+    assert_eq!(spec.machines, ["win", "mac"]);
+    let new = queue::submission(root, args("Fan.java --new-round --runs inputs.csv")).unwrap();
+    assert_eq!(new.experiment.unwrap().round, 0);
+    let fixed = queue::submission(root, args("Fan.java --experiment FN8.2.3")).unwrap().experiment.unwrap();
+    assert_eq!((fixed.task, fixed.parameter_set), (Some(2), Some(3)));
+    for invalid in [
+        "--experiment SC8.2.3",
+        "--experiment FN8.2.3-W",
+        "--experiment FN8.2.3 --task 2",
+        "--round 0",
+        "--round 8 --new-round",
+        "--round 8 --project snap-clip",
+        "--round 8 --machine win --machines win,mac",
+        "--round 8 --machines win,WIN",
+        "--round 8 --machines win,auto",
+        "--machines win,mac",
+        "--set-key fine",
+    ] {
+        assert!(queue::submission(root, args(&format!("Fan.java {invalid}"))).is_err(), "{invalid}");
+    }
+    fs::write(&file, "[project]\ncode = ").unwrap();
+    assert!(queue::submission(root, args("Fan.java --round 8")).is_err());
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(home).unwrap();
+}
+
+#[test]
+fn history_links_and_controls_require_exact_job_ids() {
+    assert!(matches!(experiments::command(".", args("link J2.1 --experiment FN8.2.1")).unwrap(),
+        Some(Action::LinkExperiment { job, experiment }) if job == "J2.1" && experiment == "FN8.2.1"));
+    assert!(experiments::command(".", args("link J2 J3 --experiment FN8.2.1")).is_err());
+    assert!(experiments::command(".", args("link J2 --experiment FN8.2.1-W")).is_err());
+    assert!(queue::stop(args("FN8.2.1-W")).is_err());
+    assert!(files::clean(args("FN8.2.1-W all")).is_err());
+    assert!(queue::change(args("FN8.2.1 --cores 1"), false).is_err());
+}
+
+#[test]
+fn old_engines_cannot_silently_submit_a_numbered_job() {
+    let mut runner = Runner::new(&mut args("--as owner"), &[], true).unwrap();
+    runner.home = env::temp_dir().join(format!("cq-{}-old-engine", std::process::id()));
+    fs::create_dir(&runner.home).unwrap();
+    runner.context.project = runner.home.to_str().unwrap().to_owned();
+    let listener = Listener::bind(&runner.home).unwrap();
+    let engine = thread::spawn(move || {
+        let mut stream = listener.accept().unwrap();
+        assert_eq!(stream.receive::<Call>().unwrap().unwrap().request, Request::State);
+        stream.send(&Answer::State(Box::default())).unwrap();
+    });
+    let error = queue::submit(&runner, args("Fan.java --experiment FN8.2.1 --machines win,mac")).unwrap_err();
+    assert!(error.text.contains("Nothing was submitted"));
+    engine.join().unwrap();
+    for file in ["engine.sock", "engine.lock"] {
+        fs::remove_file(runner.home.join(file)).unwrap();
+    }
+    fs::remove_dir(runner.home).unwrap();
+}
+
 #[test]
 fn submit_carries_unexpanded_inputs_in_order() {
-    let action = queue::submit(args(
+    let action = parse_submit(args(
         "Ring.java plate.mph h=3 --each gap=1,2 --each width=5,7,9 --priority low --cores auto --gpu on \
          --machine win --keep-model --tell first --again",
     ))
@@ -37,7 +120,7 @@ fn submit_carries_unexpanded_inputs_in_order() {
     assert_eq!(submit.change.cores, Some(Choice::Auto));
     assert_eq!(submit.change.gpu, Some(Choice::Fixed(Gpu::On)));
     assert_eq!(submit.change.keep_model, Some(true));
-    let Action::Submit(csv) = queue::submit(args("Arm.java --runs missing.csv")).unwrap() else { panic!() };
+    let Action::Submit(csv) = parse_submit(args("Arm.java --runs missing.csv")).unwrap() else { panic!() };
     assert!(Path::new(&csv.runs.unwrap()).is_absolute());
     assert_eq!(csv.project, None);
 }
@@ -45,12 +128,12 @@ fn submit_carries_unexpanded_inputs_in_order() {
 #[test]
 fn submit_distinguishes_project_and_job_names() {
     let words = ["Arm.java", "--project", "test Sonic", "--name", "Arm sweep"];
-    let action = queue::submit(Args::new(words.into_iter().map(String::from).collect())).unwrap();
+    let action = parse_submit(Args::new(words.into_iter().map(String::from).collect())).unwrap();
     let Action::Submit(submit) = action else { panic!() };
     assert_eq!(submit.project.as_deref(), Some("test Sonic"));
     assert_eq!(submit.name.as_deref(), Some("Arm sweep"));
-    assert!(queue::submit(args("Arm.java --project")).is_err());
-    assert!(queue::submit(args("Arm.java --project first --project second")).is_err());
+    assert!(parse_submit(args("Arm.java --project")).is_err());
+    assert!(parse_submit(args("Arm.java --project first --project second")).is_err());
 }
 
 #[test]
@@ -130,8 +213,8 @@ fn bad_options_never_reach_the_engine() {
     assert!(queue::stop(args("J1 --mine")).is_err());
     assert!(queue::stop(args("--kill")).is_err());
     assert!(queue::stop(args("J1 --note --kill bad")).is_err());
-    assert!(queue::submit(args("Arm.java --each gap=1,,2")).is_err());
-    assert!(queue::submit(args("Arm.java --tell each --tell first")).is_err());
+    assert!(parse_submit(args("Arm.java --each gap=1,,2")).is_err());
+    assert!(parse_submit(args("Arm.java --tell each --tell first")).is_err());
     assert!(args("--for 18446744073709551615d").seconds("--for").is_err());
     assert!(args("--for 1日").seconds("--for").is_err());
     assert!(args("--mine --project other").project().is_err());
@@ -289,6 +372,7 @@ fn help_is_available_without_the_engine() {
     }
     for command in [
         "submit",
+        "project",
         "measure",
         "show",
         "set",

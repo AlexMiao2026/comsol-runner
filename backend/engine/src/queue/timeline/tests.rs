@@ -5,6 +5,25 @@ use comsolq_shared::queue::Priority;
 const OWNER_CALL: By = By { who: OWNER, command: None };
 
 #[test]
+fn imported_experiments_can_enrich_old_runs_but_must_be_consistent() -> Result<()> {
+    let mut db = example::database();
+    let old = page(&db, 0)?;
+    let mut numbered = old.clone();
+    numbered.runs[0].experiment =
+        Some(comsolq_shared::experiment::Experiment::new("SC".into(), 3, 1, 1, None, None, Some("W".into())));
+    import(&mut db, OWNER_CALL, "Other".into(), old.clone())?;
+    let (_, enriched) = import(&mut db, OWNER_CALL, "Other".into(), numbered.clone())?;
+    let saved = enriched.unwrap();
+    assert_eq!(saved.runs.iter().filter(|r| r.experiment.is_some()).count(), 1);
+    assert!(import(&mut db, OWNER_CALL, "Other".into(), old)?.1.is_none());
+    numbered.runs[0].experiment.as_mut().unwrap().display_id = "SC3.1.2-M".into();
+    let (result, _) = import(&mut db, OWNER_CALL, "Another".into(), numbered)?;
+    assert!(matches!(result, Answer::Refused { .. }));
+    assert_eq!(page(&db, 0)?, saved);
+    Ok(())
+}
+
+#[test]
 fn the_local_index_follows_its_job_even_on_a_cascading_delete() -> Result<()> {
     let mut db = example::database();
     let original = page(&db, 0)?;

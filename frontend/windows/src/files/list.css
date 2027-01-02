@@ -6,8 +6,8 @@
 .file-layout button { border:0; border-radius:18px; background:transparent; color:var(--dim); }
 .file-layout button[aria-pressed=true] { background:var(--text); color:var(--page); }
 #files .file-list { overflow:auto; background:var(--panel); border:0; border-radius:var(--radius); min-height:140px; }
-.file-line-grid { display:grid; align-items:center; gap:8px; padding:0 14px; min-width:973px;
-  grid-template-columns:18px minmax(166px,2fr) minmax(60px,.61fr) minmax(83px,1fr) minmax(55px,.57fr) minmax(95px,1fr) minmax(75px,.8fr) minmax(135px,1.25fr) minmax(135px,1.25fr) 31px; }
+.file-line-grid { display:grid; align-items:center; gap:8px; padding:0 14px; min-width:1023px;
+  grid-template-columns:18px minmax(166px,2fr) minmax(60px,.61fr) minmax(83px,1fr) minmax(105px,1fr) minmax(95px,1fr) minmax(75px,.8fr) minmax(135px,1.25fr) minmax(135px,1.25fr) 31px; }
 .file-line-grid.head { top:0; background:var(--raised); min-height:39px; }
 .file-line-grid button { min-width:0; padding:4px 0; text-align:left; font-size:12px; }
 .file-line-grid button[aria-pressed=true] { color:var(--text); }

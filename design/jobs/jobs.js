@@ -28,14 +28,14 @@
     return {
       node,
       update(entry) {
-        const { name, state, originalId, priority } = entry;
+        const { name, state, priority } = entry;
         const { machine, cores } = resources(entry);
         const progress = entry.active.length ? entry.percent + "%" : times(entry).elapsed;
         node.className = "job-choice " + hueOf(entry.jobs[0]);
-        node.title = [entry.label || id, name, entry.file, entry.project, entry.agent].filter(Boolean).join(" · ");
+        node.title = [panel.jobHint(entry), name, entry.file, entry.project, entry.agent].filter(Boolean).join(" · ");
         node.setAttribute("aria-pressed", String(id === selection.open));
-        redraw(node, [name, state, machine, cores, priority, progress], () => [
-          el("span", { class: "job-tile" }, originalId || id),
+        redraw(node, [panel.displayId(entry), name, state, machine, cores, priority, progress], () => [
+          el("span", { class: "job-tile" }, panel.displayId(entry)),
           el("span", { class: "identity" },
             el("span", null, el("b", null, name), el("small", { class: state }, STATUS[state])),
             el("span", null, el("small", null, machine), el("small", null, cores), priorityMark(priority), el("small", null, progress))),
@@ -63,10 +63,10 @@
         const progress = entry.active.length ? item.percent + "%" : status;
         const stage = item.stage || item.why || (entry.batch && !job ? panel.plural(entry.jobs.length, "run") : "");
         node.className = "inspector " + hueOf(job || entry.jobs[0]);
-        redraw(heading, [item.id, name, status, file, machine], () => [
-          el("span", { class: "job-tile" }, item.originalId || item.id),
+        redraw(heading, [panel.jobHint(item), name, status, file, machine], () => [
+          el("span", { class: "job-tile", title: panel.jobHint(item) }, panel.displayId(item)),
           el("div", null, el("h2", null, name, " ", el("small", { class: state }, status)),
-            el("small", null, [file || item.label, project, machine].filter(Boolean).join(" · "))),
+            el("small", null, [item.experiment && (item.originalId || item.id), file || item.label, project, machine].filter(Boolean).join(" · "))),
           button("Timeline ↗", "small", () => panel.show("queue")),
         ]);
         redraw(metrics, [hint, elapsed, cores, memory, machine, gpu, progress, stage, priority], () => [
@@ -85,7 +85,7 @@
   }
 
   function draw() {
-    const entries = panel.entries.filter(matches);
+    const entries = panel.entries.filter(matches).sort(panel.experimentOrder);
     if (reverse) entries.reverse();
     const selected = entries.find((e) => e.id === selection.open) || entries[0];
     const previous = $("job-options").querySelector('[aria-pressed="true"]');
@@ -94,7 +94,7 @@
     $("jobs-more").hidden = panel.state.timeline.runs.length >= panel.state.timeline.total;
     $("no-matches").hidden = Boolean(selected);
     $("inspection").hidden = !selected;
-    keyed($("job-options"), entries, (e) => e.id, makeChoice);
+    panel.drawGroups($("job-options"), entries, makeChoice);
     keyed($("inspection"), selected ? [selected] : [], (e) => e.id, makeInspector);
     const picked = $("job-options").entries.get(selected?.id)?.node;
     if (picked && picked !== previous) picked.scrollIntoView({ block: "nearest" });

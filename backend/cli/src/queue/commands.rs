@@ -45,7 +45,18 @@ pub fn show(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     if lines == Some(0) || (follow && lines.is_some()) {
         return Err(Failure::refused("Use --follow or --log with a positive number of lines."));
     }
-    let action = Action::Show { jobs: args.jobs(true)?, lines, follow };
+    let mut jobs = Vec::new();
+    while let Some(word) = args.word() {
+        if !comsolq_shared::work::valid_job_id(&word) && !comsolq_shared::experiment::valid_selector(&word) {
+            return Err(Failure::refused(format!("Expected a job or experiment, got \"{word}\".")));
+        }
+        jobs.push(word);
+    }
+    args.done()?;
+    if jobs.is_empty() {
+        return Err(Failure::refused("Name at least one job or experiment."));
+    }
+    let action = Action::Show { jobs, lines, follow };
     if follow { runner.watch(action, None) } else { runner.work(action) }
 }
 
@@ -150,10 +161,20 @@ fn machine(args: &mut Args) -> Result<Option<Choice<String>>, Failure> {
     Ok(args.value("--machine")?.map(|name| if name == "auto" { Choice::Auto } else { Choice::Fixed(name) }))
 }
 
-pub fn submit(mut args: Args) -> Result<Action, Failure> {
+pub fn submit(runner: &Runner, args: Args) -> Result<Output, Failure> {
+    let submit = submission(&runner.context.project, args)?;
+    // A pre-experiment engine would silently ignore the new fields, including target computers.
+    if submit.experiment.is_some() && runner.state()?.experiment_version != 1 {
+        return Err(Failure::refused("This engine does not support experiment numbers. Nothing was submitted."));
+    }
+    runner.work(Action::Submit(submit))
+}
+
+pub(crate) fn submission(root: &str, mut args: Args) -> Result<Submit, Failure> {
     let change = changes(&mut args)?;
     let name = args.value("--name")?;
-    let project = args.value("--project")?;
+    let mut project = args.value("--project")?;
+    let experiment = crate::experiments::submission(root, &mut args, &mut project, change.machine.is_some())?;
     let study = args.value("--study")?;
     let again = args.flag("--again");
     let tell = match args.value("--tell")?.as_deref() {
@@ -173,7 +194,19 @@ pub fn submit(mut args: Args) -> Result<Action, Failure> {
         each.push((key, values));
     }
     let (files, params) = inputs(args)?;
-    Ok(Action::Submit(Submit { files, params, each, runs, name, project, study, tell, again, change }))
+    Ok(Submit {
+        experiment: experiment.map(Box::new),
+        files,
+        params,
+        each,
+        runs,
+        name,
+        project,
+        study,
+        tell,
+        again,
+        change,
+    })
 }
 
 pub fn measure(mut args: Args) -> Result<Action, Failure> {

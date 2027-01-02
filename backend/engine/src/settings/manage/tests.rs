@@ -61,6 +61,7 @@ fn add_check_edit_and_undo_are_one_change_each() -> Result<()> {
     let mut db = example::database();
     let added = run(&mut db, add())?;
     assert_eq!(added.data["id"], "lab-pc");
+    assert_eq!(crate::settings::machine_codes(&db)?["lab-pc"], "M");
     assert_eq!(added.data["machine"]["coreLimit"], 8);
     assert_eq!(added.data["machine"]["memoryLimit"], 25);
     assert_eq!(added.data["machine"]["online"], false);
@@ -77,6 +78,7 @@ fn add_check_edit_and_undo_are_one_change_each() -> Result<()> {
     assert_eq!(saved.address.as_deref(), Some("lab"));
     restore(&mut db, &added)?;
     assert!(Record::get(&db, "lab-pc")?.unwrap().removed_at.is_some());
+    assert!(!crate::settings::machine_codes(&db)?.contains_key("lab-pc"));
     run(&mut db, add())?;
     Ok(())
 }

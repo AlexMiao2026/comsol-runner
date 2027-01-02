@@ -60,7 +60,8 @@
     return { node: el("label", { class: "field" }, el("span", null, label), input), update(text) { known = text; if (document.activeElement !== input && input.value !== text) input.value = text; } };
   }
 
-  const preferences = [["recording", "Memory recording"], ["timeline", "Timeline"]];
+  const preferences = [["recording", "Memory recording"], ["timeline", "Timeline"],
+    ["projectCodes", "Project codes"], ["machineCodes", "Machine codes"]];
   let section = "";
   function choose(key) {
     section = key;
@@ -77,7 +78,45 @@
     return el("div", { class: "setting" }, el("div", null, el("h4", null, name), el("small", null, hint)), control);
   }
 
+  function codesCard(title) {
+    const { machines, projectCodes, machineCodes } = panel.state;
+    const project = section === "projectCodes";
+    const hint = project ? "Each project has a unique code using letters A to Z." :
+      "The suffix records the computer that ran the job. Changes apply to new runs.";
+    const card = el("section", { class: "card" },
+      el("header", null, el("h2", null, title), el("p", null, hint)));
+    const input = value => el("input", { type: "text", spellcheck: false, required: true, value });
+    const label = (name, control) => el("label", { class: "field" }, el("span", null, name), control);
+    const submit = text => el("button", { class: "solid", type: "submit" }, text);
+    if (project) {
+      const name = input("");
+      const code = input("");
+      const register = el("form", { class: "part" }, el("h3", null, "Register a project"),
+        label("Project name", name), label("Code", code), el("div", { class: "buttons" }, submit("Register")));
+      register.onsubmit = event => {
+        event.preventDefault();
+        send({ action: "registerProject", name: name.value, code: code.value });
+      };
+      card.append(register, el("div", { class: "part" }, el("h3", null, "Registered projects"),
+        Object.entries(projectCodes).map(([code, name]) =>
+          el("div", { class: "setting" }, el("b", null, code), el("span", null, name)))));
+    } else {
+      for (const { id, name } of machines) {
+        const code = input(machineCodes[id] || "");
+        const form = el("form", { class: "part" }, el("h3", null, name + " · " + id),
+          label("Code", code), el("div", { class: "buttons" }, submit("Save")));
+        form.onsubmit = event => {
+          event.preventDefault();
+          send({ action: "machineCode", id, code: code.value });
+        };
+        card.append(form);
+      }
+    }
+    return card;
+  }
+
   function makePreferences(title, options, recording) {
+    if (section === "projectCodes" || section === "machineCodes") return codesCard(title);
     const change = (name, hint, key) => {
       const control = toggle(name, (value) => panel.changeTimeline({ [key]: value }));
       control.update(options[key]);
@@ -251,7 +290,9 @@
 
   $("pref-select").addEventListener("change", e => choose(e.target.value));
   for (const [key, name] of preferences) {
-    const node = button([el("span", { class: `pref-icon ${key}`, "aria-hidden": "true" }), name, panel.icon("chevron")],
+    const icon = key === "projectCodes" ? panel.icon("toprojects") : key === "machineCodes" ? panel.icon("windows")
+      : el("span", { class: `pref-icon ${key}`, "aria-hidden": "true" });
+    const node = button([icon, name, panel.icon("chevron")],
       "pref-pick", () => choose(key));
     node.id = `pref-${key}`;
     $("preferences").append(node);
@@ -284,7 +325,9 @@
     keyed($("machines"), machines.filter(m => `computer:${m.id}` === section), m => m.id, makeCard);
     const selected = preferences.find(([key]) => key === section);
     const options = panel.timelineOptions();
-    redraw($("pref-detail"), [section, options, recording],
+    const stamp = section === "machineCodes" ? [section, sections, panel.state.machineCodes]
+      : section === "projectCodes" ? [section, panel.state.projectCodes] : [section, options, recording];
+    redraw($("pref-detail"), stamp,
       () => selected ? makePreferences(selected[1], options, recording) : null);
   };
 })();

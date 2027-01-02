@@ -25,6 +25,7 @@ pub(super) fn fixture(root: &Path, batch: bool, case: &str) -> Result<Spec> {
     fs::write(other.join("Tip.class"), bytes)?;
     Ok(Spec {
         id: id.into(),
+        display_id: None,
         folder,
         work: other.join("attempt-1"),
         number: 1,
@@ -54,6 +55,20 @@ fn collect_files(spec: &Spec, write: impl FnOnce(&Path) -> io::Result<()>) -> Re
     let mut end = End::default();
     collect::finish(spec, &inputs, &mut end, &mut Requests::default(), &rx)?;
     Ok(end)
+}
+
+#[test]
+fn runner_log_carries_the_display_id_without_renaming_the_job_folder() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut spec = fixture(root.path(), true, "")?;
+    spec.display_id = Some("FN8.1.1-W".into());
+    collect_files(&spec, |work| {
+        fs::write(work.join("tip.csv"), "1,2")?;
+        fs::write(work.join("field.png"), "image")
+    })?;
+    let log = fs::read_to_string(spec.folder.join("logs/J2.3/runner.log"))?;
+    assert!(log.starts_with("[FN8.1.1-W] [J2.3] [Attempt 1]"));
+    Ok(())
 }
 
 #[test]

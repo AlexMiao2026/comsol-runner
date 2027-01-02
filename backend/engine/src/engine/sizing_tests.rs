@@ -58,6 +58,7 @@ fn replay_measures_only_the_two_ends_and_reuses_them() -> Result<()> {
     let request = Request {
         context: context.clone(),
         action: Action::Submit(Submit {
+            experiment: None,
             files: vec![file.display().to_string()],
             params: vec![],
             each: vec![("length".into(), vec!["10[mm]".into(), "20[mm]".into(), "30[mm]".into()])],

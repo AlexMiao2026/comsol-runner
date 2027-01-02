@@ -32,14 +32,6 @@ pub enum Request {
     },
 }
 
-/// A submission or one run in it, written as J141 or J142.4.
-pub fn valid_id(word: &str) -> bool {
-    let positive = |s: &str| s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == s);
-    let Some(id) = word.strip_prefix('J') else { return false };
-    let (submission, run) = id.split_once('.').map_or((id, None), |(id, run)| (id, Some(run)));
-    positive(submission) && run.is_none_or(positive)
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Timeline {
@@ -66,6 +58,8 @@ impl RunCounts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<crate::experiment::Experiment>,
     /// Empty for this queue. The source and job ID together identify a run.
     pub source: String,
     pub id: String,
@@ -86,6 +80,12 @@ pub struct RunRecord {
     pub end_ms: i64,
     pub state: JobState,
     pub replay: bool,
+}
+
+impl RunRecord {
+    pub fn display_id(&self) -> &str {
+        self.experiment.as_ref().map_or(&self.id, |experiment| &experiment.display_id)
+    }
 }
 
 /// A possible placement for a waiting job. It reserves no resources.
@@ -113,6 +113,8 @@ pub type Param = (String, String);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<crate::experiment::Experiment>,
     /// `J141`, or `J142.4` for run 4 of a batch.
     pub id: String,
     pub batch: Option<String>,
@@ -168,6 +170,10 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn display_id(&self) -> &str {
+        self.experiment.as_ref().map_or(&self.id, |experiment| &experiment.display_id)
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(self.state, JobState::Running | JobState::Stopping)
     }

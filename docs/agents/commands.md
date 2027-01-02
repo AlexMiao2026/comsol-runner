@@ -11,7 +11,7 @@ For another app, see the [JSON reference and working examples](cli-api.md), incl
 |---|---|
 | [Queen](#page-queen) | [submit](#submit), [measure](#measure), [wait](#wait), [inbox](#inbox), [list](#list), [progress](#progress), [watch](#watch), [timeline](#timeline), [move](#move), [pause and resume](#pause-and-resume) |
 | [Jobs](#page-jobs) | [list](#list), [show](#show), [set](#set), [pause and resume](#pause-and-resume), [stop](#stop), [again](#again), [undo](#undo) |
-| [Projects](#page-projects) | [projects](#projects), [progress](#progress) |
+| [Projects](#page-projects) | [project](#project), [projects](#projects), [progress](#progress) |
 | [Files](#page-files) | [files](#files), [fetch](#fetch), [clean](#clean) |
 | [Settings](#page-settings), for the owner | [recording](#recording), [machine](#machine), [engine](#engine) |
 
@@ -20,7 +20,7 @@ For another app, see the [JSON reference and working examples](cli-api.md), incl
 | | |
 |---|---|
 | **Which job** | `J141` is a job. `J142` can name a batch and `J142.4` its fourth run. Many commands take several IDs, e.g. `comsolq stop J141 J142.4`. |
-| **Yours** | The nearest folder with `AGENTS.md` above or at the current folder, otherwise the Git root or the current folder. `--mine` matches this root on this computer across sessions. Changing another project's jobs needs `--any` and the owner's permission. |
+| **Yours** | The nearest folder with `AGENTS.md` or `comsolq.toml` above or at the current folder, otherwise the Git root or the current folder. `--mine` matches this root on this computer across sessions. Changing another project's jobs needs `--any` and the owner's permission. |
 | **Which computer** | Ask before using COMSOL on another computer. `--machine auto` (Any computer) includes every eligible connected computer. To use just one, give its name from `comsolq machine`. |
 | **`--dry-run`** | Preview a change before applying it. A helper can still send inputs and run COMSOL checks on the queue computer. |
 | **`--json`** | Return the answer in fields. |
@@ -60,6 +60,11 @@ have is refused. `comsolq show J142` says which run is which.
 | `name=value` | A parameter of the script or model. Put it in quotes when it has brackets: `"length=60[mm]"`. The Mac's shell refuses it otherwise. |
 | `--each "gap=0.4[mm],0.5[mm]"` | One run per value, numbered in this order. With several `--each`, every combination; the last one changes fastest. |
 | `--runs plan.csv` | One run per line of a table. The first line holds the parameter names. |
+| `--round 8`, `--new-round`, `--experiment FN8.2.1` | Choose one to [number experiments](#project). Without one of these options the submission keeps only its J numbers. |
+| `--project-code FN` | Select a registered project for a round. Can come from `comsolq.toml`. |
+| `--task 2`, `--set 1` | Choose positive numbers in the round. A full experiment ID already includes both. |
+| `--task-key blade`, `--set-key fine` | Reuse a number for a stable name, or allocate one for a new name. |
+| `--machines win,mac` | One run on each named computer in a numbered submission. Use this instead of `--machine` only with approval for all targets. |
 | `--project "test Sonic"` | Project name shown for this batch. Defaults to the project folder name. Use one line without a path. |
 | `--name "Tip sweep"` | A name to recognise it by. Default: script and parameters, or the first of several files and how many more. |
 | `--priority high` | From first to last, [`cutoff`, `high`, `medium` (default), `low`](#priorities). |
@@ -85,7 +90,7 @@ comsolq wait J147
 
 - Use the same name on each submission to group jobs in Queen, `list` and `files`. For example,
   `comsolq list --project "test Sonic"` finds that name across folders. Ownership and `--mine`
-  still use the original folder on the submitting computer. Duplicate checks use both that folder
+  still use the original folder on the submitting computer. For jobs without experiment numbers, duplicate checks use both that folder
   and the project name. Identical inputs in two named projects run separately.
 - The script or model and its input files are copied at this moment. Changing them later does not
   change the job.
@@ -95,6 +100,11 @@ comsolq wait J147
   input files and the same parameters. It runs again if results of the existing job were
   [deleted](#clean), or if you want the solved model and it was not kept.
 - More cores or GB than COMSOL may use on that computer are refused. `comsolq machine` shows the limits.
+- For numbered jobs, the same experiment can run on different targets. Repeating a target
+  finds the existing work. An Auto request first looks for matching Auto work, then for
+  matching work on a named computer. A pinned request can also find an Auto job already
+  assigned to that computer. To repeat a specific run, use `again` with its J number.
+  See [project](#project) for pairing, sweep keys and input conflicts.
 
 ### measure
 
@@ -190,6 +200,8 @@ attempt stays in [history](#timeline). A job you stop yourself stays stopped.
 |---|---|
 | `comsolq list`, or only `comsolq` | what runs and what waits, in queue order, with parameters and progress |
 | `comsolq list --ended --last 1d` | jobs that ended or were removed, newest first |
+| `comsolq list --project-code FN --round 8 --task 2 --set 1` | narrow a project by round, task and parameter set. Stop at any level. |
+| `comsolq list --ended --experiment FN8.2.1-W` | find ended runs by experiment and actual computer. Leave off `-W` to compare computers. |
 | `--mine`, `--project NAME`, `--state failed`, `--search TEXT` | limit the list. A batch is shown when one of its runs fits, also while others go on. |
 
 ```text
@@ -385,6 +397,7 @@ job numbers and actions. Each page keeps its own search.
 | Command | Prints |
 |---|---|
 | `comsolq show J141` | state, percent, step, parameters, computer and why, memory, [checks](problems.md#warnings-while-a-job-runs), files, and what others did to it |
+| `comsolq show FN8.2.1` | inspect runs of an experiment. Use `FN8.2.1-W` for one computer. Use the exact J number to change a run. |
 | `comsolq show J141 --log` | also the last 40 lines of COMSOL's log and of the script's output; `--lines 200` for more |
 | `comsolq show J141 --follow` | one line per change of stage and per 10 %, until the job ends |
 | `comsolq show J142` | a batch with one line per run: number, script, parameters, state. With `--log` also the last lines of each failed run. |
@@ -528,6 +541,80 @@ project names or folders separately.
 
 ## Page Projects
 
+### project
+
+Register a code once on the shared queue. Use one or more English letters. The queue
+stores them in uppercase. Put the same `comsolq.toml` in the project root on each computer.
+
+```toml
+[project]
+code = "FN"
+name = "fan-noise"
+```
+
+```text
+comsolq project register
+comsolq project register --code FN --name fan-noise
+comsolq project list --json
+```
+
+The two registration commands are alternatives. Use `list` to check the saved codes.
+Without a name in either place, registration uses the project
+folder name. Keep the name and code consistent. The project still owns its jobs through
+the submitting folder and computer. Registration does not grant access to other folders.
+A first numbered submission can also register the project if it supplies both code and name.
+
+**Choose a number.** In `FN8.2.1`, 8 is the round, 2 the task and 1 the parameter set.
+All three numbers are required in an ID. In a single run with just `--round 8`, task and
+set default to 1. Use `--new-round` once for a new batch, then save the allocated round.
+A preview does not reserve numbers. These examples are independent previews.
+
+```text
+comsolq submit TipSweep.java --experiment FN8.2.1 --machine win --dry-run
+comsolq submit TipSweep.java --round 8 --task-key blade --set-key fine --machine win --dry-run
+comsolq submit TipSweep.java --new-round --each "length=60[mm],70[mm]" --machine win --dry-run
+```
+
+**Compare computers.** Only with approval for both computers, use
+`comsolq submit TipSweep.java --experiment FN8.2.1 --machines win,mac --dry-run`.
+One batch contains a run per target. While waiting, the experiment has no device suffix.
+Once a solve starts, the actual computer gives it a code such as `FN8.2.1-W` or `FN8.2.1-M`.
+A retry can have another attempt on the same J number. An explicit [rerun](#again)
+gets a new J number and keeps the experiment. Save both numbers in reports.
+
+**Generate a sweep.** A project decides which designs are tasks and which conditions are
+parameter sets. Use stable keys in `--runs plan.csv` to repeat a selection in any order.
+For numbered runs the runner takes these two columns out before passing parameters to COMSOL.
+
+```csv
+task_key,set_key,length,hmax
+blade,fine,60[mm],2[mm]
+blade,coarse,60[mm],3[mm]
+cover,fine,70[mm],2[mm]
+```
+
+Run `comsolq submit TipSweep.java --round 8 --runs plan.csv --machine win --dry-run`.
+Give each key in the table or on the command line, never both. Without explicit numbers
+or keys, multiple files use file names for tasks, and sweeps use parameter combinations
+for sets. A changed input under an existing experiment ID is refused. Choose a new set,
+task or round for changed work. Keep J numbers for controls, file paths and exact history.
+
+**Link an old job.** Existing jobs keep their J numbers and paths. To add an experiment
+to a finished run, first register its project. Check the original inputs and actual computer,
+then preview the link in the submitting project.
+
+```text
+comsolq project link J142.4 --experiment FN8.2.1 --dry-run --json
+```
+
+Name one local job or one member, never a whole batch. The registered name must match
+the job's original project name, even with `--any`. The runner refuses missing input
+hashes and old batches with multiple scripts because it cannot identify the exact inputs.
+Check the device code carefully.
+An old attempt without a saved code uses the computer's current registered code.
+Remove `--dry-run` only after checking the match. Repeating the same link is safe.
+Conflicting links are refused. The command does not rename or rewrite evidence files.
+
 ### projects
 
 ```text
@@ -584,6 +671,8 @@ only results are copied. Name other kinds explicitly, as in
 
 - A batch gets one folder per run, `J147.1` to `J147.3`, and a table `runs.csv` with number, script,
   state, time and parameters of every run. Only the runs that are done are copied. The answer names the others.
+- Numbered runs include [experiment.json](cli-api.md#experiment-numbers) beside their outputs.
+  Keep this file with the evidence. Existing J folder names stay the same.
 - A failed or stopped run is copied only when you name it, and the answer says that it is unfinished. What was
   solved is its model: `comsolq fetch J147.2 model --to DIR` brings [`partial.mph`](problems.md#failures).
 - If a file with other contents is already there, nothing is copied and the answer names it (exit code 2),
@@ -661,6 +750,7 @@ and memory protection continue, and older readings expire on schedule.
 | `comsolq machine` | every computer: address, what it has, its limits, what COMSOL and other programs use now, what runs there, and why it takes no jobs if it takes none |
 | `comsolq machine win --cores 20 --memory 52` | how much of its cores and memory COMSOL may use. `max` stands for all: `--cores max` |
 | `comsolq machine win --gpu off`, `--gpu on` | whether COMSOL may use the GPU |
+| `comsolq machine win --code W` | assign a unique code for future experiment labels. Start with a letter, then use letters or digits. Previous attempts keep their original codes. |
 | `comsolq machine win --keep-free 50` | GB of disk that stay free. Below that nothing new starts there. |
 | `comsolq machine mac --pause`, `--resume` | no new jobs there; running ones finish |
 | `comsolq machine mac --stop-helper` | Stop taking new jobs there immediately. Stop the helper once current jobs and file transfers finish. |
@@ -669,6 +759,9 @@ and memory protection continue, and older readings expire on schedule.
 | `comsolq machine mac --ssh ADDRESS` | changes its address. In the same way `--name`, `--comsol FOLDER` for where COMSOL is, `--folder FOLDER` for where its jobs run. |
 | `comsolq machine check mac` | whether it answers, and which COMSOL is there |
 | `comsolq machine remove "Lab PC"` | Takes it out of the settings. Refused while jobs run there. |
+
+Default codes are W for Windows, M for Mac, L for Linux and D for other systems. Additional
+computers can have codes such as W2. A code saved on an attempt cannot move to another computer.
 
 Only the owner on the queue computer can use `--stop-helper` or `--reconnect`. Use one at a time
 with `machine NAME`, without other machine changes. Both support `--dry-run`. Check progress with
@@ -733,6 +826,11 @@ command. Automatic helper installation is Mac only.
 Use --dry-run first to see what would change. A custom COMSOLQ_HOME allows local starts and stops
 but cannot change login settings. Without an installation the engine starts from the build folder.
 
+For the experiment-number upgrade, wait until the current batch, its transfers and any
+project automation have finished on every computer. Confirm no work is still running,
+waiting or unconfirmed. Upgrade the queue, helpers, commands and windows together.
+See the [upgrade checks](../testing.md#experiment-number-upgrade).
+
 Close the window before updating. Run install from the new build, with comsolq-engine beside comsolq.
 On Windows put comsol-runner.exe beside it or use --window to name it. On the Mac use --window
 "frontend/mac/.generated/COMSOL runner.app" from the project root. The installer copies the programs
@@ -794,6 +892,7 @@ This maps the [app preview](../../design/app.html) to commands.
 | On the page Settings | Command |
 |---|---|
 | The cards | `comsolq machine` |
+| Project and computer codes | `comsolq project list`, `comsolq project register --code FN --name fan-noise`, `comsolq machine win --code W` |
 | Timeline range, RAM and Next up | `comsolq timeline --slots --json --span 15` returns both series. The window saves visibility locally. |
 | Recording and sample interval | `comsolq recording --on --interval 5`, `comsolq recording --off` |
 | Drag the white line | `comsolq machine win --cores 20`, `comsolq machine win --memory 52` |

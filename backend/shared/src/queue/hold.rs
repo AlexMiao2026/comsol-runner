@@ -33,6 +33,7 @@ pub enum HoldReason {
     GpuDisabled,
     GpuUnavailable,
     GpuFailed,
+    ExperimentBusy,
     NoRoom,
 }
 
@@ -40,7 +41,7 @@ impl HoldReason {
     /// Live capacity comes before configuration problems and unreachable computers.
     fn rank(self) -> u8 {
         match self {
-            Self::GpuBusy { .. } => 0,
+            Self::GpuBusy { .. } | Self::ExperimentBusy => 0,
             Self::CoreLimit { .. } | Self::Cores { .. } => 1,
             Self::MemoryLimit { .. } | Self::Memory { .. } => 2,
             Self::Commit { .. } => 3,
@@ -91,6 +92,7 @@ impl HoldReason {
             Self::GpuDisabled => format!("GPU use is turned off on {name}."),
             Self::GpuUnavailable => format!("The GPU is unavailable on {name} for this job."),
             Self::GpuFailed => format!("A previous run ran out of GPU memory. GPU use is blocked on {name}."),
+            Self::ExperimentBusy => format!("This experiment is already booked on {name}."),
             Self::NoRoom => format!("No room on {name}."),
         }
     }
@@ -144,6 +146,7 @@ impl Hold {
             GpuDisabled => format!("{prefix} use is turned off."),
             GpuUnavailable => format!("{name} · No suitable GPU."),
             GpuFailed => format!("{prefix} ran out of GPU memory on a previous attempt."),
+            ExperimentBusy => format!("Another run of this experiment is booked on {name}."),
             NoRoom => format!("{prefix} has no room for this job."),
         }
     }

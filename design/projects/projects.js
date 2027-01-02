@@ -33,7 +33,12 @@
     }
     const query = $("project-query").value.trim().toLowerCase();
     const filter = $("project-filter").value;
-    const shown = [...result.values()].filter(p => p.name.toLowerCase().includes(query) && (filter === "all" || p[filter]));
+    const shown = [...result.values()].filter(p => {
+      if (filter !== "all" && !p[filter]) return false;
+      if (p.name.toLowerCase().includes(query)) return true;
+      p.jobs = p.jobs.filter(entry => panel.matchesExperiment(entry.experiment, query));
+      return p.jobs.length > 0;
+    });
     if (order) shown.sort((a,b) => order * a.name.localeCompare(b.name));
     return shown;
   }
@@ -72,9 +77,9 @@
       const { machine, cores } = panel.resources(entry);
       const text = entry.lastSeen ? "Last seen" : panel.STATUS[entry.state];
       const percent = entry.active.length && !entry.lastSeen ? entry.percent : null;
-      const badge = entry.originalId || entry.id;
+      const badge = panel.displayId(entry);
       const name = entry.name + (entry.batch ? " · " + plural(entry.jobs.length,"run") : "");
-      node.title = "Open " + badge + " · " + name + " in Jobs";
+      node.title = "Open " + panel.jobHint(entry) + " · " + name + " in Jobs";
       redraw(identity, [name, badge], () => [
         el("b", { class: "job-number " + panel.hueOf(entry.jobs[0]) }, badge), el("span", null, name)]);
       setText(platform, machine);
@@ -110,7 +115,7 @@
     for (const tab of pageTabs) tab.setAttribute("aria-pressed",String(mode === tab.dataset.mode));
     const rows = jobs.filter(job => mode === "all" || (mode === "active" && job.active.length)
       || (mode === "waiting" && job.waiting.length) || (mode === "ended" && isEnded(job)));
-    keyed($("project-runs"), rows, job => job.id, makeRun);
+    panel.drawGroups($("project-runs"), rows.sort(panel.experimentOrder), makeRun);
     $("project-no-runs").hidden = Boolean(rows.length);
     $("project-columns").hidden = !rows.length;
   }

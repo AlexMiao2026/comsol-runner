@@ -4,7 +4,7 @@ use crate::memory::{Estimate, Pressure, pressure};
 use crate::runs::worker::{Sample, size};
 use comsolq_shared::queue::{Gpu, Hold, HoldReason, Job, JobState, Priority};
 use comsolq_shared::settings::Machine;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 struct Candidate {
     id: String,
@@ -28,6 +28,8 @@ pub(super) struct Computer<'a> {
     gpu_gb: f64,
     closed: Option<HoldReason>,
     gpu_job: Option<String>,
+    pub(super) experiments: HashSet<String>,
+    pub(super) pinned: HashSet<String>,
 }
 
 impl<'a> Computer<'a> {
@@ -82,12 +84,15 @@ impl<'a> Computer<'a> {
             gpu_gb,
             closed,
             gpu_job: None,
+            experiments: HashSet::new(),
+            pinned: HashSet::new(),
         };
         computer.check_pressure(0.);
         computer
     }
 
     pub fn reserve_active(&mut self, job: &Job, estimate: &Estimate) -> Resources {
+        self.reserve_experiment(job);
         let used = job.in_use.as_ref();
         self.measured_gb += used.map_or(0., |u| u.memory.max(0.));
         let memory = job.memory.unwrap_or(self.machine.memory).max(used.map_or(0, |u| u.memory.ceil() as u32));
@@ -163,10 +168,17 @@ impl<'a> Computer<'a> {
         if choice.need.gpu > 0 && self.active.gpu == 0 {
             self.gpu_job = Some(job.id.clone());
         }
-        self.book(choice);
+        self.book(job, choice);
     }
 
-    pub fn book(&mut self, choice: &Choice) {
+    fn reserve_experiment(&mut self, job: &Job) {
+        if let Some(experiment) = &job.experiment {
+            self.experiments.insert(experiment.id.clone());
+        }
+    }
+
+    pub fn book(&mut self, job: &Job, choice: &Choice) {
+        self.reserve_experiment(job);
         // A stopping run still occupies all of its resources until its worker confirms the end.
         self.active.add(choice.need.minus(choice.release.usage));
         if !choice.release.victims.is_empty() {
@@ -184,6 +196,7 @@ impl<'a> Computer<'a> {
             self.active = occupied;
             if let Ok(choice) = choice {
                 self.active.add(choice.need.minus(pending.usage));
+                self.reserve_experiment(job);
             }
         }
         true
@@ -196,7 +209,8 @@ impl<'a> Computer<'a> {
         demand: &Demand,
         preempt: bool,
     ) -> Result<Choice, [Option<HoldReason>; 2]> {
-        if let Some(reason) = self.closed {
+        let booked = job.experiment.as_ref().is_some_and(|e| self.experiments.contains(&e.id));
+        if let Some(reason) = self.closed.or(booked.then_some(HoldReason::ExperimentBusy)) {
             let mut failures = [None; 2];
             failures[usize::from(job.set.gpu == Some(Gpu::On))] = Some(reason);
             return Err(failures);
@@ -298,7 +312,17 @@ impl<'a> Computer<'a> {
         need.cores = most.min(self.capacity.cores.saturating_sub(occupied.cores));
         let cost = |n: u32| serial + (1. - serial) / f64::from(n);
         let full = estimate.seconds.filter(|s| *s > 0. && s.is_finite()).unwrap_or(600.);
-        Ok(Choice { computer: index, seconds: full * (cost(need.cores) / cost(most)), need, source, limited, release })
+        let uses_pinned_host =
+            job.set.machine.is_none() && job.experiment.as_ref().is_some_and(|e| self.pinned.contains(&e.id));
+        Ok(Choice {
+            computer: index,
+            seconds: full * (cost(need.cores) / cost(most)),
+            need,
+            source,
+            limited,
+            uses_pinned_host,
+            release,
+        })
     }
 
     fn release_for(&self, need: Resources) -> Release {

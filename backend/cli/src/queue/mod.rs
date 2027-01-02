@@ -2,6 +2,8 @@ mod commands;
 mod progress;
 mod timeline;
 mod watch;
+#[cfg(test)]
+pub(crate) use commands::submission;
 pub use commands::{change, inbox, measure, move_jobs, pause, show, stop, submit, wait};
 pub use progress::progress;
 pub use timeline::timeline;
@@ -26,28 +28,51 @@ pub fn list(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     }
     let (mine, project) = args.project()?;
     let search = args.value("--search")?;
+    let experiment = crate::experiments::selector(&mut args)?;
+    if search.is_some() && experiment.is_some() {
+        return Err(Failure::refused("Choose --search or an experiment filter."));
+    }
     if args.flag("--ended") {
         let last_seconds = args.seconds("--last")?;
         args.done()?;
         let project = if mine { Some(runner.context.project.clone()) } else { project };
+        let search = search.or_else(|| experiment.map(|id| format!("experiment:{id}")));
         return runner.work(Action::History { before: None, last_seconds, project, state, search });
     }
     filters.extend(project.map(|name| QueueIntent::Project { name }));
     filters.extend(search.map(|text| QueueIntent::Find { text }));
     args.done()?;
-    let state = runner.list_state(mine)?;
+    let mut state = runner.list_state(mine)?;
+    if let Some(id) = &experiment {
+        select_experiment(&mut state, id);
+    }
     if runner.json {
         return Ok(Output::success(as_json(state, filters)));
     }
-    let only_open = filters.is_empty();
-    Ok(Output::success(text(&view(&state, filters), only_open)))
+    let only_open = filters.is_empty() && experiment.is_none();
+    let mut page = view(&state, filters);
+    if experiment.is_some() {
+        page.rows.sort_by(|a, b| comsolq_shared::experiment::compare_display(&a.display_id, &b.display_id));
+    }
+    Ok(Output::success(text(&page, only_open)))
+}
+
+fn select_experiment(state: &mut State, selector: &str) {
+    state.jobs.retain(|job| job.experiment.as_ref().is_some_and(|id| id.matches(selector)));
+    state.jobs.sort_by(|a, b| a.experiment.cmp(&b.experiment));
+    retain_batches(state);
+}
+
+fn retain_batches(state: &mut State) {
+    let batches: HashSet<_> = state.jobs.iter().filter_map(|job| job.batch.as_deref()).collect();
+    state.batches.retain(|batch| batches.contains(batch.id.as_str()));
 }
 
 fn as_json(mut state: State, filters: Vec<QueueIntent>) -> String {
     if !filters.is_empty() {
         let shown: HashSet<_> = view(&state, filters).rows.into_iter().map(|row| row.id).collect();
-        state.batches.retain(|batch| shown.contains(&batch.id));
-        state.jobs.retain(|job| shown.contains(job.submission()));
+        state.jobs.retain(|job| shown.contains(&job.id) || shown.contains(job.submission()));
+        retain_batches(&mut state);
     }
     // --mine may already have narrowed the queue before the other filters.
     let ids: HashSet<_> = state.jobs.iter().map(|job| &job.id).collect();
@@ -85,7 +110,7 @@ fn line(row: &Row) -> Vec<String> {
         row.params.iter().map(|p| if p.name.is_empty() { p.value.clone() } else { format!("{}={}", p.name, p.value) });
     vec![
         row.place.map_or(String::new(), |n| n.to_string()),
-        row.id.clone(),
+        crate::experiments::label(&row.display_id, &row.id),
         row.name.clone(),
         [row.file.clone()].into_iter().chain(params).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" "),
         row.priority.clone(),
@@ -109,6 +134,31 @@ mod tests {
     pub(super) fn example() -> State {
         let mut example: Value = serde_json::from_str(include_str!("../../../pages/example/afternoon.json")).unwrap();
         serde_json::from_value(example["state"].take()).unwrap()
+    }
+
+    #[test]
+    fn numbered_batch_members_filter_individually_and_sort_numerically() {
+        use comsolq_shared::experiment::Experiment;
+        let mut state = example();
+        for (index, set) in [10, 2, 20].into_iter().enumerate() {
+            let id = format!("J142.{}", index + 1);
+            let job = state.jobs.iter_mut().find(|job| job.id == id).unwrap();
+            job.experiment = Some(Experiment::new("FN".into(), 8, 1, set, None, None, Some("W".into())));
+        }
+        let mut args = Args::new(["--project-code", "fn", "--round", "8", "--task", "1"].map(str::to_owned).into());
+        let selector = crate::experiments::selector(&mut args).unwrap().unwrap();
+        args.done().unwrap();
+        assert_eq!(selector, "FN8.1");
+        select_experiment(&mut state, &selector);
+        assert_eq!(state.jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["J142.2", "J142.1", "J142.3"]);
+        select_experiment(&mut state, "fn8.1.2-w");
+        let page = view(&state, vec![]);
+        assert!(text(&page, false).contains("FN8.1.2-W (J142.2)"));
+        let result: Value =
+            serde_json::from_str(&as_json(state, vec![QueueIntent::Find { text: "FN8.1.2".into() }])).unwrap();
+        assert_eq!(result["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(result["jobs"][0]["experiment"]["displayId"], "FN8.1.2-W");
+        assert_eq!(result["batches"][0]["id"], "J142");
     }
 
     #[test]

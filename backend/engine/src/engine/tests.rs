@@ -153,6 +153,31 @@ fn only_job_changes_and_their_undo_reach_the_watchers() {
 }
 
 #[test]
+fn starting_a_numbered_job_publishes_the_same_suffix_in_files_and_queue() -> Result<()> {
+    let db = example::database();
+    let spec = comsolq_shared::experiment::ExperimentSpec {
+        name: "snap-clip".into(),
+        ..comsolq_shared::experiment::ExperimentSpec::parse("SC8.2.1")?
+    };
+    let experiment = crate::experiments::resolve(&db, &spec, "inputs")?;
+    db.execute("UPDATE job SET experiment_id=? WHERE id='J2.3'", [experiment])?;
+    let mut engine = Engine::load(db, Computer::read()?)?;
+    assert_eq!(engine.state.folders[0].experiments["J2.3"].display_id, "SC8.2.1");
+    engine.db.execute_batch(
+        "UPDATE job SET state='running' WHERE id='J2.3';
+         INSERT INTO attempt(job_id,number,machine_id,why,cores,memory_mb,memory_from,gpu,started_at)
+         VALUES('J2.3',1,'win','free',1,1024,'test',0,60000);",
+    )?;
+    engine.changed.jobs = true;
+    engine.refresh()?;
+    let job = engine.state.jobs.iter().find(|job| job.id == "J2.3").unwrap();
+    let file = &engine.state.folders[0].experiments["J2.3"];
+    assert_eq!(file.display_id, "SC8.2.1-W");
+    assert_eq!(Some(file), job.experiment.as_ref());
+    Ok(())
+}
+
+#[test]
 fn stopping_the_last_job_closes_a_folder_and_undo_reopens_it() {
     let db = example::database();
     db.execute_batch(

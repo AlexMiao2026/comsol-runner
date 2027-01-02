@@ -32,7 +32,7 @@ export function List({ view }: { view: QueueView }) {
 }
 
 const rowKey = (row: Row) => row.id;
-const narrow = matchMedia("(max-width: 710px)");
+const narrow = matchMedia("(max-width: 755px)");
 const rowHeight = () => narrow.matches ? 47 : 36;
 
 const Rows = memo(function Rows({ entries, start }: { entries: Row[]; start: number }) {
@@ -110,7 +110,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
           {row.ticked !== null && <Tick aria-label={`Tick ${id}`} checked={row.ticked}
             onChange={(event) => act({ tick: { id, ticked: event.currentTarget.checked } })} />}
         </div>
-        <div className="c-id" role="cell"><code title={row.displayId}>{row.displayId}</code></div>
+        <div className="c-id" role="cell"><code title={row.about}>{row.displayId}</code></div>
         <div className="c-name" role="cell">
           <button type="button" className="name" title={row.about} aria-label={"Preview " + row.name} aria-expanded={opened} onClick={open}>
             <b>{row.name}</b>

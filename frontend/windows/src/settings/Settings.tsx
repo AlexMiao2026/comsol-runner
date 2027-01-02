@@ -1,5 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Card, Gauge, MachineSetting, NewComputer, SettingsIntent, SettingsView, TimelineOptions } from "../shared/contract";
+import type { Card, CodeSettings, Gauge, MachineSetting, NewComputer, SettingsIntent, SettingsView, TimelineOptions } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { send } from "../shared/runner";
 import { TimelineMenu } from "../shared/TimelineMenu";
@@ -11,9 +11,12 @@ type Props = { view: SettingsView; timelineOptions: TimelineOptions };
 
 export function Settings({ view, timelineOptions }: Props) {
   const [section, setSection] = useState(view.recordingFocus ? "recording" : view.focus ? `computer:${view.focus}` : "");
+  const preferences: [string, string][] = [["recording", "Memory recording"], ["timeline", "Timeline"]];
+  if (view.codes) preferences.push(["projectCodes", "Project codes"], ["machineCodes", "Machine codes"]);
+  const preference = preferences.find(([key]) => key === section);
   const card = view.cards.find(item => section === `computer:${item.id}`)
-    ?? (section === "recording" || section === "timeline" ? undefined : view.cards[0]);
-  const current = card ? `computer:${card.id}` : section === "timeline" ? "timeline" : "recording";
+    ?? (preference ? undefined : view.cards[0]);
+  const current = card ? `computer:${card.id}` : preference?.[0] ?? "recording";
   const addButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   function cancel() {
@@ -26,7 +29,6 @@ export function Settings({ view, timelineOptions }: Props) {
       addButton.current?.focus();
     }
   }, [view.add]);
-  const preferences = [["recording", "Memory recording"], ["timeline", "Timeline"]] as const;
   return (
     <section id="page-settings" className="page" aria-label="Settings">
       <aside className="settings-nav" aria-label="Settings sections" inert={Boolean(view.add)}>
@@ -48,15 +50,65 @@ export function Settings({ view, timelineOptions }: Props) {
         <h3>Preferences</h3>
         {preferences.map(([key, name]) => (
           <button className="pref-pick" key={key} type="button" aria-pressed={current === key} onClick={() => setSection(key)}>
-            <span className={`pref-icon ${key}`} aria-hidden="true" />{name}<Icon shape="chevron" />
+            <span className={`pref-icon ${key}`} aria-hidden="true">
+              {key === "projectCodes" && <Icon shape="folder" />}
+              {key === "machineCodes" && <Icon shape="computers" />}
+            </span>{name}<Icon shape="chevron" />
           </button>
         ))}
       </aside>
       <div className="settings-detail" key={view.add ? "adding" : current}>
         {view.add ? <AddComputer form={view.add} cancel={cancel} />
           : card ? <Computer card={card} summary={view.summary} configure={() => setSection("recording")} />
+          : view.codes && current === "projectCodes" ? <ProjectCodes codes={view.codes} />
+          : view.codes && current === "machineCodes" ? <MachineCodes cards={view.cards} codes={view.codes} />
           : <Preferences view={view} timelineOptions={timelineOptions} recording={current === "recording"} />}
       </div>
+    </section>
+  );
+}
+
+function ProjectCodes({ codes }: { codes: CodeSettings }) {
+  return (
+    <section className="card">
+      <header><h2>Project codes</h2><p>{codes.projectHelp}</p></header>
+      <form className="part" onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        act({ registerProject: { name: String(data.get("name")), code: String(data.get("code")) } });
+      }}>
+        <h3>Register a project</h3>
+        <label className="field"><span>Project name</span><input type="text" name="name" spellCheck={false} required /></label>
+        <label className="field"><span>Code</span><input type="text" name="code" spellCheck={false} required /></label>
+        <div className="buttons"><button className="solid" type="submit">Register</button></div>
+      </form>
+      <div className="part">
+        <h3>Registered projects</h3>
+        {codes.projects.map(({ name, code }) => (
+          <div className="setting" key={code}><b>{code}</b><span>{name}</span></div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MachineCodes({ cards, codes }: { cards: Card[]; codes: CodeSettings }) {
+  return (
+    <section className="card">
+      <header><h2>Machine codes</h2><p>{codes.machineHelp}</p></header>
+      {cards.map(({ id, name, code }) => (
+        <form className="part" key={id} aria-label={name} onSubmit={event => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          act({ machineCode: { machine: id, code: String(data.get("code")) } });
+        }}>
+          <h3>{name} · {id}</h3>
+          <label className="field">
+            <span>Code</span><input key={code} type="text" name="code" defaultValue={code ?? ""} spellCheck={false} required />
+          </label>
+          <div className="buttons"><button className="solid" type="submit">Save</button></div>
+        </form>
+      ))}
     </section>
   );
 }

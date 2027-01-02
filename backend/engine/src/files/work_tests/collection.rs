@@ -1,3 +1,63 @@
+fn number_job(c: &Case, job: &str, id: &str) {
+    let mut spec = comsolq_shared::experiment::ExperimentSpec::parse(id).unwrap();
+    spec.name = if job == "J1" { "fan-noise" } else { "snap-clip" }.into();
+    let experiment = crate::experiments::resolve(&c.db, &spec, job).unwrap();
+    c.db.execute("UPDATE job SET experiment_id=? WHERE id=?", params![experiment, job]).unwrap();
+}
+
+#[test]
+fn experiment_search_matches_only_the_numbered_members_and_keeps_job_paths() {
+    use comsolq_shared::files::Search;
+    let mut c = Case::new();
+    super::track(&c.db).unwrap();
+    let mut folders = super::read(&c.db).unwrap();
+    number_job(&c, "J2.1", "SC8.1.1");
+    number_job(&c, "J2.2", "SC8.1.10");
+    super::refresh(&c.db, &mut folders).unwrap();
+    let batch = folders.iter().find(|f| f.id == "J2").unwrap();
+    let search = Search::new(batch, &["sc8.1.1".into(), "force".into()]);
+    let files = super::inside(&c.db, &batch.id).unwrap();
+    let matches: Vec<_> = files.iter().filter(|file| search.accepts(file)).collect();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].name, "J2.1/force.csv");
+    assert_eq!(batch.experiment_for(matches[0]).unwrap().display_id, "SC8.1.1-W");
+
+    let report = c.run(c.fetch("J2", false)).unwrap();
+    assert_eq!(report.data["experiments"]["J2.1"]["id"], "SC8.1.1");
+    let out = c.root.join("out");
+    let manifest = fs::read(out.join("J2.1/experiment.json")).unwrap();
+    let archived: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(archived["id"], "J2.1");
+    assert_eq!(archived["displayId"], "SC8.1.1-W");
+    assert_eq!(archived["experiment"], report.data["experiments"]["J2.1"]);
+    assert!(out.join("J2.1/force.csv").exists());
+    assert!(!out.join("J2.2").exists());
+}
+
+#[test]
+fn numbered_fetch_stages_the_sidecar_before_publishing_any_outputs() {
+    let mut c = Case::new();
+    number_job(&c, "J1", "FN1.1.1");
+    let out = c.root.join("out");
+    let sidecar = out.join("experiment.json");
+    fs::create_dir(&out).unwrap();
+    fs::write(&sidecar, "unrelated").unwrap();
+    assert!(c.run(c.fetch("J1", false)).unwrap_err().to_string().contains("experiment.json"));
+    assert!(!out.join("a.csv").exists());
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), "unrelated");
+    assert_eq!(c.count("SELECT count(fetched_at) FROM file"), 0);
+    c.ctx.dry_run = true;
+    c.run(c.fetch("J1", true)).unwrap();
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), "unrelated");
+    c.ctx.dry_run = false;
+    c.run(c.fetch("J1", true)).unwrap();
+    c.run(c.fetch("J1", false)).unwrap();
+    let saved = fs::read(&sidecar).unwrap();
+    c.add(1, "J1", "experiment.json");
+    assert!(c.run(c.fetch("J1", true)).is_err());
+    assert_eq!(fs::read(sidecar).unwrap(), saved);
+}
+
 #[test]
 fn partial_collection_changes_the_folder_even_when_other_results_are_unfetched() {
     let mut c = Case::new();

@@ -258,6 +258,8 @@ impl Reports {
 #[serde(rename_all = "camelCase")]
 struct Archived {
     id: String,
+    experiment: Option<comsolq_shared::experiment::Experiment>,
+    attempt: Option<i64>,
     name: String,
     project: String,
     agent: String,
@@ -288,6 +290,7 @@ impl Archived {
             .collect();
         Job {
             id: self.id,
+            experiment: self.experiment,
             batch,
             name: self.name,
             project: self.project,
@@ -296,7 +299,7 @@ impl Archived {
             params,
             own: vec![],
             state: self.state,
-            attempts: 0,
+            attempts: self.attempt.unwrap_or_default(),
             paused: false,
             restart_after: None,
             priority: self.priority,

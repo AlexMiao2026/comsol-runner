@@ -2,12 +2,12 @@
 
 use crate::shared::{
     RunCounts, Storage,
-    job::{Look, Row, last_seen},
+    job::{Look, Row, last_seen, matches_run},
     matches,
 };
 use comsolq_shared::State;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +99,7 @@ pub struct ProjectCount {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct ProjectRun {
     pub id: String,
+    pub group: String,
     pub badge: String,
     pub name: String,
     pub hue: u8,
@@ -209,14 +210,25 @@ impl Memory {
                 }
             }
         }
+        let codes: BTreeMap<_, _> = state.project_codes.iter().map(|(code, name)| (name.as_str(), code)).collect();
+        let matching_projects: HashSet<_> = rows
+            .iter()
+            .filter(|r| !self.query.is_empty() && matches_run(&self.query, &r.project, r.experiment_id()))
+            .map(|r| r.project.as_str())
+            .collect();
         let mut choices: Vec<_> = index
             .iter()
             .enumerate()
-            .filter(|(_, (name, c))| c.accepts(self.filter) && matches(&self.query, name))
+            .filter(|(_, (name, c))| {
+                c.accepts(self.filter)
+                    && (matches(&self.query, name)
+                        || matching_projects.contains(**name)
+                        || codes.get(**name).is_some_and(|code| code.eq_ignore_ascii_case(self.query.trim())))
+            })
             .map(|(i, (&name, c))| ProjectChoice {
                 name: name.into(),
                 hue: (i % 5) as u8,
-                summary: c.summary(),
+                summary: codes.get(name).map_or_else(|| c.summary(), |code| format!("{code} · {}", c.summary())),
                 issue: if c.ended.failed == 0 { String::new() } else { format!("{} failed", c.ended.failed) },
             })
             .collect();
@@ -239,9 +251,11 @@ impl Memory {
             .collect();
             let storage = Storage::of(state.folders.iter().filter(|f| f.project == p.name));
             let about = storage.about.clone();
+            let mut previous = String::new();
             let runs = rows
                 .iter()
                 .filter(|r| r.project == p.name)
+                .filter(|r| self.query.is_empty() || matches_run(&self.query, &r.project, r.experiment_id()))
                 .filter(|r| match self.mode {
                     ProjectMode::All => true,
                     ProjectMode::Active => r.progress.parts.iter().any(|part| part.look == Look::Running),
@@ -252,6 +266,7 @@ impl Memory {
                 })
                 .map(|r| ProjectRun {
                     id: r.id.clone(),
+                    group: r.heading(&mut previous),
                     badge: r.display_id.clone(),
                     name: r.name.clone(),
                     hue: r.hue,

@@ -81,8 +81,35 @@ impl Destination {
         entry.name.clone()
     }
 
+    /// Both the helper and the queue stage metadata with the same collision checks as outputs.
+    pub fn metadata(&self, runs: &[Run], dry: bool, destinations: &mut HashSet<PathBuf>) -> Result<Vec<Copy>> {
+        let mut copies = Vec::new();
+        for run in runs {
+            let Some(experiment) = &run.experiment else { continue };
+            if !comsolq_shared::work::valid_job_id(&run.id) {
+                return Err("Invalid job number in the fetch offer.".into());
+            }
+            let name = if runs.len() > 1 || run.id.contains('.') {
+                format!("{}/experiment.json", run.id)
+            } else {
+                "experiment.json".to_owned()
+            };
+            let data = serde_json::to_vec_pretty(&serde_json::json!({
+                "id": run.id, "displayId": experiment.display_id, "experiment": experiment
+            }))?;
+            let mut copy = self.copy(&name, dry, destinations)?;
+            if let Some(output) = &mut copy.output {
+                output.write_all(&data)?;
+            }
+            copy.compare(&format!("{:x}", Sha256::digest(data)))?;
+            copies.push(copy);
+        }
+        copies.extend(self.table(runs, dry, destinations)?);
+        Ok(copies)
+    }
+
     /// Only the runner's own table is renewed without --replace.
-    pub fn table(&self, runs: &[Run], dry: bool, destinations: &mut HashSet<PathBuf>) -> Result<Option<Copy>> {
+    fn table(&self, runs: &[Run], dry: bool, destinations: &mut HashSet<PathBuf>) -> Result<Option<Copy>> {
         if runs.len() == 1 && !runs[0].id.contains('.') {
             return Ok(None);
         }

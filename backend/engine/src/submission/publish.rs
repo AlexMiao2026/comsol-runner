@@ -2,13 +2,13 @@
 
 use super::stage::{Batch, Run};
 use crate::{
-    engine, operations,
+    engine, experiments, operations,
     shared::{Result, database::priority_code, history, now},
 };
 use comsolq_shared::{
     State,
     queue::{Fixed, Gpu, Priority},
-    work::{Action, Changes, Report, Request, Tell},
+    work::{Action, Changes, Choice, Report, Request, Tell},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
@@ -20,6 +20,7 @@ use std::{
 
 struct Job {
     index: usize,
+    experiment_id: Option<i64>,
     fixed: Fixed,
     priority: u8,
     supersedes: Option<String>,
@@ -49,31 +50,74 @@ fn settings(db: &Connection, run: &Run, change: &Changes, gpu: bool, root: &str)
     } else {
         (Fixed::default(), priority_code(Priority::Medium))
     };
+    let paired;
+    let change = if let Some(target) = &run.target {
+        paired = Changes { machine: Some(Choice::Fixed(target.clone())), ..change.clone() };
+        &paired
+    } else {
+        change
+    };
     let fixed = operations::choices(db, change, &current, gpu)?;
+    if run.target.is_some() && run.target != fixed.machine {
+        return Err("The selected computer changed during submission. Check the machine list and retry.".into());
+    }
     let priority = change.priority.map_or(priority, priority_code);
     Ok((fixed, priority))
 }
 
+fn experiment_id(db: &Connection, run: &Run, new_round: &mut Option<u32>) -> Result<Option<i64>> {
+    if let Some(previous) = &run.previous {
+        return Ok(db.query_row("SELECT experiment_id FROM job WHERE id=?", [previous], |row| row.get(0))?);
+    }
+    let Some((spec, signature)) = &run.experiment else { return Ok(None) };
+    if spec.round != 0 {
+        return Ok(Some(experiments::resolve(db, spec, signature)?));
+    }
+    // All sweeps and device pairs in this submission reserve the same new round.
+    let mut numbered = spec.clone();
+    numbered.round = match *new_round {
+        Some(round) => round,
+        None => *new_round.insert(experiments::next_round(db, &spec.code)?),
+    };
+    Ok(Some(experiments::resolve(db, &numbered, signature)?))
+}
+
 fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Result<(Vec<Job>, Vec<String>)> {
     let mut used = HashSet::new();
+    let mut new_round = None;
     let mut duplicates = Vec::new();
     let mut jobs = Vec::new();
-    let mut same = db.prepare_cached(
-        "SELECT j.id, state, keep_model,
+    let select = "SELECT j.id, state, keep_model,
          EXISTS(SELECT 1 FROM file WHERE job_id = j.id AND category = 'results' AND state IN ('missing','deleted','bad')),
-         EXISTS(SELECT 1 FROM file WHERE job_id = j.id AND category = 'model' AND state = 'ready')
-         FROM job j WHERE fingerprint = ? AND latest = 1 AND state NOT IN ('failed', 'stopped')")?;
+         EXISTS(SELECT 1 FROM file WHERE job_id = j.id AND category = 'model' AND state = 'ready'),
+         j.asked_machine
+         FROM job j WHERE latest = 1 AND state NOT IN ('failed', 'stopped')";
+    let mut legacy = db.prepare_cached(&format!("{select} AND dedup_scope='' AND fingerprint=?"))?;
+    // Auto can use an existing run on either host. A pinned request needs an actual match.
+    // Linked history retains its legacy deduplication and is never superseded by a numbered submit.
+    let mut numbered = db.prepare_cached(&format!(
+        "{select} AND j.experiment_id=?1 AND j.experiment_link=0 AND (
+           j.asked_machine IS ?2 OR (?2 IS NULL AND NOT ?3) OR (j.asked_machine IS NULL AND j.state<>'waiting' AND
+             (SELECT machine_id FROM attempt WHERE job_id=j.id AND purpose='solve'
+              ORDER BY number DESC LIMIT 1)=?2))
+         ORDER BY j.asked_machine IS ?2 DESC, j.submission_id, j.run LIMIT 1"
+    ))?;
     for (index, run) in batch.runs.iter().enumerate() {
         let script = &batch.scripts[run.script];
         let (fixed, priority) = settings(db, run, change, script.settings.gpu, &batch.project.root)?;
-        if !used.insert(&run.fingerprint) {
+        let experiment_id = experiment_id(db, run, &mut new_round)?;
+        let scope = experiment_id.map(|id| (id, fixed.machine.clone()));
+        if !used.insert((scope, &run.fingerprint)) {
             if run.previous.is_some() {
                 return Err("These jobs repeat the same work. Run them again separately.".into());
             }
             continue;
         }
         let mut supersedes = run.previous.clone();
-        let mut rows = same.query([&run.fingerprint])?;
+        let mut rows = match experiment_id {
+            Some(id) => numbered.query(params![id, fixed.machine, again])?,
+            None => legacy.query([&run.fingerprint])?,
+        };
         if let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let state: String = row.get(1)?;
@@ -84,7 +128,10 @@ fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Resu
                     return Err(format!("{id} already has this work. Use comsolq again {id}.").into());
                 }
             } else if state == "done" && (again || missing || new_model) {
-                supersedes = Some(id);
+                // A new Auto allocation must not replace an arbitrary pinned run.
+                if experiment_id.is_none() || fixed.machine.is_some() || row.get::<_, Option<String>>(5)?.is_none() {
+                    supersedes = Some(id);
+                }
             } else {
                 if run.keep && state != "done" && !row.get::<_, bool>(2)? {
                     return Err(format!("{id} already has this work. Use comsolq set {id} --keep-model.").into());
@@ -93,7 +140,7 @@ fn choose(db: &Connection, batch: &Batch, change: &Changes, again: bool) -> Resu
                 continue;
             }
         }
-        jobs.push(Job { index, fixed, priority, supersedes });
+        jobs.push(Job { index, experiment_id, fixed, priority, supersedes });
     }
     Ok((jobs, duplicates))
 }
@@ -138,8 +185,8 @@ fn insert(
     }
     tx.execute(
         "INSERT INTO job (id,submission_id,run,name,script,study,kind,gpu_able,params,setup,fingerprint,
-                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model)
-         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
+                          again_of,priority,place,asked_machine,asked_cores,asked_memory_mb,asked_gpu,keep_model,experiment_id)
+         SELECT ?,?, ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM submission WHERE id = ?",
         params![
             id,
             number,
@@ -159,6 +206,7 @@ fn insert(
             fixed.memory.map(|n| i64::from(n) * 1024),
             fixed.gpu.map(|g| g == Gpu::On),
             run.keep,
+            job.experiment_id,
             number
         ],
     )?;
@@ -261,6 +309,40 @@ fn title(batch: &Batch, jobs: &[Job]) -> Result<String> {
     Ok(name)
 }
 
+fn describe(
+    db: &Connection,
+    ids: &[String],
+    duplicates: &[String],
+    message: &mut String,
+    data: &mut serde_json::Value,
+) -> Result<()> {
+    let mut query = db.prepare_cached(
+        "SELECT j.id, j.asked_machine, m.code, e.*
+         FROM json_each(?) selected JOIN job j ON j.id=selected.value
+         JOIN current_experiment e ON e.job_id=j.id
+         LEFT JOIN machine m ON m.id=j.asked_machine
+         ORDER BY selected.key",
+    )?;
+    let mut rows = query.query([serde_json::to_string(&[ids, duplicates].concat())?])?;
+    let mut experiments = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let asked: Option<String> = row.get(1)?;
+        let target: Option<String> = row.get(2)?;
+        let experiment = experiments::from_row(row)?.ok_or("Missing experiment.")?;
+        message.push_str(&format!("\n{}  {id}", experiment.display_id));
+        if experiment.machine_code.is_none() {
+            message.push_str(&format!("  -> {}", target.as_deref().unwrap_or("Auto")));
+        }
+        experiments
+            .push(json!({"id":id, "displayId":experiment.display_id, "experiment":experiment, "askedMachine":asked}));
+    }
+    if !experiments.is_empty() {
+        data["experiments"] = experiments.into();
+    }
+    Ok(())
+}
+
 pub fn publish(
     db: &mut Connection,
     by: history::By<'_>,
@@ -282,16 +364,13 @@ pub fn publish(
     let project = batch.project.display_name();
     let tx = db.transaction()?;
     let (jobs, duplicates) = choose(&tx, &batch, change, again)?;
-    let repeated =
+    let mut repeated =
         if duplicates.is_empty() { String::new() } else { format!("Already submitted as {}.", duplicates.join(", ")) };
     if jobs.is_empty() {
         let id = repeated_id(&tx, &duplicates)?;
-        return Ok(Report {
-            message: repeated,
-            data: json!({"id":id,"jobs":[],"duplicates":duplicates}),
-            code: 0,
-            undo: None,
-        });
+        let mut data = json!({"id":id,"jobs":[],"duplicates":duplicates});
+        describe(&tx, &[], &duplicates, &mut repeated, &mut data)?;
+        return Ok(Report { message: repeated, data, code: 0, undo: None });
     }
     let name = match name {
         Some(name) if name.trim().is_empty() || name.chars().any(char::is_control) => {
@@ -323,9 +402,12 @@ pub fn publish(
     // Active jobs keep their place if a Cutoff returns them to the queue.
     let place: i64 =
         tx.query_row("SELECT coalesce(max(place),0) FROM job WHERE ended_at IS NULL", [], |row| row.get(0))?;
-    let event = history::record(&tx, by, "submitted", &message, None)?;
     for (i, (id, job)) in ids.iter().zip(&jobs).enumerate() {
         insert(&tx, &batch, job, number, id, if count > 1 { i + 1 } else { 0 }, place + i as i64 + 1)?;
+    }
+    describe(&tx, &ids, &duplicates, &mut message, &mut data)?;
+    let event = history::record(&tx, by, "submitted", &message, None)?;
+    for (id, job) in ids.iter().zip(&jobs) {
         tx.execute("INSERT INTO event_job VALUES (?,?)", params![event, id])?;
         if let Some(old) = &job.supersedes {
             tx.execute("INSERT INTO event_job VALUES (?,?)", params![event, old])?;
@@ -349,3 +431,6 @@ pub fn publish(
     }
     Ok(Report { message, data, code: 0, undo: None })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { ProjectFilter, ProjectMode, ProjectsView } from "../shared/contract";
 import { Icon } from "../shared/Icon";
 import { Priority } from "../shared/Priority";
@@ -58,14 +59,17 @@ export function Projects({ view }: { view: ProjectsView }) {
           {item.runs.length > 0 ? <div className="project-columns" id="project-columns">
             <span>Job</span><span>Platform</span><span>CPU</span><span>Priority</span><span>Status</span><span>Elapsed</span>
           </div> : <p className="none" id="project-no-runs">No matching jobs.</p>}
-          {item.runs.map(run => <button className="project-columns run-link" key={run.id} title={run.about}
-            onClick={() => send({ jobs: { inspect: { id: run.id } } })}>
-            <span className="project-job-name"><b className={"job-number hue-" + run.hue}>{run.badge}</b><span>{run.name}</span></span>
-            <span className="run-platform">{run.machine}</span><span className="run-cores">{run.cpu}</span>
-            <span className="run-level"><Priority hue={run.priorityHue} /> {run.priority}</span>
-            <span className={"run-state " + run.look}>{run.status}</span><span className="run-elapsed">{run.elapsed}</span>
-            <Icon shape="chevron" />
-          </button>)}
+          {item.runs.map(run => <Fragment key={run.id}>
+            {run.group && <h4 className="experiment-group">{run.group}</h4>}
+            <button className="project-columns run-link" title={run.about}
+              onClick={() => send({ jobs: { inspect: { id: run.id } } })}>
+              <span className="project-job-name"><b className={"job-number hue-" + run.hue}>{run.badge}</b><span>{run.name}</span></span>
+              <span className="run-platform">{run.machine}</span><span className="run-cores">{run.cpu}</span>
+              <span className="run-level"><Priority hue={run.priorityHue} /> {run.priority}</span>
+              <span className={"run-state " + run.look}>{run.status}</span><span className="run-elapsed">{run.elapsed}</span>
+              <Icon shape="chevron" />
+            </button>
+          </Fragment>)}
           {item.more && <button onClick={() => send({ queue: "olderRuns" })}>{item.more}</button>}
         </article>
         <Usage storage={item.storage} />

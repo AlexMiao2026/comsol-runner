@@ -39,7 +39,9 @@ pub fn act(
     let ctx = &request.context;
     delivery.visit(ctx);
     let mut report = match &request.action {
-        Action::Show { jobs, lines, follow } => reports::show(db, ctx, jobs, *lines, *follow, state),
+        Action::RegisterProject { .. } | Action::MachineCode { .. } => register(db, by, request),
+        Action::LinkExperiment { job, experiment } => crate::experiments::link::link(db, by, job, experiment, ctx),
+        Action::Show { jobs, lines, follow } => reports::show(db, jobs, *lines, *follow, state),
         Action::Wait { jobs, wake } => mail::wait(db, ctx, jobs, *wake, state, delivery),
         Action::Inbox { all } => mail::inbox(db, ctx, *all, delivery),
         Action::Prefix => mail::inbox(db, ctx, false, delivery),
@@ -59,4 +61,30 @@ pub fn act(
         });
     }
     Ok(report)
+}
+
+fn register(db: &mut Connection, by: history::By, request: &Request) -> Result<Report> {
+    let tx = db.transaction()?;
+    let (mut message, data) = match &request.action {
+        Action::RegisterProject { code, name } => {
+            let code = comsolq_shared::experiment::code(code)?;
+            crate::experiments::register(&tx, &code, name)?;
+            (format!("Registered {name} as {code}."), serde_json::json!({"name":name,"code":code}))
+        }
+        Action::MachineCode { id, code } => {
+            let id = resolve_machine(&tx, id)?;
+            let code = code.to_ascii_uppercase();
+            crate::experiments::set_machine(&tx, &id, &code)?;
+            (format!("Set the code for {id} to {code}."), serde_json::json!({"id":id,"code":code}))
+        }
+        _ => unreachable!(),
+    };
+    if request.context.dry_run {
+        message = format!("Preview. {message} Nothing has changed.");
+        tx.rollback()?;
+    } else {
+        history::record(&tx, by, "registered", &message, None)?;
+        tx.commit()?;
+    }
+    Ok(Report { message, data, code: 0, undo: None })
 }

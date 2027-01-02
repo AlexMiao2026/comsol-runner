@@ -27,7 +27,11 @@ pub(super) fn snapshot(spec: &Spec, end: &End) -> io::Result<()> {
         }
     }
     let mut runner = tempfile::NamedTempFile::new_in(&spec.work)?;
-    writeln!(runner, "{} attempt {} with {} cores.", spec.id, spec.number, spec.cores)?;
+    if let Some(label) = &spec.display_id {
+        writeln!(runner, "[{label}] [{}] [Attempt {}] Started with {} cores.", spec.id, spec.number, spec.cores)?;
+    } else {
+        writeln!(runner, "{} attempt {} with {} cores.", spec.id, spec.number, spec.cores)?;
+    }
     if let Some(code) = end.exit {
         writeln!(runner, "COMSOL exit code: {code}.")?;
     }

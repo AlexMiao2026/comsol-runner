@@ -28,6 +28,11 @@ The four steps below assume a single computer or permission for all eligible com
 4. Run `comsolq fetch J146 --to results/tip` to copy completed results into the project.
    Check failures with `comsolq show J146 --log`.
 
+For a sweep or a comparison across computers, [register a project code](commands.md#project)
+and submit with a round. For example, `FN8.2.1` groups the first parameter set of task 2 in
+round 8. Keep the returned J numbers for `wait`, `fetch` and any changes. Several runs can
+share the same experiment, even on the same computer.
+
 ## Working from a helper
 
 Run the same four commands from the helper project. The helper sends the script or model,

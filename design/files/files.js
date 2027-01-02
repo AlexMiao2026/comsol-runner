@@ -19,6 +19,7 @@
   }
 
   const columns = { name:"Name", type:"Type", project:"Project", job:"Job", category:"Category", mb:"Size", createdAt:"Created", modifiedAt:"Modified" };
+  const jobLabel = id => panel.jobOf(id)?.experiment?.displayId || id;
   const sortButtons = {};
   const words = new Intl.Collator("en", { numeric:true, sensitivity:"base" });
   const date = new Intl.DateTimeFormat("sv-SE",{ year:"numeric",month:"2-digit",day:"2-digit" });
@@ -32,7 +33,8 @@
     return node;
   }
   function compare(a,b) {
-    const x = a[order], y = b[order];
+    const value = item => order === "job" ? jobLabel(item.job) : item[order];
+    const x = value(a), y = value(b);
     if (x == null || y == null) return Number(x == null) - Number(y == null);
     const diff = typeof x === "number" ? x - y : words.compare(x,y);
     return (descending ? -diff : diff) || words.compare(a.path, b.path);
@@ -138,7 +140,8 @@
     const badge = el("span", { class:"file-category" }, category && el("i",{class:"key"}), categories[category] || "—");
     const projectLink = button(folder.project, "file-owner", () => panel.show("projects",{project:folder.project}));
     projectLink.title = "View " + folder.project + " in Projects";
-    const job = el("span", {class:"file-job",title:folder.id + " · " + folder.name}, item.job);
+    const number = jobLabel(item.job);
+    const job = el("span", {class:"file-job",title:[number, number !== item.job && item.job, folder.name].filter(Boolean).join(" · ")}, number);
     const classes = ["file-node", root ? "root" : "kind-" + category, tick.checked && "checked", open && "open", leaf && "file-leaf"];
     return el("div", {class:classes.filter(Boolean).join(" "), "data-id":path}, tick, label,
       el("span", {class:"file-type", title:type}, type), projectLink, job, badge,
@@ -187,7 +190,8 @@
     if (project && !projects.includes(project)) project = "";
     redraw($("file-project"), projects, () => [new Option("All projects", ""), ...projects.map(p => new Option(p,p))]);
     $("file-project").value = project;
-    const token = JSON.stringify([folders,project,query,tree]);
+    const numbers = panel.state.jobs.filter(job => job.experiment).map(job => [job.id, panel.displayId(job)]);
+    const token = JSON.stringify([folders,project,query,tree,numbers]);
     if (source === token) return;
     const request = ++generation;
     const entries = await Promise.all(folders.filter(f => !project || f.project === project).map(async folder => {
@@ -197,7 +201,8 @@
         const subname = f.name.split("/")[0];
         const job = f.name.includes("/") && subname.startsWith(folder.id + ".") ? subname : folder.id;
         return {...f, folder, path, leaf:true, name, project:folder.project, job, type:fileType(name)};
-      }).filter(f=>[f.path,f.type,folder.name,folder.project,folder.agent,categories[f.category]].join(" ").toLowerCase().includes(query));
+      }).filter(f=>[f.path,f.type,folder.name,folder.project,folder.agent,categories[f.category]].join(" ").toLowerCase().includes(query)
+        || panel.matchesExperiment(panel.jobOf(f.job)?.experiment, query));
       return {folder,files};
     }));
     if (request !== generation) return;

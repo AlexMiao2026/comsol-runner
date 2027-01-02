@@ -1,4 +1,6 @@
+use crate::experiment::Experiment;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,13 +23,26 @@ pub enum Request {
 pub struct Search {
     pub id: String,
     pub words: Vec<String>,
+    /// Words matched by individual batch members, never by their shared originals.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    members: BTreeMap<String, Vec<String>>,
 }
 
 impl Search {
     pub fn new(folder: &Folder, words: &[String]) -> Self {
         let text = format!("{} {} {} {}", folder.id, folder.name, folder.project, folder.agent).to_lowercase();
-        let words = words.iter().filter(|word| !text.contains(word.as_str())).cloned().collect();
-        Self { id: folder.id.clone(), words }
+        let mut search = Self { id: folder.id.clone(), words: Vec::new(), members: BTreeMap::new() };
+        for word in words.iter().filter(|word| !text.contains(word.as_str())) {
+            let matched = folder.experiments.iter().filter(|(_, e)| e.matches(word)).collect::<Vec<_>>();
+            if !matched.is_empty() && matched.len() == folder.runs as usize {
+                continue;
+            }
+            search.words.push(word.clone());
+            for (job, _) in matched {
+                search.members.entry(job.clone()).or_default().push(word.clone());
+            }
+        }
+        search
     }
 
     pub fn accepts(&self, file: &Inside) -> bool {
@@ -35,7 +50,8 @@ impl Search {
             return true;
         }
         let path = format!("{}/{}/{}", self.id, file.category.id(), file.name).to_lowercase();
-        self.words.iter().all(|word| path.contains(word))
+        let matched = file.name.split_once('/').and_then(|(run, _)| self.members.get(run));
+        self.words.iter().all(|word| path.contains(word) || matched.is_some_and(|words| words.contains(word)))
     }
 }
 
@@ -72,6 +88,9 @@ impl Kind {
 pub struct Folder {
     /// The number of the job or batch.
     pub id: String,
+    /// Keyed by the immutable job number, including the member suffix for batches.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub experiments: BTreeMap<String, Experiment>,
     pub name: String,
     pub project: String,
     pub agent: String,
@@ -87,6 +106,15 @@ pub struct Folder {
     /// A partial fetch changes the listing even while other results remain uncollected.
     #[serde(rename = "unfetchedCount")]
     pub unfetched_count: u32,
+}
+
+impl Folder {
+    pub fn experiment_for(&self, file: &Inside) -> Option<&Experiment> {
+        if let Some(experiment) = self.experiments.get(&self.id) {
+            return Some(experiment);
+        }
+        self.experiments.get(file.name.split_once('/')?.0)
+    }
 }
 
 /// MB of each kind.
@@ -143,7 +171,7 @@ pub struct Inside {
 pub fn file_folder(label: &str) -> Result<&str, String> {
     let mut parts = label.splitn(3, '/');
     if let (Some(folder), Some(kind), Some(name)) = (parts.next(), parts.next(), parts.next())
-        && crate::queue::valid_id(folder)
+        && crate::work::valid_job_id(folder)
         && !folder.contains('.')
         && Kind::ALL.iter().any(|k| k.id() == kind)
         && valid_path(name)

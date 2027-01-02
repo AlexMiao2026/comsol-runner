@@ -62,7 +62,9 @@ fn write(frame: &Frame, out: &mut impl Write, json: bool) -> io::Result<()> {
             } else {
                 format!("{:?}", job.state).to_lowercase()
             };
-            writeln!(out, "{}  {}  {}  {status}  {}%  {}", job.id, job.project, job.name, job.percent, job.stage)?;
+            let display = job.experiment.as_ref().map_or(job.id.as_ref(), |e| e.display_id.as_str());
+            let id = crate::experiments::label(display, &job.id);
+            writeln!(out, "{id}  {}  {}  {status}  {}%  {}", job.project, job.name, job.percent, job.stage)?;
         }
         for id in &frame.removed {
             writeln!(out, "{id} left the live list.")?;

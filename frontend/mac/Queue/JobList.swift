@@ -10,11 +10,11 @@ struct JobColumns: Equatable {
 
     init(width: CGFloat) {
         compact = width < 1150
-        gap = compact ? 3 : 6
+        gap = compact ? 2 : 6
         let cells: [Columns.Width] = [
-            .fixed(22), .fixed(16), .fixed(compact ? 54 : 60),
-            .share(1.8, least: 80), .share(1, least: 60),
-            .fixed(compact ? 88 : 98), .fixed(compact ? 51 : 59), .fixed(compact ? 55 : 72),
+            .fixed(22), .fixed(16), .fixed(compact ? 96 : 105),
+            .share(1.8, least: 72), .share(1, least: 56),
+            .fixed(compact ? 80 : 98), .fixed(compact ? 51 : 59), .fixed(compact ? 55 : 72),
             .fixed(compact ? 43 : 49), .fixed(compact ? 84 : 92), .fixed(compact ? 111 : 130),
             .fixed(compact ? 55 : 66), .fixed(compact ? 55 : 66), .fixed(compact ? 48 : 55), .fixed(action),
         ]
@@ -226,7 +226,7 @@ struct JobRow: View {
                 .lineLimit(1)
                 .foregroundStyle(hue.on(.white, 0.55))
                 .frame(width: columns.widths[2], alignment: .leading)
-                .help(row.displayId)
+                .help(row.about)
                 .contentShape(.rect).onTapGesture { open() }
             Button(action: open) {
                 name.frame(width: columns.widths[3], alignment: .leading).contentShape(.rect)

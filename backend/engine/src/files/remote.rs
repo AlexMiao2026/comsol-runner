@@ -115,9 +115,7 @@ impl Receiving {
                     copy.compare(&file.sha256)?;
                     copies.push(copy);
                 }
-                if let Some(table) = self.dest.table(&runs, self.dry, &mut seen)? {
-                    copies.push(table);
-                }
+                copies.extend(self.dest.metadata(&runs, self.dry, &mut seen)?);
                 if !self.dry {
                     let mut changes = paths::Restored::default();
                     fetch::install(&copies, &mut changes)?;

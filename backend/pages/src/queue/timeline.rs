@@ -213,9 +213,9 @@ pub(super) fn local_id(key: &str) -> Option<&str> {
 fn card(run: &RunRecord) -> RunCard {
     let look = Look::from_state(run.state);
     let title = if run.source.is_empty() {
-        format!("{} · {}", run.id, run.name)
+        format!("{} · {}", run.display_id(), run.name)
     } else {
-        format!("{} · {} · {}", run.id, run.source, run.name)
+        format!("{} · {} · {}", run.display_id(), run.source, run.name)
     };
     let end = words::stamp(run.end_ms as f64 / 1000.0);
     let (time, when) = match run.start_ms {

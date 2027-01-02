@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug)]
 pub struct Spec {
     pub id: String,
+    /// The queue's frozen experiment label for this attempt. Never part of a path or process name.
+    pub display_id: Option<String>,
     pub folder: PathBuf,
     pub work: PathBuf,
     pub group: String,

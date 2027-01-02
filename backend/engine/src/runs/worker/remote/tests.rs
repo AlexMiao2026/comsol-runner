@@ -47,6 +47,7 @@ fn portable_names_cannot_escape_or_switch_jobs() -> Result {
         key: token(&spec.group)?.into(),
         replay: false,
         id: spec.id.clone(),
+        display_id: None,
         number: 1,
         class: spec.class.clone(),
         script: spec.script.clone(),
@@ -63,6 +64,14 @@ fn portable_names_cannot_escape_or_switch_jobs() -> Result {
     let local = |order: &Order| order.local(tmp.path(), Path::new("approved"));
     assert_eq!(local(&order)?.comsol, Path::new("approved"));
     assert_eq!(token(&local(&order)?.group)?, token(&spec.group)?);
+    assert!(json!(order).get("display_id").is_none());
+    order.display_id = Some("FN8.1.1-M".into());
+    let restored = serde_json::from_value::<Order>(json!(order))?;
+    assert_eq!(local(&restored)?.display_id.as_deref(), Some("FN8.1.1-M"));
+    assert_eq!(local(&restored)?.id, spec.id);
+    order.display_id = Some("invalid\nlabel".into());
+    assert!(local(&order).is_err());
+    order.display_id = None;
     let mut value = json!(order);
     value["folder"] = json!("../elsewhere");
     assert!(serde_json::from_value::<Order>(value).is_err());
@@ -133,6 +142,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     let helper = tmp.path().join("helper");
     let mut spec = job(tmp.path(), true, "")?;
     spec.keep_model = true;
+    spec.display_id = Some("FN8.1.1-M".into());
     spec.number = 2;
     spec.work = spec.category("other").join("attempt-2");
     spec.validate()?;
@@ -200,6 +210,9 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     assert!(spec.category("model").join("Tip-result_store.mph").is_file());
     assert!(spec.category("logs").join("usage.csv").is_file());
     assert_eq!(fs::read_to_string(spec.category("logs").join("runner-1.log"))?, "Earlier attempt");
+    assert!(
+        fs::read_to_string(spec.category("logs").join("runner.log"))?.starts_with("[FN8.1.1-M] [J2.3] [Attempt 2]")
+    );
     assert!(ack(&next, &spec.group, last.sequence - 1).is_err());
     assert!(copy.is_file());
     // The queue published its files but restarted before committing the end.

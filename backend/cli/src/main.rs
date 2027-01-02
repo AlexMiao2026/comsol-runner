@@ -1,6 +1,7 @@
 //! The CLI shares page text with both desktop apps.
 
 mod bridge;
+mod experiments;
 mod files;
 mod projects;
 mod queue;
@@ -16,8 +17,11 @@ use std::process::ExitCode;
 const HELP: &str = "\
 comsolq submit FILE ... [name=value ...] [--project NAME] [--name TITLE]
                    [--each name=a,b] [--runs CSV] [--tell end|first|each]
+                   [--experiment ID | --round N | --new-round] [--project-code CODE]
+                   [--task N] [--set N] [--task-key KEY] [--set-key KEY] [--machines win,mac]
 comsolq measure FILE [name=value ...]   or   measure --unknowns N --kind sweep|load|eigen
 comsolq [list] [--mine|--project NAME] [--state STATE] [--search TEXT] [--ended --last 1d]
+               [--experiment ID | --project-code CODE [--round N [--task N [--set N]]]]
 comsolq progress [--project NAME|--all-projects|--batch JOB] [--eta] [--json]
 comsolq watch [--project NAME] [--reconnect] [--after CURSOR] [--json]
 comsolq timeline [--json]               or   timeline import FILE --source LABEL
@@ -25,7 +29,7 @@ comsolq timeline --slots --json [--span MINUTES] [--compress-idle]
                                [--lane-height ID=PIXELS ...]
                                [--focus FRACTION] [--zoom STEPS [--at FRACTION]]
                                [--earlier|--later]    +1 halves the duration, -1 doubles it
-comsolq show JOB ... [--log --lines 40|--follow]
+comsolq show JOB|EXPERIMENT ... [--log --lines 40|--follow]
 comsolq wait [JOB ...] [--for 25m]      or   wait --wake
 comsolq inbox [--all]
 comsolq set|again JOB ... [--priority cutoff|high|medium|low] [--cores N] [--memory GB] [--machine NAME]
@@ -36,11 +40,15 @@ comsolq move JOB ... --first|--last|--before JOB|--after JOB [--machine NAME]
 comsolq pause|resume [JOB ...]          without jobs this controls the whole queue
 comsolq stop JOB ...|--mine [--waiting-only] [--kill] [--note TEXT]
 comsolq projects [NAME] [--json]
+comsolq project list [--json]
+comsolq project register [--code CODE] [--name NAME]
+comsolq project link JOB --experiment ID
 comsolq files [JOB] [--mine|--project NAME] [--older 30d] [--search TEXT] [--sort KIND]
 comsolq fetch JOB ... [KIND ...] --to DIR [--replace]
 comsolq clean JOB ...|--older 30d KIND ... [--unfetched] [--preview TOKEN]
 comsolq clean --file PATH [--file PATH ...] [--unfetched] (--dry-run | --preview TOKEN)
 comsolq machine [NAME]                  the computers and their limits
+comsolq machine NAME --code CODE
 comsolq machine NAME [--cores N] [--memory GB] [--gpu on|off] [--keep-free GB] [--pause|--resume]
 comsolq machine NAME --reconnect|--stop-helper    owner on the queue computer only
 comsolq machine add NAME --ssh ADDRESS  or   machine check|remove NAME
@@ -87,7 +95,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("progress") => queue::progress(&runner, args),
         Some("watch") => return queue::watch(&runner, args),
         Some("timeline") => queue::timeline(&runner, args),
-        Some("submit") => runner.work(queue::submit(args)?),
+        Some("submit") => queue::submit(&runner, args),
         Some("measure") => runner.work(queue::measure(args)?),
         Some("show") => queue::show(&runner, args),
         Some("set") => runner.work(queue::change(args, false)?),
@@ -99,6 +107,7 @@ fn run(typed: &[String], mut args: Args, json: bool) -> Result<u8, Failure> {
         Some("pause") => queue::pause(&runner, args, true),
         Some("resume") => queue::pause(&runner, args, false),
         Some("projects") => projects::projects(&runner, args).map(Output::success),
+        Some("project") => experiments::project_command(&runner, args),
         Some("files") => files::files(&runner, args).map(Output::success),
         Some("fetch") => runner.work(files::fetch(args)?),
         Some("clean") => runner.work(files::clean(args)?),

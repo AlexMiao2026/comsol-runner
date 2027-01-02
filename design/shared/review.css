@@ -62,7 +62,7 @@
   .project-choice[aria-pressed=true], .run-link:hover:enabled, .settings-nav button[aria-pressed=true] {
     border-color: var(--line); background: var(--hover);
   }
-  .job-tile { color: var(--hue); background: color-mix(in srgb, var(--hue) 10%, white); }
+  .job-tile, .job-number { color: var(--hue); background: color-mix(in srgb, var(--hue) 10%, white); }
   .metrics div, .job-heading h2 .running, .param, .tile, .project-metrics div, .job-modes,
   #project-columns, #file-modes, .file-head, .file-node.open, .file-node:hover,
   .settings-nav .icon:first-child, .card header .icon, .card header .state { background: var(--raised); }

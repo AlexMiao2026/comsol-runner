@@ -72,7 +72,7 @@
       ["Peak RAM", Number.isFinite(job.peakRam) ? panel.gb(job.peakRam) : "—"],
       ["Live RAM", job.inUse && panel.gb(job.inUse.memory)],
       ["Progress", progress],
-      ["Run", selected?.id],
+      ["Run", job.experiment ? panel.jobHint(job) : selected?.id],
       ["Parameters", params],
       ["Note", job.error || job.warning || job.why],
     ].filter(([, value]) => value);
@@ -131,8 +131,8 @@
         if (waiting.length) grip.setAttribute("aria-label", `Move ${id}, place ${entry.place}, or set priority`);
         setText(project, entry.project);
         project.title = entry.project;
-        number.title = entry.label || id;
-        setText(number, entry.originalId || id);
+        number.title = panel.jobHint(entry);
+        setText(number, panel.displayId(entry));
         setText(title, entry.name);
         const files = [...new Set(jobs.map((j) => j.file).filter(Boolean))];
         opener.title = [entry.name, ...files, entry.project, entry.agent].filter(Boolean).join(" · ");

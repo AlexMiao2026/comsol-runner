@@ -53,6 +53,7 @@ fn runs(total: u64, offset: usize) -> queue::Timeline {
         .map(|n| {
             let end_ms = 1_700_000_000_000 + n as i64 * 1000;
             RunRecord {
+                experiment: None,
                 source: String::new(),
                 id: format!("J{n}"),
                 name: "Fan cover".into(),

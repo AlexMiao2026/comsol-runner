@@ -19,6 +19,7 @@ the job folders. The other computers have no database.
      +------< message                            what the agent was told, and whether it read it
 
  machine                                         this computer and the ones reached by SSH
+ project_registry --< experiment --< job         a project code, numbered inputs and their runs
  memory_sample                                   physical RAM use, capacity and pressure by computer
  setting                                         who paused the queue, recording preferences
  submission_source                               project path for ownership checks
@@ -35,7 +36,7 @@ the job folders. The other computers have no database.
 | How long will this one take? | earlier `attempt` rows of the same `setup`, then those of the same batch |
 | How much memory will it need? | what the solver asked for and the peaks in `attempt`: of the same `setup`, then of the same script, then of jobs with a similar number of `unknowns` and the same kind |
 | Does the agent know that its work is done? | `message`: written, handed over, read; `submission.session` says where to |
-| Was this exact work done before? | `job.fingerprint` |
+| Was this exact work done before? | For a numbered job, `experiment.input_signature` checks the inputs and `job.dedup_scope` groups runs by experiment and target. Other jobs use `job.fingerprint`. |
 | What takes space, and what may be deleted? | `file`: folder, category, size, fetched or not |
 | What happened to this job? | `event_job`, then `event` |
 
@@ -84,7 +85,7 @@ The file is `~/.comsol-runner/runner.db`. Once a day the engine writes a copy to
 `~/.comsol-runner/backup/` and keeps the last seven. It must not lie in a synchronised folder
 such as OneDrive, which could copy it half written.
 
-The engine saves a copy of a version 1 through 6 database in `backup/` before applying the remaining
+The engine saves a copy of a version 1 through 8 database in `backup/` before applying the remaining
 parts of `schema.sql` in one transaction. A job without checked inputs has no `job_input` row
 and cannot start. Version 3 records the RAM part of a Windows reservation separately from the
 total request. A refused allocation gives only a lower bound. A waiting job can fail without
@@ -110,6 +111,20 @@ job status and progress even while no client is connected. The last 4,096 public
 one sequence across all projects. A random cursor identifies each position across restarts
 and backup restores. Insertion and expiry commit together. Machine samples and predictions
 alone leave the log unchanged.
+
+Version 9 adds [experiment numbers](../../../docs/agents/commands.md#project). A project code
+identifies one project across local paths. Within it, the round, task and parameter set together
+identify one experiment. The queue assigns numbers, checks the input signature and saves the
+jobs in one transaction. A preview rolls it back. Old jobs keep `experiment_id` empty. The
+migration keeps their J numbers, relationships, files and original duplicate checks.
+An explicit [link](../../../docs/agents/commands.md#project) sets `experiment_link` on a
+finished job. It joins that experiment for reporting and keeps its old duplicate scope.
+
+The generated `job.dedup_scope` tracks the requested computer, even after an edit or undo.
+One numbered experiment can run on several computers. Auto has its own scope while waiting.
+For a solve the queue records the assigned computer's code in `attempt.machine_code`.
+Changing `machine.code` later leaves saved attempts unchanged. A display label may occur on
+several runs. File ownership, result transfers and recovery still use job and attempt IDs.
 
 ## Tried out on 2026-12-22
 

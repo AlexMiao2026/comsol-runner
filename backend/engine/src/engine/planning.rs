@@ -62,15 +62,17 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     inputs.probes = db.query_row("SELECT count(*) FROM live_mesh", [], |r| r.get(0))?;
     let mut requests = db.prepare_cached(
         "WITH live AS (SELECT DISTINCT submission_id,script FROM job WHERE ended_at IS NULL)
-         SELECT j.submission_id,j.script,a.gpu,max(coalesce(a.request_ram_mb,a.request_mb))
+         SELECT j.submission_id,j.script,a.gpu,max(coalesce(a.request_ram_mb,a.request_mb)),
+                CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END AS target
          FROM live l JOIN job j ON j.submission_id=l.submission_id AND j.script=l.script
          JOIN attempt a ON a.job_id=j.id WHERE a.purpose='solve' AND a.request_mb IS NOT NULL
-         GROUP BY j.submission_id,j.script,a.gpu",
+         GROUP BY j.submission_id,j.script,a.gpu,target",
     )?;
     let mut batch = HashMap::new();
     let mut ask = requests.query([])?;
     while let Some(r) = ask.next()? {
-        batch.insert((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?), r.get::<_, f64>(3)?);
+        let group = (r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(4)?);
+        batch.insert(group, r.get::<_, f64>(3)?);
     }
     // A shared estimate is never written back as another model's observed mesh.
     let mut sizes = HashMap::new();
@@ -89,12 +91,13 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
     let mut candidates = Vec::new();
     let mut jobs = db.prepare_cached(
         "SELECT j.id, j.kind, coalesce(j.unknowns,m.unknowns), i.min_memory_mb,
-                j.state='waiting' AND j.fingerprint IN (
-                    SELECT fingerprint FROM job WHERE ended_at IS NULL AND state IN ('running','stopping')
+                j.state='waiting' AND EXISTS (
+                    SELECT 1 FROM job old WHERE old.state IN ('running','stopping')
+                    AND (old.id=j.again_of OR (old.fingerprint=j.fingerprint AND old.dedup_scope=j.dedup_scope))
                 ),j.submission_id,j.script,j.fingerprint IN (SELECT fingerprint FROM live_mesh),
                 s.submitted_at,j.run,EXISTS (
                     SELECT 1 FROM attempt a WHERE a.job_id=j.id AND a.ended_at IS NULL AND a.stage IN ('collect','check')
-                ),j.setup
+                ),j.setup,CASE WHEN j.experiment_id IS NOT NULL THEN j.asked_machine END
          FROM job j JOIN submission s ON j.submission_id=s.id JOIN job_input i ON i.job_id = j.id LEFT JOIN mesh m ON j.fingerprint=m.fingerprint
          WHERE j.ended_at IS NULL AND (j.latest = 1 OR j.state IN ('running', 'stopping'))",
     )?;
@@ -125,7 +128,7 @@ pub(super) fn inputs(db: &Connection) -> Result<Inputs> {
             ..Demand::default()
         };
         for (gpu, estimate) in [(false, &mut demand.cpu), (true, &mut demand.gpu)] {
-            if let Some(mb) = batch.get(&(row.get(5)?, row.get(6)?, gpu)) {
+            if let Some(mb) = batch.get(&(row.get(5)?, row.get(6)?, gpu, row.get(12)?)) {
                 solver(estimate, *mb);
             }
         }
@@ -208,7 +211,7 @@ fn retries(db: &Connection, id: &str, demand: &mut Demand) -> Result<()> {
                 max(a.peak_memory_mb) FILTER (WHERE a.job_id=?1 AND a.requeued_why='no room'),
                 max(a.request_mb - a.request_ram_mb)
          FROM job j JOIN attempt a ON a.job_id=j.id
-         WHERE j.fingerprint=(SELECT fingerprint FROM job WHERE id=?1)
+         WHERE (j.fingerprint,j.dedup_scope)=(SELECT fingerprint,dedup_scope FROM job WHERE id=?1)
            AND a.purpose = 'solve' GROUP BY a.gpu",
     )?;
     let mut rows = query.query([id])?;
@@ -263,14 +266,20 @@ pub(super) fn oversized(db: &mut Connection, state: &State, inputs: &Inputs) -> 
         }
         // A booking for a retry may have grown or an owner may have lowered a limit.
         // Neither case is proof that this model is too large.
-        let sample = db.query_row(
-            "SELECT a.request_mb,coalesce(a.request_ram_mb,a.request_mb) AS observed
+        let sample = db
+            .query_row(
+                "SELECT a.request_mb,coalesce(a.request_ram_mb,a.request_mb) AS observed
              FROM job j JOIN attempt a ON a.job_id=j.id JOIN job target ON target.id=?1
-             WHERE (j.fingerprint=target.fingerprint OR (j.submission_id=target.submission_id AND j.script=target.script))
+             WHERE ((j.fingerprint=target.fingerprint AND j.dedup_scope=target.dedup_scope)
+                 OR (j.submission_id=target.submission_id AND j.script=target.script
+                     AND (j.experiment_id IS NULL OR j.asked_machine IS target.asked_machine)))
              AND a.purpose='solve' AND a.request_mb IS NOT NULL
              AND coalesce(a.request_ram_mb,a.request_mb)>?2 AND (target.asked_gpu IS NULL OR target.asked_gpu=a.gpu)
              ORDER BY observed DESC,a.id DESC LIMIT 1",
-            params![job.id, i64::from(limit) * 1024], |r| Ok((r.get::<_, i64>(0)?,r.get::<_, i64>(1)?))).optional()?;
+                params![job.id, i64::from(limit) * 1024],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?;
         let Some((requested, observed)) = sample else { continue };
         let tx = db.transaction()?;
         let failure = MemoryError::TooLarge {

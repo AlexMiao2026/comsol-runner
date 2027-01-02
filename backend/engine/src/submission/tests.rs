@@ -1,6 +1,7 @@
 use super::*;
 use crate::shared::example;
 use comsolq_engine::runs::command::{replay_home, required_replay_home};
+use comsolq_shared::experiment::ExperimentSpec;
 use comsolq_shared::work::{Changes, Choice, Context, Submit, Tell};
 use serde_json::json;
 use std::{fs, path::Path};
@@ -9,6 +10,7 @@ const SAMPLE: &str = include_str!("../../../../docs/agents/TipSweep.java");
 
 fn submit(file: &Path) -> Submit {
     Submit {
+        experiment: None,
         files: vec![file.display().to_string()],
         params: vec![("length".into(), "20[mm]".into())],
         each: vec![],
@@ -41,6 +43,28 @@ fn project_name_keeps_the_folder_and_its_original_identity_by_default() -> Resul
 }
 
 #[test]
+fn registered_name_keeps_each_root_and_paired_targets_must_be_distinct() -> Result<()> {
+    let db = example::database();
+    crate::experiments::register(&db, "FN", "fan-noise")?;
+    let mut spec = ExperimentSpec::parse("fn8.1.1")?;
+    let mut s = submit(Path::new("TipSweep.java"));
+    s.experiment = Some(Box::new(spec.clone()));
+    for root in [r"D:\data\local-copy", "helper:lab:/data/remote-copy/"] {
+        let context = Context { project: root.into(), ..Context::owner() };
+        let request = work::Request { context, action: Action::Submit(s.clone()) };
+        let source = resolve_from(&db, &request, Intake::default())?;
+        assert_eq!(source.project.display_name(), "fan-noise");
+        assert_eq!(source.project.root, root);
+    }
+    spec.machines = vec!["win".into(), "Windows".into()];
+    s.experiment = Some(Box::new(spec));
+    let request = work::Request { context: Context::owner(), action: Action::Submit(s) };
+    let error = resolve_from(&db, &request, Intake::default()).err().expect("duplicate computer");
+    assert!(error.to_string().contains("Two names refer to win"));
+    Ok(())
+}
+
+#[test]
 fn order_csv_and_duplicates() -> Result<()> {
     let root = tempfile::tempdir()?;
     let csv = root.path().join("plan.csv");
@@ -59,6 +83,40 @@ fn order_csv_and_duplicates() -> Result<()> {
     assert!(batch::expand(&s).is_err());
     fs::write(&csv, "gap,hmax\n1\n")?;
     assert!(batch::expand(&s).is_err());
+    Ok(())
+}
+
+#[test]
+fn numbered_sweeps_keep_keys_out_of_model_params() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let csv = root.path().join("plan.csv");
+    fs::write(&csv, "task_key,set_key,width\nclip,fine,2\nclip,coarse,4\n")?;
+    let mut s = submit(Path::new("TipSweep.java"));
+    s.runs = Some(csv.display().to_string());
+    s.experiment = Some(Box::new(ExperimentSpec {
+        code: "SC".into(),
+        machines: vec!["win".into(), "mac".into()],
+        ..Default::default()
+    }));
+    let rows = batch::expand(&s)?;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].target.as_deref(), Some("win"));
+    assert_eq!(rows[1].target.as_deref(), Some("mac"));
+    assert_eq!(rows[0].experiment, rows[1].experiment);
+    assert_eq!(rows[0].params, [("length".into(), "20[mm]".into()), ("width".into(), "2".into())]);
+    let spec = rows[2].experiment.as_ref().unwrap();
+    assert_eq!(spec.task_key.as_deref(), Some("clip"));
+    assert_eq!(spec.parameter_key.as_deref(), Some("coarse"));
+    fs::write(&csv, "task_key,width\nclip,2\nclip,4\n")?;
+    let first = batch::expand(&s)?;
+    fs::write(&csv, "width,task_key\n4,clip\n2,clip\n")?;
+    let second = batch::expand(&s)?;
+    assert_eq!(first[0].experiment, second[2].experiment);
+    assert_ne!(first[0].experiment, second[0].experiment);
+    s.change.machine = Some(Choice::Auto);
+    assert!(batch::expand(&s).is_err());
+    s.experiment = None;
+    assert_eq!(batch::expand(&s)?[0].params[2].0, "task_key");
     Ok(())
 }
 

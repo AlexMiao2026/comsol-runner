@@ -416,3 +416,94 @@ CREATE TABLE watch_event (
 ) STRICT;
 
 PRAGMA user_version = 8;
+
+-- Upgrade from version 8
+-- A project can use the same code on different computers, independent of local paths.
+CREATE TABLE project_registry (
+  id   INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE CHECK (code <> '' AND code NOT GLOB '*[^A-Z]*'),
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')
+) STRICT;
+
+-- Allocation stays here even if files or all runs of an experiment are removed.
+CREATE TABLE experiment (
+  id               INTEGER PRIMARY KEY,
+  project_id       INTEGER NOT NULL REFERENCES project_registry,
+  round            INTEGER NOT NULL CHECK (round BETWEEN 1 AND 4294967295),
+  task             INTEGER NOT NULL CHECK (task BETWEEN 1 AND 4294967295),
+  parameter_set    INTEGER NOT NULL CHECK (parameter_set BETWEEN 1 AND 4294967295),
+  task_key         TEXT CHECK (trim(task_key) <> ''),
+  parameter_key    TEXT CHECK (trim(parameter_key) <> ''),
+  input_signature  TEXT NOT NULL CHECK (input_signature <> ''), -- independent of machine and project path
+  UNIQUE (project_id, round, task, parameter_set),
+  UNIQUE (project_id, round, task, parameter_key)
+) STRICT;
+CREATE INDEX experiment_task_key ON experiment(project_id, round, task_key);
+CREATE TRIGGER experiment_task_identity BEFORE INSERT ON experiment
+WHEN EXISTS (SELECT 1 FROM experiment WHERE project_id=NEW.project_id AND round=NEW.round
+                 AND task=NEW.task AND task_key IS NOT NEW.task_key)
+  OR EXISTS (SELECT 1 FROM experiment WHERE project_id=NEW.project_id AND round=NEW.round
+                 AND task_key=NEW.task_key AND task<>NEW.task)
+BEGIN
+  SELECT RAISE(ABORT, 'This task already has another number or key.');
+END;
+
+ALTER TABLE job ADD COLUMN experiment_id INTEGER REFERENCES experiment;
+ALTER TABLE job ADD COLUMN experiment_link INTEGER NOT NULL DEFAULT 0
+  CHECK (experiment_link IN (0,1) AND (experiment_link=0 OR experiment_id IS NOT NULL));
+-- Edits and undo also change the reservation. Auto is a distinct request until scheduling.
+ALTER TABLE job ADD COLUMN dedup_scope TEXT GENERATED ALWAYS AS (
+  CASE WHEN experiment_id IS NULL OR experiment_link=1 THEN ''
+       ELSE experiment_id || ':' || coalesce(asked_machine,'') END
+) VIRTUAL;
+CREATE INDEX job_experiment ON job(experiment_id) WHERE experiment_id IS NOT NULL;
+DROP INDEX job_same_work;
+CREATE UNIQUE INDEX job_same_work ON job(fingerprint)
+  WHERE dedup_scope='' AND latest=1 AND state NOT IN ('failed','stopped');
+CREATE UNIQUE INDEX job_numbered_scope ON job(dedup_scope)
+  WHERE dedup_scope<>'' AND latest=1 AND state NOT IN ('failed','stopped');
+
+ALTER TABLE machine ADD COLUMN code TEXT
+  CHECK (code GLOB '[A-Z]*' AND code NOT GLOB '*[^A-Z0-9]*');
+CREATE UNIQUE INDEX machine_code ON machine(code);
+ALTER TABLE attempt ADD COLUMN machine_code TEXT;
+CREATE INDEX attempt_code ON attempt(machine_code,machine_id) WHERE machine_code IS NOT NULL;
+CREATE VIEW machine_prefix AS
+  SELECT id, CASE WHEN system LIKE 'Windows%' THEN 'W' WHEN system LIKE 'mac%' THEN 'M'
+                  WHEN system LIKE 'Linux%' THEN 'L' ELSE 'D' END AS prefix FROM machine;
+-- Give the first existing computer of each system the short code. Retired computers sort last.
+WITH numbered AS MATERIALIZED (
+  SELECT id, prefix, row_number() OVER (PARTITION BY prefix ORDER BY removed_at IS NOT NULL,
+      address IS NOT NULL, id) AS n FROM machine JOIN machine_prefix USING(id)
+)
+UPDATE machine SET code=(SELECT prefix || CASE WHEN n=1 THEN '' ELSE n END FROM numbered WHERE id=machine.id);
+
+CREATE TRIGGER machine_assign_code AFTER INSERT ON machine WHEN NEW.code IS NULL
+BEGIN
+  UPDATE machine SET code=(
+    WITH RECURSIVE candidate(n,prefix,value) AS (
+      SELECT 1,prefix,prefix FROM machine_prefix WHERE id=NEW.id
+      UNION ALL SELECT n+1,prefix,prefix || (n+1) FROM candidate
+      WHERE EXISTS (SELECT 1 FROM machine WHERE code=value)
+         OR EXISTS (SELECT 1 FROM attempt WHERE machine_code=value)
+    )
+    SELECT value FROM candidate ORDER BY n DESC LIMIT 1
+  ) WHERE id=NEW.id;
+END;
+
+-- Keep the actual computer's code even when the owner changes it later.
+CREATE TRIGGER attempt_assign_code AFTER INSERT ON attempt WHEN NEW.purpose='solve'
+BEGIN
+  UPDATE attempt SET machine_code=(SELECT code FROM machine WHERE id=NEW.machine_id) WHERE id=NEW.id;
+END;
+
+-- Waiting jobs can have ended attempts. An interrupted attempt belongs only to its own history row.
+CREATE VIEW current_experiment AS
+  SELECT j.id AS job_id,j.submission_id,p.code AS project_code,e.round,e.task,e.parameter_set,
+         e.task_key,e.parameter_key,a.machine_code
+  FROM job j JOIN experiment e ON e.id=j.experiment_id JOIN project_registry p ON p.id=e.project_id
+  LEFT JOIN attempt a ON a.job_id=j.id
+    AND a.number=(SELECT max(number) FROM attempt WHERE job_id=j.id AND purpose='solve')
+    AND (a.ended_at IS NULL OR (j.ended_at IS NOT NULL AND a.cutoff_id IS NULL));
+
+PRAGMA user_version = 9;

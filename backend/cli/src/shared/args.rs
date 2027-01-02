@@ -109,7 +109,7 @@ impl Args {
 }
 
 pub fn job(word: String) -> Result<String, Failure> {
-    if comsolq_shared::queue::valid_id(&word) {
+    if comsolq_shared::work::valid_job_id(&word) {
         return Ok(word);
     }
     Err(Failure::refused(format!("Expected a job like J141 or J142.4, got \"{word}\".")))

@@ -11,6 +11,12 @@ use comsolq_shared::settings::{Change, HelperState, Machine, Request};
 use comsolq_shared::work::{Action, Machine as Manage};
 
 pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
+    if let Some(code) = args.value("--code")? {
+        let name = args.word().ok_or_else(|| Failure::refused("Name the computer to change."))?;
+        args.done()?;
+        let id = named(&runner.state()?, &name)?.id.clone();
+        return runner.work(Action::MachineCode { id, code });
+    }
     let address = args.value("--ssh")?;
     let rename = args.value("--name")?;
     let comsol = args.value("--comsol")?;
@@ -99,7 +105,12 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
             return Err(Failure::refused(format!("Name the computer to change: {}.", names(&state))));
         }
         if runner.json {
-            return Ok(Output::success(fields(&state, &["now", "machines"])));
+            let names: &[&str] = if state.machine_codes.is_empty() {
+                &["now", "machines"]
+            } else {
+                &["now", "machines", "machineCodes"]
+            };
+            return Ok(Output::success(fields(&state, names)));
         }
         return Ok(Output::success(
             Memory::default().view(&state).cards.iter().map(text).collect::<Vec<_>>().join("\n\n"),
@@ -109,7 +120,11 @@ pub fn machine(runner: &Runner, mut args: Args) -> Result<Output, Failure> {
     if !changes {
         let card = Memory::default().view(&state).cards.into_iter().find(|card| card.id == machine.id);
         return Ok(Output::success(if runner.json {
-            serde_json::json!(machine).to_string()
+            let mut data = serde_json::json!(machine);
+            if let Some(code) = state.machine_codes.get(&machine.id) {
+                data["machineCode"] = code.clone().into();
+            }
+            data.to_string()
         } else {
             card.as_ref().map_or(String::new(), text)
         }));
@@ -156,6 +171,9 @@ fn most(option: &str, text: &str, all: Option<u32>) -> Result<u32, Failure> {
 fn text(card: &Card) -> String {
     let line = |name: &str, value: String| vec![String::new(), name.to_owned(), value];
     let mut rows: Vec<Vec<String>> = card.connection.iter().map(|fact| line(&fact.name, fact.value.clone())).collect();
+    if let Some(code) = &card.code {
+        rows.push(line("Code", code.clone()));
+    }
     rows.extend(
         card.gauges.iter().map(|g| line(&g.name, format!("{}, in use: {}, {}", g.text, g.ours_text, g.others_text))),
     );

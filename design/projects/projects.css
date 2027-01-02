@@ -102,3 +102,4 @@
   .project-metrics small { font-size:11px; }
   .project-metrics b { font-size:18px; }
 }
+.project-job-name .job-number { flex: none; max-width: min(110px, 75%); padding-inline: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

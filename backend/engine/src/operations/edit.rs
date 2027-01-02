@@ -61,26 +61,33 @@ impl Row {
     }
 
     fn save(&self, tx: &Transaction) -> Result<()> {
-        tx.prepare_cached(
-            "UPDATE job SET state=?, priority=?, place=?, asked_machine=?, asked_cores=?, asked_memory_mb=?,
+        let result = tx
+            .prepare_cached(
+                "UPDATE job SET state=?, priority=?, place=?, asked_machine=?, asked_cores=?, asked_memory_mb=?,
              asked_gpu=?, keep_model=?, paused_by=?, paused_why=?, question_at=?, ended_at=?, note=? WHERE id=?",
-        )?
-        .execute(params![
-            self.state,
-            self.priority,
-            self.place,
-            self.fixed.machine,
-            self.fixed.cores,
-            self.fixed.memory.map(|gb| i64::from(gb) * 1024),
-            self.fixed.gpu.map(|g| g == Gpu::On),
-            self.keep,
-            self.paused,
-            self.why,
-            self.question,
-            self.end,
-            self.note,
-            self.id
-        ])?;
+            )?
+            .execute(params![
+                self.state,
+                self.priority,
+                self.place,
+                self.fixed.machine,
+                self.fixed.cores,
+                self.fixed.memory.map(|gb| i64::from(gb) * 1024),
+                self.fixed.gpu.map(|g| g == Gpu::On),
+                self.keep,
+                self.paused,
+                self.why,
+                self.question,
+                self.end,
+                self.note,
+                self.id
+            ]);
+        if let Err(rusqlite::Error::SqliteFailure(error, _)) = &result
+            && error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+        {
+            return Err(format!("{} would repeat existing work on that computer. No jobs changed.", self.id).into());
+        }
+        result?;
         Ok(())
     }
 

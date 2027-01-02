@@ -20,7 +20,18 @@ use comsolq_shared::{Answer, words};
 use rusqlite::types::Value as Column;
 use rusqlite::{Connection, Row, Transaction, params};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+pub(crate) fn project_codes(db: &Connection) -> Result<BTreeMap<String, String>> {
+    let mut query = db.prepare_cached("SELECT code, name FROM project_registry")?;
+    Ok(query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn machine_codes(db: &Connection) -> Result<BTreeMap<String, String>> {
+    let mut query = db.prepare_cached("SELECT id, code FROM machine WHERE removed_at IS NULL")?;
+    Ok(query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
 
 pub const KIND: &str = "machine";
 /// What a change can set. The names stand in the history as well.
@@ -236,6 +247,17 @@ mod tests {
     use crate::shared::example;
 
     const OWNER: By = By { who: "owner", command: None };
+
+    #[test]
+    fn code_preferences_list_registered_projects_and_computers() -> Result<()> {
+        let db = example::database();
+        crate::experiments::register(&db, "FN", "fan-noise")?;
+        assert_eq!(project_codes(&db)?["FN"], "fan-noise");
+        crate::experiments::set_machine(&db, "win", "W2")?;
+        assert_eq!(machine_codes(&db)?["win"], "W2");
+        assert_eq!(machine_codes(&db)?.len(), 1);
+        Ok(())
+    }
 
     fn limits(db: &Connection) -> (u32, u32, bool, Option<String>) {
         db.query_row(

@@ -60,7 +60,7 @@ fn show_reports_the_live_reasons_for_each_placement() -> Result<()> {
         reason: HoldReason::Cores { required: 8, available: 4 },
         blocking_job: None,
     }];
-    let report = reports::show(&db, &context(), &["J2.3".into()], None, false, &state)?;
+    let report = reports::show(&db, &["J2.3".into()], None, false, &state)?;
     assert!(report.message.contains("Waiting for cores on win."));
     assert!(report.message.contains("win · CPU needs 8 cores. 4 available."));
     assert_eq!(

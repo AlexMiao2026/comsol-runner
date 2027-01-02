@@ -4,7 +4,7 @@
 /**
  * One computer.
  */
-export type Card = { id: string, name: string, system: System,
+export type Card = { id: string, code: string | null, name: string, system: System,
 /**
  * What it has, in one line.
  */
@@ -44,6 +44,7 @@ menu: QueueControls | null, archive: boolean, hue: number, priorityHue: number, 
  * Names from long to short. The last is the job number, even for an imported run.
  */
 names: Array<string>, more: Array<string>, warned: boolean, picked: boolean, about: string, };
+export type CodeSettings = { projects: Array<ProjectCode>, projectHelp: string, machineHelp: string, };
 export type Column = {
 /**
  * What a click on its head puts on top.
@@ -168,7 +169,7 @@ export type HelperControl = { label: string, hint: string, connect: boolean, ena
  * What the owner does.
  */
 export type Intent = { "show": { page: PageName, } } | { "preferences": { machine: string | null, } } | { "queue": QueueIntent } | { "jobs": JobsIntent } | { "projects": ProjectsIntent } | { "projectQueue": { name: string, } } | { "projectFiles": { name: string, } } | { "files": FilesIntent } | { "settings": SettingsIntent } | { "undo": { number: string, } } | "startEngine";
-export type JobChoice = { id: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, expected: string, progress: string, cores: string, picked: boolean, };
+export type JobChoice = { id: string, group: string, displayId: string, name: string, about: string, hue: number, status: string, look: Look, machine: string, priorityHue: number, priority: QueueField | null, expected: string, progress: string, cores: string, picked: boolean, };
 export type JobFilter = "all" | "running" | "queued" | "finished" | "failed" | "stopped";
 export type JobMetric = { title: string, value: string, context: string, priority: number | null, };
 export type JobsIntent = { "inspect": { id: string, } } | { "browse": { finished: boolean, } } | { "filter": { filter: JobFilter, } } | { "find": { text: string, } } | "reverse";
@@ -256,11 +257,12 @@ parts: Array<Part>,
 percent: string, text: string, more: string, remark: Remark | null, };
 export type Project = { hue: number, choice: Choice, };
 export type ProjectChoice = { name: string, hue: number, summary: string, issue: string, };
+export type ProjectCode = { name: string, code: string, };
 export type ProjectCount = { label: string, value: string, look: Look, };
 export type ProjectDetail = { name: string, hue: number, about: string, counts: Array<ProjectCount>, mode: ProjectMode, runs: Array<ProjectRun>, more: string, storage: Storage, };
 export type ProjectFilter = "all" | "running" | "queued" | "failed" | "idle";
 export type ProjectMode = "all" | "active" | "queued" | "finished";
-export type ProjectRun = { id: string, badge: string, name: string, hue: number, machine: string, cpu: string, priority: string, priorityHue: number, status: string, look: Look, elapsed: string, about: string, };
+export type ProjectRun = { id: string, group: string, badge: string, name: string, hue: number, machine: string, cpu: string, priority: string, priorityHue: number, status: string, look: Look, elapsed: string, about: string, };
 export type ProjectsIntent = { "find": { text: string, } } | { "pick": { name: string, } } | "sort" | { "filter": { filter: ProjectFilter, } } | { "runs": { mode: ProjectMode, } };
 export type ProjectsView = { query: string, filter: ProjectFilter, sort: string, choices: Array<ProjectChoice>, selected: ProjectDetail | null, };
 export type QueueBulk = { text: string, controls: QueueControls, };
@@ -319,9 +321,13 @@ export type Row = {
  */
 id: string,
 /**
- * Original job number, also for an imported run.
+ * The experiment label, or the original job number for unnumbered work.
  */
-displayId: string, project: string, name: string, subtitle: string,
+displayId: string,
+/**
+ * Empty for legacy jobs. Shared by all devices and attempts of one experiment.
+ */
+experimentGroup: string, project: string, name: string, subtitle: string,
 /**
  * Tooltip with the job number, files, project and agent.
  */
@@ -388,8 +394,12 @@ zoomAt: number, canZoomIn: boolean, canZoomOut: boolean, detail: string, marks: 
 /**
  * What the owner does on this page.
  */
-export type SettingsIntent = { "record": { enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
+export type SettingsIntent = { "registerProject": { name: string, code: string, } } | { "machineCode": { machine: string, code: string, } } | { "record": { enabled: boolean, interval: number, } } | { "drag": { machine: string, limit: Limit, value: number, } } | { "limit": { machine: string, limit: Limit, value: number, } } | { "gpu": { machine: string, allowed: boolean, } } | { "keep": { machine: string, gb: number, } } | { "takes": { machine: string, jobs: boolean, } } | { "helper": { machine: string, connect: boolean, } } | { "edit": { machine: string, field: MachineField, value: string, } } | { "check": { machine: string, } } | { "remove": { machine: string, } } | { "adding": { open: boolean, } } | { "add": { name: string, address: string, } };
 export type SettingsView = { cards: Array<Card>,
+/**
+ * An older queue does not accept code settings.
+ */
+codes: CodeSettings | null,
 /**
  * The card requested from Queen. A normal visit opens the full list at the top.
  */

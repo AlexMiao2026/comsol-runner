@@ -274,7 +274,7 @@ QUERIES = {
         WHERE j.submission_id = ? AND j.ended_at IS NULL""", ("{batch}",)),
     "Messages that were not read": ("""SELECT m.id, s.agent, s.session, s.machine_id, m.text FROM message m JOIN submission s ON s.id = m.submission_id
         WHERE m.read_at IS NULL AND m.withdrawn_at IS NULL ORDER BY m.id""", ()),
-    "Was this work done before": ("SELECT id, state FROM job WHERE fingerprint = ? AND latest = 1 AND state NOT IN ('failed', 'stopped')", ("hash-{job}",)),
+    "Was this work done before": ("SELECT id, state FROM job WHERE fingerprint = ? AND dedup_scope = '' AND latest = 1 AND state NOT IN ('failed', 'stopped')", ("hash-{job}",)),
     "Last 500 ended jobs": ("""SELECT j.id, j.submission_id, j.name, j.state, j.ended_at, s.project FROM job j JOIN submission s ON s.id = j.submission_id
         WHERE j.ended_at IS NOT NULL ORDER BY j.ended_at DESC LIMIT 500""", ()),
     "Search all ended jobs, no match": ("""SELECT j.id FROM job j JOIN submission s ON s.id = j.submission_id

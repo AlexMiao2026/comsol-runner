@@ -59,7 +59,14 @@ impl Memory {
                     files.push(File {
                         key: key.clone(),
                         path: absolute(folder, key),
-                        label: label.into(),
+                        label: if directory
+                            && depth == 2
+                            && let Some(e) = folder.experiments.get(label)
+                        {
+                            format!("{} · {label}", e.display_id)
+                        } else {
+                            label.into()
+                        },
                         count: if directory { words::plural(*n as i64, "file") } else { String::new() },
                         depth,
                         directory,

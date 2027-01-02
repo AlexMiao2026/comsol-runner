@@ -48,7 +48,7 @@ fn a_replacement_is_part_of_the_original_batch() {
 fn guarded_set(db: &Connection, ids: &[&str], change: Changes) -> Action {
     let state = State { jobs: crate::queue::read(db).unwrap().jobs, ..State::default() };
     let jobs: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let shown = reports::show(db, &context(), &jobs, None, false, &state).unwrap();
+    let shown = reports::show(db, &jobs, None, false, &state).unwrap();
     let expected = shown.data["jobs"]
         .as_array()
         .unwrap()

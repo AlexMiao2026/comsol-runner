@@ -6,6 +6,32 @@ use comsolq_shared::settings::{self, HelperState};
 use comsolq_shared::work::{Context, Report};
 
 #[test]
+fn code_settings_follow_queue_support_and_send_owner_actions() {
+    let mut memory = Memory::default();
+    let mut state = Example::load().state;
+    state.experiment_version = 0;
+    assert!(memory.view(&state).codes.is_none());
+    state.experiment_version = 1;
+    let id = state.machines[0].id.clone();
+    state.project_codes = [("FN".into(), "fan-noise".into())].into();
+    state.machine_codes.insert(id.clone(), "W".into());
+    let view = memory.view(&state);
+    assert_eq!(view.codes.unwrap().projects, [super::ProjectCode { name: "fan-noise".into(), code: "FN".into() }]);
+    assert_eq!(view.cards[0].code.as_deref(), Some("W"));
+    for (intent, expected) in [
+        (
+            RegisterProject { name: " snap-clip ".into(), code: " SC ".into() },
+            Action::RegisterProject { name: "snap-clip".into(), code: "SC".into() },
+        ),
+        (MachineCode { machine: id.clone(), code: " W2 ".into() }, Action::MachineCode { id, code: "W2".into() }),
+    ] {
+        let Request::Work(work) = ask(&mut memory, intent) else { panic!() };
+        assert_eq!(work.context, Context::owner());
+        assert_eq!(work.action, expected);
+    }
+}
+
+#[test]
 fn memory_recording_uses_engine_preferences_and_disconnected_readings_are_empty() {
     let mut page = Memory::default();
     let mut state = Example::load().state;

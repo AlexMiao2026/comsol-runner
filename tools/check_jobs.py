@@ -15,6 +15,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Barrier
 
 from check_clients import ROOT, private_env, private_programs
 from scratch import scratch
@@ -202,6 +203,41 @@ class Jobs(unittest.TestCase):
             self.ask("wait", "J2", "J3", "--for", "15s")
             self.assertEqual(self.ask("progress", "--batch", "J1", "--eta")["etaStatus"], "finished")
 
+    def test_numbered_sweeps_and_concurrent_submissions(self):
+        (self.project / "comsolq.toml").write_text('[project]\ncode = "fn"\nname = "fan-noise"\n', encoding="utf-8")
+        with self.running():
+            self.ask("pause")
+            start = Barrier(4, timeout=10)
+
+            def submit(length):
+                start.wait()
+                return self.ask("submit", "TipSweep.java", f"length={length}[mm]", "--round", "8",
+                                "--task-key", "blade", "--set-key", f"length-{length}", *CPU)["data"]
+
+            with ThreadPoolExecutor(max_workers=start.parties) as clients:
+                reports = list(clients.map(submit, [60, 70, 60, 70]))
+            created = [job for report in reports for job in report["jobs"]]
+            self.assertCountEqual(created, ["J1", "J2"])
+            self.assertCountEqual([job for report in reports for job in report["duplicates"]], created)
+            listed = self.ask("list", "--project-code", "FN", "--round", "8")["jobs"]
+            self.assertCountEqual([job["experiment"]["id"] for job in listed], ["FN8.1.1", "FN8.1.2"])
+            by_key = {job["experiment"]["parameterKey"]: job["id"] for job in listed}
+            self.assertEqual(set(by_key), {"length-60", "length-70"})
+
+            cases = self.project / "cases.csv"
+            cases.write_bytes(b"task_key,set_key,length\nblade,length-70,70[mm]\nblade,length-60,60[mm]\n")
+            sweep = ("submit", "TipSweep.java", "--runs", cases, *CPU)
+            repeated = self.ask(*sweep, "--round", "8")["data"]
+            self.assertEqual(repeated["duplicates"], [by_key["length-70"], by_key["length-60"]])
+            for extra in (["--dry-run"], []):
+                batch = self.ask(*sweep, "--new-round", *extra)["data"]
+                self.assertEqual(batch["jobs"], ["J3.1", "J3.2"])
+                self.assertEqual([j["displayId"] for j in batch["experiments"]], ["FN9.1.1", "FN9.1.2"])
+            self.assertEqual(self.show("J3.1")["params"], {"length": "70[mm]"})
+            self.ask("submit", "TipSweep.java", "length=80[mm]", "--experiment", "FN9.1.1", *CPU, code=2)
+            self.assertEqual(self.query("SELECT count(*) FROM job"), [(4,)])
+            self.assertEqual(self.query("SELECT id FROM attempt"), [])
+
     def test_batch(self):
         batch = ("submit", "TipSweep.java", "--each", "length=60[mm],70[mm]", "--keep-model", *CPU)
         members = ["J1.1", "J1.2"]
@@ -282,6 +318,7 @@ class Jobs(unittest.TestCase):
         hashes = {f["path"]: f["sha256"] for f in saved["files"] if f["category"] == "results"}
         for member in members:
             self.assertIn("ALL DONE", self.show(member)["log"])
+            self.assertFalse((destination / member / "experiment.json").exists())
             for name in results:
                 result = job / "results" / member / name
                 data = (destination / member / name).read_bytes()

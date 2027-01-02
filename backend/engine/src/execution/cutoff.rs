@@ -24,8 +24,8 @@ impl Workers {
              WHERE j.id=?1 AND j.state='waiting' AND j.priority=0 AND j.latest=1 AND j.paused_by IS NULL
                AND NOT EXISTS (SELECT 1 FROM setting WHERE name='queue_paused_by')
                AND NOT EXISTS (SELECT 1 FROM cutoff_holds WHERE cutoff_id=?1 OR job_id=?1)
-               AND NOT EXISTS (SELECT 1 FROM job old WHERE old.fingerprint=j.fingerprint
-                               AND old.state IN ('running','stopping'))",
+               AND NOT EXISTS (SELECT 1 FROM job old WHERE old.state IN ('running','stopping')
+                               AND (old.id=j.again_of OR (old.fingerprint=j.fingerprint AND old.dedup_scope=j.dedup_scope)))",
             )?
             .exists([cutoff])?;
         if !ready {
@@ -45,6 +45,9 @@ impl Workers {
                    AND j.latest=1 AND j.priority<>0 AND j.state='running' AND j.paused_by IS NULL
                    AND m.removed_at IS NULL AND m.paused_by IS NULL
                    AND (c.asked_machine IS NULL OR c.asked_machine=m.id)
+                   AND NOT EXISTS (SELECT 1 FROM job old JOIN attempt busy ON busy.job_id=old.id
+                                   WHERE old.experiment_id=c.experiment_id AND busy.machine_id=m.id
+                                   AND busy.purpose='solve' AND busy.ended_at IS NULL)
                    AND NOT EXISTS (SELECT 1 FROM timeline WHERE id=j.id AND source='Attempt '||a.number)",
                 )?
                 .query_row(params![victim, cutoff], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))

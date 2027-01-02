@@ -16,8 +16,8 @@ use comsolq_shared::{
     settings::Machine,
     work::{self, Action, Measure},
 };
-use rusqlite::Connection;
-pub(crate) use stage::{leaf, path_relative_to};
+use rusqlite::{Connection, OptionalExtension};
+pub(crate) use stage::{input_signature, leaf, path_relative_to};
 
 pub struct Source {
     action: Action,
@@ -43,13 +43,44 @@ pub fn resolve(db: &Connection, request: &work::Request) -> Result<Source> {
 }
 
 pub fn resolve_from(db: &Connection, request: &work::Request, intake: Intake) -> Result<Source> {
-    let (project, previous) = match &request.action {
+    let mut action = request.action.clone();
+    let (project, previous) = match &mut action {
         Action::Again { jobs, .. } => batch::previous(db, jobs, &request.context)?,
-        Action::Submit(submit) => (batch::Project::new(&request.context, submit.project.as_deref())?, Vec::new()),
+        Action::Submit(submit) => {
+            let mut name = submit.project.clone();
+            if let Some(spec) = &mut submit.experiment {
+                spec.validate()?;
+                let mut targets = std::collections::HashSet::new();
+                for target in &mut spec.machines {
+                    *target = crate::operations::resolve_machine(db, target)?;
+                    if !targets.insert(target.clone()) {
+                        return Err(format!("Choose each computer once. Two names refer to {target}.").into());
+                    }
+                }
+                let registered: String = db
+                    .query_row(
+                        "SELECT name FROM project_registry WHERE code=?",
+                        [spec.code.to_ascii_uppercase()],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_else(|| spec.name.clone());
+                if registered.is_empty() {
+                    return Err(format!("Register project {} before submitting work.", spec.code).into());
+                }
+                if (!spec.name.is_empty() && !spec.name.eq_ignore_ascii_case(&registered))
+                    || name.as_ref().is_some_and(|project| !project.trim().eq_ignore_ascii_case(&registered))
+                {
+                    return Err("The project name does not match its registered code.".into());
+                }
+                name = Some(registered);
+            }
+            (batch::Project::new(&request.context, name.as_deref())?, Vec::new())
+        }
         Action::Measure(_) => (batch::Project::new(&request.context, None)?, Vec::new()),
         _ => return Err("Expected submit, again or measure.".into()),
     };
-    Ok(Source { action: request.action.clone(), project, previous, intake })
+    Ok(Source { action, project, previous, intake })
 }
 
 pub fn prepare(source: Source, machine: &Machine) -> Result<Prepared> {

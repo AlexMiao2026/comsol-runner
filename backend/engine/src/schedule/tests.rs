@@ -37,6 +37,7 @@ fn machine(id: &str) -> Machine {
 
 fn job(n: i64) -> Job {
     Job {
+        experiment: None,
         id: format!("J{n}"),
         batch: None,
         name: "Sweep".into(),

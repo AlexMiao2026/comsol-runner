@@ -1,4 +1,60 @@
 #[test]
+fn auto_queued_before_a_fixed_pair_prefers_another_host_but_can_run_alone() {
+    let mut state = queue(2);
+    let mut inputs = Inputs::default();
+    for job in &mut state.jobs {
+        job.experiment = Some(comsolq_shared::experiment::Experiment::new("FN".into(), 8, 1, 1, None, None, None));
+        job.set.cores = Some(1);
+        inputs.jobs.entry(job.id.clone()).or_default().cpu.seconds = Some(10.);
+    }
+    state.jobs[1].set.machine = Some("win".into());
+    state.machines.push(machine("mac"));
+    state.paused = true;
+    assert!(plan_checked(&mut state, &inputs).is_empty());
+    state.paused = false;
+    let starts = plan_checked(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0].id, "J1");
+    assert_eq!(starts[0].machine, "mac");
+    assert_eq!(starts[1].machine, "win");
+    assert_eq!(state.next_up[0].machine, "mac");
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J1", 110.), ("J2", 110.)]));
+
+    state.machines[1].online = false;
+    let starts = plan_checked(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].id, "J1");
+    assert_eq!(starts[0].machine, "win");
+    assert_eq!(finish_times(&state, &inputs), HashMap::from([("J1", 110.), ("J2", 120.)]));
+}
+
+#[test]
+fn automatic_placement_keeps_an_experiment_on_distinct_computers() {
+    let mut state = queue(3);
+    let mut inputs = Inputs::default();
+    for job in &mut state.jobs {
+        job.experiment = Some(comsolq_shared::experiment::Experiment::new("FN".into(), 8, 1, 1, None, None, None));
+        job.set.cores = Some(1);
+        inputs.jobs.entry(job.id.clone()).or_default().cpu.seconds = Some(10.);
+    }
+    state.jobs[0].set.machine = Some("win".into());
+    state.machines.push(machine("mac"));
+    let starts = plan_checked(&mut state, &inputs).starts;
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0].machine, "win");
+    assert_eq!(starts[1].machine, "mac");
+    assert_eq!(state.next_up.len(), 2);
+    assert!(state.jobs[2].why.contains("already booked"));
+    let ends = finish_times(&state, &inputs);
+    assert_eq!(ends["J1"], ends["J2"]);
+    assert_eq!(ends["J3"], ends["J2"] + 10.);
+    running(&mut state.jobs[0]);
+    state.machines.pop();
+    assert!(plan_checked(&mut state, &inputs).starts.is_empty());
+    assert_eq!(finish_times(&state, &inputs)["J2"], 210.);
+}
+
+#[test]
 fn a_live_sibling_can_replace_a_default_but_other_files_cannot() {
     let mut state = queue(4);
     state.machines[0].core_limit = 8;

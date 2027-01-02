@@ -672,6 +672,47 @@ mod tests {
     }
 
     #[test]
+    fn experiment_groups_keep_action_keys_and_filter_whole_fields_without_reordering_queen() {
+        use comsolq_shared::experiment::Experiment;
+        let (mut desk, _inbox) = example();
+        let state = desk.state.as_mut().unwrap();
+        for (id, set, machine) in
+            [("J143.1", 2, Some("M")), ("J143.2", 2, Some("W")), ("J143.3", 10, None), ("J143.4", 1, None)]
+        {
+            let experiment =
+                Experiment::new("SC".into(), 8, 1, set, Some("clip".into()), None, machine.map(str::to_owned));
+            state.jobs.iter_mut().find(|job| job.id == id).unwrap().experiment = Some(experiment.clone());
+            if let Some(record) = state.timeline.runs.iter_mut().find(|record| record.id == id) {
+                record.experiment = Some(experiment);
+            }
+        }
+        desk.act(Intent::Queue(QueueIntent::Find { text: "SC8".into() }));
+        let Some(Page::Queue(queen)) = desk.view().page else { panic!() };
+        assert_eq!(queen.rows.iter().map(|r| r.display_id.as_str()).collect::<Vec<_>>(), ["SC8.1.10", "SC8.1.1"]);
+        assert_eq!(queen.rows[0].controls.target.as_deref(), Some("J143.3"));
+        desk.act(Intent::Show { page: PageName::Jobs });
+        desk.act(Intent::Jobs(JobsIntent::Find { text: "sc8.1".into() }));
+        let Some(Page::Jobs(jobs)) = desk.view().page else { panic!() };
+        assert_eq!(
+            jobs.rows.iter().map(|r| r.display_id.as_str()).collect::<Vec<_>>(),
+            ["SC8.1.1", "SC8.1.2-M", "SC8.1.2-W", "SC8.1.10"]
+        );
+        assert_eq!(jobs.rows[1].group, "SC8.1.2 · clip");
+        assert!(jobs.rows[2].group.is_empty());
+        desk.act(Intent::Jobs(JobsIntent::Find { text: "SC8.1.1".into() }));
+        let Some(Page::Jobs(one)) = desk.view().page else { panic!() };
+        assert_eq!(one.rows.len(), 1);
+        assert_eq!(one.rows[0].id, "J143.4");
+        desk.act(Intent::Show { page: PageName::Projects });
+        desk.act(Intent::Projects(ProjectsIntent::Find { text: "SC8.1.2-W".into() }));
+        let Some(Page::Projects(projects)) = desk.view().page else { panic!() };
+        let runs = projects.selected.unwrap().runs;
+        assert_eq!(runs.len(), 1);
+        assert_eq!((&*runs[0].id, &*runs[0].badge, &*runs[0].group), ("J143.2", "SC8.1.2-W", "SC8.1.2 · clip"));
+        assert!(runs[0].about.contains("J143.2"));
+    }
+
+    #[test]
     fn projects_open_the_same_queue_filter_twice_and_scope_files() {
         use crate::projects::{ProjectFilter, ProjectMode};
         let (mut desk, inbox) = example();
@@ -751,7 +792,7 @@ mod tests {
         let choice = after.choices.iter().find(|c| c.name == detail.name).unwrap();
         assert_eq!(
             (choice.summary.as_str(), choice.issue.as_str()),
-            ("1 running · 12 queued · 1 last seen", "2 failed")
+            ("FN · 1 running · 12 queued · 1 last seen", "2 failed")
         );
         assert_eq!(detail.runs.iter().find(|run| run.id == offline).unwrap().status, "Last seen");
         // A project without history still counts its shown rows.

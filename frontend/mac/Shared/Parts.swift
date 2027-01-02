@@ -7,6 +7,22 @@ extension Font {
     public static let code = Font.system(size: Metrics.smallSize, design: .monospaced)
 }
 
+public struct ExperimentHeading: View {
+    let title: String
+
+    public init(_ title: String) { self.title = title }
+
+    public var body: some View {
+        if !title.isEmpty {
+            Text(title)
+                .font(.small.weight(.semibold)).foregroundStyle(Palette.dim)
+                .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
 public struct PlainButton: ButtonStyle {
     let picked: Bool
     @State private var hovered = false

@@ -3,6 +3,7 @@
 use crate::operations;
 use crate::shared::Result;
 use comsolq_shared::{
+    experiment::ExperimentSpec,
     queue::Param,
     work::{Context, Submit},
 };
@@ -22,12 +23,8 @@ pub struct Project {
 
 impl Project {
     pub fn new(context: &Context, name: Option<&str>) -> Result<Self> {
-        if let Some(name) = name
-            && (matches!(name.trim(), "" | "." | "..")
-                || name.contains(['/', '\\', ':'])
-                || name.chars().any(char::is_control))
-        {
-            return Err("Give --project a single-line name without a path.".into());
+        if let Some(name) = name {
+            crate::experiments::validate_project_name(name)?;
         }
         Ok(Self { root: context.project.clone(), name: name.map(|s| s.trim().to_owned()) })
     }
@@ -61,6 +58,8 @@ pub struct Saved {
 }
 
 pub struct Item {
+    pub experiment: Option<ExperimentSpec>,
+    pub target: Option<String>,
     pub file: PathBuf,
     pub params: Vec<Param>,
     pub study: Option<String>,
@@ -122,7 +121,16 @@ pub fn previous(db: &Connection, jobs: &[String], context: &Context) -> Result<(
             .into_iter()
             .map(|(key, value)| Ok((key, value.as_str().ok_or("A saved parameter is not text.")?.to_owned())))
             .collect::<Result<_>>()?;
-        items.push(Item { file, study, params, keep, previous: Some(job), originals: Some(originals) });
+        items.push(Item {
+            file,
+            study,
+            params,
+            keep,
+            previous: Some(job),
+            originals: Some(originals),
+            experiment: None,
+            target: None,
+        });
     }
     Ok((project.ok_or("Choose a job to run again.")?, items))
 }
@@ -155,7 +163,12 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
     for (key, value) in &submit.params {
         add(&mut fixed, key, value)?;
     }
-    let limit = MAX_RUNS / submit.files.len();
+    let mut experiment = submit.experiment.as_deref().cloned();
+    let machines = experiment.as_mut().map(|e| std::mem::take(&mut e.machines)).unwrap_or_default();
+    if !machines.is_empty() && submit.change.machine.is_some() {
+        return Err("Choose --machine or --machines, not both.".into());
+    }
+    let limit = MAX_RUNS / submit.files.len() / machines.len().max(1);
     let too_many = || format!("Submit at most {MAX_RUNS} runs at a time.");
     let mut rows = Vec::new();
     if let Some(file) = &submit.runs {
@@ -172,16 +185,26 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
                 return Err(too_many().into());
             }
             let mut row = fixed.clone();
+            let mut spec = experiment.clone();
             for (key, value) in header.iter().zip(record?.iter()) {
-                add(&mut row, key, value)?;
+                if let Some(spec) = spec.as_mut()
+                    && matches!(key, "task_key" | "set_key")
+                {
+                    let field = if key == "task_key" { &mut spec.task_key } else { &mut spec.parameter_key };
+                    if value.is_empty() || field.replace(value.to_owned()).is_some() {
+                        return Err(format!("Give {key} once per row, with a nonempty value.").into());
+                    }
+                } else {
+                    add(&mut row, key, value)?;
+                }
             }
-            rows.push(row);
+            rows.push((row, spec));
         }
         if rows.is_empty() {
             return Err("The CSV needs column names and at least one run.".into());
         }
     } else {
-        rows.push(fixed);
+        rows.push((fixed, experiment));
     }
     for (key, values) in &submit.each {
         if values.is_empty() {
@@ -191,11 +214,11 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
             return Err(too_many().into());
         }
         let mut next = Vec::new();
-        for base in rows {
+        for (base, spec) in rows {
             for value in values {
                 let mut row = base.clone();
                 add(&mut row, key, value)?;
-                next.push(row);
+                next.push((row, spec.clone()));
             }
         }
         rows = next;
@@ -205,15 +228,36 @@ pub fn expand(submit: &Submit) -> Result<Vec<Item>> {
     }
     let mut items = Vec::new();
     for file in &submit.files {
-        for params in &rows {
-            items.push(Item {
+        for (params, spec) in &rows {
+            let mut experiment = spec.clone();
+            if let Some(spec) = &mut experiment {
+                if submit.files.len() > 1 && spec.task.is_none() && spec.task_key.is_none() {
+                    spec.task_key = Some(super::stage::leaf(Path::new(file))?.to_owned());
+                }
+                if (submit.runs.is_some() || !submit.each.is_empty())
+                    && spec.parameter_set.is_none()
+                    && spec.parameter_key.is_none()
+                {
+                    // A reordered sweep must find the same sets, including when sent from another host.
+                    let sorted = params.iter().map(|(k, v)| (k, v)).collect::<BTreeMap<_, _>>();
+                    spec.parameter_key = Some(serde_json::to_string(&sorted)?);
+                }
+            }
+            let item = |target| Item {
                 file: file.into(),
                 study: submit.study.clone(),
                 params: params.clone(),
+                experiment: experiment.clone(),
+                target,
                 previous: None,
                 originals: None,
                 keep: submit.change.keep_model.unwrap_or(false),
-            });
+            };
+            if machines.is_empty() {
+                items.push(item(None));
+            } else {
+                items.extend(machines.iter().map(|machine| item(Some(machine.clone()))));
+            }
         }
     }
     Ok(items)
@@ -224,5 +268,14 @@ pub fn single(file: &str, params: &[Param], study: Option<String>) -> Result<Ite
     for (key, value) in params {
         add(&mut row, key, value)?;
     }
-    Ok(Item { file: file.into(), params: row, study, previous: None, originals: None, keep: false })
+    Ok(Item {
+        file: file.into(),
+        params: row,
+        study,
+        previous: None,
+        originals: None,
+        keep: false,
+        experiment: None,
+        target: None,
+    })
 }

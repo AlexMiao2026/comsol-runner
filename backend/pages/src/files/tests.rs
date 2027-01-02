@@ -7,6 +7,7 @@ use serde_json::json;
 fn example() -> State {
     let folder = |id: &str, project: &str, open| Folder {
         id: id.into(),
+        experiments: Default::default(),
         name: "sample".into(),
         project: project.into(),
         agent: "cli".into(),
@@ -380,6 +381,49 @@ fn a_new_search_drops_pending_pages_and_keeps_path_and_project_terms() {
     assert_eq!(memory.next_page(), Next::Draw);
     assert!(memory.index.is_empty());
     assert_eq!(memory.view(&state).rows.len(), 2);
+}
+
+#[test]
+fn overlapping_experiment_batches_keep_natural_order_and_original_paths() {
+    use comsolq_shared::experiment::Experiment;
+    let mut state = example();
+    let number = |set| Experiment::new("FN".into(), 8, 1, set, None, None, Some("W".into()));
+    let batch = &mut state.folders[0];
+    batch.experiments = [("J1.1".into(), number(10)), ("J1.2".into(), number(1))].into();
+    batch.runs = 2;
+    batch.files = 100;
+    state.folders[1].experiments.insert("J2".into(), number(2));
+    let mut memory = Memory::default();
+    let read = request(memory.enter(&state));
+    let Request::Files(files::Request::Index { folders }) = &read else { panic!() };
+    assert_eq!(folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["J1", "J2"]);
+    let file = |name: &str| Inside {
+        category: files::Kind::Results,
+        name: name.into(),
+        mb: 1.,
+        unfetched: false,
+        created_at: None,
+        modified_at: None,
+    };
+    let mut batch = vec![file("J1.1/a.csv")];
+    batch.extend((0..99).map(|n| file(&format!("J1.2/part{n}.csv"))));
+    let data = [("J1".into(), batch), ("J2".into(), vec![file("b.csv"), file("c.csv")])].into();
+    memory.answered(&read, &Answer::Index(data));
+    let list = memory.view(&state).list.unwrap();
+    assert_eq!(list.lines[0].job, "FN8.1.10-W");
+    assert_eq!(list.lines[0].key, "J1/results/J1.1/a.csv");
+    assert_eq!(list.lines[1].job, "FN8.1.2-W");
+    assert_eq!(list.lines[3].job, "FN8.1.1-W");
+
+    state.folders.truncate(1);
+    let mut tree = Memory::default();
+    let read = request(tree.act(Find { text: "FN8.1.10-W".into() }, &state).unwrap());
+    let files = vec![file("J1.1/a.csv"), file("J1.2/b.csv")];
+    tree.answered(&read, &Answer::Inside { folder: "J1".into(), files });
+    let view = tree.view(&state);
+    assert_eq!(view.rows[0].name, "FN8.1.10-W · sample");
+    assert_eq!(view.rows[0].count, "1 file");
+    assert_eq!(view.rows[0].id, "J1");
 }
 
 #[test]

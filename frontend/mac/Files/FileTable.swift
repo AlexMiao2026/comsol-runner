@@ -8,13 +8,14 @@ struct FileTable: View {
     let act: (FilesIntent) -> Void
 
     private let columns: [(FileOrder, String, CGFloat)] = [
-        (.name, "Name", 0), (.type, "Type", 58), (.project, "Project", 105), (.job, "Job", 53),
+        (.name, "Name", 0), (.type, "Type", 58), (.project, "Project", 105), (.job, "Job", 105),
         (.category, "Category", 94), (.size, "Size", 77), (.created, "Created", 140), (.modified, "Modified", 140)
     ]
 
     var body: some View {
         GeometryReader { bounds in
-            let nameWidth = max(166, bounds.size.width - 811)
+            let fixedWidth = columns.reduce(CGFloat(0)) { $0 + $1.2 } + 18 + 30 + 9 * 8 + 24
+            let nameWidth = max(166, bounds.size.width - fixedWidth)
             ScrollView(.horizontal) {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
@@ -30,7 +31,7 @@ struct FileTable: View {
                     }
                     .font(.system(size: 12))
                 }
-                .frame(width: nameWidth + 811, height: bounds.size.height)
+                .frame(width: nameWidth + fixedWidth, height: bounds.size.height)
                 .id(data.position)
             }
             .background(Palette.panel, in: .rect(cornerRadius: Metrics.radius))
@@ -73,7 +74,7 @@ struct FileTable: View {
             }.buttonStyle(.plain).help(file.path)
             Text(file.fileType).frame(width: 58, alignment: .leading).help(file.fileType)
             Text(file.project).frame(width: 105, alignment: .leading).help(file.project)
-            Text(file.job).frame(width: 53, alignment: .leading)
+            Text(file.job).frame(width: 105, alignment: .leading).help(file.job + "\n" + file.path)
             Text(file.category).foregroundStyle(Palette.hue(file.hue)).frame(width: 94, alignment: .leading)
             Text(file.size).frame(width: 77, alignment: .leading)
             Text(file.created).foregroundStyle(Palette.dim).frame(width: 140, alignment: .leading)

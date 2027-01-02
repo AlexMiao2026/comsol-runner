@@ -170,6 +170,29 @@ Use stand-ins and keep the same private home across restarts within each case.
   Dispatch tests free four cores at 10 seconds and four more at 100. The smaller job runs from
   10 to 160, then the eight-core job finishes at 180. Check the original queue stays unchanged.
 
+### Experiment number upgrade
+
+Keep these checks offline with a private queue and simulated computers. The [schema
+history](../backend/engine/database/README.md) describes the migration.
+
+1. Start with a version 8 fixture containing a batch and an ended run. Check the saved
+   pre-upgrade copy, foreign keys, J numbers, input and result paths, then open it again.
+   Old rows must still work without an experiment. A failed upgrade must leave the old data intact.
+2. Submit the same keyed sweep to two targets, then reverse the rows. Check that a pair shares
+   the base ID, each target gets one job and a repeated request finds it. Try a conflicting
+   input and a preview. Neither may consume a number. Check concurrent submissions and restarts.
+3. Check Auto before and after dispatch. Stop before launch, retry after a failed solve and
+   change a machine code. Check earlier attempts retain the actual code. Confirm that
+   [show, list and fetch](agents/cli-api.md#experiment-numbers) agree with the two windows.
+   Verify the fetched metadata against the matching member of the batch.
+
+For deployment, confirm that both computers have finished their jobs and transfers and that
+the project has stopped submitting. A disconnected worker is not evidence of completion.
+Save the queue and job folders separately. Upgrade all components together using the
+[installation and recovery guide](agents/commands.md#engine). Check engine logs, existing
+job IDs and folder paths before enabling new submissions. Never point an older engine at
+the upgraded database. On failure keep both copies and reconcile completed work before restoring.
+
 ### Host regression replaces a focused selection
 
 A path that needs T3 replaces the focused checks with `regression`. The plan lists the replaced
@@ -354,12 +377,14 @@ cargo build -p comsolq-engine --example replay
 py -3 tools/check_jobs.py
 ```
 
-The script has six cases. Each copies the programs into a fresh temporary folder with the
+Each case copies the programs into a fresh temporary folder with the
 [shared client setup](../tools/check_clients.py). The CLI, engine, database and file operations are
 real. Replay supplies synthetic compiler and solver output.
 
 - A saved watch cursor resumes after an app and queue restart and replays both pause changes.
 - `progress` and `watch` report live job changes for one batch and for several projects.
+- Numbered sweeps and concurrent submissions check that stable keys find the same experiment
+  and that competing requests cannot allocate the same number to different inputs.
 - A two-run batch checks previews, duplicates, project boundaries, messages, fetched file hashes,
   cleaning, undo and submitting a saved model.
 - Exit zero without `ALL DONE` must fail. A partial model must survive cleaning followed by a
@@ -391,8 +416,9 @@ Allow tens of seconds per integration check with local processes and temporary f
 - **Helper jobs and transfers.** Run `py -3 tools/check_bridge.py` after changes to routing,
   recovery or files. The [test](../tools/check_bridge.py) connects a queue and a helper in
   separate temporary homes through a local bridge. Only the queue may create a database.
-  Four cases start processes: a reconnecting watch, concurrent submissions, the helper's stop
-  and reconnect, and jobs with transfers both ways. Two more cases check the private folders and
+  Process checks cover a reconnecting watch, concurrent submissions, the helper's stop
+  and reconnect, and jobs with transfers both ways. A paired experiment must keep its base
+  number on both computers and deliver the right metadata on fetch. Folder checks
   need no build. Preview `python3 -B tools/builder/test.py plan --check bridge-folders` and use
   `run` with the same selector. Full regression runs the combined script once.
   With solving paused, 33 CLI clients submit at once from both ends. All must succeed on

@@ -6,6 +6,7 @@
 //! The five pages share [`queue`], [`files`] and [`settings`] requests.
 
 pub mod connection;
+pub mod experiment;
 pub mod files;
 pub mod queue;
 pub mod settings;
@@ -113,6 +114,13 @@ impl Answer {
 #[serde(rename_all = "camelCase")]
 pub struct State {
     pub now: f64,
+    /// A zero means this engine would silently ignore experiment fields on submit.
+    #[serde(default, skip_serializing_if = "no_experiments")]
+    pub experiment_version: u32,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_codes: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub machine_codes: std::collections::BTreeMap<String, String>,
     /// Helper lifecycle changes are available only on the computer that owns the queue.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub via_helper: bool,
@@ -141,6 +149,10 @@ pub struct State {
     /// Peaks in time order by machine ID. Missing periods contain no samples.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub memory_history: std::collections::BTreeMap<String, Vec<settings::Sample>>,
+}
+
+fn no_experiments(version: &u32) -> bool {
+    *version == 0
 }
 
 impl State {

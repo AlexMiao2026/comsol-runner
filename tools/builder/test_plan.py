@@ -40,6 +40,8 @@ class Declarations(unittest.TestCase):
             "docs/agents/TipSweep.java": ["engine", "links", "replay", "scenarios", "submission"],
             "backend/engine/database/check.py": ["database"],
             "backend/engine/database/schema.sql": ["regression"],
+            "backend/engine/src/experiments.rs": ["regression"],
+            "backend/engine/src/experiments/tests.rs": ["regression"],
             "backend/engine/src/files/clean.rs": ["regression"],
             "backend/engine/src/files/work_tests/cleaning.rs": ["files"],
             "backend/engine/src/operations/tests/moves.rs": ["operations"],

@@ -138,6 +138,26 @@ The command and both windows use the same queue. A submitted script or model fol
 3. `operations/` handles changes and messages. `files/` lists, fetches and cleans files. A wait can
    follow a replacement run. Cleaning a named run targets its own folder.
 
+## Experiment numbers
+
+```text
+project code + round + task + parameter set  --> experiment (FN8.2.1)
+                                                     |
+                                    +----------------+----------------+
+                                    v                                 v
+                             job J142.1                        job J142.2
+                             attempt on W                      attempt on M
+                             FN8.2.1-W                         FN8.2.1-M
+```
+
+The project supplies [codes and stable keys](docs/agents/commands.md#project).
+`backend/shared/src/experiment.rs` defines the fields, label format and selectors.
+The queue alone assigns numbers in the [submission transaction](backend/engine/database/README.md).
+It takes the suffix from the actual solve attempt. A helper forwards submissions and returns
+results using the existing run identity. A label groups comparable runs, so it cannot replace
+a J number in a path, control request, recovery record or file transfer. Reports can use the
+[structured fields](docs/agents/cli-api.md#experiment-numbers) even when the caller is on a helper.
+
 ## Queue recovery and edits
 
 - After a possible launch, a lost connection or refused stop leaves the attempt unconfirmed.

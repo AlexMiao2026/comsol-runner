@@ -32,7 +32,7 @@ export const List = memo(function List({ data, cleaning }: { data: FileList; cle
         </button>
         <span title={f.fileType}>{f.fileType}</span>
         <span title={f.project}>{f.project}</span>
-        <span>{f.job}</span>
+        <span title={f.job + "\n" + f.path}>{f.job}</span>
         <span className="file-kind" title={f.category}>{f.category}</span>
         <span>{f.size}</span><time>{f.created}</time><time>{f.modified}</time>
         <button className="plain" aria-label={"Show in folder · " + f.path} title={"Show in folder · " + f.path}

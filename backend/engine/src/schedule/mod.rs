@@ -106,6 +106,7 @@ struct Choice {
     need: Resources,
     source: machine::Booking,
     limited: bool,
+    uses_pinned_host: bool,
     release: Release,
 }
 
@@ -118,6 +119,8 @@ impl Choice {
             a > b
         } else if self.release.victims.len() != other.release.victims.len() {
             self.release.victims.len() < other.release.victims.len()
+        } else if self.uses_pinned_host != other.uses_pinned_host {
+            !self.uses_pinned_host
         } else if self.limited != other.limited {
             !self.limited
         } else if self.limited && self.need.memory != other.need.memory {
@@ -162,6 +165,16 @@ fn computers<'a>(machines: &'a [comsolq_shared::settings::Machine], inputs: &Inp
         .collect()
 }
 
+// A later fixed run should still get its computer when Auto has a choice. This is a preference,
+// not a booking. If no other computer can run Auto, the two jobs can take turns.
+fn remember_target(rooms: &mut [Computer], job: &Job) {
+    if let (Some(experiment), Some(target)) = (&job.experiment, &job.set.machine)
+        && let Some(room) = rooms.iter_mut().find(|room| room.machine.id == *target)
+    {
+        room.pinned.insert(experiment.id.clone());
+    }
+}
+
 fn hold_reason(job: &Job, demand: &Demand, paused: bool, probes: u32) -> Option<String> {
     if job.paused {
         Some(if job.why.is_empty() { "Paused.".into() } else { job.why.clone() })
@@ -202,6 +215,7 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
             if let Some(reason) = hold_reason(job, demand, state.paused, inputs.probes) {
                 job.why = reason;
             } else {
+                remember_target(&mut live, job);
                 waiting.push((job, demand));
             }
         }
@@ -268,13 +282,16 @@ fn plan(state: &mut State, inputs: &Inputs, default: Option<&Demand>) -> Decisio
 /// Spend each computer's budget once, without active runs, probes or Cutoff stops.
 fn next_up(waiting: &[(&mut Job, &Demand)], mut rooms: Vec<Computer>, group: &mut Vec<Candidate>) {
     rooms.retain(Computer::has_room);
+    for (job, _) in waiting {
+        remember_target(&mut rooms, job);
+    }
     for (job, demand) in waiting {
         if rooms.is_empty() {
             break;
         }
         let Some(choice) = choose(&rooms, job, demand, false) else { continue };
         let room = &mut rooms[choice.computer];
-        room.book(&choice);
+        room.book(job, &choice);
         group.push(Candidate {
             id: job.id.clone(),
             machine: room.machine.id.clone(),

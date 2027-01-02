@@ -1,9 +1,9 @@
-//! Group waiting jobs into rows for the window and whole submissions for the command.
+//! Show experiments individually and group legacy submissions where their controls agree.
 
 pub(super) use super::Row;
 use super::controls::{self, Location};
 use super::{Look, Memory, Param, Part, Progress, QueueFieldKind, detail, fits, job_hue, last_seen, machine_name};
-use crate::shared::{Remark, System, Tone, matches};
+use crate::shared::{Remark, System, Tone};
 use comsolq_shared::queue::{Candidate, Job, JobState, Priority};
 use comsolq_shared::{State, words};
 use std::cmp::Ordering;
@@ -59,11 +59,17 @@ impl<'a> Entry<'a> {
     }
 
     fn all(jobs: impl Iterator<Item = &'a Job>) -> Vec<Self> {
+        // A historical batch may be only partly linked. A remaining batch row must
+        // never offer actions on siblings that are now displayed separately.
+        let jobs: Vec<_> = jobs.collect();
+        let split: HashSet<_> =
+            jobs.iter().filter(|j| j.experiment.is_some()).filter_map(|j| j.batch.as_deref()).collect();
         let mut entries: Vec<Self> = Vec::new();
         let mut indices = HashMap::new();
         for job in jobs {
-            let index = *indices.entry(job.submission()).or_insert_with(|| {
-                entries.push(Self { id: job.submission(), jobs: vec![], active: vec![], waiting: vec![] });
+            let id = if split.contains(job.submission()) { &job.id } else { job.submission() };
+            let index = *indices.entry(id).or_insert_with(|| {
+                entries.push(Self { id, jobs: vec![], active: vec![], waiting: vec![] });
                 entries.len() - 1
             });
             entries[index].jobs.push(job);
@@ -118,7 +124,7 @@ pub(super) fn matches_jobs(memory: &Memory, jobs: &[&Job]) -> bool {
         text.extend([" ", &job.id, " ", &job.file]);
         text.extend(job.params.iter().flat_map(|(name, value)| [" ", name, " ", value]));
     }
-    matches(&memory.find, &text)
+    super::matches_run(&memory.find, &text, job.experiment.as_ref().map(|e| e.display_id.as_str()))
 }
 
 fn queue_order(a: &Job, b: &Job) -> Ordering {
@@ -267,8 +273,11 @@ fn description(entry: &Entry) -> (String, String) {
         [one] => one.to_string(),
         [one, rest @ ..] => format!("{one} +{} more", rest.len()),
     };
-    let about = [entry.id]
-        .into_iter()
+    let about = first
+        .experiment
+        .iter()
+        .map(|e| e.display_id.as_str())
+        .chain([entry.id])
         .chain(files)
         .chain([first.project.as_str(), first.agent.as_str()])
         .filter(|s| !s.is_empty())
@@ -335,7 +344,8 @@ pub(super) fn row(memory: &Memory, data: &Data, entry: &Entry, place: Option<u32
     };
     Row {
         id: entry.id.into(),
-        display_id: entry.id.into(),
+        display_id: if entry.is_batch() { entry.id } else { first.display_id() }.into(),
+        experiment_group: super::experiment_group(first.experiment.as_ref()),
         project: first.project.clone(),
         name: data.batch_names.get(entry.id).copied().unwrap_or(&first.name).to_owned(),
         subtitle,

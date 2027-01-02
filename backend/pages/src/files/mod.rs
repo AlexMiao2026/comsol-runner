@@ -702,6 +702,21 @@ impl Memory {
     fn row(&self, folder: &Folder, most: f64, now: f64) -> FolderRow {
         let runs = if folder.runs > 1 { words::plural(folder.runs, "run") } else { String::new() };
         let ended = if folder.open { String::new() } else { words::moment(folder.ended_at, now) };
+        let (first, shown) = if self.matches_folder(folder) {
+            (folder.experiments.values().min(), folder.experiments.len())
+        } else {
+            let visible = self
+                .visible(folder)
+                .iter()
+                .filter_map(|file| folder.experiment_for(file))
+                .collect::<std::collections::BTreeSet<_>>();
+            (visible.first().copied(), visible.len())
+        };
+        let name = match first {
+            None => folder.name.clone(),
+            Some(first) if shown == 1 => format!("{} · {}", first.display_id, folder.name),
+            Some(first) => format!("{} +{} · {}", first.display_id, shown - 1, folder.name),
+        };
         FolderRow {
             id: folder.id.clone(),
             ticked: self.count(folder) > 0 && self.selection.count(&folder.id) == self.count(folder),
@@ -710,7 +725,7 @@ impl Memory {
             path: folder.path.clone(),
             count: words::plural(self.count(folder) as i64, "file"),
             selectable: self.count(folder) > 0,
-            name: folder.name.clone(),
+            name,
             about: [&*folder.id, &runs, &folder.project, &ended]
                 .into_iter()
                 .filter(|part| !part.is_empty())

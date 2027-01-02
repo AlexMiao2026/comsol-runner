@@ -2,7 +2,10 @@
 
 use crate::shared::{Result, now};
 use comsolq_engine::runs::worker::{check_folder, open_regular};
+use comsolq_shared::experiment::Experiment;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
@@ -35,6 +38,12 @@ pub struct Snapshot {
     version: String,
     folder: PathBuf,
     data: String,
+    experiments: HashMap<String, Labels>,
+}
+
+struct Labels {
+    current: Experiment,
+    attempts: HashMap<u32, String>,
 }
 
 pub struct Saved {
@@ -61,16 +70,64 @@ pub fn next(db: &Connection) -> Result<Option<Snapshot>> {
                 ORDER BY j.run) FROM job j WHERE j.submission_id=s.id)),
            'files',json((SELECT json_group_array(json_object(
                 'job',f.job_id,'category',f.category,'path',f.path,'bytes',f.bytes,'sha256',f.sha256,
-                'state',f.state,'problem',f.problem)) FROM file f WHERE f.submission_id=s.id)))
+                'state',f.state,'problem',f.problem)) FROM file f WHERE f.submission_id=s.id))),
+           s.id
          FROM setting k JOIN submission s ON s.id=cast(substr(k.name,10) AS INTEGER)
          WHERE k.name GLOB 'manifest:*'
          AND NOT EXISTS (SELECT 1 FROM manifest_retry WHERE name=k.name AND after_ms>?) LIMIT 1",
     )?;
-    Ok(query
+    let Some((mut snapshot, submission)) = query
         .query_row([now()], |r| {
-            Ok(Snapshot { name: r.get(0)?, version: r.get(1)?, folder: r.get::<_, String>(2)?.into(), data: r.get(3)? })
+            let snapshot = Snapshot {
+                name: r.get(0)?,
+                version: r.get(1)?,
+                folder: r.get::<_, String>(2)?.into(),
+                data: r.get(3)?,
+                experiments: HashMap::new(),
+            };
+            Ok((snapshot, r.get::<_, i64>(4)?))
         })
-        .optional()?)
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    // Capture the whole batch in one read. Merge the labels into the JSON off the queue thread.
+    let mut labels = db.prepare_cached(
+        "SELECT e.*,a.number,a.machine_code AS saved_code FROM current_experiment e
+         LEFT JOIN attempt a ON a.job_id=e.job_id AND a.machine_code IS NOT NULL WHERE e.submission_id=?",
+    )?;
+    let mut rows = labels.query([submission])?;
+    while let Some(row) = rows.next()? {
+        let Some(current) = crate::experiments::from_row(row)? else { continue };
+        let labels = snapshot
+            .experiments
+            .entry(row.get("job_id")?)
+            .or_insert_with(|| Labels { current, attempts: HashMap::new() });
+        if let Some(number) = row.get("number")? {
+            labels.attempts.insert(number, row.get("saved_code")?);
+        }
+    }
+    Ok(Some(snapshot))
+}
+
+fn numbered_jobs(data: &str, experiments: &HashMap<String, Labels>) -> io::Result<Value> {
+    let mut manifest: Value = serde_json::from_str(data)?;
+    let invalid = || io::Error::other("Missing job or attempt fields in the manifest.");
+    for job in manifest["jobs"].as_array_mut().ok_or_else(invalid)? {
+        let id = job["id"].as_str().ok_or_else(invalid)?;
+        let Some(labels) = experiments.get(id) else { continue };
+        for attempt in job["attempts"].as_array_mut().ok_or_else(invalid)? {
+            let number: u32 = serde_json::from_value(attempt["number"].clone())?;
+            if let Some(code) = labels.attempts.get(&number) {
+                let label = labels.current.clone().with_machine(Some(code.clone()));
+                attempt["machineCode"] = Value::String(code.clone());
+                attempt["displayId"] = Value::String(label.display_id);
+            }
+        }
+        job["displayId"] = Value::String(labels.current.display_id.clone());
+        job["experiment"] = serde_json::to_value(&labels.current)?;
+    }
+    Ok(manifest)
 }
 
 impl Snapshot {
@@ -87,7 +144,12 @@ impl Snapshot {
             _ => {}
         }
         let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-        writeln!(file, "{}", self.data)?;
+        if self.experiments.is_empty() {
+            writeln!(file, "{}", self.data)?;
+        } else {
+            serde_json::to_writer(&mut file, &numbered_jobs(&self.data, &self.experiments)?)?;
+            writeln!(file)?;
+        }
         file.as_file().sync_all()?;
         file.persist(target)?;
         Ok(())

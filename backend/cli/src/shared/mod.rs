@@ -129,7 +129,7 @@ fn identify(get: impl Fn(&str) -> Option<String>) -> (&'static str, Option<Strin
 
 fn root(cwd: &Path) -> &Path {
     cwd.ancestors()
-        .find(|dir| dir.join("AGENTS.md").is_file())
+        .find(|dir| dir.join("AGENTS.md").is_file() || dir.join("comsolq.toml").is_file())
         .or_else(|| cwd.ancestors().find(|dir| dir.join(".git").exists()))
         .unwrap_or(cwd)
 }

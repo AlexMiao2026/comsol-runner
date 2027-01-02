@@ -22,7 +22,8 @@ pub fn projects(runner: &Runner, mut args: Args) -> Result<String, Failure> {
         let mut lines = vec![format!("{}  {}  {}", item.name, item.about, item.storage.total)];
         lines.push(item.counts.iter().map(|c| format!("{} {}", c.label, c.value)).collect::<Vec<_>>().join("  "));
         for run in item.runs {
-            lines.push(format!("{}  {}  {}  {}", run.id, run.name, run.status, run.elapsed));
+            let id = crate::experiments::label(&run.badge, &run.id);
+            lines.push(format!("{id}  {}  {}  {}", run.name, run.status, run.elapsed));
         }
         return Ok(lines.join("\n"));
     }

@@ -4,6 +4,7 @@ use super::{AKind, MB, clean, fetch, paths, remote};
 use crate::gateway::Origin;
 use crate::operations;
 use crate::shared::{Result, history, now};
+use comsolq_shared::experiment::Experiment;
 use comsolq_shared::files::Kind;
 use comsolq_shared::work::{Action, Report, Request};
 use rusqlite::{Connection, params};
@@ -50,6 +51,8 @@ impl Entry {
 #[derive(PartialEq, Serialize, Deserialize)]
 pub(super) struct Run {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<Experiment>,
     #[serde(default)]
     root: String,
     pub script: String,
@@ -161,8 +164,10 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
     let mut run = db.prepare_cached(
         "SELECT s.id,s.folder,j.script,j.state,j.params,
           (SELECT sum(ended_at-started_at) FROM attempt WHERE job_id=j.id AND purpose='solve'),
-          EXISTS(SELECT 1 FROM job WHERE submission_id=s.id AND ended_at IS NULL), x.root
+          EXISTS(SELECT 1 FROM job WHERE submission_id=s.id AND ended_at IS NULL), x.root,
+          e.project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,e.machine_code
          FROM job j JOIN submission s ON j.submission_id=s.id JOIN submission_source x ON x.submission_id=s.id
+         LEFT JOIN current_experiment e ON e.job_id=j.id
          WHERE j.id=? AND (? OR x.root=?)",
     )?;
     let mut records = db.prepare_cached(
@@ -177,6 +182,7 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
                 PathBuf::from(r.get::<_, String>(1)?),
                 Run {
                     id: id.clone(),
+                    experiment: crate::experiments::from_row(r)?,
                     root: r.get(7)?,
                     script: r.get(2)?,
                     state: r.get(3)?,
@@ -259,6 +265,13 @@ fn snapshot(db: &Connection, request: &Request, time: i64) -> Result<Selection> 
     if let Some(missing) = exact.into_iter().next() {
         return Err(format!("{missing} is missing or in an unfinished folder. Preview again.").into());
     }
+    // A skipped member still belongs in runs.csv, but has no output to annotate.
+    let included: HashSet<_> = result.files.iter().filter_map(|file| file.job.as_deref()).collect();
+    for run in &mut result.runs {
+        if !included.contains(run.id.as_str()) {
+            run.experiment = None;
+        }
+    }
     Ok(result)
 }
 
@@ -309,9 +322,8 @@ pub fn prepare(source: Source) -> Result<Prepared> {
     }
     if shipment.is_none()
         && let Some(dest) = &source.dest
-        && let Some(table) = dest.table(&source.runs, source.dry, &mut destinations)?
     {
-        copies.push(table);
+        copies.extend(dest.metadata(&source.runs, source.dry, &mut destinations)?);
     }
     let preview = preview.map(|digest| format!("{:x}", digest.finalize()));
     let remote = shipment.map(|s| s.send(&source.runs, source.dry)).transpose()?;
@@ -350,6 +362,13 @@ pub fn commit(db: &mut Connection, by: history::By, request: &Request, prepared:
     } else if let Some(dest) = &source.dest {
         lines.push(format!("Destination: {}", dest.folder.display()));
     }
+    let mut experiments = std::collections::BTreeMap::new();
+    for run in &source.runs {
+        if let Some(experiment) = &run.experiment {
+            lines.push(format!("{} ({})", experiment.display_id, run.id));
+            experiments.insert(&run.id, experiment);
+        }
+    }
     lines.extend(source.notes.iter().cloned());
     lines.extend(names.iter().cloned());
     let mut message = lines.join("\n");
@@ -363,6 +382,9 @@ pub fn commit(db: &mut Connection, by: history::By, request: &Request, prepared:
         code: source.code,
         undo: None,
     };
+    if !experiments.is_empty() {
+        report.data["experiments"] = serde_json::to_value(experiments)?;
+    }
     if source.dry
         && let Some(token) = preview
     {

@@ -2,6 +2,38 @@ import Backend
 import Shared
 import SwiftUI
 
+struct RegisterProject: View {
+    let act: (SettingsIntent) -> Void
+    @State private var name = ""
+    @State private var code = ""
+
+    var body: some View {
+        settingsGroup("Register a project", "folder.badge.plus") {
+            LabeledContent("Project name") { TextField("Project name", text: $name).labelsHidden() }
+            LabeledContent("Code") { TextField("Code", text: $code).labelsHidden() }
+            Button("Register") { act(.registerProject(name: name, code: code)) }
+                .buttonStyle(PlainButton())
+                .disabled(name.isEmpty || code.isEmpty)
+        }
+    }
+}
+
+struct MachineCodeField: View {
+    let card: Card
+    let act: (SettingsIntent) -> Void
+    @State private var draft: String?
+
+    var body: some View {
+        let code = Binding(get: { draft ?? card.code ?? "" }, set: { draft = $0 })
+        settingsGroup("\(card.name) · \(card.id)", card.system.symbol) {
+            LabeledContent("Code") { TextField("Code", text: code).labelsHidden() }
+            Button("Save") { act(.machineCode(machine: card.id, code: code.wrappedValue)) }
+                .buttonStyle(PlainButton())
+                .disabled(code.wrappedValue.isEmpty)
+        }
+    }
+}
+
 /// Keep a draft while typing. When it is sent, show only the value reported by the engine.
 struct ConnectionField: View {
     let label: String

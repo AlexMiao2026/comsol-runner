@@ -3,6 +3,11 @@
 Open [the app](app.html) to try the sample queue or [the audit](index.html) to review its layout.
 Both work from disk without a server, COMSOL or a connection to the real engine.
 
+Try `FN8` in Queen or Jobs to see numbered work alongside the older J IDs. In the
+[forecast scene](app.html#scene=forecast), search for `FN8.1.10` to compare two computers.
+The label shows the computer only after launch. Hover for the J ID used by actions and files.
+Settings lets you register a project code and change the suffix for future runs.
+
 ```text
 index.html   viewport, theme, layout checks and A/B
   -> app.html    sidebar, commands, selections and one simulated queue

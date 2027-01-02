@@ -93,7 +93,7 @@ impl Engine {
     fn load(db: Connection, computer: Computer) -> Result<Self> {
         execution::manifest::register(&db)?;
         files::track(&db)?;
-        let mut state = State { folders: files::read(&db)?, ..State::default() };
+        let mut state = State { experiment_version: 1, folders: files::read(&db)?, ..State::default() };
         let recorder = telemetry::Recorder::load(&db, &mut state, now())?;
         let mut engine = Self {
             db,
@@ -290,7 +290,8 @@ impl Engine {
         if !request.context.dry_run && self.db.total_changes() != before {
             // A receipt can mark an end message as read.
             self.changed.jobs = true;
-            self.changed.folders |= matches!(request.action, Action::Stop { .. });
+            self.changed.machines |= matches!(request.action, Action::MachineCode { .. });
+            self.changed.folders |= matches!(request.action, Action::Stop { .. } | Action::LinkExperiment { .. });
         }
         Ok(Answer::Report(Box::new(report)))
     }
@@ -406,18 +407,21 @@ impl Engine {
             self.sizing.reload(&self.db)?;
             self.state.paused = queue.paused;
             self.state.projects = queue.projects;
+            self.state.project_codes = settings::project_codes(&self.db)?;
             self.state.batches = queue.batches;
             self.state.jobs = queue.jobs;
             self.update_history(queue::timeline::page(&self.db, 0)?)?;
         } else if self.changed.pause {
             self.state.paused = queue::paused_by(&self.db)?.is_some();
         }
-        if self.changed.folders {
+        // Starts and retries also change the experiment suffix. Only dirty folders are reread.
+        if self.changed.folders || self.changed.jobs {
             files::refresh(&self.db, &mut self.state.folders)?;
         }
         if self.changed.machines {
             self.state.recording = settings::recording::read(&self.db)?;
             self.state.machines = settings::read(&self.db, &self.computer)?;
+            self.state.machine_codes = settings::machine_codes(&self.db)?;
             // A rename needs no job read. Keep names from removed computers and other queues.
             for run in &mut self.state.timeline.runs {
                 if run.source.is_empty()

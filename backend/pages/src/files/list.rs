@@ -1,6 +1,7 @@
 //! Global sorting, search and selection require a full index. The default view needs only recent folders.
 
 use super::{Folder, Inside, Kind, Memory, Next, State, tree, words, words_for};
+use comsolq_shared::experiment::Experiment;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -83,6 +84,13 @@ pub struct FileLine {
 struct Entry<'a> {
     f: &'a Folder,
     file: &'a Inside,
+    order: JobOrder<'a>,
+}
+
+type JobOrder<'a> = (Option<&'a Experiment>, usize, &'a str);
+
+fn job_order<'a>(folder: &'a Folder, experiment: Option<&'a Experiment>) -> JobOrder<'a> {
+    (experiment, folder.id.len(), &folder.id)
 }
 
 fn name(file: &Inside) -> &str {
@@ -100,7 +108,7 @@ impl Entry<'_> {
             (Some(a), Some(b)) => direction(a.total_cmp(&b)),
             _ => b.is_some().cmp(&a.is_some()),
         };
-        let job = self.f.id.len().cmp(&other.f.id.len()).then_with(|| self.f.id.cmp(&other.f.id));
+        let job = self.order.cmp(&other.order);
         let primary = match list.order {
             FileOrder::Name => direction(name(a).cmp(name(b))),
             FileOrder::Type => direction(extension(a).cmp(extension(b))),
@@ -125,7 +133,7 @@ impl Entry<'_> {
             name: name(self.file).into(),
             file_type: extension(self.file).to_uppercase(),
             project: self.f.project.clone(),
-            job: self.f.id.clone(),
+            job: self.f.experiment_for(self.file).map_or(&self.f.id, |e| &e.display_id).clone(),
             category: words_for(kind).0.into(),
             size: words::size(self.file.mb),
             created: stamp(self.file.created_at),
@@ -169,21 +177,31 @@ impl Memory {
             .folders
             .iter()
             .filter(|f| f.files > 0 && self.project.as_ref().is_none_or(|p| *p == f.project))
+            .map(|f| {
+                let low = job_order(f, f.experiments.values().min());
+                let high = job_order(f, f.experiments.values().max());
+                if list.descending { (f, high, low) } else { (f, low, high) }
+            })
             .collect::<Vec<_>>();
-        if list.order == FileOrder::Job {
-            eligible.sort_by(|a, b| {
-                let by_id = a.id.len().cmp(&b.id.len()).then_with(|| a.id.cmp(&b.id));
-                if list.descending { by_id.reverse() } else { by_id }
-            });
+        // Stop once even the first member of the next batch falls beyond the page.
+        let by_folder = list.order == FileOrder::Job && self.words.is_empty();
+        let compare = |a: JobOrder, b: JobOrder| if list.descending { b.cmp(&a) } else { a.cmp(&b) };
+        if by_folder {
+            eligible.sort_by(|a, b| compare(a.1, b.1));
         }
-        for f in eligible {
+        let mut bound = None;
+        for (f, first, last) in eligible {
+            if by_folder && count >= list.offset.saturating_add(PAGE) {
+                if bound.is_some_and(|end| compare(end, first).is_lt()) {
+                    break;
+                }
+            } else if bound.is_none_or(|end| compare(end, last).is_lt()) {
+                bound = Some(last);
+            }
             if !self.index.contains_key(&f.id) {
                 need.push(f.clone());
             }
             count += f.files as usize;
-            if list.order == FileOrder::Job && self.words.is_empty() && count >= list.offset.saturating_add(PAGE) {
-                break;
-            }
         }
         self.load(need)
     }
@@ -198,7 +216,13 @@ impl Memory {
                 if !data.message.is_empty() {
                     message.clone_from(&data.message);
                 }
-                entries.extend(data.files.iter().map(|file| Entry { f, file }));
+                // Shared originals keep their J label and sort next to the first member.
+                let first = f.experiments.values().min();
+                entries.extend(data.files.iter().map(|file| Entry {
+                    f,
+                    file,
+                    order: job_order(f, f.experiment_for(file).or(first)),
+                }));
             }
         }
         let compare = |a: &Entry, b: &Entry| a.compare(b, list);

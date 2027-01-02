@@ -5,6 +5,7 @@
 mod bridge;
 mod engine;
 mod execution;
+mod experiments;
 mod files;
 mod gateway;
 mod operations;

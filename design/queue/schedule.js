@@ -67,7 +67,7 @@
       if (!bands.length) continue;
       const largest = bands.reduce((a, b) => a.rows >= b.rows ? a : b);
       const times = `${time(start, true)} – ${running && !job.lastSeen ? "now" : time(end, true)}`;
-      const about = [job.label || job.id, job.name, job.project, job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
+      const about = [panel.jobHint(job), job.name, job.project, job.lastSeen ? "Last seen" : job.state, PRIORITY[job.priority], lane.name,
         "Slots " + numbers.join(", "), plural(cores, "core"), times, running && elapsed(start, end)].filter(Boolean).join(" · ");
       if (!show(job)) continue;
       const visible = start === end ? start >= scale.start && start <= scale.end : end > scale.start && start < scale.end;
@@ -86,7 +86,7 @@
       const rows = Math.min(cores, lane.coreLimit - top);
       if (rows <= 0) continue;
       lane.next += rows;
-      const about = ["Next up", id, job.name, PRIORITY[job.priority], lane.name, plural(cores, "core")].join(" · ");
+      const about = ["Next up", panel.jobHint(job), job.name, PRIORITY[job.priority], lane.name, plural(cores, "core")].join(" · ");
       if (show(job)) lane.clips.push({ top, rows, job, about, kind: "next" });
     }
     return [...lanes.values()].map((lane) => ({ ...lane, rows: lane.coreLimit ?? Math.max(lane.cores, lane.slots.length) }));
@@ -184,7 +184,7 @@
   }
 
   function namesOf(job) {
-    const id = job.originalId || job.id;
+    const id = panel.displayId(job);
     const name = job.batch ? job.own.map(([key, value]) => key === "file" ? value.replace(/\.mph$/, "") : key + " " + value).join(", ") : job.name;
     return [name, id];
   }
@@ -194,7 +194,7 @@
     return (seconds < 60 ? seconds + " s" : panel.span(seconds)) + " elapsed";
   }
 
-  // Keep the original ID on every piece. The bar itself never grows to fit its label.
+  // Every piece shows the same ID. The bar itself never grows to fit its label.
   function drawLabel(node, job, kind, width, height) {
     const [name, number] = namesOf(job);
     const unit = number.length * 7.5;
@@ -226,7 +226,7 @@
     }
     for (const clip of history) {
       if (clip.width >= 9 && clip.height >= 9) continue;
-      const width = (clip.job.originalId || clip.job.id).length * 7 + 5;
+      const width = panel.displayId(clip.job).length * 7 + 5;
       const rows = 14 / lane.core;
       const top = Math.max(0, Math.min(lane.rows - rows, clip.top + (clip.rows - rows) / 2));
       const overlaps = used.filter((box) => box.top < top + rows && box.bottom > top);
@@ -270,7 +270,7 @@
           node.style.width = width + "px";
         }
         if (kind === "callout") {
-          setText(node, job.originalId || id);
+          setText(node, panel.displayId(job));
           return;
         }
         drawLabel(node, job, kind, width, height);

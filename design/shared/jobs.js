@@ -9,6 +9,32 @@
   const selections = [];
 
   const jobOf = (id) => panel.jobs.get(id);
+  const displayId = job => job.experiment?.displayId || job.originalId || job.id;
+  const jobHint = job => [job.experiment?.displayId, job.label || job.id].filter(Boolean).join(" · ");
+  const numeric = new Intl.Collator("en", { numeric: true });
+  function experimentOrder(a, b) {
+    if (!a.experiment || !b.experiment) return Number(Boolean(b.experiment)) - Number(Boolean(a.experiment));
+    return numeric.compare(displayId(a), displayId(b)) || numeric.compare(a.id, b.id);
+  }
+
+  function drawGroups(parent, entries, make) {
+    const rows = [];
+    let previous;
+    for (const entry of entries) {
+      const experiment = entry.experiment;
+      if (experiment && experiment.id !== previous) {
+        const { id, taskKey, parameterKey } = experiment;
+        rows.push({ id: "experiment:" + id, heading: [id, taskKey, parameterKey].filter(Boolean).join(" · ") });
+      }
+      previous = experiment?.id;
+      rows.push(entry);
+    }
+    panel.keyed(parent, rows, row => row.id, row => {
+      if (!row.heading) return make(row);
+      const node = panel.el("h4", { class: "experiment-group" });
+      return { node, update(item) { panel.setText(node, item.heading); } };
+    });
+  }
   const isEnded = (job) => ["done", "failed", "stopped"].includes(job.state);
   const batchOf = (id) => panel.state.batches.find((b) => b.id === id);
   const queueOrder = (a, b) => {
@@ -71,7 +97,7 @@
     const batches = new Map();
     const groups = [];
     for (const job of panel.jobs.values()) {
-      if (isWaiting(job) && job.batch && !job.restartAfter) {
+      if (isWaiting(job) && job.batch && !job.restartAfter && !job.experiment) {
         if (!batches.has(job.batch)) batches.set(job.batch, []);
         batches.get(job.batch).push(job);
       } else groups.push([job]);
@@ -110,12 +136,20 @@
     return selection;
   }
 
+  function matchesExperiment(experiment, word) {
+    if (!experiment) return false;
+    const { id, projectCode, displayId } = experiment;
+    return [projectCode, id.split(".")[0], id.slice(0, id.lastIndexOf(".")), id, displayId]
+      .some(value => value.toLowerCase() === word);
+  }
+
   function matchesText(entry, text) {
     if (!text) return true;
     const words = [entry.id, entry.name, entry.label, entry.project, entry.agent, STATUS[entry.state],
+      entry.experiment?.taskKey, entry.experiment?.parameterKey, entry.experiment?.machineCode,
       PRIORITY[entry.priority], machineOf(entry.machine || entry.set?.machine)?.name,
       ...entry.jobs.flatMap((j) => [j.id, j.file, ...j.params.flat()])].join(" ").toLowerCase();
-    return text.toLowerCase().split(/\s+/).every((word) => words.includes(word));
+    return text.toLowerCase().split(/\s+/).every(word => matchesExperiment(entry.experiment, word) || words.includes(word));
   }
 
   function resources(entry) {
@@ -145,5 +179,6 @@
     return { start: format(start), end: format(endedAt), elapsed, hint: full(start) + " – " + (entry.lastSeen ? "Last seen " + full(entry.lastSeen) : full(endedAt)) };
   }
 
-  Object.assign(panel, { PRIORITY, STATUS, makeSelection, jobOf, isEnded, hueOf, span, matchesText, resources, times });
+  Object.assign(panel, { PRIORITY, STATUS, makeSelection, jobOf, isEnded, hueOf, span, matchesText, resources, times,
+    displayId, jobHint, matchesExperiment, experimentOrder, drawGroups });
 })();

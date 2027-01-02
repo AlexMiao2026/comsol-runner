@@ -20,6 +20,9 @@ pub struct Pulse {
 impl Pulse {
     pub fn between(old: &State, new: &State) -> Option<Self> {
         if old.paused != new.paused
+            || old.experiment_version != new.experiment_version
+            || old.project_codes != new.project_codes
+            || old.machine_codes != new.machine_codes
             || old.projects != new.projects
             || old.batches != new.batches
             || old.recording != new.recording
@@ -74,6 +77,24 @@ impl Pulse {
             samples.extend(tail);
         }
     }
+}
+
+#[test]
+fn a_registration_or_protocol_upgrade_restarts_the_snapshot() {
+    let old = State::default();
+    let legacy = serde_json::to_value(&old).unwrap();
+    for key in ["experimentVersion", "projectCodes", "machineCodes"] {
+        assert!(legacy.get(key).is_none());
+    }
+    let mut new: State = serde_json::from_value(legacy).unwrap();
+    new.machine_codes.insert("win".into(), "W".into());
+    assert!(Pulse::between(&old, &new).is_none());
+    new.machine_codes.clear();
+    new.project_codes.insert("FN".into(), "fan-noise".into());
+    assert!(Pulse::between(&old, &new).is_none());
+    new.project_codes.clear();
+    new.experiment_version = 1;
+    assert!(Pulse::between(&old, &new).is_none());
 }
 
 #[test]

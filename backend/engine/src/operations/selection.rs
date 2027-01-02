@@ -9,6 +9,51 @@ pub fn select(db: &Connection, jobs: &[String], context: &Context, changing: boo
     Ok(select_named(db, jobs, context, changing)?.ids)
 }
 
+/// Only inspection accepts an experiment. Keep repeats, including jobs that have been superseded.
+pub(super) fn inspect(db: &Connection, names: &[String]) -> Result<Vec<String>> {
+    let internal = |name: &String| comsolq_shared::work::valid_job_id(name);
+    if names.iter().all(internal) {
+        return Ok(expand(db, names, None, Replacements::LegacyOnly)?.ids);
+    }
+    let mut seen = HashSet::new();
+    let mut jobs = Vec::new();
+    for name in names {
+        let ids = if internal(name) {
+            expand(db, std::slice::from_ref(name), None, Replacements::LegacyOnly)?.ids
+        } else {
+            experiment_ids(db, name)?
+        };
+        if ids.is_empty() {
+            return Err(format!("No jobs match {name}.").into());
+        }
+        jobs.extend(ids.into_iter().filter(|id| seen.insert(id.clone())));
+    }
+    Ok(jobs)
+}
+
+pub(super) fn experiment_ids(db: &Connection, selector: &str) -> Result<Vec<String>> {
+    let fields = comsolq_shared::experiment::selector(selector)
+        .ok_or_else(|| format!("Invalid experiment selector {selector}."))?;
+    let mut query = db.prepare_cached(
+        "SELECT * FROM current_experiment
+         WHERE project_code=?1 AND (?2 IS NULL OR round=?2) AND (?3 IS NULL OR task=?3)
+           AND (?4 IS NULL OR parameter_set=?4) AND (?5 IS NULL OR machine_code=?5)
+         ORDER BY submission_id,length(job_id),job_id",
+    )?;
+    let values = params![
+        fields.project.to_ascii_uppercase(),
+        fields.round,
+        fields.task,
+        fields.set,
+        fields.machine.map(str::to_ascii_uppercase)
+    ];
+    let mut jobs = query
+        .query_map(values, |row| Ok((crate::experiments::from_row(row)?, row.get("job_id")?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    jobs.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(jobs.into_iter().map(|(_, id)| id).collect())
+}
+
 #[derive(Default)]
 pub struct Selection {
     pub ids: Vec<String>,
@@ -36,6 +81,8 @@ pub(crate) fn members(db: &Connection, label: &str) -> Result<Vec<String>> {
 
 enum Replacements {
     Follow,
+    /// A numbered job remains inspectable by its own ID after an explicit rerun.
+    LegacyOnly,
     Reject,
     Ignore,
 }
@@ -45,17 +92,17 @@ fn expand(db: &Connection, jobs: &[String], owner: Option<&str>, replacements: R
         return Err("Name at least one job.".into());
     }
     let mut query = db.prepare_cached(
-        "WITH RECURSIVE runs(run, id, owned, original) AS (
-           SELECT j.run, j.id, x.root IS ?3, j.id FROM job j
+        "WITH RECURSIVE runs(run, id, owned, original, follow) AS (
+           SELECT j.run, j.id, x.root IS ?3, j.id, ?4 AND (NOT ?5 OR j.experiment_id IS NULL) FROM job j
            LEFT JOIN submission_source x ON x.submission_id = j.submission_id
            WHERE j.submission_id = ?1 AND (?2 IS NULL OR j.id = ?2)
            UNION ALL
-           SELECT r.run, j.id, r.owned AND x.root IS ?3, r.original FROM runs r
-           JOIN job j ON ?4 AND j.again_of = r.id
+           SELECT r.run, j.id, r.owned AND x.root IS ?3, r.original, r.follow FROM runs r
+           JOIN job j ON r.follow AND j.again_of = r.id
            LEFT JOIN submission_source x ON x.submission_id = j.submission_id
          )
          SELECT id, owned, run, original FROM runs
-         WHERE NOT ?4 OR NOT EXISTS (SELECT 1 FROM job WHERE again_of = runs.id)
+         WHERE NOT follow OR NOT EXISTS (SELECT 1 FROM job WHERE again_of = runs.id)
          ORDER BY run",
     )?;
     let mut seen = HashSet::new();
@@ -67,7 +114,13 @@ fn expand(db: &Connection, jobs: &[String], owner: Option<&str>, replacements: R
             .and_then(|n| n.parse::<i64>().ok())
             .filter(|n| *n > 0 && format!("J{n}") == batch)
             .ok_or_else(|| format!("Invalid job number {job}."))?;
-        let mut rows = query.query(params![number, run, owner, !matches!(replacements, Replacements::Ignore)])?;
+        let mut rows = query.query(params![
+            number,
+            run,
+            owner,
+            !matches!(replacements, Replacements::Ignore),
+            matches!(replacements, Replacements::LegacyOnly)
+        ])?;
         let mut found = false;
         while let Some(row) = rows.next()? {
             found = true;

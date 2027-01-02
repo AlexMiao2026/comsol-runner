@@ -33,6 +33,14 @@ struct Dragged {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "swift", derive(uniffi::Enum))]
 pub enum SettingsIntent {
+    RegisterProject {
+        name: String,
+        code: String,
+    },
+    MachineCode {
+        machine: String,
+        code: String,
+    },
     Record {
         enabled: bool,
         interval: u8,
@@ -122,6 +130,8 @@ pub enum Limit {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct SettingsView {
     pub cards: Vec<Card>,
+    /// An older queue does not accept code settings.
+    pub codes: Option<CodeSettings>,
     /// The card requested from Queen. A normal visit opens the full list at the top.
     pub focus: Option<String>,
     #[serde(rename = "recordingFocus")]
@@ -133,6 +143,24 @@ pub struct SettingsView {
     pub intervals: Vec<u8>,
     pub summary: String,
     pub levels: Vec<PressureLevel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct CodeSettings {
+    pub projects: Vec<ProjectCode>,
+    pub project_help: String,
+    pub machine_help: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct ProjectCode {
+    pub name: String,
+    pub code: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -159,6 +187,7 @@ pub struct NewComputer {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct Card {
     pub id: String,
+    pub code: Option<String>,
     pub name: String,
     pub system: System,
     /// What it has, in one line.
@@ -223,6 +252,13 @@ pub struct Disk {
 impl Memory {
     pub fn act(&mut self, intent: SettingsIntent) -> Next {
         let (machine, change) = match intent {
+            SettingsIntent::RegisterProject { name, code } => {
+                let action = Action::RegisterProject { name: name.trim().into(), code: code.trim().into() };
+                return Next::Ask(owner_work(action, false));
+            }
+            SettingsIntent::MachineCode { machine, code } => {
+                return Next::Ask(owner_work(Action::MachineCode { id: machine, code: code.trim().into() }, false));
+            }
             SettingsIntent::Record { enabled, interval } => {
                 return Next::Ask(settings::Request::Record { recording: Recording { enabled, interval } }.into());
             }
@@ -314,6 +350,15 @@ impl Memory {
     pub fn view(&self, state: &State) -> SettingsView {
         let Recording { enabled, interval } = state.recording;
         SettingsView {
+            codes: (state.experiment_version > 0).then(|| CodeSettings {
+                project_help: "Each project has a unique code using letters A to Z.".into(),
+                machine_help: "The suffix records the computer that ran the job. Changes apply to new runs.".into(),
+                projects: state
+                    .project_codes
+                    .iter()
+                    .map(|(code, name)| ProjectCode { name: name.clone(), code: code.clone() })
+                    .collect(),
+            }),
             recording_focus: self.recording_focus,
             visit: self.visit,
             focus: self.focus.as_ref().filter(|id| state.machine(id).is_some()).cloned(),
@@ -346,6 +391,7 @@ impl Memory {
         let gpu = machine.gpu.as_ref();
         Card {
             id: machine.id.clone(),
+            code: state.machine_codes.get(&machine.id).cloned(),
             name: machine.name.clone(),
             system: System::of(&machine.system),
             about: words::listed([

@@ -34,6 +34,7 @@ the root is an array. A [report](#responses-and-exit-codes) puts its payload und
 | [Project overview](#projects) | `comsolq projects --json` or `comsolq projects fan-noise --json` | `[].summary` or `runs[]`, `storage` |
 | [Estimate RAM](#measure) | `comsolq measure --unknowns 500000 --kind sweep --json` | `data.memory` |
 | [Submit or rerun](#submit-and-again) | `comsolq submit TipSweep.java --dry-run --json` or `comsolq again J141 --dry-run --json` | `data.id`, `data.jobs`, `data.duplicates` |
+| [Compare runs](#experiment-numbers) | `comsolq show FN8.2.1 --json` | `data.jobs[].id`, `data.jobs[].experiment` |
 | [Wait or read mail](#wait-and-inbox) | `comsolq wait J142 --for 0s --json` or `comsolq inbox --json` | `code`, `data.messages` |
 | [Change jobs](#set-move-pause-resume-stop-and-undo) | `set`, `move`, `pause`, `resume`, `stop`, `undo` | `message`, `undo`, sometimes `data.jobs` |
 | [Inspect files](#files) | `comsolq files J142 --json` | `path`, `files[]` |
@@ -94,7 +95,7 @@ for project in projects:
 |---|---|
 | `--json` | UTF-8 JSON on stdout. Add it to each invocation except `--version`. |
 | `--as NAME` | Display name for the change. Session identity and permissions are separate. |
-| `--mine` | On commands that accept it, select the current project root on this computer across sessions. The CLI finds the nearest ancestor with `AGENTS.md`, then tries the nearest Git root, then the working directory. |
+| `--mine` | On commands that accept it, select the current project root on this computer across sessions. Starting in the working directory, the CLI finds the nearest folder with `AGENTS.md` or `comsolq.toml`, then tries the nearest Git root, then the working directory. |
 | `--project NAME` | Display name across folders and computers on this queue. Match the exact name. On `submit` this names the submission's project. Use at most one of `--mine` and `--project`. |
 | `--any` | Allow changes outside the current project when authorized by the owner. This can broaden a cleanup. |
 | `--dry-run` | Preview supported changes. A preview can still transfer inputs or perform COMSOL checks. See each command for the return type. |
@@ -447,6 +448,7 @@ exceed 60. Use `list --ended` or `timeline` for history and `progress` for total
 | Field | Type | Meaning |
 |---|---|---|
 | `id`, `batch` | string, string? | Run ID and parent submission ID. A single run has `batch: null`. |
+| `experiment` | object, optional | [Experiment and display numbers](#experiment-numbers) shared across computers. |
 | `name`, `project` | strings | Run title and displayed project name. |
 | `state` | string | `waiting`, `running`, `stopping`, `done`, `failed` or `stopped`. The last three are terminal. |
 | `paused` | boolean | This waiting job is held. Paused is a flag, with `state: "waiting"`. |
@@ -468,7 +470,7 @@ other computers. An offline computer has no capacity readings.
 | Hold field | Meaning |
 |---|---|
 | `machine`, `gpu` | Computer ID and whether this option uses the GPU. A computer-wide reason appears once. |
-| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed` or `noRoom`. A helper reason includes its `state`. |
+| `reason` | `coreLimit`, `memoryLimit`, `cores`, `memory`, `commit`, `gpuMemory`, `gpuBusy`, `disk`, `pressure`, `offline`, `helper`, `paused`, `noComsol`, `gpuDisabled`, `gpuUnavailable`, `gpuFailed`, `experimentBusy` or `noRoom`. A helper reason includes its `state`. `experimentBusy` means the same experiment is already booked on that computer. |
 | `required`, `available` | When known, counts for cores and GPU slots, otherwise GB. `pressure` compares the free RAM reserve to free RAM. `commit` measures memory Windows can reserve. Watch readings are from the last status event. |
 | `limit` | For `coreLimit` and `memoryLimit`, the maximum cores or GB allowed even when idle. `available` still gives current room. |
 | `blockingJob` | Optional ID of the run holding the GPU. |
@@ -620,6 +622,58 @@ finds the size. Allow up to ten minutes plus input preparation. Here is a file r
 | `limits` | Probe `cores`, `memoryMb`, `timeoutSeconds`, GPU use `gpu` and whether a hard memory cap applies (`hardCap`). |
 | `measurement` | `history` reused prior data, `mesh` measured the file, `preview` planned a probe. A preview without a measurement omits `unknowns`, `memory` and `source`. |
 | `elements`, `seconds`, `solverWorkSeen` | Fresh probe only. Mesh element count when known, probe duration and whether solver activity was observed. |
+
+## Experiment numbers
+
+Keep `id` as the job key for controls, filenames and joins. Group runs by `experiment.id`
+and show `experiment.displayId` when present. Fall back to the J number for old jobs.
+Repeated runs on the same computer may share a display ID. The suffix records the actual
+computer, so do not derive it from the submitting host or the requested target.
+
+```text
+comsolq project register --code FN --name fan-noise --json
+comsolq machine win --code W --dry-run --json
+comsolq submit TipSweep.java --project-code FN --round 8 --task 2 --set 1 --machine win --dry-run --json
+comsolq list --project-code FN --round 8 --json
+comsolq list --ended --experiment FN8.2 --json
+comsolq show FN8.2.1-W --json
+comsolq project link J142.4 --experiment FN8.2.1 --dry-run --json
+```
+
+See [project configuration and sweeps](commands.md#project) for `comsolq.toml`, stable keys
+and pairing. Registration returns `data.code` and `data.name`. A machine code change returns
+`data.id` and `data.code`. Either can be previewed with `--dry-run`. Use `comsolq project list --json`
+for the `projectCodes` map from code to name. Linking an old job returns `data.id`,
+`data.displayId`, `data.experiment` and `data.dryRun`.
+
+Numbered jobs in the list, watch, history, show and timeline can include this `experiment` object.
+
+```json
+{
+  "id": "FN8.2.1", "displayId": "FN8.2.1-W",
+  "projectCode": "FN", "round": 8, "task": 2, "parameterSet": 1,
+  "taskKey": "blade", "parameterKey": "fine", "machineCode": "W"
+}
+```
+
+- Keys can be null. Round, task and parameter set are positive integers. Sort them numerically.
+  Without an assigned solve, `machineCode` is null and `displayId` equals the base ID.
+- For `list` and `list --ended`, choose `--experiment` or `--project-code` with optional
+  nested `--round`, `--task`, `--set`. Leave out `--search` when using these filters.
+  Selectors can name a project, round, task, set or
+  device-specific run. `show` accepts selectors and can return several jobs, including
+  earlier runs of a repeated experiment. An ordinary J selection still follows replacements.
+  For numbered jobs, `show` and `list --ended` also include `displayId`, `machineCode` and
+  `attempt` on the job. The last two may be null before a solve.
+- `submit` and `again` keep their existing J arrays. When present, `data.experiments[]`
+  gives `id` (the J number), `displayId`, `experiment` and `askedMachine` for numbered
+  members, including duplicates. Join by `id`. The expansion order is file, CSV row,
+  `--each` combination, then computer. Each `--new-round` request allocates one round
+  across the batch. Check the queue after a lost reply before requesting another round.
+- A folder's `experiments` and a fetch report's `data.experiments` map full J numbers to
+  experiment objects. A fetch writes `experiment.json` with `id` (the J number), `displayId`
+  and `experiment` beside the copied outputs, under the member folder for a batch. The
+  same overwrite rules apply as for results. Use these fields when generating reports.
 
 ## Submit and again
 
@@ -1020,7 +1074,8 @@ A fresh CLI view normally has no open menus, pending drag or selected detail.
 
 | Row fields | Meaning |
 |---|---|
-| `id`, `displayId`, `project`, `name`, `subtitle`, `about` | Row ID, original job number, project, title, secondary text and description. An `archive` row can have no local job. |
+| `id`, `displayId`, `experimentGroup` | Row ID, visible experiment label or J number, and base experiment ID when available. An `archive` row can have no local job. |
+| `project`, `name`, `subtitle`, `about` | Project, title, secondary text and description. |
 | `hue`, `look`, `status`, `priority`, `priorityHue` | Palette index, state category, status and priority labels, and priority color index. |
 | `place`, `ticked`, `movable`, `resume`, `boundary` | Nullable queue position and selection flag, ability to move, resume hint and whether the previous waiting row has a different priority. |
 | `file`, `params[]` | Shared input name or empty for a mixed batch. Each parameter has `name`, display `value` and a `varies` flag. |
@@ -1056,8 +1111,9 @@ comsolq machine add "Lab PC" --ssh lab --dry-run --json
 comsolq machine remove "Lab PC" --dry-run --json
 ```
 
-`machine` returns `{now, machines}` with a queue timestamp and an array. `machine NAME`
-returns the machine object itself. Use the ID or an unambiguous name prefix. This example
+`machine` returns `now`, the `machines` array and, when available, a `machineCodes` map by computer ID.
+`machine NAME` returns the machine object itself with `machineCode` when registered.
+Use the ID or an unambiguous name prefix. This example
 uses generic hardware and paths. Treat paths, addresses and logs as local information.
 
 ```json

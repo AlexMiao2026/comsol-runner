@@ -9,7 +9,7 @@ use comsolq_engine::runs::{
     logs::{Logs, Model},
     worker::ensure_folder,
 };
-use comsolq_shared::settings::Machine;
+use comsolq_shared::{experiment::ExperimentSpec, settings::Machine};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -34,6 +34,8 @@ pub struct Script {
 }
 
 pub struct Run {
+    pub experiment: Option<(ExperimentSpec, String)>,
+    pub target: Option<String>,
     pub script: usize,
     pub params: String,
     pub setup: String,
@@ -246,6 +248,16 @@ fn digest(value: impl serde::Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
 
+/// Use the same scientific inputs for a new submission and for an explicitly mapped archived run.
+pub(crate) fn input_signature(
+    script: &str,
+    study: Option<&str>,
+    params: &BTreeMap<&str, &str>,
+    files: &BTreeMap<&str, &str>,
+) -> Result<String> {
+    digest((script, study, params, files))
+}
+
 pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &Intake) -> Result<Batch> {
     if machine.address.is_some() || !Path::new(&machine.folder).is_absolute() {
         return Err("Set the local job folder first.".into());
@@ -284,7 +296,13 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
             let name = leaf(Path::new(file))?;
             files.insert(name, batch.originals[&name.to_lowercase()].hash.as_str());
         }
-        let sorted = item.params.iter().map(|(k, v)| (k, v)).collect::<BTreeMap<_, _>>();
+        let sorted = item.params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<BTreeMap<_, _>>();
+        // The scientific inputs must agree on both hosts, even when the project roots differ.
+        let experiment = if let Some(spec) = item.experiment {
+            Some((spec, input_signature(&script.name, script.settings.study.as_deref(), &sorted, &files)?))
+        } else {
+            None
+        };
         let setup = digest((&identity, &script.name, &script.settings.study, sorted))?;
         let fingerprint = digest((&setup, files, &machine.version))?;
         let params = serde_json::to_string(
@@ -297,7 +315,16 @@ pub fn prepare(project: Project, machine: &Machine, items: Vec<Item>, intake: &I
             fs::copy(compiler.folder.path().join(index.to_string()).join(name), &path)?;
             File::options().write(true).open(path)?.sync_all()?;
         }
-        batch.runs.push(Run { script: index, params, setup, fingerprint, previous: item.previous, keep: item.keep });
+        batch.runs.push(Run {
+            script: index,
+            params,
+            setup,
+            fingerprint,
+            previous: item.previous,
+            keep: item.keep,
+            experiment,
+            target: item.target,
+        });
     }
     for script in &batch.scripts {
         for name in &script.settings.outputs {

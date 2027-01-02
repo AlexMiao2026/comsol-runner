@@ -20,7 +20,7 @@ pub use schedule::{Clip, Gap, Lane, Mark, RamBar, Schedule, SlotMark};
 pub use timeline::{RunCard, RunTimeline, RunTrack};
 
 use crate::PageName;
-use crate::shared::{Choice, HelperControl, Next, matches};
+use crate::shared::{Choice, HelperControl, Next};
 use comsolq_shared::queue::{self, Job, JobState, RunRecord};
 use comsolq_shared::{Answer, Request, State};
 use serde::{Deserialize, Serialize};
@@ -395,7 +395,7 @@ impl Memory {
             }
             Files { job } => {
                 let folder = self.jobs(state).find(|j| j.id == job).map(|j| j.submission().to_owned());
-                if queue::valid_id(&job) {
+                if comsolq_shared::work::valid_job_id(&job) {
                     return Next::Show(PageName::Files, folder.unwrap_or(job));
                 }
             }
@@ -457,7 +457,11 @@ impl Memory {
         self.look.is_none_or(|look| Look::from_state(run.state) == look)
             && self.project.as_ref().is_none_or(|project| *project == run.project)
             && (self.find.is_empty()
-                || matches(&self.find, &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name].join(" ")))
+                || matches_run(
+                    &self.find,
+                    &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name].join(" "),
+                    run.experiment.as_ref().map(|e| e.display_id.as_str()),
+                ))
     }
 
     /// Jobs has its own filters, but uses the same batch grouping and history as the timeline.
@@ -477,6 +481,11 @@ impl Memory {
         list::sort_open(&mut queued);
         rows.extend(queued.iter().map(|entry| list::row(self, &data, entry, None)));
         rows.extend(finished::rows(self, &data, false));
+        // Jobs and Projects group comparisons. Queen retains dispatch order.
+        rows.sort_by(|a, b| match (a.experiment_id(), b.experiment_id()) {
+            (Some(a), Some(b)) => comsolq_shared::experiment::compare_display(a, b),
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        });
         (rows, self.timeline.more(state), self.stop.as_ref().map(|stop| stop.prompt.clone()))
     }
 

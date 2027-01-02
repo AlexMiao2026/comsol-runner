@@ -15,6 +15,6 @@
   "tier": 1,
   "priority": 2,
   "gaps": [
-    {"kind": "deferred", "text": "The jobs and bridge clients run built programs with replay. Their six Jobs and four Bridge process cases run only in explicit host regression (tools/builder/test.py run --full). The two BridgeFolders cases need no build. Bridge also imports check_jobs.py and check_clients.py, so a change to either affects both clients."}
+    {"kind": "deferred", "text": "The Jobs and Bridge process cases run built programs with replay only in explicit host regression (tools/builder/test.py run --full). The BridgeFolders cases need no build. Bridge also imports check_jobs.py and check_clients.py, so a change to either affects both clients."}
   ]
 }

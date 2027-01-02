@@ -1,4 +1,79 @@
 #[test]
+fn experiment_inspection_keeps_attempt_codes_and_excludes_unrelated_batch_members() -> Result<()> {
+    let mut db = setup();
+    let register = Action::RegisterProject { code: "sc".into(), name: "snap-clip".into() };
+    let request = Request { action: register.clone(), context: Context { dry_run: true, ..context() } };
+    act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default())?;
+    assert_eq!(number(&db, "SELECT count(*) FROM project_registry"), 0);
+    assert_eq!(ask(&mut db, register).data["code"], "SC");
+    for (job, task) in [("J2.1", 10), ("J2.2", 2), ("J2.3", 3)] {
+        let spec = comsolq_shared::experiment::ExperimentSpec::parse(&format!("SC8.{task}.1"))?;
+        let experiment = crate::experiments::resolve(&db, &spec, job)?;
+        db.execute("UPDATE job SET experiment_id=? WHERE id=?", params![experiment, job])?;
+    }
+    ask(&mut db, Action::MachineCode { id: "win".into(), code: "w2".into() });
+    let show = |name: &str| Action::Show { jobs: vec![name.into()], lines: None, follow: false };
+    let report = ask(&mut db, show("sc8"));
+    let jobs = report.data["jobs"].as_array().unwrap();
+    assert_eq!(jobs.iter().map(|j| j["id"].as_str().unwrap()).collect::<Vec<_>>(), ["J2.2", "J2.3", "J2.1"]);
+    assert_eq!(jobs[0]["displayId"], "SC8.2.1-W");
+    assert_eq!(jobs[0]["attempt"], 1);
+    assert_eq!(jobs[1]["displayId"], "SC8.3.1");
+    assert!(jobs[1]["machineCode"].is_null());
+    assert!(report.message.contains("SC8.2.1-W (J2.2)"));
+    let single = ask(&mut db, show("SC8.10.1-w"));
+    assert_eq!(single.data["jobs"][0]["id"], "J2.1");
+    assert!(select_current(&db, &["SC8.10.1-W".into()], &context()).is_err());
+    let history = ask(
+        &mut db,
+        Action::History {
+            before: None,
+            last_seconds: None,
+            project: None,
+            state: None,
+            search: Some("experiment:SC8".into()),
+        },
+    );
+    assert_eq!(history.data["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(history.data["jobs"][0]["displayId"], "SC8.10.1-W");
+    let queue = crate::queue::read(&db)?;
+    assert_eq!(queue.jobs[1].experiment.as_ref().unwrap().display_id, "SC8.10.1-W");
+    let page = crate::queue::timeline::page(&db, 0)?;
+    assert_eq!(page.runs[0].experiment.as_ref().unwrap().display_id, "SC8.10.1-W");
+    assert!(page.runs[1].experiment.is_none());
+    Ok(())
+}
+
+#[test]
+fn experiment_retarget_and_undo_reserve_the_new_scope_atomically() -> Result<()> {
+    let mut db = setup();
+    let spec = comsolq_shared::experiment::ExperimentSpec {
+        name: "snap-clip".into(),
+        ..comsolq_shared::experiment::ExperimentSpec::parse("SC1.1.1")?
+    };
+    let id = crate::experiments::resolve(&db, &spec, "inputs")?;
+    db.execute("UPDATE job SET experiment_id=? WHERE id='J2.3'", [id])?;
+    let edit = Action::Set {
+        jobs: vec!["J2.3".into()],
+        change: Changes { machine: Some(Choice::Fixed("win".into())), ..Changes::default() },
+    };
+    let changed = ask(&mut db, edit.clone());
+    assert_eq!(number(&db, "SELECT count(*) FROM job WHERE dedup_scope=experiment_id||':win'"), 1);
+    back(&mut db, &changed)?;
+    assert_eq!(number(&db, "SELECT count(*) FROM job WHERE dedup_scope=experiment_id||':'"), 1);
+    db.execute("UPDATE job SET experiment_id=?,asked_machine='win' WHERE id='J2.1'", [id])?;
+    let request = Request { context: context(), action: edit };
+    let error =
+        act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default()).err().unwrap();
+    assert!(error.to_string().contains("repeat existing work"));
+    assert_eq!(number(&db, "SELECT count(*) FROM job WHERE id='J2.3' AND asked_machine IS NULL"), 1);
+    db.execute_batch("UPDATE job SET latest=0 WHERE id='J2.1'; UPDATE job SET again_of='J2.1' WHERE id='J2.3';")?;
+    assert_eq!(selection::inspect(&db, &["J2.1".into()])?, ["J2.1"]);
+    assert_eq!(selection::inspect(&db, &["SC1.1.1".into()])?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn selection_and_history_match_exact_roots_and_run_numbers() {
     let mut db = setup();
     for id in ["J1", "J2.4", "J02", "J2.0", "invalid"] {

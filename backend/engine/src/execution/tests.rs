@@ -44,6 +44,37 @@ fn start() -> Start {
 }
 
 #[test]
+fn a_pair_can_run_together_but_auto_cannot_take_the_same_computer() -> Result<()> {
+    let mut db = checked();
+    let spec = comsolq_shared::experiment::ExperimentSpec {
+        code: "SC".into(),
+        name: "snap-clip".into(),
+        round: 8,
+        ..Default::default()
+    };
+    let experiment = crate::experiments::resolve(&db, &spec, "inputs")?;
+    db.execute_batch(
+        "INSERT INTO machine (id,name,address,comsol_path,job_folder,system,chip,cores,memory_mb,core_limit,memory_limit_mb)
+         VALUES ('mac','Mac','helper','comsol','jobs','macOS','chip',8,16384,8,16384);
+         INSERT INTO setting VALUES ('helper:mac','test');
+         UPDATE job SET asked_machine='win' WHERE id='J2.2';",
+    )?;
+    db.execute("UPDATE job SET experiment_id=?,fingerprint='f4' WHERE id IN ('J2.2','J2.3')", [experiment])?;
+    assert!(launch::reserve(&mut db, &start(), "Free.", None, None, None)?.is_none());
+    let mac = Start { machine: "mac".into(), ..start() };
+    let run = launch::reserve(&mut db, &mac, "Free.", None, None, Some("helper"))?.unwrap();
+    assert_eq!(run.spec.display_id.as_deref(), Some("SC8.1.1-M"));
+    assert_eq!(run.spec.id, "J2.3");
+    crate::experiments::set_machine(&db, "mac", "M2")?;
+    let recovered = launch::resume(&db, run.attempt)?;
+    assert_eq!(recovered.spec.display_id, run.spec.display_id);
+    assert_eq!(recovered.spec.group, run.spec.group);
+    let text: String = db.query_row("SELECT text FROM event WHERE kind='started'", [], |row| row.get(0))?;
+    assert!(text.contains("[SC8.1.1-M] [J2.3] [Attempt 1]"));
+    Ok(())
+}
+
+#[test]
 fn reservation_requires_a_checked_local_waiting_job() -> Result<()> {
     let mut db = example::database();
     let reserve = |db: &mut Connection| launch::reserve(db, &start(), "Free.", None, None, None);
@@ -192,6 +223,41 @@ fn a_late_manifest_write_cannot_hide_a_new_failure_or_its_files() -> Result<()> 
     let files = json["files"].as_array().unwrap();
     assert!(files.iter().any(|file| file["state"] == "bad" && file["sha256"] == "hash"));
     assert!(files.iter().any(|file| file["state"] == "missing" && file["bytes"].is_null()));
+    Ok(())
+}
+
+#[test]
+fn a_manifest_preserves_the_computer_used_by_each_attempt() -> Result<()> {
+    let mut db = completed_siblings()?;
+    let root = tempfile::tempdir()?;
+    let folder = root.path().canonicalize()?.join("J2");
+    fs::create_dir(&folder)?;
+    db.execute("UPDATE submission SET folder=? WHERE id=2", [folder.to_str()])?;
+    let spec = comsolq_shared::experiment::ExperimentSpec {
+        code: "SC".into(),
+        name: "snap-clip".into(),
+        round: 8,
+        ..Default::default()
+    };
+    let experiment = crate::experiments::resolve(&db, &spec, "inputs")?;
+    db.execute("UPDATE job SET experiment_id=? WHERE id='J2.3'", [experiment])?;
+    manifest::register(&db)?;
+    let first = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    db.execute("UPDATE attempt SET ended_at=started_at,requeued_why='no room' WHERE id=?", [first.attempt])?;
+    db.execute_batch("UPDATE job SET state='waiting' WHERE id='J2.3'")?;
+    crate::experiments::set_machine(&db, "win", "W2")?;
+    let second = launch::reserve(&mut db, &start(), "Free.", None, None, None)?.unwrap();
+    assert_eq!(second.spec.display_id.as_deref(), Some("SC8.1.1-W2"));
+    manifest::next(&db)?.unwrap().save().acknowledge(&db)?;
+    let json: Value = serde_json::from_slice(&fs::read(folder.join("job.json"))?)?;
+    assert!(json["jobs"][0].get("experiment").is_none());
+    let job = &json["jobs"][2];
+    assert_eq!(job["experiment"]["id"], "SC8.1.1");
+    assert_eq!(job["id"], "J2.3");
+    assert_eq!(job["displayId"], "SC8.1.1-W2");
+    let attempts = job["attempts"].as_array().unwrap();
+    assert!(attempts.iter().any(|a| a["number"] == 1 && a["displayId"] == "SC8.1.1-W"));
+    assert!(attempts.iter().any(|a| a["number"] == 2 && a["displayId"] == "SC8.1.1-W2"));
     Ok(())
 }
 

@@ -678,6 +678,7 @@ dependencies = [
 name = "comsolq"
 version = "0.1.0"
 dependencies = [
+ "basic-toml",
  "comsolq-pages",
  "comsolq-shared",
  "serde",

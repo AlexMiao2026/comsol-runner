@@ -64,6 +64,7 @@ select[aria-label="Timeline range"]:hover { background-color: var(--hover); }
 .name small { grid-column: 2; line-height: 1.35; }
 .name .icon { grid-row: span 2; }
 .none { padding: 40px var(--side); text-align: center; color: var(--dim); }
+.experiment-group { padding: 6px 12px; min-height: 28px; color: var(--dim); font-size: 12px; line-height: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .key { width: 11px; height: 11px; border-radius: 3px; background: var(--hue); }
 

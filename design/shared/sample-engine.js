@@ -278,7 +278,7 @@
     job.attempt = (job.attempt || 0) + 1;
     job.why = "";
     job.run = {
-      machine: option.machine, cores: option.cores, memory: option.memory, gpu: option.gpu,
+      machine: option.machine, machineCode: sim.machineCodes[option.machine], cores: option.cores, memory: option.memory, gpu: option.gpu,
       start: at, usual: step, step: step * drift, end: at + BUILD + job.steps * step * drift + COLLECT,
     };
   }
@@ -300,7 +300,7 @@
     // Cancelling a held retry does not create a second stopped attempt.
     if (!job.interrupted) sim.history.push({
       source: job.blocker && job.run ? "Attempt " + job.attempt : "", id: job.id, name: job.name, project: job.project, machine, machineName: machineOf(machine)?.name ?? "Unassigned",
-      priority: job.priority, machineCores: machineOf(machine)?.cores, system: machineOf(machine)?.system,
+      experiment: experimentOf(job), priority: job.priority, machineCores: machineOf(machine)?.cores, system: machineOf(machine)?.system,
       cores: job.run?.cores ?? null, startMs: job.run ? Math.round(job.run.start * 1000) : null, endMs: Math.round(at * 1000), state, replay: false,
     });
     sim.history.sort((a, b) => b.endMs - a.endMs);
@@ -445,6 +445,13 @@
     return lines;
   }
 
+  function experimentOf(job) {
+    if (!job.experiment) return;
+    const { id } = job.experiment;
+    const machineCode = job.run?.machineCode || null;
+    return { ...job.experiment, machineCode, displayId: machineCode ? id + "-" + machineCode : id };
+  }
+
   function publicJob(job) {
     const { run } = job;
     const time = job.endedAt ?? (run ? machineOf(run.machine).lastSeen : sim.now);
@@ -452,7 +459,7 @@
     const share = run ? solved(job, time) : 0;
     const building = run && time - run.start < BUILD;
     return {
-      id: job.id, batch: job.batch, name: job.name, project: job.project, agent: job.agent, file: job.file, params: job.params, own: job.own,
+      id: job.id, experiment: experimentOf(job), batch: job.batch, name: job.name, project: job.project, agent: job.agent, file: job.file, params: job.params, own: job.own,
       state: job.state, paused: job.paused, priority: job.priority, order: job.order, keepModel: job.model ? job.keepModel : null,
       set: Object.assign({}, job.set), machine: at.machine || null, cores: at.cores || null, memory: at.memory || null, gpu: Boolean(at.gpu), canUseGpu: Boolean(job.gpuStep),
       start: at.start ?? null, end: job.endedAt, canStop: job.state === "running" || (job.state === "stopping" && Boolean(job.blocker)),
@@ -518,6 +525,7 @@
   }
 
   const snapshot = () => JSON.parse(JSON.stringify({
+    experimentVersion: 1, projectCodes: sim.projectCodes, machineCodes: sim.machineCodes,
     recording: sim.recording, memoryHistory: sim.memoryHistory,
     now: sim.now, paused: sim.paused, machines: sim.machines.map(publicMachine), projects: sim.projects, batches: sim.batches,
     jobs: sim.jobs.filter((j) => !(j.interrupted && isEnded(j))).map(publicJob), folders: sim.folders.map(publicFolder),
@@ -667,6 +675,29 @@
       sim.paused = paused;
       return { ok: true, message: paused ? "Queue paused. Running jobs go on." : "The queue goes on." };
     },
+    registerProject({ name, code }) {
+      name = name.trim();
+      code = code.trim().toUpperCase();
+      if (!name || !/^[A-Z]+$/.test(code)) return { ok: false, message: "Enter a project name and a code using letters A to Z." };
+      if (sim.projectCodes[code]?.toLowerCase() === name.toLowerCase()) return { ok: true, message: `${name} already uses ${code}.` };
+      if (sim.projectCodes[code] || Object.values(sim.projectCodes).some(other => other.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, message: "That project name or code is already registered." };
+      }
+      sim.projectCodes[code] = name;
+      if (!sim.projects.includes(name)) sim.projects.push(name);
+      return { ok: true, message: `Registered ${name} as ${code}.` };
+    },
+    machineCode({ id, code }) {
+      code = code.trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9]*$/.test(code)) return { ok: false, message: "Start with a letter and use only letters and digits." };
+      if (Object.entries(sim.machineCodes).some(([key, value]) => key !== id && value === code)
+        || sim.jobs.some(job => job.run?.machineCode === code && job.run.machine !== id)
+        || sim.history.some(run => run.experiment?.machineCode === code && run.machine !== id)) {
+        return { ok: false, message: "That code belongs to another computer." };
+      }
+      sim.machineCodes[id] = code;
+      return { ok: true, message: `New runs on ${machineOf(id).name} use ${code}.` };
+    },
     record({ enabled, interval }) {
       if (![2, 5, 10].includes(interval)) return { ok: false, message: "Choose a sample interval of 2, 5 or 10 seconds." };
       const previous = sim.recording;
@@ -710,6 +741,9 @@
       if (!/^[\w.@:-]+$/.test(address)) return { ok: false, message: `No answer from ${address}. Try the same address in a terminal: ssh ${address}` };
       const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
       if (machineOf(id)) return { ok: false, message: `There already is a computer called ${name}.` };
+      let code = "L";
+      for (let i = 2; Object.values(sim.machineCodes).includes(code); i++) code = "L" + i;
+      sim.machineCodes[id] = code;
       sim.machines.push({
         id, name, address, system: "Ubuntu 24.04", chip: "Threadripper 7970X", cores: 32, coreLimit: 32, memory: 128, memoryLimit: 102, speed: 1.05,
         gpu: { name: "RTX A5000", memory: 24, speed: 0.8 }, gpuAllowed: true, disk: 1630, diskTotal: 2000, diskKeep: 10, others: { cores: 0.6, memory: 6 },
@@ -909,10 +943,15 @@
     return job;
   }
 
+  function fanExperiment(parameterSet, parameterKey) {
+    return { id: "FN8.1." + parameterSet, projectCode: "FN", round: 8, task: 1, taskKey: "cover", parameterSet, parameterKey };
+  }
+
   function afternoon() {
     const bend = add(Object.assign({}, STACK, { name: "Layer stack, bending", file: "layer_stack.mph", inputs: [["layer_stack.mph", 34]], fails: 0.9 }));
     const coarse = add(Object.assign({}, COVER, { name: "Fan cover, coarse sweep", steps: 16, work: 130, gpuStep: 0, params: [["mesh", "rough"], ["ribs", "on, off"], ["freq", "90 to 290 Hz"]], model: 90, keepModel: false }));
-    const dense = add(Object.assign({}, COVER));
+    coarse.experiment = fanExperiment(1, "rough");
+    const dense = add({ ...COVER, experiment: fanExperiment(2, "coarse") });
     const blades = addBatch("Blade modes, gap sweep", BLADES, alone("gap", series(24, 0.4, 0.05, 2, " mm")));
     const clips = addBatch("Clip stiffness, gap and width", CLIP, crossed("gap", ["0.4 mm", "0.6 mm", "0.8 mm"], "width", ["8 mm", "10 mm", "12 mm", "14 mm"]));
     began(coarse, "win", 2700);
@@ -931,7 +970,7 @@
     began(blades[12], "mac", 300);
     const mount = add(Object.assign({}, MOUNT, { priority: "high" }));
     Object.assign(mount.set, { machine: "mac", cores: 12 });
-    const full = add(Object.assign({}, FULL, { priority: "cutoff", paused: true }));
+    const full = add(Object.assign({}, FULL, { priority: "cutoff", paused: true, experiment: fanExperiment(10, "full") }));
     full.set.machine = "win";
     addBatch("Layer stack, 10 layouts", STACK, layouts(10, 1))[0].set.machine = "mac";
     add(Object.assign({}, IMAGES, { priority: "low", paused: true }));
@@ -952,7 +991,8 @@
     }
 
     // Both computers were idle between the two sets of runs.
-    began(job(FULL, "Cover response", 14, { work: 445 }), "win", 40 * 60);
+    const cover = { work: 445, peak: 22, experiment: fanExperiment(10, "full") };
+    began(job(FULL, "Cover response", 14, cover), "win", 40 * 60);
     began(job(CLIP, "Clip stiffness", 8, { work: 85 }), "mac", 39 * 60);
     began(job(layer, "Layer strain", 7, { work: 51, priority: "low" }), "mac", 38 * 60);
     began(job(BLADES, "Blade modes", 8), "win", 36 * 60);
@@ -973,6 +1013,7 @@
     job(layer, "Layer stress", 6, { work: 34 });
     job(MOUNT, "Mount sweep", 12, { priority: "low", work: 42 }, { gpu: "off", memory: 14 });
     job(MODES, "Mount damping", 10, { priority: "low", work: 54 }, { machine: "mac" });
+    began(job(FULL, "Cover response", 14, cover), "mac", 55 * 60);
   }
 
   function load(scene) {
@@ -982,6 +1023,7 @@
     silent = false;
     sim = {
       begin: now, recording: { enabled: true, interval: 5 }, memoryHistory: {},
+      projectCodes: { FN: "fan-noise" }, machineCodes: { win: "W", mac: "M" },
       now, wall: performance.now(), speed: showForecast ? 1 : SPEED, random: seeded(26), nextId: 139, nextOrder: 1000, undoNumber: 0, nextBatch: 0,
       goesOn: !showForecast && scene !== "empty",
       paused: false, projects: ["fan-noise", "snap-clip", "motor-mount", "layer-stack"], jobs: [], batches: [], folders: [], history: [], shown: 2 * ENDED_SHOWN,

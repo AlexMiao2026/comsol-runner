@@ -2,8 +2,8 @@
 
 use super::{KIND, read::job_state};
 use crate::shared::{Result, history};
-use comsolq_shared::queue::{JobState, RunCounts, RunRecord, Timeline, valid_id};
-use comsolq_shared::work::Report;
+use comsolq_shared::queue::{JobState, RunCounts, RunRecord, Timeline};
+use comsolq_shared::work::{Report, valid_job_id};
 use comsolq_shared::{Answer, OWNER, words};
 use rusqlite::{Connection, Row, Transaction, params};
 use std::collections::{BTreeMap, HashSet};
@@ -55,11 +55,14 @@ const READ: &str = "
       SELECT * FROM timeline ORDER BY ended_at DESC, source, id LIMIT ? OFFSET ?
     )
     SELECT r.id, r.ended_at, r.imported, j.name, j.state, j.priority, s.project,
+           p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
            a.machine_id, m.name AS machine_name, m.cores AS machine_cores, m.system, a.cores, a.started_at,
            EXISTS(SELECT 1 FROM setting WHERE name='replay') AS replay
     FROM recent r
     LEFT JOIN job j ON r.source='' AND j.id=r.id
     LEFT JOIN submission s ON s.id=j.submission_id
+    LEFT JOIN experiment e ON e.id=j.experiment_id
+    LEFT JOIN project_registry p ON p.id=e.project_id
     LEFT JOIN attempt a ON a.id=(
       SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1
     ) AND a.cutoff_id IS NULL
@@ -72,6 +75,7 @@ fn local(row: &Row, source: String, state: JobState) -> Result<RunRecord> {
         .get::<_, Option<String>>("machine_name")?
         .unwrap_or_else(|| if machine.is_empty() { UNASSIGNED.into() } else { machine.clone() });
     Ok(RunRecord {
+        experiment: crate::experiments::from_row(row)?,
         source,
         id: row.get("id")?,
         name: row.get("name")?,
@@ -93,9 +97,12 @@ fn local(row: &Row, source: String, state: JobState) -> Result<RunRecord> {
 pub fn interrupted(tx: &Transaction, attempt: i64) -> Result<()> {
     let mut query = tx.prepare_cached(
         "SELECT j.id, j.name, j.priority, s.project, a.number, a.ended_at, a.machine_id,
+                p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
                 m.name AS machine_name, m.cores AS machine_cores, m.system, a.cores, a.started_at,
                 EXISTS(SELECT 1 FROM setting WHERE name='replay') AS replay
          FROM attempt a JOIN job j ON j.id=a.job_id JOIN submission s ON s.id=j.submission_id
+         LEFT JOIN experiment e ON e.id=j.experiment_id
+         LEFT JOIN project_registry p ON p.id=e.project_id
          JOIN machine m ON m.id=a.machine_id WHERE a.id=? AND a.cutoff_id IS NOT NULL",
     )?;
     let mut rows = query.query([attempt])?;
@@ -168,8 +175,11 @@ fn valid(run: &RunRecord) -> bool {
         _ => false,
     };
     assigned
+        && run.experiment.as_ref().is_none_or(|experiment| {
+            experiment.validate().is_ok() && experiment.machine_code.is_some() == run.start_ms.is_some()
+        })
         && (run.source.is_empty() || label(&run.source) || copied_attempt(&run.source))
-        && valid_id(&run.id)
+        && valid_job_id(&run.id)
         && text(&run.name)
         && text(&run.project)
         && text(&run.machine_name)
@@ -231,7 +241,10 @@ pub fn import(
             // Older exports omit these fields. Missing values can be filled, never replaced or removed.
             let missing = saved.machine_cores.is_none() && run.machine_cores.is_some()
                 || saved.system.is_none() && run.system.is_some()
-                || saved.priority.is_none() && run.priority.is_some();
+                || saved.priority.is_none() && run.priority.is_some()
+                || saved.experiment.is_none() && run.experiment.is_some();
+            saved.experiment = saved.experiment.or_else(|| run.experiment.clone());
+            run.experiment = run.experiment.take().or_else(|| saved.experiment.clone());
             saved.priority = saved.priority.or(run.priority);
             run.priority = run.priority.or(saved.priority);
             saved.machine_cores = saved.machine_cores.or(run.machine_cores);

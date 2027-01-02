@@ -1,9 +1,6 @@
 //! Browse jobs independently of the timeline's search and project filters.
 
-use crate::shared::{
-    job::{Look, QueueField, QueueFieldKind, Row, StopPrompt},
-    matches,
-};
+use crate::shared::job::{Look, QueueField, QueueFieldKind, Row, StopPrompt, matches_run};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -38,6 +35,7 @@ pub enum JobFilter {
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct JobChoice {
     pub id: String,
+    pub group: String,
     pub display_id: String,
     pub name: String,
     pub about: String,
@@ -159,11 +157,13 @@ impl Memory {
         if !fits || self.find.is_empty() {
             return fits;
         }
-        let mut text = [&*row.about, &row.name, &row.machine, &row.priority, &row.status].join(" ");
+        // Match the number by whole fields, so a task 1 search does not also return task 10.
+        let about = row.experiment_id().and_then(|id| row.about.strip_prefix(id)).unwrap_or(&row.about);
+        let mut text = [about, &row.name, &row.machine, &row.priority, &row.status].join(" ");
         for param in &row.params {
             text.extend([" ", &param.name, " ", &param.value]);
         }
-        matches(&self.find, &text)
+        matches_run(&self.find, &text, row.experiment_id())
     }
 
     pub(crate) fn view(&self, mut jobs: Vec<Row>, more: String, stop: Option<StopPrompt>) -> JobsView {
@@ -172,10 +172,12 @@ impl Memory {
         }
         let mut selected = None;
         let mut rows = vec![];
+        let mut previous = String::new();
         for row in jobs.into_iter().filter(|r| self.accepts(r)) {
             let picked = row.detail.is_some();
             rows.push(JobChoice {
                 id: row.id.clone(),
+                group: row.heading(&mut previous),
                 display_id: row.display_id.clone(),
                 name: row.name.clone(),
                 about: row.about.clone(),

@@ -104,7 +104,7 @@
 #page-queue #list { border-radius:0 0 var(--radius) var(--radius); border-top:0; }
 #page-queue .table > .head { font-size:12px; min-height:35px; background:#1d1d20; color:#c1c1c7; }
 #page-queue .cells {
-  grid-template-columns:16px 15px 42px minmax(122px,1.55fr) minmax(96px,1fr) 84px 35px 80px 34px 79px minmax(116px,1.15fr) 64px 64px 59px 49px;
+  grid-template-columns:16px 15px 105px minmax(122px,1.55fr) minmax(96px,1fr) 84px 35px 80px 34px 79px minmax(116px,1.15fr) 64px 64px 59px 49px;
   column-gap:9px; font-size:13px;
 }
 #page-queue .row > .cells { min-height:43px; padding-block:5px; }
@@ -125,15 +125,15 @@
 .grip { color:#9e9ea9; }
 .grip:before { width:10px; height:15px; background-size:5px 5px; }
 #page-queue .act:hover:enabled,#page-queue .inspect:hover:enabled { background:var(--hover); }
-@container (max-width:1160px) {
-  #page-queue .cells { grid-template-columns:16px 14px 40px minmax(106px,1.25fr) minmax(83px,1fr) 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:6px; font-size:12px; }
+@container (max-width:1180px) {
+  #page-queue .cells { grid-template-columns:16px 14px 96px minmax(106px,1.25fr) minmax(83px,1fr) 78px 31px 70px 30px 74px minmax(103px,1fr) 60px 60px 50px 42px; gap:6px; font-size:12px; }
   #tracks { --label:132px; --gap:10px; }
   #counts .count { padding:11px 13px; }
   .plot .clip.next small { display:none; }
   .plot .clip.next .priority-mark { margin-left:auto; }
 }
-@container (max-width:998px) {
-  #page-queue .cells { grid-template-columns:14px 14px 36px minmax(96px,1.35fr) minmax(76px,1fr) 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:4px; font-size:12px; }
+@container (max-width:1030px) {
+  #page-queue .cells { grid-template-columns:14px 14px 84px minmax(96px,1.35fr) minmax(76px,1fr) 60px 29px 54px 30px 70px minmax(96px,1fr) 55px 55px 46px 39px; column-gap:4px; font-size:12px; }
   .c-machine .icon,.clip-cores { display:none; }
   #page-queue .elapsed { display:block; }
   #counts { gap:7px; }
@@ -142,7 +142,7 @@
   .matrix i { width:7px; }
   .plot .clip:not(.id-only,.progress,.callout) { padding-inline:7px; }
 }
-@container (max-width:873px) {
+@container (max-width:905px) {
   #page-queue .table>.head {
     display:flex; min-width:0; min-height:32px; cursor:default; top:0;
   }
@@ -151,7 +151,7 @@
   #page-queue .head .c-tick:after { content:"Select queued jobs"; }
   #page-queue .row,#page-queue .finished-heading { min-width:0; }
   #page-queue .row>.cells {
-    min-width:0; grid-template-columns:20px 16px 40px minmax(0,1fr) 80px 84px 110px 55px;
+    min-width:0; grid-template-columns:20px 16px 80px minmax(0,1fr) 80px 84px 110px 55px;
     gap:6px 8px; grid-template-areas:
       "handle check number title project system status actions"
       "resources resources resources resources resources resources resources resources";
@@ -186,7 +186,7 @@
   .ram-label,.ram-strip { font-size:11px; }
   .ram-label b { margin-left:0; }
 }
-@container (max-width:660px) {
+@container (max-width:685px) {
   .timeline-top { display:grid; gap:8px; }
   #history { gap:6px; }
   #history button,#history #live-time,#history .segments button { font-size:12px; padding-inline:6px; }
@@ -200,7 +200,7 @@
   #page-queue .tools { gap:6px; }
   #find { width:100%; }
   #page-queue .row>.cells {
-    grid-template-columns:16px 14px 35px minmax(63px,1.2fr) minmax(35px,.72fr) minmax(34px,.6fr) 45px;
+    grid-template-columns:16px 14px 72px minmax(63px,1.2fr) minmax(35px,.72fr) minmax(34px,.6fr) 45px;
     gap:4px 5px; grid-template-areas:
      "handle check number title title title actions"
      "system system system project status status status"

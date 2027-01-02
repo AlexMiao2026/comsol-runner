@@ -71,6 +71,8 @@ struct Order {
     key: String,
     replay: bool,
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_id: Option<String>,
     number: u32,
     class: String,
     script: String,
@@ -98,6 +100,7 @@ impl Order {
             key: token(&spec.group)?.into(),
             replay: home.is_some(),
             id: spec.id.clone(),
+            display_id: spec.display_id.clone(),
             number: spec.number,
             class: spec.class.clone(),
             script: spec.script.clone(),
@@ -115,6 +118,9 @@ impl Order {
 
     fn local(&self, dir: &Path, comsol: &Path) -> io::Result<Spec> {
         check_key(&self.key)?;
+        if self.display_id.as_ref().is_some_and(|id| id.is_empty() || id.contains(char::is_control)) {
+            return Err(io::Error::other("Invalid experiment label."));
+        }
         let folder = dir.join(paths::base_job(&self.id)?);
         paths::leaf(&self.class)?;
         paths::leaf(&self.script)?;
@@ -133,6 +139,7 @@ impl Order {
         let group = format!(r"Local\{group}");
         let spec = Spec {
             id: self.id.clone(),
+            display_id: self.display_id.clone(),
             work: other.join(format!("attempt-{}", self.number)),
             folder,
             group,

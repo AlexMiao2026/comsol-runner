@@ -219,6 +219,51 @@ class Bridge(unittest.TestCase):
                 self.assertCountEqual([row["id"] for row in page["rows"]], jobs)
             self.assertEqual(self.query("SELECT id FROM attempt"), [])
 
+    def test_paired_experiment_submitted_and_fetched_on_helper(self):
+        with self.running(self.helper), self.running(self.queue):
+            local, = self.ask(self.queue, "machine")["machines"]
+            self.ask(self.queue, "machine", "add", "Lab", "--ssh", "lab")
+            self.connected()
+            self.ask(self.queue, "machine", local["id"], "--code", "Q1")
+            self.ask(self.queue, "machine", "Lab", "--code", "L2")
+            self.ask(self.queue, "project", "register", "--code", "fn", "--name", "fan-noise")
+            self.ask(self.queue, "pause")
+            for project in self.project.values():
+                (project / "TipSweep.java").write_bytes(SCRIPT)
+            pair = ("submit", "TipSweep.java", "--experiment", "FN8.1.1", "--machines",
+                    f"{local['id']},lab", *CPU)
+            members = ["J1.1", "J1.2"]
+            preview = self.ask(self.helper, *pair, "--dry-run")["data"]
+            self.assertEqual(preview["jobs"], members)
+            self.assertEqual(self.query("SELECT id FROM experiment"), [])
+            self.assertEqual(self.ask(self.helper, *pair)["data"]["jobs"], members)
+            repeated = self.ask(self.queue, *pair)["data"]
+            self.assertEqual((repeated["jobs"], repeated["duplicates"]), ([], members))
+            waiting = self.ask(self.queue, "list", "--experiment", "FN8")["jobs"]
+            self.assertCountEqual([job["id"] for job in waiting], members)
+            for job in waiting:
+                self.assertEqual(job["experiment"]["displayId"], "FN8.1.1")
+                self.assertIsNone(job["experiment"]["machineCode"])
+            self.ask(self.queue, "resume")
+            self.ask(self.helper, "wait", "J1", "--for", "18s")
+            self.ask(self.helper, "fetch", "J1", "--to", "paired")
+            jobs = self.ask(self.queue, "show", "FN8.1.1")["data"]["jobs"]
+            self.assertCountEqual([j["id"] for j in jobs], members)
+            expected = {local["id"]: "FN8.1.1-Q1", "lab": "FN8.1.1-L2"}
+            self.assertCountEqual([j["machine"] for j in jobs], expected)
+            for job in jobs:
+                display = expected[job["machine"]]
+                self.assertEqual((job["state"], job["displayId"]), ("done", display))
+                match, = self.ask(self.helper, "show", display)["data"]["jobs"]
+                self.assertEqual(match["id"], job["id"])
+                folder = self.project[self.helper] / "paired" / job["id"]
+                sidecar = json.loads((folder / "experiment.json").read_bytes())
+                self.assertEqual((sidecar["id"], sidecar["displayId"]), (job["id"], display))
+                self.assertEqual(sidecar["experiment"]["id"], "FN8.1.1")
+                original = self.queue / "jobs/J1/results" / job["id"] / "tip.csv"
+                self.assertEqual((folder / "tip.csv").read_bytes(), original.read_bytes())
+            self.assertEqual(self.query("PRAGMA foreign_key_check"), [])
+
     def test_helper_lifecycle(self):
         stop = ("machine", "Lab", "--stop-helper")
         reconnect = ("machine", "Lab", "--reconnect")

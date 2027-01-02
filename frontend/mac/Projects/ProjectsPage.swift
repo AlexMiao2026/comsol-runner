@@ -141,6 +141,7 @@ public struct ProjectsPage: View {
                 }.foregroundStyle(Palette.dim).padding(.horizontal, 14).frame(height: 34).background(Palette.raised)
             }
             ForEach(item.runs, id: \.id) { job in
+                ExperimentHeading(job.group)
                 Button { send(.jobs(.inspect(id: job.id))) } label: {
                     run(job, narrow: narrow)
                 }.buttonStyle(.plain).help(job.about)
@@ -155,6 +156,7 @@ public struct ProjectsPage: View {
     private func run(_ job: ProjectRun, narrow: Bool) -> some View {
         HStack {
             Text(job.badge).foregroundStyle(Palette.hue(job.hue)).padding(6)
+                .frame(maxWidth: 110).fixedSize(horizontal: true, vertical: false)
                 .background(Palette.hue(job.hue).on(Palette.panel, 0.13), in: .rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.name).fontWeight(.medium)

@@ -184,8 +184,10 @@ pub struct Facts {
 pub struct Row {
     /// The number of the job or batch.
     pub id: String,
-    /// Original job number, also for an imported run.
+    /// The experiment label, or the original job number for unnumbered work.
     pub display_id: String,
+    /// Empty for legacy jobs. Shared by all devices and attempts of one experiment.
+    pub experiment_group: String,
     pub project: String,
     pub name: String,
     pub subtitle: String,
@@ -278,7 +280,39 @@ pub enum Look {
     Stopped,
 }
 
-use comsolq_shared::{State, queue::Job};
+use comsolq_shared::{State, experiment::Experiment, queue::Job};
+
+pub(crate) fn experiment_group(experiment: Option<&Experiment>) -> String {
+    let Some(e) = experiment else { return String::new() };
+    [Some(e.id.as_str()), e.task_key.as_deref(), e.parameter_key.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub(crate) fn matches_run(search: &str, text: &str, experiment: Option<&str>) -> bool {
+    let text = text.to_lowercase();
+    search.to_lowercase().split_whitespace().all(|word| {
+        text.contains(word) || experiment.is_some_and(|id| comsolq_shared::experiment::matches_display(id, word))
+    })
+}
+
+impl Row {
+    /// Choose the heading after filtering, so hiding one device cannot hide the group title.
+    pub(crate) fn heading(&self, previous: &mut String) -> String {
+        if *previous == self.experiment_group {
+            return String::new();
+        }
+        previous.clone_from(&self.experiment_group);
+        previous.clone()
+    }
+
+    pub(crate) fn experiment_id(&self) -> Option<&str> {
+        (!self.experiment_group.is_empty()).then_some(&self.display_id)
+    }
+}
+
 /// An offline job is still on the queue, but only its last report is confirmed.
 pub(crate) fn last_seen(state: &State, job: &Job) -> Option<f64> {
     if !job.is_active() {

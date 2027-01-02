@@ -15,10 +15,11 @@ pub use work::{Prepared, Source, commit, prepare, resolve_from};
 
 use crate::shared::{Result, seconds};
 use comsolq_shared::Answer;
+use comsolq_shared::experiment::Experiment;
 use comsolq_shared::files::{Folder, Inside, Kind, Request, Sizes};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, Row};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -65,7 +66,7 @@ pub fn track(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TEMP TABLE dirty_folder (id INTEGER PRIMARY KEY)")?;
     for (table, column, fields) in [
         ("submission", "id", "name, project, agent, folder"),
-        ("job", "submission_id", "submission_id, ended_at"),
+        ("job", "submission_id", "submission_id, ended_at, state, experiment_id"),
         ("file", "submission_id", "submission_id, category, path, bytes, state, fetched_at"),
     ] {
         for (action, event, refs) in [
@@ -108,6 +109,14 @@ pub fn read(db: &Connection) -> Result<Vec<Folder>> {
 
 fn collect(db: &Connection, partial: bool) -> Result<Vec<Folder>> {
     let only = if partial { "AND submission_id IN (SELECT id FROM dirty_folder)" } else { "" };
+    let mut experiments = HashMap::<i64, BTreeMap<String, Experiment>>::new();
+    let mut numbered = db.prepare_cached(&format!("SELECT * FROM current_experiment WHERE 1 {only}"))?;
+    let mut rows = numbered.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(experiment) = crate::experiments::from_row(row)? {
+            experiments.entry(row.get("submission_id")?).or_default().insert(row.get("job_id")?, experiment);
+        }
+    }
     let mut sizes: HashMap<i64, (Sizes, u32, u32)> = HashMap::new();
     let mut query = db.prepare_cached(&format!(
         "SELECT submission_id, category, sum(bytes), sum(fetched_at IS NULL), count(*) FROM file
@@ -133,6 +142,7 @@ fn collect(db: &Connection, partial: bool) -> Result<Vec<Folder>> {
         let (sizes, unfetched_count, files) = sizes.get(&id).copied().unwrap_or_default();
         Ok(Folder {
             id: format!("J{id}"),
+            experiments: experiments.remove(&id).unwrap_or_default(),
             name: row.get(1)?,
             project: row.get(2)?,
             agent: row.get(3)?,

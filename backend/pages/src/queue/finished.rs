@@ -49,8 +49,11 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
     let id = timeline::job_key(run);
     let look = Look::from_state(run.state);
     let solver = if run.replay { "Replay" } else { "COMSOL" };
-    let about = [&run.id, &run.source, &run.project, solver]
-        .into_iter()
+    let about = run
+        .experiment
+        .iter()
+        .map(|e| e.display_id.as_str())
+        .chain([run.id.as_str(), &run.source, &run.project, solver])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
@@ -93,7 +96,8 @@ fn archive(page: &Memory, state: &State, run: &RunRecord) -> Row {
         list::times(run.start_ms.map(|ms| ms as f64 / 1000.0), Some(end), state.now, false);
     Row {
         id,
-        display_id: run.id.clone(),
+        display_id: run.display_id().into(),
+        experiment_group: super::experiment_group(run.experiment.as_ref()),
         project: run.project.clone(),
         subtitle: if run.source.is_empty() { run.project.clone() } else { run.source.clone() },
         name: run.name.clone(),

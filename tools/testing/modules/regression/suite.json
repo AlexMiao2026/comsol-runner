@@ -6,6 +6,8 @@
     "Cargo.toml",
     "Cargo.lock",
     "backend/engine/src/shared/database.rs",
+    "backend/engine/src/experiments.rs",
+    "backend/engine/src/experiments/**",
     "backend/engine/src/files/clean.rs",
     "backend/engine/src/files/clean/**",
     "backend/engine/database/**",

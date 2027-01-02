@@ -3,7 +3,7 @@ import Shared
 import SwiftUI
 
 private enum Selection: Hashable {
-    case computer(String), recording, timeline
+    case computer(String), recording, timeline, projectCodes, machineCodes
 }
 
 public struct SettingsPage: View {
@@ -26,6 +26,7 @@ public struct SettingsPage: View {
         let first = view.cards.first.map { Selection.computer($0.id) } ?? .recording
         guard let selection else { return first }
         if case .computer(let id) = selection, !view.cards.contains(where: { $0.id == id }) { return first }
+        if view.codes == nil && (selection == .projectCodes || selection == .machineCodes) { return first }
         return selection
     }
 
@@ -63,6 +64,10 @@ public struct SettingsPage: View {
                 heading("Preferences")
                 row(.recording, "Memory recording", "memorychip")
                 row(.timeline, "Timeline", "chart.bar.xaxis")
+                if view.codes != nil {
+                    row(.projectCodes, "Project codes", "folder")
+                    row(.machineCodes, "Machine codes", "desktopcomputer")
+                }
             }
         }
         .disabled(view.add != nil)
@@ -101,6 +106,32 @@ public struct SettingsPage: View {
         case .computer(let id):
             if let card = view.cards.first(where: { $0.id == id }) {
                 Computer(card: card, summary: view.summary, act: act) { selection = .recording }
+            }
+        case .projectCodes:
+            if let codes = view.codes {
+                VStack(alignment: .leading, spacing: 0) {
+                    title("Project codes", codes.projectHelp)
+                    RegisterProject(act: act)
+                    settingsGroup("Registered projects", "folder") {
+                        ForEach(codes.projects, id: \.code) { project in
+                            HStack {
+                                Text(project.code).font(.strong)
+                                Spacer()
+                                Text(project.name)
+                            }
+                            .textSelection(.enabled).frame(minHeight: 42)
+                        }
+                    }
+                }
+            }
+        case .machineCodes:
+            if let codes = view.codes {
+                VStack(alignment: .leading, spacing: 0) {
+                    title("Machine codes", codes.machineHelp)
+                    ForEach(view.cards, id: \.id) { card in
+                        MachineCodeField(card: card, act: act).id(card.code)
+                    }
+                }
             }
         case .recording:
             VStack(alignment: .leading, spacing: 0) {

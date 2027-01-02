@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("../../database/schema.sql");
-const VERSION: i64 = 8;
+const VERSION: i64 = 9;
 const UPGRADE: &str = "-- Upgrade from version 1";
 const FROM_TWO: &str = "-- Upgrade from version 2";
 const FROM_THREE: &str = "-- Upgrade from version 3";
@@ -17,6 +17,7 @@ const FROM_FOUR: &str = "-- Upgrade from version 4";
 const FROM_FIVE: &str = "-- Upgrade from version 5";
 const FROM_SIX: &str = "-- Upgrade from version 6";
 const FROM_SEVEN: &str = "-- Upgrade from version 7";
+const FROM_EIGHT: &str = "-- Upgrade from version 8";
 const KEEP: usize = 7;
 
 pub fn priority_code(priority: Priority) -> u8 {
@@ -66,7 +67,7 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
     let sql = match db.pragma_query_value(None, "user_version", |row| row.get(0))? {
         VERSION => return Ok(()),
         0 => SCHEMA,
-        old @ 1..=7 => {
+        old @ 1..=8 => {
             let folder = backups(home)?;
             snapshot(db, &folder, &format!("version-{old}-{}.db", now()))?;
             let marker = match old {
@@ -76,7 +77,8 @@ fn migrate(db: &mut Connection, home: &Path) -> Result<()> {
                 4 => FROM_FOUR,
                 5 => FROM_FIVE,
                 6 => FROM_SIX,
-                _ => FROM_SEVEN,
+                7 => FROM_SEVEN,
+                _ => FROM_EIGHT,
             };
             SCHEMA.split_once(marker).expect("schema includes each migration").1
         }
@@ -393,6 +395,36 @@ mod tests {
         assert!(db.prepare("SELECT cutoff_id FROM attempt").is_err());
         assert_eq!(db.query_row("SELECT count(*) FROM attempt", [], |r| r.get::<_, u32>(0))?, 3);
         assert_eq!(db.query_row("SELECT count(*) FROM timeline", [], |r| r.get::<_, u32>(0))?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn version_eight_keeps_jobs_attempts_and_paths_without_assigning_experiments() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let db = Connection::open(home.path().join("runner.db"))?;
+        db.execute_batch(SCHEMA.split_once(FROM_EIGHT).unwrap().0)?;
+        crate::shared::example::fill(&db);
+        type Job = (String, String, String, Option<i64>);
+        let rows = |db: &Connection| -> rusqlite::Result<Vec<Job>> {
+            db.prepare(
+                "SELECT j.id,j.state,s.folder,a.id FROM job j JOIN submission s ON s.id=j.submission_id
+                 LEFT JOIN attempt a ON a.job_id=j.id ORDER BY j.id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect()
+        };
+        let old = rows(&db)?;
+        drop(db);
+        let db = open(home.path())?;
+        assert_eq!(rows(&db)?, old);
+        assert_eq!(version(&db), VERSION);
+        assert!(!db.prepare("SELECT 1 FROM job WHERE experiment_id IS NOT NULL OR dedup_scope<>''")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM attempt WHERE machine_code IS NOT NULL")?.exists([])?);
+        assert_eq!(db.query_row("SELECT code FROM machine WHERE id='win'", [], |r| r.get::<_, String>(0))?, "W");
+        let file = fs::read_dir(backups(home.path())?)?.next().unwrap()?.path();
+        let backup = Connection::open(file)?;
+        assert_eq!(version(&backup), 8);
+        assert_eq!(rows(&backup)?, old);
         Ok(())
     }
 

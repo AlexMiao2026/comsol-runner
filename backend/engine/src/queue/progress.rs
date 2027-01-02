@@ -2,9 +2,9 @@
 use crate::operations;
 use crate::shared::Result;
 use comsolq_engine::schedule::{Inputs, forecast};
+use comsolq_shared::queue::RunCounts;
 use comsolq_shared::queue::progress::{Finish, Progress, Scope, Totals, has_project, saved, summary};
-use comsolq_shared::queue::{RunCounts, valid_id};
-use comsolq_shared::work::Report;
+use comsolq_shared::work::{Report, valid_job_id};
 use comsolq_shared::{Answer, State};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ pub fn report(db: &Connection, state: &State, inputs: &Inputs, scope: &Scope, et
             (projects.iter().map(Progress::text).collect::<Vec<_>>().join("\n"), json!(projects))
         }
         Scope::Batch(id) => {
-            if !valid_id(id) || id.contains('.') {
+            if !valid_job_id(id) || id.contains('.') {
                 return Err("Use a submission number such as J142 for --batch.".into());
             }
             let (project, history, members) = batch(db, id)?;

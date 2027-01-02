@@ -1,5 +1,7 @@
 //! A read-only projection. Use dispatch choices without causing a preemption.
-use super::{Computer, Demand, Estimate, Inputs, Job, Resources, State, choose, computers, hold_reason};
+use super::{
+    Computer, Demand, Estimate, Inputs, Job, Resources, State, choose, computers, hold_reason, remember_target,
+};
 use comsolq_shared::queue::progress::Finish;
 use comsolq_shared::queue::{Gpu, JobState};
 use std::cmp::Reverse;
@@ -9,6 +11,7 @@ struct Reservation {
     end: Finish,
     computer: usize,
     need: Resources,
+    experiment: Option<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -41,17 +44,26 @@ impl Calendar {
         for run in self.0.iter().rev() {
             let room = &mut rooms[run.computer];
             room.active = room.active.minus(run.need);
+            if let Some(id) = &run.experiment {
+                room.experiments.remove(id);
+            }
         }
         ready.retain(|&Reverse(i)| {
             let (job, demand) = waiting[i];
             choose(rooms, job, demand, false).is_some()
         });
+        for run in &self.0 {
+            if let Some(id) = &run.experiment {
+                rooms[run.computer].experiments.insert(id.clone());
+            }
+        }
         rooms.iter_mut().zip(saved).map(|(room, active)| std::mem::replace(&mut room.active, active)).collect()
     }
 
-    fn book(&mut self, end: Finish, computer: usize, need: Resources) {
+    fn book(&mut self, end: Finish, computer: usize, need: Resources, job: &Job) {
         let i = self.0.partition_point(|run| run.end.at > end.at);
-        self.0.insert(i, Reservation { end, computer, need });
+        let experiment = job.experiment.as_ref().map(|e| e.id.clone());
+        self.0.insert(i, Reservation { end, computer, need, experiment });
     }
 
     fn advance(&mut self, rooms: &mut [Computer], uncertainty: &mut [Uncertainty]) -> Option<f64> {
@@ -60,6 +72,9 @@ impl Calendar {
             let run = self.0.pop().unwrap();
             let room = &mut rooms[run.computer];
             room.active = room.active.minus(run.need);
+            if let Some(id) = &run.experiment {
+                room.experiments.remove(id);
+            }
             uncertainty[run.computer].released |= run.end.provisional;
         }
         Some(at)
@@ -97,14 +112,31 @@ fn share_uncertainty(
 /// Once a request fails, no later job needing the same resources can fit before a release.
 /// Link those jobs in dispatch order. Durations influence the winning choice, never whether
 /// a choice exists. Each job still gets its own CPU and GPU comparison when it reaches the head.
-fn group_requests(waiting: &[(&Job, &Demand)], inputs: &Inputs) -> (BinaryHeap<Reverse<usize>>, Vec<Option<usize>>) {
+fn group_requests(
+    waiting: &[(&Job, &Demand)],
+    inputs: &Inputs,
+    rooms: &[Computer],
+) -> (BinaryHeap<Reverse<usize>>, Vec<Option<usize>>) {
     let mut heads = HashMap::new();
     let mut next = vec![None; waiting.len()];
+    // Fixed pairs already fall into different machine groups. Only possible conflicts need their own group.
+    let mut separate: HashSet<_> = rooms.iter().flat_map(|room| room.experiments.iter()).collect();
+    let mut seen = HashMap::new();
+    for (job, _) in waiting {
+        let Some(experiment) = &job.experiment else { continue };
+        let automatic = job.set.machine.is_none();
+        if let Some(previous) = seen.insert(&experiment.id, automatic)
+            && (automatic || previous)
+        {
+            separate.insert(&experiment.id);
+        }
+    }
     let check_commit = inputs.machines.values().any(|limits| limits.commit_gb.is_some());
     let memory = |e: &Estimate| (e.gb, e.needed_gb, check_commit.then_some(e.extra_reserved_gb.to_bits()));
     for (i, &(job, demand)) in waiting.iter().enumerate().rev() {
         let gpu = job.can_use_gpu && job.set.gpu != Some(Gpu::Off) && !demand.gpu_failed;
         let key = (
+            job.experiment.as_ref().map(|e| &e.id).filter(|id| separate.contains(id)),
             job.set.machine.as_deref(),
             job.set.cores,
             job.set.memory,
@@ -134,6 +166,7 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
                 && !inputs.cutoff_holds.contains_key(&job.id)
                 && hold_reason(job, demand, state.paused, inputs.probes).is_none()
             {
+                remember_target(&mut rooms, job);
                 waiting.push((job, demand));
             }
             continue;
@@ -161,7 +194,7 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
                 uncertainty[index].first_booking = Some(state.now);
             }
             ends.insert(job.id.as_str(), finish);
-            calendar.book(finish, index, need);
+            calendar.book(finish, index, need, job);
             // Use a live sibling only for the same file, host and resources, after progress starts.
             if measured && let (Some(batch), Some(start), Some(cores)) = (&job.batch, job.start, job.cores) {
                 let key = (batch, &job.file, &room.machine.id, cores, job.gpu);
@@ -186,7 +219,7 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
         });
     }
 
-    let (mut ready, next) = group_requests(&waiting, inputs);
+    let (mut ready, next) = group_requests(&waiting, inputs, &rooms);
     let permanent = calendar.possible(&mut rooms, &waiting, &mut ready);
     // A few idle cores can be too few for *any* request. Count groups by minimum cores
     // so that distinct memory readings do not cause a scan of the queue at every release.
@@ -227,13 +260,13 @@ pub fn forecast<'a>(state: &'a State, inputs: &Inputs) -> HashMap<&'a str, Finis
                     fallback = false;
                 }
             }
-            room.book(&choice);
+            room.book(job, &choice);
             let end = Finish { at: now + choice.seconds, provisional: uncertainty[index].released || fallback };
             if fallback {
                 uncertainty[index].first_booking.get_or_insert(now);
             }
             ends.insert(job.id.as_str(), end);
-            calendar.book(end, index, choice.need);
+            calendar.book(end, index, choice.need, job);
             if let Some(j) = next[i] {
                 ready.push(Reverse(j));
             } else {

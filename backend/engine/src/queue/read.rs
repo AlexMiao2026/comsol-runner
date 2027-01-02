@@ -30,6 +30,7 @@ pub fn read(db: &Connection) -> Result<Queue> {
            UNION SELECT submission_id FROM recent
          )
          SELECT j.*, s.name AS batch_name, s.project, s.agent,
+                p.code AS project_code, e.round, e.task, e.parameter_set, e.task_key, e.parameter_key, a.machine_code,
                 (SELECT count(*) FROM attempt WHERE job_id = j.id) AS attempts,
                 a.machine_id, a.cores, a.memory_mb, a.gpu, a.started_at, a.steps_done, a.steps_total, a.percent, a.stage,
                 (SELECT w.title FROM warning w WHERE w.attempt_id = a.id AND w.cleared_at IS NULL ORDER BY w.raised_at LIMIT 1) AS warning,
@@ -37,6 +38,8 @@ pub fn read(db: &Connection) -> Result<Queue> {
          FROM shown JOIN job j ON j.submission_id = shown.submission_id
               AND (j.latest = 1 OR j.state IN ('running', 'stopping'))
          JOIN submission s ON s.id = j.submission_id
+         LEFT JOIN experiment e ON e.id = j.experiment_id
+         LEFT JOIN project_registry p ON p.id = e.project_id
          LEFT JOIN attempt a ON a.job_id = j.id AND a.purpose = 'solve'
               AND a.number = (SELECT max(number) FROM attempt WHERE job_id = j.id AND purpose = 'solve')
               AND (a.ended_at IS NULL OR (j.ended_at IS NOT NULL AND a.cutoff_id IS NULL))
@@ -73,7 +76,7 @@ pub(super) fn job_state(row: &Row) -> rusqlite::Result<JobState> {
     )
 }
 
-fn job(row: &Row) -> rusqlite::Result<Job> {
+fn job(row: &Row) -> Result<Job> {
     let gb = |mb: Option<u32>| mb.map(|mb| mb.div_ceil(1024));
     let text = |name: &str| row.get::<_, Option<String>>(name).map(Option::unwrap_or_default);
     let state = job_state(row)?;
@@ -85,6 +88,7 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
         &[("sweep", "Frequency"), ("eigen", "Eigenvalue"), ("load", "Load step"), ("images", "Image")],
     )?;
     Ok(Job {
+        experiment: crate::experiments::from_row(row)?,
         id: row.get("id")?,
         batch: if row.get::<_, u32>("run")? > 0 {
             Some(format!("J{}", row.get::<_, i64>("submission_id")?))

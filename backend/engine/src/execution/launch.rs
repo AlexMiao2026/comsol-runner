@@ -50,8 +50,11 @@ pub(super) fn reserve(
          AND (asked_machine IS NULL OR asked_machine=?2)
          AND EXISTS (SELECT 1 FROM machine WHERE id=?2 AND address IS ?3 AND paused_by IS NULL AND removed_at IS NULL
                      AND (address IS NULL OR EXISTS (SELECT 1 FROM setting WHERE name='helper:'||?2)))
-         AND NOT EXISTS (SELECT 1 FROM job old WHERE old.ended_at IS NULL AND old.fingerprint=job.fingerprint
-                         AND old.state IN ('running','stopping'))",
+         AND NOT EXISTS (SELECT 1 FROM job old WHERE old.state IN ('running','stopping')
+                         AND (old.id=job.again_of OR (old.fingerprint=job.fingerprint AND old.dedup_scope=job.dedup_scope)))
+         AND NOT EXISTS (SELECT 1 FROM job old JOIN attempt a ON a.job_id=old.id
+                         WHERE old.experiment_id=job.experiment_id AND a.machine_id=?2
+                         AND a.purpose='solve' AND a.ended_at IS NULL)",
         params![id, start.machine, address],
     )?;
     if changed == 0 {
@@ -151,8 +154,11 @@ fn read(db: &Connection, attempt: i64, resume: bool) -> Result<Run> {
         (None, None) => (0, 0),
         _ => return Err("The process identity is incomplete.".into()),
     };
+    let id: String = row.get("id")?;
+    let machine: String = row.get("machine_id")?;
     let spec = Spec {
-        id: row.get("id")?,
+        display_id: crate::experiments::read(db, &id, Some(&machine))?.map(|e| e.display_id),
+        id,
         folder: row.get::<_, String>("folder")?.into(),
         work: row.get::<_, String>("work")?.into(),
         group: row.get("group_name")?,

@@ -9,7 +9,7 @@ import { Windowed } from "../shared/Windowed";
 import "./jobs.css";
 
 const jobKey = (row: JobChoice) => row.id;
-const jobHeight = () => 55;
+const jobHeight = (row: JobChoice) => 55 + (row.group ? 28 : 0);
 
 const filters: Record<JobFilter, string> = {
   all: "All", running: "Running", queued: "Queued", finished: "Finished", failed: "Failed", stopped: "Stopped",
@@ -50,6 +50,7 @@ function Choice({ row }: { row: JobChoice }) {
   const open = () => send({ jobs: { inspect: { id: row.id } } });
   return (
     <>
+      {row.group && <h4 className="experiment-group">{row.group}</h4>}
       <button ref={button} type="button" className={"job-choice hue-" + row.hue} title={row.about}
         aria-pressed={row.picked} onClick={open} onContextMenu={event => {
           if (!row.priority) return;
@@ -80,7 +81,7 @@ function Inspector({ row, metrics }: { row: Row; metrics: JobsView["metrics"] })
   return (
     <article className={"inspector hue-" + row.hue}>
       <div className="job-heading">
-        <span className="job-tile">{row.displayId}</span>
+        <span className="job-tile" title={row.about}>{row.displayId}</span>
         <div><h2>{row.name} <small className={row.look}>{row.status}</small></h2><small>{row.subtitle} · {row.machine}</small></div>
         <button type="button" className="small" onClick={() => send({ show: { page: "queue" } })}>Timeline ↗</button>
       </div>

@@ -72,9 +72,10 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
 - **The answer leads on.** Its last line names the next useful command. `--json` gives the same content in
   fields. [commands.md](../docs/agents/commands.md) has every command with its options and exit codes, and the
   [guide](../docs/agents/README.md) is what an agent reads first.
-- **An agent changes only what belongs to its project,** that is the nearest folder with an `AGENTS.md`, or
-  else the Git repository. Other jobs need `--any`, and settings are for the owner. This prevents mistakes,
-  not attacks: all agents run as the same user.
+- **An agent changes only what belongs to its project.** The nearest folder with `AGENTS.md` or
+  `comsolq.toml` sets the project root. The Git root and then the working directory are fallbacks.
+  Other jobs need `--any`, and settings are for the owner. This guards against mistakes.
+  All agents run as the same user.
 - **Out of the sandbox.** According to its documentation, Codex runs its commands on this PC as another
   Windows user, whom the engine would refuse. One rule in the settings of Codex lets `comsolq`, and nothing
   else, run outside ([note](../research/notes/agent-messages.md#from-inside-a-sandbox)). Neither was tried yet.
@@ -161,6 +162,14 @@ What both products offer, with sources and what is still to be tried, is in the
 **A batch** is what was handed in with one command: one file with many values, or many files, of
 different kinds if need be. Each run is a job of its own. They share a number, one message at the end
 and the copies of the input files.
+
+**An experiment** groups runs of the same inputs across computers. In `FN8.2.1-W`, the
+project chose `FN`, round 8, task 2 and parameter set 1. The queue adds `W` when a solve
+is assigned to that computer. Until then it shows `FN8.2.1` and the requested placement.
+Use [project keys](../docs/agents/commands.md#project) to let the queue number a sweep.
+Compare numeric fields in order, so task 2 comes before task 10. Sorting for inspection
+leaves the dispatch order alone. The J number distinguishes repeated runs on the same
+computer and remains the only number for jobs without an experiment.
 
 **Before it waits:** the engine [checks the script](../docs/agents/script.md#what-submit-checks) and
 compiles it once, also for a batch of 60 runs. A script that cannot work is refused within seconds

@@ -52,7 +52,10 @@ public struct JobsPage: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(view.rows, id: \.id) { item in
-                            choice(item).id(item.id)
+                            VStack(spacing: 0) {
+                                ExperimentHeading(item.group)
+                                choice(item)
+                            }.id(item.id)
                         }
                         if !view.more.isEmpty {
                             Button(view.more) { act(.olderRuns) }.buttonStyle(PlainButton())
@@ -69,7 +72,8 @@ public struct JobsPage: View {
 
     private func badge(_ id: String, _ color: Color) -> some View {
         Text(id).font(.system(size: 11, weight: .semibold)).foregroundStyle(color.on(.white, 0.58))
-            .padding(.horizontal, 4).frame(minWidth: 40, minHeight: 32)
+            .lineLimit(2).padding(.horizontal, 4).frame(minWidth: 40, maxWidth: 110, minHeight: 32)
+            .fixedSize(horizontal: true, vertical: false)
             .background(color.on(Palette.panel, 0.16), in: .rect(cornerRadius: 5))
     }
 
@@ -124,7 +128,7 @@ public struct JobsPage: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 10) {
-                    badge(row.displayId, hue)
+                    badge(row.displayId, hue).help(row.about)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(row.name).font(.system(size: 17, weight: .semibold)).lineLimit(2).help(row.name)

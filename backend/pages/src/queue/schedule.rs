@@ -266,7 +266,9 @@ fn candidate(
         picked,
         about: format!(
             "Next up · {} · {} · {priority} · {machine} · {cores} · {} GB{gpu}",
-            job.id, job.name, item.memory
+            job.display_id(),
+            job.name,
+            item.memory
         ),
     }
 }
@@ -466,10 +468,10 @@ impl Run<'_> {
 
     fn labels(&self) -> (&str, &str, &str) {
         if let Some(record) = self.record {
-            return (&record.id, &record.name, &record.project);
+            return (record.display_id(), &record.name, &record.project);
         }
         let job = self.job.expect("a run without a history record has a job");
-        (&job.id, &job.name, &job.project)
+        (job.display_id(), &job.name, &job.project)
     }
 
     fn clip(&self, machine: &str, picked: bool) -> Clip {
@@ -501,7 +503,7 @@ impl Run<'_> {
             entry: self.key.clone(),
             menu: None,
             archive: self.job.is_none(),
-            hue: job_hue(id),
+            hue: job_hue(self.record.map_or(&self.key, |r| &r.id)),
             priority_hue: list::priority_hue(self.priority_value()),
             look: self.look,
             left: 0.0,
@@ -520,14 +522,15 @@ impl Run<'_> {
 
 /// Names from long to short. A run of a batch is named by what is different in it.
 fn names(job: &Job) -> Vec<String> {
+    let id = job.display_id();
     if job.batch.is_none() || job.own.is_empty() {
         let words: Vec<&str> = job.name.split(' ').collect();
         let shorter = (1..words.len()).rev().map(|n| format!("{}…", words[..n].join(" ").trim_end_matches(',')));
         let first = job.name.split(',').next().unwrap_or_default().to_owned();
-        return [format!("{} · {}", job.id, job.name), job.name.clone(), first]
+        return [format!("{id} · {}", job.name), job.name.clone(), first]
             .into_iter()
             .chain(shorter)
-            .chain([job.id.clone()])
+            .chain([id.into()])
             .collect();
     }
     let own: Vec<(&str, &str)> =
@@ -543,7 +546,7 @@ fn names(job: &Job) -> Vec<String> {
         )
         .collect();
     let full = full.join(", ");
-    vec![format!("{} · {full}", job.id), full, format!("{} · {}", job.id, short.join(", ")), job.id.clone()]
+    vec![format!("{id} · {full}"), full, format!("{id} · {}", short.join(", ")), id.into()]
 }
 
 /// `07` of `layout_07`, or the whole name if it does not end with a number.

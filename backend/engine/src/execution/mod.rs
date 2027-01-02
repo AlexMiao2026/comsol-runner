@@ -23,7 +23,7 @@ use comsolq_engine::runs::worker::remote::{Link, run as follow};
 use comsolq_engine::runs::worker::{self, Control, Event, RunError};
 use comsolq_engine::schedule::{Inputs, Start};
 use comsolq_shared::State;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -31,6 +31,26 @@ use std::time::{Duration, Instant};
 
 pub(crate) fn record(tx: &Transaction, id: &str, kind: &str, message: &str) -> Result<()> {
     let by = history::By { who: "engine", command: None };
+    let numbered;
+    let message = if let Some(experiment) = crate::experiments::read(tx, id, None)? {
+        // A requeue has already cleared the active placement. Its event still belongs to the attempt that ended.
+        let attempt = tx
+            .prepare_cached(
+                "SELECT number,machine_code FROM attempt WHERE job_id=? AND purpose='solve' ORDER BY number DESC LIMIT 1",
+            )?
+            .query_row([id], |row| Ok((row.get::<_, u32>(0)?, row.get(1)?)))
+            .optional()?;
+        let text = message.strip_prefix(id).and_then(|s| s.strip_prefix(' ')).unwrap_or(message);
+        numbered = match attempt {
+            Some((number, code)) => {
+                format!("[{}] [{id}] [Attempt {number}] {text}", experiment.with_machine(code).display_id)
+            }
+            None => format!("[{}] [{id}] {text}", experiment.id),
+        };
+        &numbered
+    } else {
+        message
+    };
     let event = history::record(tx, by, kind, message, None)?;
     tx.execute("INSERT INTO event_job VALUES (?,?)", params![event, id])?;
     Ok(())

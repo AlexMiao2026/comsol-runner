@@ -1,5 +1,5 @@
 //! The live queue is deliberately short. Older jobs remain available by number and in the history.
-use super::select;
+use super::selection::{experiment_ids, inspect};
 use crate::shared::{Result, now, seconds};
 use comsolq_engine::runs::command::{BATCH_LOG, SCRIPT_LOG};
 use comsolq_engine::runs::worker::{check_folder, open_regular};
@@ -24,19 +24,34 @@ fn details(r: &Row) -> Result<Value> {
     let text = |name: &str| r.get::<_, Option<String>>(name);
     let time = |name: &str| r.get::<_, Option<i64>>(name).map(|v| v.map(seconds));
     let number = |name: &str| r.get::<_, Option<i64>>(name);
-    Ok(json!({
+    let mut job = json!({
         "id":text("id")?, "name":text("name")?, "project":text("project")?, "file":text("script")?,
         "agent":text("agent")?, "state":text("state")?, "priority":priority, "params":params, "endedAt":time("ended_at")?,
         "error":text("error_title")?, "detail":text("error_detail")?.and_then(super::error_stage), "note":text("note")?,
         "machine":text("machine_id")?, "start":time("started_at")?, "cores":number("cores")?,
         "memory":number("memory_mb")?.map(|mb|mb as f64/1024.0), "peakMemory":number("peak_memory_mb")?.map(|mb|mb as f64/1024.0),
-    }))
+    });
+    if let Some(experiment) = crate::experiments::from_row(r)? {
+        job["displayId"] = json!(experiment.display_id);
+        job["machineCode"] = json!(experiment.machine_code);
+        job["attempt"] = json!(number("attempt_number")?);
+        job["experiment"] = json!(experiment);
+    }
+    Ok(job)
+}
+
+fn label(job: &Value) -> String {
+    let id = job["id"].as_str().unwrap_or_default();
+    match job["displayId"].as_str() {
+        Some(display) => format!("{display} ({id})"),
+        None => id.to_owned(),
+    }
 }
 
 fn description(job: &Value) -> String {
     let mut text = format!(
         "{} {}  {}  {}  {}",
-        job["id"].as_str().unwrap_or_default(),
+        label(job),
         job["state"].as_str().unwrap_or_default(),
         job["name"].as_str().unwrap_or_default(),
         job["file"].as_str().unwrap_or_default(),
@@ -61,33 +76,56 @@ pub fn history(
 ) -> Result<Report> {
     let since = last.map_or(0, |s| now().saturating_sub(i64::try_from(s.saturating_mul(1000)).unwrap_or(i64::MAX)));
     let mine = project == Some(ctx.project.as_str());
+    let selector = search.and_then(|query| query.strip_prefix("experiment:"));
+    let ids = match selector.or_else(|| search.filter(|q| comsolq_shared::experiment::valid_selector(q))) {
+        Some(query) => Some(serde_json::to_string(&experiment_ids(db, query)?)?),
+        None => None,
+    };
     // As in the live list, different runs may satisfy the state and search filters.
     // An exact run number also makes its superseded record visible.
     let mut query = db.prepare_cached(
-        "WITH shown AS (
+        "WITH matches AS (SELECT key,value FROM json_each(?9)), shown AS (
            SELECT j.submission_id, max(j.ended_at) AS last_end
            FROM job j JOIN submission s ON j.submission_id=s.id LEFT JOIN submission_source x ON x.submission_id=s.id
-           WHERE (j.latest=1 OR j.id=?5 COLLATE NOCASE)
+           WHERE (j.latest=1 OR j.id=?5 COLLATE NOCASE OR j.id IN (SELECT value FROM matches))
+             AND (NOT ?10 OR j.id IN (SELECT value FROM matches))
              AND (?2 IS NULL OR (CASE WHEN ?3 THEN x.root ELSE s.project END)=?2)
            GROUP BY j.submission_id
            HAVING last_end>=?1 AND (?6 IS NULL OR (last_end, j.submission_id) < (?6,?7))
              AND (?4 IS NULL OR max(j.state=?4 OR (?4='paused' AND j.paused_by IS NOT NULL)
                                    OR (?4='running' AND j.state='stopping')))
-             AND (?5 IS NULL OR max(instr(lower(j.id||' '||j.name||' '||s.name||' '||j.script||' '||
+             AND (?5 IS NULL OR max(j.id IN (SELECT value FROM matches))
+                  OR max(instr(lower(j.id||' '||j.name||' '||s.name||' '||j.script||' '||
                                               s.project||' '||j.params||' '||s.agent),lower(?5)))>0)
            ORDER BY last_end DESC,j.submission_id DESC LIMIT ?8
          )
-         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,shown.last_end
+         SELECT j.*,s.project,s.agent,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,shown.last_end,
+                p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number
          FROM shown JOIN job j ON j.submission_id=shown.submission_id JOIN submission s ON s.id=j.submission_id
+         LEFT JOIN experiment e ON e.id=j.experiment_id
+         LEFT JOIN project_registry p ON p.id=e.project_id
+         LEFT JOIN matches ON matches.value=j.id
          LEFT JOIN attempt a ON a.id=(SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1)
-              AND (a.ended_at IS NULL OR a.cutoff_id IS NULL)
-         WHERE j.latest=1 OR j.id=?5 COLLATE NOCASE
-         ORDER BY shown.last_end DESC,j.submission_id DESC,j.run"
+              AND (a.ended_at IS NULL OR (j.ended_at IS NOT NULL AND a.cutoff_id IS NULL))
+         WHERE (j.latest=1 OR j.id=?5 COLLATE NOCASE OR matches.key IS NOT NULL)
+           AND (NOT ?10 OR (matches.key IS NOT NULL AND j.ended_at IS NOT NULL
+                AND (?4 IS NULL OR j.state=?4)))
+         ORDER BY CASE WHEN ?10 AND ?6 IS NULL THEN matches.key END,shown.last_end DESC,j.submission_id DESC,j.run"
     )?;
     const GROUPS: usize = 60;
     let limit = if before.is_some() { GROUPS as i64 + 1 } else { -1 };
-    let mut rows =
-        query.query(params![since, project, mine, state, search, before.map(|p| p.0), before.map(|p| p.1), limit])?;
+    let mut rows = query.query(params![
+        since,
+        project,
+        mine,
+        state,
+        search,
+        before.map(|p| p.0),
+        before.map(|p| p.1),
+        limit,
+        ids,
+        selector.is_some()
+    ])?;
     let mut cursor = None;
     let mut more = None;
     let mut groups = 0;
@@ -206,23 +244,19 @@ fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<Strin
     Ok(lines)
 }
 
-pub fn show(
-    db: &Connection,
-    ctx: &Context,
-    names: &[String],
-    lines: Option<u32>,
-    follow: bool,
-    state: &State,
-) -> Result<Report> {
-    let ids = select(db, names, ctx, false)?;
+pub fn show(db: &Connection, names: &[String], lines: Option<u32>, follow: bool, state: &State) -> Result<Report> {
+    let ids = inspect(db, names)?;
     let single = ids.len() == 1;
     // A finished attempt may still have a control row while the helper waits for its receipt.
     let mut query=db.prepare_cached(
         "SELECT j.*,s.project,s.agent,s.folder,a.machine_id,a.started_at,a.cores,a.memory_mb,a.peak_memory_mb,
+          p.code AS project_code,e.round,e.task,e.parameter_set,e.task_key,e.parameter_key,a.machine_code,a.number AS attempt_number,
           a.percent,a.stage,a.steps_done,a.steps_total,a.why,a.memory_from,c.folder AS scratch
          FROM json_each(?) ids JOIN job j ON j.id=ids.value JOIN submission s ON s.id=j.submission_id
+         LEFT JOIN experiment e ON e.id=j.experiment_id
+         LEFT JOIN project_registry p ON p.id=e.project_id
          LEFT JOIN attempt a ON a.id=(SELECT id FROM attempt WHERE job_id=j.id AND purpose='solve' ORDER BY number DESC LIMIT 1)
-              AND (a.ended_at IS NULL OR a.cutoff_id IS NULL)
+              AND (a.ended_at IS NULL OR (j.ended_at IS NOT NULL AND a.cutoff_id IS NULL))
          LEFT JOIN run_control c ON c.attempt_id=a.id AND a.ended_at IS NULL ORDER BY ids.key"
     )?;
     let mut rows = query.query([serde_json::to_string(&ids)?])?;
@@ -241,7 +275,7 @@ pub fn show(
             json!({"done":r.get::<_,Option<u32>>("steps_done")?,"total":r.get::<_,Option<u32>>("steps_total")?});
         pending |= job["endedAt"].is_null();
         if follow {
-            text.push(format!("{id} {status} {stage} {}%", percent / 10 * 10));
+            text.push(format!("{} {status} {stage} {}%", label(&job), percent / 10 * 10));
         } else {
             let live = state.jobs.iter().find(|j| j.id == id);
             if let Some(live) = live {
@@ -299,7 +333,8 @@ pub fn show(
         jobs.push(job);
     }
     if !follow && pending {
-        text.push(format!("next: comsolq wait {}", names.join(" ")));
+        let wait = if names.iter().all(|name| comsolq_shared::work::valid_job_id(name)) { names } else { &ids };
+        text.push(format!("next: comsolq wait {}", wait.join(" ")));
     }
     Ok(Report {
         message: text.join("\n"),

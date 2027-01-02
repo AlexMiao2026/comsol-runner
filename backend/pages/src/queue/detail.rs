@@ -119,6 +119,13 @@ fn facts(page: &Memory, data: &Data, job: &Job, title: String) -> Facts {
             fact("Memory", job.memory.map_or("—".into(), memory))
         },
     ];
+    if let Some(experiment) = &job.experiment {
+        run.push(fact("Experiment", experiment.display_id.clone()));
+        run.push(fact("Job", job.id.clone()));
+        if job.attempts > 0 {
+            run.push(fact("Attempt", job.attempts.to_string()));
+        }
+    }
     if let Some(seen) = last_seen {
         run.push(fact("Last seen", words::stamp(seen)));
     }

@@ -51,7 +51,9 @@
 .run-link>.icon { color:var(--dim); }
 .project-job-name { display:flex; align-items:center; gap:11px; min-width:0; font-weight:550; }
 .project-job-name span,.run-platform { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.project-job-name .job-number { display:block; min-width:42px; text-align:center; font-size:12px; line-height:27px; color:color-mix(in srgb,var(--hue) 75%,white); background:color-mix(in srgb,var(--hue) 12%,var(--panel)); border-radius:6px; }
+.project-job-name .job-number { display:block; flex:none; min-width:42px; max-width:min(110px,75%); padding-inline:4px;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:center; font-size:12px; line-height:27px;
+  color:color-mix(in srgb,var(--hue) 75%,white); background:color-mix(in srgb,var(--hue) 12%,var(--panel)); border-radius:6px; }
 .run-state { display:flex; flex-wrap:wrap; align-items:center; font-size:12px; gap:4px; color:#c4c4cb; }
 .run-state b { margin-left:auto; }
 .run-state i { flex-basis:100%; display:block; border-radius:4px; height:3px; background:linear-gradient(to right,var(--ok) var(--percentage),#37373a var(--percentage)); }

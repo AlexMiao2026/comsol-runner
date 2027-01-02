@@ -6,6 +6,14 @@ use crate::settings::Change;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// A submission or one run in it, written as J141 or J142.4.
+pub fn valid_job_id(word: &str) -> bool {
+    let positive = |s: &str| s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == s);
+    let Some(id) = word.strip_prefix('J') else { return false };
+    let (submission, run) = id.split_once('.').map_or((id, None), |(id, run)| (id, Some(run)));
+    positive(submission) && run.is_none_or(positive)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub context: Context,
@@ -31,6 +39,18 @@ impl Context {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
+    LinkExperiment {
+        job: String,
+        experiment: String,
+    },
+    RegisterProject {
+        code: String,
+        name: String,
+    },
+    MachineCode {
+        id: String,
+        code: String,
+    },
     Submit(Submit),
     Measure(Measure),
     Show {
@@ -122,6 +142,8 @@ pub enum Action {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Submit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<Box<crate::experiment::ExperimentSpec>>,
     /// Absolute paths in command order.
     pub files: Vec<String>,
     pub params: Vec<Param>,
