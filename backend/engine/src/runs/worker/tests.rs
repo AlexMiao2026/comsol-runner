@@ -393,9 +393,7 @@ mod windows_startup {
     #[test]
     #[ignore = "started by the worker restart tests"]
     fn stand_in() {
-        if std::env::args_os().any(|arg| arg == "hold") {
-            std::thread::park_timeout(Duration::from_secs(20));
-        }
+        std::thread::park_timeout(Duration::from_secs(20));
     }
 
     struct Child(Identity);
@@ -413,18 +411,23 @@ mod windows_startup {
         let mut spec = fixture(root, false, "")?;
         fs::create_dir(&spec.work)?;
         File::create_new(spec.work.join(paths::JOURNAL))?;
-        let mode = if hold { "hold" } else { "exit" };
-        let args = ["--ignored", "--exact", "runs::worker::tests::windows_startup::stand_in", "--skip", mode];
-        let child = Run::start(
-            &std::env::current_exe()?,
-            &args.map(OsString::from),
-            &spec.work,
-            &spec.work.join(SCRIPT_LOG),
-            &spec.group,
-        )?;
+        let (program, args) = if hold {
+            let args = ["--ignored", "--exact", "runs::worker::tests::windows_startup::stand_in"];
+            (std::env::current_exe()?, args.map(OsString::from).to_vec())
+        } else {
+            // A freshly linked copy of the test binary can stall before its test harness starts.
+            // The completed case needs a short-lived process with a verifiable successful exit.
+            let sort =
+                PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot.")?).join("System32/sort.exe");
+            fs::write(spec.work.join("input.txt"), "b\r\na\r\n")?;
+            (sort, vec![OsString::from("input.txt")])
+        };
+        let log = spec.work.join(SCRIPT_LOG);
+        let child = Run::start_without_console(&program, &args, &spec.work, &log, &spec.group)?;
         let saved = Child(child.identity().clone());
         if !hold {
             assert_eq!(child.wait(Duration::from_secs(5))?, Some(0));
+            assert_eq!(fs::read_to_string(log)?.lines().collect::<Vec<_>>(), ["a", "b"]);
         }
         // Drop every parent handle before writing the identity or reporting Started.
         drop(child);

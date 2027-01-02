@@ -107,6 +107,32 @@ impl Run {
         cap: Option<u64>,
         launched: &mut bool,
     ) -> io::Result<Self> {
+        Self::start_group(job_name, cap, launched, |job, pin| {
+            launch(program, args, folder, output, job, Some(pin), CREATE_NO_WINDOW)
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_without_console(
+        program: &Path,
+        args: &[OsString],
+        folder: &Path,
+        output: &Path,
+        job_name: &str,
+    ) -> io::Result<Self> {
+        use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+        // The incomplete-journal fixture needs exactly one member. A hidden console can add conhost.exe.
+        Self::start_group(job_name, None, &mut false, |job, pin| {
+            launch(program, args, folder, output, job, Some(pin), DETACHED_PROCESS)
+        })
+    }
+
+    fn start_group(
+        job_name: &str,
+        cap: Option<u64>,
+        launched: &mut bool,
+        spawn: impl FnOnce(&OwnedHandle, &OwnedHandle) -> io::Result<(u32, OwnedHandle)>,
+    ) -> io::Result<Self> {
         let name = wide(job_name)?;
         if job_name.is_empty() {
             return Err(io::Error::other("The job needs a name."));
@@ -125,7 +151,7 @@ impl Run {
         // The child holds the name open across restarts. It only needs query access.
         // SAFETY: The job and its name are still live. The new handle is ours.
         let pin = unsafe { own(OpenJobObjectW(JOB_OBJECT_QUERY, 1, name.as_ptr()))? };
-        let (pid, process) = launch(program, args, folder, output, &job, Some(&pin))?;
+        let (pid, process) = spawn(&job, &pin)?;
         *launched = true;
         let created = creation_time(&process)?;
         Ok(Self { identity: Identity { pid, created, job: job_name.into() }, process, job })
@@ -137,7 +163,7 @@ impl Run {
         // SAFETY: An unnamed job with default security. Only this process owns the handle.
         let job = unsafe { own(CreateJobObjectW(null(), null()))? };
         resources::measurement_limits(&job, mb)?;
-        let (pid, process) = launch(&call.program, &call.args, &call.folder, output, &job, None)?;
+        let (pid, process) = launch(&call.program, &call.args, &call.folder, output, &job, None, CREATE_NO_WINDOW)?;
         let created = creation_time(&process)?;
         Ok(Self { identity: Identity { pid, created, job: String::new() }, process, job })
     }
@@ -314,6 +340,7 @@ fn launch(
     output: &Path,
     job: &OwnedHandle,
     pin: Option<&OwnedHandle>,
+    console: u32,
 ) -> io::Result<(u32, OwnedHandle)> {
     let executable = wide(program)?;
     let folder = wide(folder)?;
@@ -364,7 +391,7 @@ fn launch(
             null(),
             null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+            EXTENDED_STARTUPINFO_PRESENT | console | CREATE_NEW_PROCESS_GROUP,
             null(),
             folder.as_ptr(),
             (&raw const startup).cast(),
