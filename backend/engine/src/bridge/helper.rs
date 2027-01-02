@@ -16,7 +16,7 @@ use comsolq_shared::{Answer, Request, settings, starting};
 use serde_json::{Value, json};
 use std::io::{self, ErrorKind};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -64,7 +64,45 @@ pub(super) fn identity(home: &Path, folder: &str, replay: bool) -> Result<Pin> {
     Ok(pin)
 }
 
-type Queue = Arc<Mutex<Option<Peer>>>;
+type Queue = Arc<Mutex<Option<(super::Owner, Peer)>>>;
+
+enum Role {
+    Manager,
+    Task(Task),
+}
+
+struct Task {
+    owner: super::Owner,
+    key: String,
+    transfer: Mutex<Option<String>>,
+}
+
+impl Task {
+    fn request(&self, service: &Service, peer: &Peer, method: &str, body: Value) -> std::result::Result<Value, String> {
+        // A reconnect by the same queue keeps live attempts. A new owner fences old readers.
+        if service.queue.lock().unwrap().as_ref().is_none_or(|(owner, _)| *owner != self.owner) {
+            return Err("The queue changed.".into());
+        }
+        let mut transfer = self.transfer.lock().unwrap();
+        if method.starts_with("transfer.") {
+            if transfer.as_ref().is_none_or(|token| body["token"].as_str() != Some(token)) {
+                return Err("This transfer belongs to another attempt.".into());
+            }
+            return service.transfers.handle(method, body);
+        }
+        let (key, field) = match method {
+            "worker.prepare" => (&body[0]["key"], "upload"),
+            "worker.read" => (&body["key"], "download"),
+            _ => return Err("This connection only serves one attempt.".into()),
+        };
+        if key.as_str() != Some(&self.key) {
+            return Err("Unexpected attempt on this connection.".into());
+        }
+        let answer = service.server.handle(peer, method, body)?;
+        *transfer = answer[field].as_str().map(str::to_owned);
+        Ok(answer)
+    }
+}
 
 struct Stop {
     token: String,
@@ -130,7 +168,7 @@ impl Commands {
 
 #[derive(Default)]
 struct Session {
-    attached: AtomicBool,
+    role: OnceLock<Role>,
     python: Mutex<Advertisement>,
 }
 
@@ -192,26 +230,43 @@ impl Service {
     }
 
     fn handle(&self, session: &Session, peer: &Peer, method: &str, body: Value) -> std::result::Result<Value, String> {
+        if !peer.alive() {
+            return Err("The connection closed.".into());
+        }
+        if let Some(Role::Task(task)) = session.role.get() {
+            return task.request(self, peer, method, body);
+        }
         match method {
             "helper.info" => Ok(json!(self.helper)),
             "helper.attach" => {
-                let pin: Pin = serde_json::from_value(body).map_err(|e| e.to_string())?;
+                let (pin, owner): (Pin, super::Owner) = serde_json::from_value(body).map_err(|e| e.to_string())?;
                 if pin != self.helper.pin {
                     return Err("The queue expected another helper.".into());
                 }
                 let mut queue = self.queue.lock().unwrap();
-                if queue.as_ref().is_some_and(Peer::alive) {
+                if queue.as_ref().is_some_and(|(_, manager)| manager.alive()) {
                     return Err("Another queue is using this helper.".into());
                 }
+                session.role.set(Role::Manager).map_err(|_| "Already attached.")?;
                 self.commands.lock().unwrap().stop = None;
-                *queue = Some(peer.clone());
-                session.attached.store(true, Ordering::Release);
+                *queue = Some((owner, peer.clone()));
                 drop(queue);
                 self.usage(session)
             }
-            _ if !session.attached.load(Ordering::Acquire) || !peer.alive() => {
-                Err("The queue has not connected.".into())
+            "helper.task" => {
+                let (pin, owner, key): (Pin, super::Owner, String) =
+                    serde_json::from_value(body).map_err(|e| e.to_string())?;
+                let queue = self.queue.lock().unwrap();
+                if pin != self.helper.pin || queue.as_ref().is_none_or(|(id, manager)| *id != owner || !manager.alive())
+                {
+                    return Err("The task does not belong to the attached queue.".into());
+                }
+                worker::remote::check_key(&key).map_err(|e| e.to_string())?;
+                let task = Task { owner, key, transfer: Mutex::default() };
+                session.role.set(Role::Task(task)).map_err(|_| "Already attached.")?;
+                Ok(Value::Null)
             }
+            _ if !matches!(session.role.get(), Some(Role::Manager)) => Err("The queue has not connected.".into()),
             "helper.sample" => self.usage(session),
             "helper.prepareStop" => {
                 let mut commands = self.commands.lock().unwrap();
@@ -222,7 +277,7 @@ impl Service {
             }
             m if m.starts_with("transfer.") => self.transfers.handle(m, body),
             m if m.starts_with("gateway.") => crate::gateway::deliver(&self.transfers, m, body),
-            m if m.starts_with("worker.") => self.server.handle(peer, m, body),
+            "worker.ack" => self.server.handle(peer, method, body),
             _ => Err("Unknown helper request.".into()),
         }
     }
@@ -233,7 +288,8 @@ impl Service {
         loop {
             let connection = doors::accept(&listener);
             connections.retain(Peer::alive);
-            if connections.len() >= 8 {
+            // Allow a replacement connection per core while a dead transport expires.
+            if connections.len() >= 8 + 2 * self.helper.info.cores as usize {
                 continue;
             }
             let service = self.clone();
@@ -301,7 +357,7 @@ pub fn helper(home: &Path, listener: Listener, log: &Log) -> Result<()> {
             let _ = answer.send(Answer::done("The helper stops.", None));
             break;
         }
-        let Some(peer) = queue.lock().unwrap().clone().filter(Peer::alive) else {
+        let Some(peer) = queue.lock().unwrap().clone().map(|(_, peer)| peer).filter(Peer::alive) else {
             // Closing the local request reports exit 5, including when a watcher needs to reconnect.
             continue;
         };
@@ -400,6 +456,42 @@ mod tests {
         let incoming = thread::spawn(move || Peer::accept(listener.accept().unwrap(), true, |_, _, _| unreachable!()));
         let peer = Peer::accept(Connection::open(folder.path())?, true, |_, _, _| unreachable!())?;
         Ok((peer, incoming.join().unwrap()?))
+    }
+
+    #[test]
+    fn task_connections_are_bound_to_one_owner_and_attempt() -> Result<()> {
+        let root = tempfile::tempdir_in(command::replay_home()?.unwrap_or_else(std::env::temp_dir))?;
+        let transfers = Transfers::default();
+        let server = Server::new(root.path().canonicalize()?, Default::default(), transfers.clone())?;
+        let info = probe::description(&Computer::read()?);
+        let pin = Pin { id: "a".repeat(32), folder: info.folder.clone(), replay: true };
+        let (manager, _control) = peers()?;
+        let (peer, _reader) = peers()?;
+        let owner = [1u8; 32];
+        let other = [2u8; 32];
+        let service = Service {
+            queue: Arc::new(Mutex::new(Some((owner, manager.clone())))),
+            commands: Arc::default(),
+            helper: Helper { pin: pin.clone(), info },
+            orders: mpsc::channel().0,
+            server,
+            transfers,
+        };
+        let session = Session::default();
+        let call = |method, body| service.handle(&session, &peer, method, body);
+        let key = "A".repeat(32);
+        assert!(call("helper.task", json!([pin, other, key])).is_err());
+        assert!(call("helper.task", json!([pin, owner, "invalid"])).is_err());
+        call("helper.task", json!([pin, owner, key]))?;
+        assert!(call("helper.attach", json!([pin, owner])).is_err());
+        assert!(call("worker.ack", json!(key)).is_err());
+        assert!(call("transfer.read", json!({"token": "unrelated"})).is_err());
+        manager.close();
+        let wrong = json!({"key": "B".repeat(32)});
+        assert_eq!(call("worker.read", wrong.clone()).unwrap_err(), "Unexpected attempt on this connection.");
+        service.queue.lock().unwrap().as_mut().unwrap().0 = other;
+        assert_eq!(call("worker.read", wrong).unwrap_err(), "The queue changed.");
+        Ok(())
     }
 
     #[test]

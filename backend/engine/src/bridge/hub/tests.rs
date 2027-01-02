@@ -98,8 +98,13 @@ fn reverse_requests_wait_for_approval_and_stop_on_revocation() -> Result<()> {
     let pin = Pin { id: "a".repeat(32), folder: "/jobs".into(), replay: true };
     let target = Target { id: "lab".into(), address: "lab".into(), pin: pin.clone(), comsol: String::new() };
     let (stop, cancel) = mpsc::channel();
-    let supervisor =
-        Supervisor { target: Arc::new(target), orders: access.orders.clone(), allowed: allowed.clone(), cancel };
+    let supervisor = Supervisor {
+        target: Arc::new(target),
+        owner: [1; 32],
+        orders: access.orders.clone(),
+        allowed: allowed.clone(),
+        cancel,
+    };
     let (started, watching) = mpsc::channel();
     let handle = move |peer: &Peer, method: &str, body: Value| {
         if method == "queue.watch" {

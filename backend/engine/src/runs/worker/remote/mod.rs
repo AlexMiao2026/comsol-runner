@@ -4,11 +4,15 @@
 mod client;
 mod files;
 mod journal;
+mod link;
 mod server;
+use super::tails;
+pub use tails::Tails;
 #[cfg(test)]
 mod tests;
 
-pub use client::{Link, ack, run};
+pub use client::{ack, run};
+pub use link::Link;
 pub use server::Server;
 
 /// Maximum number of events awaiting a durable sequence confirmation per reader.
@@ -60,7 +64,7 @@ fn token(group: &str) -> io::Result<&str> {
     Ok(key)
 }
 
-fn check_key(key: &str) -> io::Result<()> {
+pub fn check_key(key: &str) -> io::Result<()> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)) {
         return Err(io::Error::other("Invalid attempt key."));
     }
@@ -179,6 +183,7 @@ struct Prepared {
 
 #[derive(Serialize, Deserialize)]
 struct Read {
+    logs: [u64; 2],
     key: String,
     after: u64,
     serial: u64,
@@ -187,6 +192,7 @@ struct Read {
 
 #[derive(Serialize, Deserialize)]
 struct Batch {
+    logs: tails::Changes,
     records: Vec<Record>,
     download: Option<String>,
 }

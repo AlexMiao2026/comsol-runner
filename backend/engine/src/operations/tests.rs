@@ -28,7 +28,7 @@ fn ask(db: &mut Connection, action: Action) -> Report {
         alerts(db).unwrap();
     }
     let req = Request { context: context(), action };
-    let report = act(db, BY, &req, &State::default(), &Default::default(), &mut delivery).unwrap();
+    let report = act(db, BY, &req, &State::default(), &Default::default(), &mut delivery, &Default::default()).unwrap();
     if let Some(token) = report.data["receipt"].as_u64() {
         delivery.receipt(db, &req.context, token, false).unwrap();
     }

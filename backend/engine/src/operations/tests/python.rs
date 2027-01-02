@@ -19,7 +19,7 @@ fn python_keeps_parameters_and_environment_across_reports_and_timeline() -> Resu
     assert_eq!(member.keep_model, None);
     assert_eq!(member.own, [("seed_id".into(), "trial[1]".into())]);
     assert!(member.step.word.is_empty());
-    let shown = reports::show(&db, &["J2.1".into()], None, false, &state)?;
+    let shown = reports::show(&db, &["J2.1".into()], None, false, &state, &Default::default())?;
     assert!(shown.message.contains("Python environment science"));
     assert!(shown.message.contains("0.125 CPU seconds"));
     assert!(shown.message.contains("28 MB peak RAM"));
@@ -86,11 +86,11 @@ fn python_resource_edits_need_a_matching_environment_even_on_auto() -> Result<()
         .insert("win".into(), vec![PythonEnvironment { name: "science".into(), ..Default::default() }]);
     let change = Changes { cores: Some(Choice::Fixed(8)), ..Default::default() };
     let request = Request { context: context(), action: Action::Set { jobs: vec!["J2.3".into()], change } };
-    let error = act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default()).unwrap_err();
+    let error = act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default(), &Default::default()).unwrap_err();
     assert!(error.to_string().contains("numpy"));
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE asked_cores IS NOT NULL"), 0);
     state.python_environments.get_mut("win").unwrap()[0].packages.insert("numpy".into(), "2".into());
-    act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default())?;
+    act(&mut db, BY, &request, &state, &inputs, &mut Delivery::default(), &Default::default())?;
     assert_eq!(number(&db, "SELECT asked_cores FROM job WHERE id='J2.3'"), 8);
     Ok(())
 }

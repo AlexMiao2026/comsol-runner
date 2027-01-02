@@ -35,13 +35,14 @@ pub fn act(
     state: &State,
     inputs: &comsolq_engine::schedule::Inputs,
     delivery: &mut Delivery,
+    readings: &crate::execution::live::Readings,
 ) -> Result<Report> {
     let ctx = &request.context;
     delivery.visit(ctx);
     let mut report = match &request.action {
         Action::RegisterProject { .. } | Action::MachineCode { .. } => register(db, by, request),
         Action::LinkExperiment { job, experiment } => crate::experiments::link::link(db, by, job, experiment, ctx),
-        Action::Show { jobs, lines, follow } => reports::show(db, jobs, *lines, *follow, state),
+        Action::Show { jobs, lines, follow } => reports::show(db, jobs, *lines, *follow, state, readings),
         Action::Wait { jobs, wake } => mail::wait(db, ctx, jobs, *wake, state, delivery),
         Action::Inbox { all } => mail::inbox(db, ctx, *all, delivery),
         Action::Prefix => mail::inbox(db, ctx, false, delivery),

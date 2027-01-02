@@ -3,7 +3,7 @@ fn experiment_inspection_keeps_attempt_codes_and_excludes_unrelated_batch_member
     let mut db = setup();
     let register = Action::RegisterProject { code: "sc".into(), name: "snap-clip".into() };
     let request = Request { action: register.clone(), context: Context { dry_run: true, ..context() } };
-    act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default())?;
+    act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default(), &Default::default())?;
     assert_eq!(number(&db, "SELECT count(*) FROM project_registry"), 0);
     assert_eq!(ask(&mut db, register).data["code"], "SC");
     for (job, task) in [("J2.1", 10), ("J2.2", 2), ("J2.3", 3)] {
@@ -63,8 +63,17 @@ fn experiment_retarget_and_undo_reserve_the_new_scope_atomically() -> Result<()>
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE dedup_scope=experiment_id||':'"), 1);
     db.execute("UPDATE job SET experiment_id=?,asked_machine='win' WHERE id='J2.1'", [id])?;
     let request = Request { context: context(), action: edit };
-    let error =
-        act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default()).err().unwrap();
+    let error = act(
+        &mut db,
+        BY,
+        &request,
+        &State::default(),
+        &Default::default(),
+        &mut Delivery::default(),
+        &Default::default(),
+    )
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("repeat existing work"));
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE id='J2.3' AND asked_machine IS NULL"), 1);
     db.execute_batch("UPDATE job SET latest=0 WHERE id='J2.1'; UPDATE job SET again_of='J2.1' WHERE id='J2.3';")?;
@@ -141,7 +150,16 @@ fn undo_checks_every_job_in_a_mixed_change_before_restoring_any_of_them() {
         context: Context { any: true, ..context() },
         action: Action::Pause { jobs: vec!["J2.3".into(), "J1.1".into()], paused: true },
     };
-    let report = act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default()).unwrap();
+    let report = act(
+        &mut db,
+        BY,
+        &request,
+        &State::default(),
+        &Default::default(),
+        &mut Delivery::default(),
+        &Default::default(),
+    )
+    .unwrap();
     assert!(matches!(back(&mut db, &report).unwrap(), comsolq_shared::Answer::Refused { .. }));
     assert_eq!(number(&db, "SELECT count(*) FROM job WHERE paused_by IS NOT NULL"), 2);
     let answer =
@@ -169,6 +187,7 @@ fn choices_preview_and_undo() {
         &State::default(),
         &Default::default(),
         &mut Delivery::default(),
+        &Default::default(),
     )
     .unwrap();
     assert!(preview.undo.is_none());

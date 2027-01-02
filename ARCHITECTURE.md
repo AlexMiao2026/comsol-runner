@@ -199,9 +199,25 @@ one worker per attempt --> latest reading --> window connection
 
 ## One queue across computers
 
-The queue engine opens an SSH connection to `comsolq bridge` on a registered computer. The bridge
-connects to a local helper that owns its workers and has no queue database. A window or command
-there uses the helper's local socket. The helper forwards requests to the queue over the same link.
+The queue opens one management SSH connection per registered helper and one independent SSH
+connection per remote attempt. Each runs `comsolq bridge` against the same helper. SSH sharing
+is disabled. The helper owns its workers and has no queue database.
+
+```text
+queue --> management SSH --> helper: registration, capacity, forwarded commands and receipts
+      --> attempt A SSH  --> worker A: inputs, controls, events, log tails and results
+      --> attempt B SSH  --> worker B: inputs, controls, events, log tails and results
+```
+
+- A registration owns a random in-memory identifier. Management reconnects reuse it. A new owner
+  invalidates the previous owner's task connections. Each task connection can access only its
+  attempt and the transfer token returned for that attempt.
+- A failed management sample closes the management link only. Active task links keep working.
+  When a task link fails its reader reconnects using the same attempt, identity and journal cursor.
+  After the queue commits the result it sends the durable cleanup receipt over management.
+- Log data travels with worker reads. Each reader keeps up to 256 KiB per log for the current
+  attempt. Windows receive byte offsets to refresh the selected log without broadcasting its text.
+  Only the verified output transfer publishes the final files.
 
 - `bridge/` manages helper identity, connections and resource reports. `relay/` carries requests and
   replies in both directions. `gateway/` handles commands whose project files live on the helper.

@@ -1,4 +1,5 @@
 //! A disconnect leaves the attempt and its launch key intact.
+use super::link::Link;
 use super::{Batch, Control, End, Order, Prepared, Read, Record, Spec, Update, files, token};
 use crate::relay::{Error, Peer};
 use crate::runs::transfer;
@@ -6,33 +7,10 @@ use crate::runs::worker::{Event, RunError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(45);
 const INTERVAL: Duration = Duration::from_millis(250);
-
-#[derive(Clone, Default)]
-pub struct Link(Arc<(Mutex<Option<Peer>>, Condvar)>);
-
-impl Link {
-    pub fn set(&self, peer: Option<Peer>) {
-        *self.0.0.lock().unwrap() = peer;
-        self.0.1.notify_all();
-    }
-
-    pub fn peer(&self) -> Option<Peer> {
-        self.0.0.lock().unwrap().clone().filter(Peer::alive)
-    }
-
-    fn wait(&self) -> Option<Peer> {
-        let (lock, change) = &*self.0;
-        let (peer, _) = change
-            .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(1), |p| !p.as_ref().is_some_and(Peer::alive))
-            .unwrap();
-        peer.clone().filter(Peer::alive)
-    }
-}
 
 enum Failure {
     Retry,
@@ -64,6 +42,7 @@ fn transfer_error(peer: &Peer, message: String) -> Failure {
 
 struct Follow<'a> {
     spec: &'a Spec,
+    logs: super::Tails,
     order: Order,
     controls: Receiver<Control>,
     pending: Vec<Control>,
@@ -149,6 +128,7 @@ impl Follow<'_> {
                     self.serial.checked_add(1).ok_or_else(|| Failure::Refused("Too many controls.".into()))?;
             }
             let request = Read {
+                logs: self.logs.offsets(),
                 key: self.order.key.clone(),
                 after: self.after,
                 serial: self.serial,
@@ -157,6 +137,7 @@ impl Follow<'_> {
             // The first read authorizes launch. A lost or refused reply proves nothing about the child.
             self.possible_launch = true;
             let reply: Batch = call(peer, "worker.read", json!(request))?;
+            self.logs.append(reply.logs).map_err(Failure::Refused)?;
             self.pending.clear();
             let empty = reply.records.is_empty();
             let mut records = reply.records.into_iter().peekable();
@@ -203,6 +184,7 @@ pub fn run(
     spec: Spec,
     controls: Receiver<Control>,
     after: u64,
+    logs: super::Tails,
     mut report: impl FnMut(Update) -> bool,
     mut send: impl FnMut(Record, bool) -> bool,
 ) -> Result<(), RunError> {
@@ -211,8 +193,10 @@ pub fn run(
         if possible_launch { RunError::Unconfirmed(e.to_string()) } else { RunError::BeforeLaunch(e.to_string()) }
     })?;
     let pending = vec![Control::Keep(spec.keep_model)];
+    let key = order.key.clone();
     let mut follow = Follow {
         spec: &spec,
+        logs,
         order,
         controls,
         pending,
@@ -225,9 +209,12 @@ pub fn run(
     let mut delay = Duration::from_secs(1);
     let mut reported = None;
     while follow.receive() {
-        let Some(peer) = link.wait() else { continue };
         let committed = follow.after;
-        let result = follow.session(&peer, &mut send);
+        let result = match link.open(&key) {
+            Ok(Some(task)) => follow.session(&task.peer, &mut send),
+            Ok(None) => continue,
+            Err(reason) => Err(Failure::Blocked(reason)),
+        };
         if follow.after != committed {
             delay = Duration::from_secs(1);
             reported = None;

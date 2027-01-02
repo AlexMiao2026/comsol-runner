@@ -32,6 +32,7 @@ struct Saved {
 }
 
 struct Attempt {
+    log_folder: Option<PathBuf>,
     order: Order,
     dir: PathBuf,
     journal: Arc<Mutex<Journal>>,
@@ -254,6 +255,7 @@ impl Attempt {
         let saved =
             if paths::exists(&dir.join("controls.json"))? { load(&dir, "controls.json")? } else { Saved::default() };
         Ok(Self {
+            log_folder: None,
             order,
             dir,
             journal: Arc::new(Mutex::new(journal)),
@@ -279,6 +281,7 @@ impl Attempt {
 
     fn spawn(&mut self, helper: &Helper, resume: bool) -> io::Result<()> {
         let mut spec = self.order.local(&self.dir, &helper.comsol)?;
+        self.log_folder = Some(spec.work.clone());
         let (tx, rx) = mpsc::channel();
         let requests = &self.saved.requests;
         spec.keep_model = requests.keep;
@@ -345,6 +348,8 @@ impl Attempt {
             && self.download.is_none()
         {
             let spec = self.order.local(&self.dir, &helper.comsol)?;
+            // Collection moved the logs before the potentially large result download.
+            self.log_folder = Some(spec.category("logs"));
             let list = files::outputs(&spec, end)?;
             if !list.is_empty() {
                 self.download = Some(helper.transfers.outgoing(&spec.folder, list).map_err(io::Error::other)?);
@@ -384,7 +389,8 @@ impl Attempt {
                 }
             }
         }
-        Ok(Batch { records, download: self.download.clone() })
+        let logs = self.log_folder.as_deref().map(|folder| super::tails::read(folder, read.logs)).unwrap_or_default();
+        Ok(Batch { records, logs, download: self.download.clone() })
     }
 
     fn ack(&mut self, helper: &Helper, sequence: u64) -> io::Result<()> {

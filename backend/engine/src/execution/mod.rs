@@ -227,6 +227,7 @@ impl Workers {
         self.active.insert(attempt, active);
         let resume = spec.resume.is_some();
         let reading = self.live.register(&spec.id, self.active[&attempt].monitor.started);
+        let logs = reading.logs();
         let sink = send.clone();
         let post = move |notice: Notice| {
             reading.observe(&notice.update, notice.observed_at);
@@ -241,6 +242,7 @@ impl Workers {
                         spec,
                         receive,
                         heard,
+                        logs,
                         |issue| post(Notice::local(attempt, issue)),
                         |record, flush| remote::ingest(attempt, &group, record, flush, &post),
                     )

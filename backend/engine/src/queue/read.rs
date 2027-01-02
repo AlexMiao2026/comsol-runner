@@ -144,6 +144,7 @@ fn job(row: &Row) -> Result<Job> {
         holds: vec![],
         error: error.trim_end().into(),
         warning: text("warning")?,
+        log_offsets: [0; 2],
         log: Vec::new(),
         ended_at: row.get::<_, Option<i64>>("ended_at")?.map(seconds),
         told_at: row.get::<_, Option<i64>>("told_at")?.map(seconds),

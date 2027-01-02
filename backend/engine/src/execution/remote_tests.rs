@@ -35,6 +35,7 @@ fn pair(
 
 fn link(workers: &mut Workers, peer: Option<Peer>) -> Result<Link> {
     let link = Link::default();
+    link.configure(|test_peer, _| Ok(test_peer.clone()));
     link.set(peer);
     workers.set_links(HashMap::from([("lab".into(), link.clone())]));
     let sample = serde_json::from_value(json!({

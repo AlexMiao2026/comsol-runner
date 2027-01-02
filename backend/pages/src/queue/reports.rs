@@ -28,6 +28,7 @@ pub(super) struct Reports {
 
 #[derive(Debug, PartialEq)]
 struct LogKey {
+    offsets: [u64; 2],
     id: String,
     start: Option<f64>,
     measured: Option<f64>,
@@ -68,6 +69,7 @@ impl Memory {
             self.jobs(state).find(|j| j.id == wanted)
         });
         let mut key = job.map(|job| LogKey {
+            offsets: job.log_offsets,
             id: job.id.clone(),
             start: job.start,
             measured: job.in_use.as_ref().map(|usage| usage.memory),
@@ -330,6 +332,7 @@ impl Archived {
             holds: vec![],
             error: words::listed([self.error.unwrap_or_default(), self.detail.unwrap_or_default()]),
             warning: String::new(),
+            log_offsets: [0; 2],
             log: vec![],
             told_at: None,
         }

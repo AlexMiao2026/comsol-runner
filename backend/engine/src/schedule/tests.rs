@@ -69,6 +69,7 @@ fn job(n: i64) -> Job {
         holds: vec![],
         error: String::new(),
         warning: String::new(),
+        log_offsets: [0; 2],
         log: vec![],
         ended_at: None,
         told_at: None,

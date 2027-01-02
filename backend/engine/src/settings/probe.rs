@@ -82,6 +82,8 @@ fn ssh(host: &str) -> Result<Command> {
         "-a",
         "-x",
         "-oBatchMode=yes",
+        "-oControlMaster=no",
+        "-oControlPath=none",
         "-oStrictHostKeyChecking=yes",
         "-oUpdateHostKeys=no",
         "-oClearAllForwardings=yes",
@@ -127,6 +129,7 @@ mod tests {
         let cmd = command(host)?;
         let args: Vec<_> = cmd.get_args().map(|v| v.to_str().unwrap()).collect();
         assert!(args.contains(&"-oBatchMode=yes") && args.contains(&"-oStrictHostKeyChecking=yes"));
+        assert!(args.contains(&"-oControlMaster=no") && args.contains(&"-oControlPath=none"));
         assert!(args.ends_with(&["--", host, ".comsol-runner/bin/comsolq", "bridge"]));
         let reply: Description = serde_json::from_slice(
             br#"{"system":"macOS 27","chip":"CPU","cores":12,"memoryMb":32768,"gpu":null,

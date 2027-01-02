@@ -282,6 +282,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     let server = Server::new(helper.clone(), PathBuf::new(), transfers.clone())?;
     assert!(Server::new(helper.clone(), PathBuf::new(), Transfers::default()).is_err());
     let link = Link::default();
+    link.configure(|test_peer, _| Ok(test_peer.clone()));
     let conflict = spec.category("other").join(format!(".download-{}", token(&spec.group)?));
     let (next, _other) = pair(server.clone(), transfers.clone(), Some(conflict.clone()));
     let mut invalid = Order::from_spec(&spec)?;
@@ -312,6 +313,7 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         spec.clone(),
         rx,
         0,
+        Tails::default(),
         |issue| {
             let Update::DeliveryBlocked(error) = issue else { panic!("{issue:?}") };
             assert!(error.contains("already exists"), "{error}");
@@ -349,11 +351,13 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
     // The queue published its files but restarted before committing the end.
     let (_tx, rx) = channel();
     let mut repeated = 0;
+    let recovered = Tails::default();
     run(
         &link,
         spec.clone(),
         rx,
         last.sequence - 1,
+        recovered.clone(),
         |e| panic!("{e:?}"),
         |record, _| {
             let Update::End(end) = record.update else { panic!("Repeated a committed event") };
@@ -363,6 +367,9 @@ fn replay_reconnect_after_start_and_repeat_receipt() -> Result {
         },
     )?;
     assert_eq!(repeated, 1);
+    let archived = super::super::log_lines(&spec.category("logs"), 20)?;
+    assert!(!archived.is_empty());
+    assert_eq!(recovered.lines(20), archived);
     let bytes = fs::read(&copy)?;
     fs::write(&copy, "changed")?;
     assert!(ack(&next, &spec.group, last.sequence).is_err());
@@ -407,6 +414,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
     let server = Server::new(helper, PathBuf::new(), transfers.clone())?;
     let (peer, _other) = pair(server, transfers, None);
     let link = Link::default();
+    link.configure(|test_peer, _| Ok(test_peer.clone()));
     link.set(Some(peer.clone()));
     let (tx, rx) = channel();
     tx.send(Control::Stop)?;
@@ -418,6 +426,7 @@ fn replay_helper_restart_finds_the_same_process_and_stops_it() -> Result {
         spec.clone(),
         rx,
         1,
+        Tails::default(),
         |e| panic!("{e:?}"),
         |record, _| {
             match record.update {
@@ -443,6 +452,7 @@ fn replay_only_a_fresh_prepare_refusal_can_end_an_attempt() -> Result {
     let tmp = tempfile::tempdir_in(command::required_replay_home()?)?;
     let mut spec = job(tmp.path(), false, "")?;
     let link = Link::default();
+    link.configure(|test_peer, _| Ok(test_peer.clone()));
     let (tx, requests) = channel();
     let (peer, _other) = Peer::pair(
         |_, _, _| Err("No reverse calls.".into()),
@@ -461,6 +471,7 @@ fn replay_only_a_fresh_prepare_refusal_can_end_an_attempt() -> Result {
             spec.clone(),
             rx,
             0,
+            Tails::default(),
             |issue| {
                 issues.push(issue);
                 false
@@ -494,6 +505,7 @@ fn replay_force_stop_reaches_a_worker_after_an_ordinary_stop_failed() -> Result 
     let server = Server::new(helper, PathBuf::new(), transfers.clone())?;
     let (peer, _other) = pair(server, transfers, None);
     let link = Link::default();
+    link.configure(|test_peer, _| Ok(test_peer.clone()));
     link.set(Some(peer.clone()));
     let (tx, rx) = channel();
     let mut refused = false;
@@ -504,6 +516,7 @@ fn replay_force_stop_reaches_a_worker_after_an_ordinary_stop_failed() -> Result 
         spec.clone(),
         rx,
         0,
+        Tails::default(),
         |issue| {
             let Update::Unconfirmed { reason, .. } = issue else { panic!("{issue:?}") };
             assert!(reason.contains("Cannot ask COMSOL to stop"), "{reason}");

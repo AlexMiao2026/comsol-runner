@@ -39,7 +39,15 @@ fn execute(db: &mut Connection, machine: &settings::Machine, call: Call, intake:
             let source = files::resolve_from(db, &request, intake.origin.as_ref())?;
             files::commit(db, AUTHOR, &request, files::prepare(source)?)?
         }
-        _ => operations::act(db, AUTHOR, &request, &state, &Default::default(), &mut Default::default())?,
+        _ => operations::act(
+            db,
+            AUTHOR,
+            &request,
+            &state,
+            &Default::default(),
+            &mut Default::default(),
+            &Default::default(),
+        )?,
     };
     Ok(Answer::Report(Box::new(report)))
 }

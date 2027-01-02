@@ -18,9 +18,9 @@ from the [run history](../research/notes/run-history.md) and the [memory tests](
  |         \                 /           |            |         \       /               |
  |          the same requests            |            |          the same               |
  |                  |                    |            |             |                   |
- |  ENGINE (Rust, in the background)     |  one SSH   |  HELPER (the same program)      |
+ |  ENGINE (Rust, in the background)     |  1 + N SSH |  HELPER (the same program)      |
  |  queue, plan, database, all files     |----------->|  no queue, no database          |
- |  starts and watches its runs          | connection |  starts and watches its runs    |
+ |  starts and watches its runs          |    links   |  starts and watches its runs    |
  |                  |                    |            |             |                   |
  |               COMSOL                  |            |          COMSOL                 |
  +---------------------------------------+            +---------------------------------+
@@ -611,8 +611,10 @@ connection is delivered when it is back.
 - **The address** is what stands after `ssh` in a terminal, if that works without a password. The runner
   uses the names and keys in `~/.ssh` and keeps no secret of its own. Best is an address that works from
   everywhere: `ssh mac` works in the local network only, the Mac's name in Tailscale outside as well.
-- **One connection per computer,** opened from here and kept open. It carries lines of JSON, the same as the
-  local socket. Nothing listens on a network port.
+- **One management connection per computer and one SSH connection per running remote job.**
+  The queue opens each connection to the registered address. The manager carries computer reports and
+  commands from the helper. Each job carries its own inputs, progress, log updates, controls and results.
+  They use separate SSH processes and TCP connections. Nothing opens a new network listener.
 - **A dead connection** is noticed within 15 s by the missing sign of life, and SSH ends it within 45. The
   engine tries again by itself.
 - **Runs there go on without it.** The helper writes every step into the job's `runner.log`. After a gap the

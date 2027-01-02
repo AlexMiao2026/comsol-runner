@@ -33,6 +33,7 @@ fn stop(db: &mut Connection, keep: bool) -> Result<()> {
         &State::default(),
         &Inputs::default(),
         &mut Default::default(),
+        &Default::default(),
     )?;
     Ok(())
 }

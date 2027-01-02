@@ -107,8 +107,9 @@ Queen         <- replay from last saved sequence <- pull, install, verify -> com
 ```
 
 1. `bridge/transport.rs` starts the SSH bridge. `relay/wire.rs` checks protocol and
-   program compatibility. The helper forwards commands in the other direction over
-   that link. It runs workers and journals attempts while the queue owns the database.
+   program compatibility. Each attempt owns an independent SSH connection for the whole run,
+   including uploads and downloads. The helper forwards commands and reports its environments
+   over a separate management connection. It journals attempts while the queue owns the database.
    Update the CLI, engine, helper and windows together.
 2. `runs/worker/remote/files.rs` restricts Python input transfers to the script and
    declared files. `runs/transfer/` checks portable paths, byte counts and SHA-256.

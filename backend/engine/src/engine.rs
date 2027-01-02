@@ -331,7 +331,15 @@ impl Engine {
     fn operation(&mut self, by: history::By, request: &work::Request) -> Result<Answer> {
         self.refresh()?;
         let before = self.db.total_changes();
-        let report = operations::act(&mut self.db, by, request, &self.state, &self.inputs, &mut self.delivery)?;
+        let report = operations::act(
+            &mut self.db,
+            by,
+            request,
+            &self.state,
+            &self.inputs,
+            &mut self.delivery,
+            &self.workers.live,
+        )?;
         if !request.context.dry_run && self.db.total_changes() != before {
             // A receipt can mark an end message as read.
             self.changed.jobs = true;

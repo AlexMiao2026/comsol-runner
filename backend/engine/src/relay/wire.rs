@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use std::time::SystemTime;
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const PROGRAM: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -1,14 +1,12 @@
 //! The live queue is deliberately short. Older jobs remain available by number and in the history.
 use super::selection::{experiment_ids, inspect};
 use crate::shared::{Result, now, seconds};
-use comsolq_engine::runs::command::{BATCH_LOG, SCRIPT_LOG};
-use comsolq_engine::runs::worker::{check_folder, open_regular};
+use comsolq_engine::runs::worker::log_lines;
 use comsolq_shared::python::{PythonJob, runtime};
 use comsolq_shared::work::{Context, Report};
 use comsolq_shared::{State, words};
 use rusqlite::{Connection, Row, params};
 use serde_json::{Value, json};
-use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub fn mine(db: &Connection, ctx: &Context) -> Result<Report> {
@@ -174,24 +172,6 @@ pub fn history(
     Ok(Report { message: lines.join("\n"), data: json!({"jobs":jobs}), code: 0, undo: None })
 }
 
-/// Logs can grow to gigabytes. Bound work on the database thread and skip a partial first line.
-fn tail(folder: &Path, name: &str, count: u32) -> Result<Vec<String>> {
-    let mut file = match check_folder(folder).and_then(|()| open_regular(&folder.join(name))) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
-        Err(error) => return Err(error.into()),
-    };
-    let limit = 256 * 1024;
-    let offset = file.metadata()?.len().saturating_sub(limit);
-    file.seek(SeekFrom::Start(offset))?;
-    let mut bytes = vec![];
-    file.take(limit).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines = text.lines().skip(usize::from(offset > 0)).map(str::to_owned).collect::<Vec<_>>();
-    lines.drain(..lines.len().saturating_sub(count as usize));
-    Ok(lines)
-}
-
 fn log(r: &Row, count: u32) -> Result<Vec<String>> {
     let mut folder = std::path::PathBuf::from(r.get::<_, String>("folder")?).join("logs");
     if r.get::<_, u32>("run")? > 0 {
@@ -199,15 +179,7 @@ fn log(r: &Row, count: u32) -> Result<Vec<String>> {
     }
     let scratch: Option<String> = r.get("scratch")?;
     let source = scratch.as_deref().map(Path::new).unwrap_or(&folder);
-    let mut lines = vec![];
-    for name in [BATCH_LOG, SCRIPT_LOG] {
-        let tail = tail(source, name, count)?;
-        if !tail.is_empty() {
-            lines.push(name.to_string());
-            lines.extend(tail);
-        }
-    }
-    Ok(lines)
+    Ok(log_lines(source, count)?)
 }
 
 fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<String>> {
@@ -259,7 +231,14 @@ fn more(db: &Connection, id: &str, r: &Row, job: &mut Value) -> Result<Vec<Strin
     Ok(lines)
 }
 
-pub fn show(db: &Connection, names: &[String], lines: Option<u32>, follow: bool, state: &State) -> Result<Report> {
+pub fn show(
+    db: &Connection,
+    names: &[String],
+    lines: Option<u32>,
+    follow: bool,
+    state: &State,
+    readings: &crate::execution::live::Readings,
+) -> Result<Report> {
     let ids = inspect(db, names)?;
     let single = ids.len() == 1;
     // A finished attempt may still have a control row while the helper waits for its receipt.
@@ -340,7 +319,14 @@ pub fn show(db: &Connection, names: &[String], lines: Option<u32>, follow: bool,
             if let Some(count) = lines
                 && (single || status == "failed")
             {
-                let log = log(r, count)?;
+                let current = r
+                    .get::<_, Option<i64>>("started_at")?
+                    .filter(|_| status == "running" || status == "stopping")
+                    .and_then(|start| readings.log(&id, start, count));
+                let log = match current {
+                    Some(lines) => lines,
+                    None => log(r, count)?,
+                };
                 job["log"] = json!(log);
                 text.extend(log);
             }

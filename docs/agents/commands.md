@@ -800,8 +800,10 @@ setting and history stay intact.
 **Add a helper from the queue computer**
 
 Use a trusted SSH alias such as `lab` with a verified host key and non-interactive login.
-The queue computer opens the connection and runs `.comsol-runner/bin/comsolq bridge` on the
-helper. Use matching runner versions. Set installation and storage paths from the queue
+The queue opens a management SSH connection and a separate SSH connection for each remote
+attempt. Each runs `.comsol-runner/bin/comsolq bridge` on the helper. Use matching runner versions.
+Running jobs send new log bytes on their own connections. The queue keeps the latest 256 KiB of
+each log for `show --log` until the verified result files arrive. Set installation and storage paths from the queue
 computer. A helper must use the folders it reports.
 
 For an existing running helper skip to step 3. For automatic setup on a new Mac, sign in

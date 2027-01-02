@@ -42,7 +42,7 @@ struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         self.allowed.store(false, Ordering::Release);
-        self.link.set(None);
+        self.link.revoke();
         let _ = self.stop.send(());
     }
 }
@@ -71,11 +71,7 @@ pub struct Hub<T> {
 impl<T> Drop for Hub<T> {
     fn drop(&mut self) {
         // At shutdown, interrupt the active transports before the process exits.
-        let peers: Vec<_> = self.slots.values().filter_map(|slot| slot.link.peer()).collect();
         self.slots.clear();
-        for peer in peers {
-            peer.close();
-        }
     }
 }
 
@@ -131,8 +127,17 @@ impl<T: Send + 'static> Hub<T> {
             self.slots.remove(&machine.id);
             let (stop, cancel) = mpsc::channel();
             let allowed = Arc::new(AtomicBool::new(true));
-            let supervisor =
-                Supervisor { target: target.clone(), orders: self.orders.clone(), allowed: allowed.clone(), cancel };
+            let mut owner = [0; 32];
+            getrandom::fill(&mut owner).map_err(|e| e.to_string())?;
+            let route = target.clone();
+            link.configure(move |_, key| route.task(owner, key).map_err(|e| e.to_string()));
+            let supervisor = Supervisor {
+                target: target.clone(),
+                owner,
+                orders: self.orders.clone(),
+                allowed: allowed.clone(),
+                cancel,
+            };
             thread::Builder::new().spawn(move || supervisor.run(connecting))?;
             self.slots.insert(
                 machine.id.clone(),
@@ -260,6 +265,21 @@ impl<T: Send + 'static> Hub<T> {
 }
 
 impl Target {
+    fn verify(&self, peer: &Peer) -> Result<Helper> {
+        let helper = Helper::read(peer)?;
+        if helper.pin != self.pin || helper.info.comsol != self.comsol {
+            return Err("Unexpected helper, job folder or COMSOL installation.".into());
+        }
+        Ok(helper)
+    }
+
+    fn task(&self, owner: super::Owner, key: &str) -> Result<Peer> {
+        let peer = transport::connect(&self.address, |_, _, _| Err("Use the management connection.".into()))?;
+        self.verify(&peer)?;
+        peer.call("helper.task", json!([self.pin, owner, key]), TIMEOUT)?;
+        Ok(peer)
+    }
+
     fn shutdown(&self, peer: &Peer) -> Result<HelperState> {
         let token = peer.call("helper.prepareStop", Value::Null, TIMEOUT)?;
         if token.is_null() {
@@ -273,6 +293,7 @@ impl Target {
 }
 
 struct Supervisor<T> {
+    owner: super::Owner,
     target: Arc<Target>,
     orders: Sender<Order<T>>,
     allowed: Arc<AtomicBool>,
@@ -329,10 +350,7 @@ impl<T: Send + 'static> Supervisor<T> {
     }
 
     fn follow(&self, peer: &Peer, verified: &Mutex<bool>) -> Result<()> {
-        let helper = Helper::read(peer)?;
-        if helper.pin != self.target.pin || helper.info.comsol != self.target.comsol {
-            return Err("Unexpected helper, job folder or COMSOL installation.".into());
-        }
+        let helper = self.target.verify(peer)?;
         if !self.allowed.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -350,7 +368,7 @@ impl<T: Send + 'static> Supervisor<T> {
     }
 
     fn attach(&self, peer: &Peer, helper: Helper) -> Result<()> {
-        let sample = peer.call("helper.attach", json!(helper.pin), TIMEOUT)?;
+        let sample = peer.call("helper.attach", json!([helper.pin, self.owner]), TIMEOUT)?;
         let (accepted, ready) = mpsc::channel();
         self.send(Event::Up(peer.clone(), Box::new(helper.info), Report::read(sample)?, accepted))?;
         ready.recv_timeout(TIMEOUT).map_err(|_| "Could not register the helper.")?;

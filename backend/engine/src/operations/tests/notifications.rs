@@ -83,7 +83,7 @@ fn a_hook_waits_for_news_without_stealing_an_open_wait() {
     let wait = Request { context: context(), action: Action::Wait { jobs: vec!["J2".into()], wake: false } };
     let prefix = Request { context: context(), action: Action::Prefix };
     let mut call = |db: &mut Connection, request: &Request| {
-        act(db, BY, request, &State::default(), &Default::default(), &mut delivery).unwrap()
+        act(db, BY, request, &State::default(), &Default::default(), &mut delivery, &Default::default()).unwrap()
     };
     assert_eq!(call(&mut db, &hook).data["pending"], true);
     assert_eq!(call(&mut db, &wait).data["pending"], true);
@@ -118,7 +118,8 @@ fn a_shortened_answer_leaves_unprinted_mail_for_the_next_command() {
         }
         let mut delivery = Delivery::default();
         let req = Request { context: context(), action: Action::Prefix };
-        let report = act(&mut db, BY, &req, &State::default(), &Default::default(), &mut delivery).unwrap();
+        let report =
+            act(&mut db, BY, &req, &State::default(), &Default::default(), &mut delivery, &Default::default()).unwrap();
         assert_eq!(report.data["messages"].as_array().unwrap().len(), 2);
         assert!(!report.message.contains("J2 next"));
         delivery.receipt(&mut db, &req.context, report.data["receipt"].as_u64().unwrap(), json).unwrap();

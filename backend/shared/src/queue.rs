@@ -165,6 +165,9 @@ pub struct Job {
     pub holds: Vec<Hold>,
     pub error: String,
     pub warning: String,
+    /// Invalidate the selected log without broadcasting its text.
+    #[serde(default)]
+    pub log_offsets: [u64; 2],
     /// The last lines of its log.
     pub log: Vec<String>,
     pub ended_at: Option<f64>,

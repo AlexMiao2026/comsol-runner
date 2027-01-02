@@ -1,7 +1,7 @@
 //! A helper owns its processes even while disconnected. Only the queue owns a database.
 //!
-//!     helper clients -> local proxy <- one SSH bridge -> queue orders
-//!                       server       <- jobs and controls
+//!     helper clients -> local proxy <- management SSH -> queue orders
+//!                       server       <- one SSH per attempt -> worker controller
 
 mod helper;
 mod hub;
@@ -25,6 +25,9 @@ use serde_json::Value;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+// Fresh for each registration lifetime, stable across management reconnects.
+type Owner = [u8; 32];
+
 const COMMAND: Duration = Duration::from_secs(3600);
 
 fn isolated_only() -> bool {

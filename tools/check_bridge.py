@@ -332,6 +332,10 @@ class Bridge(unittest.TestCase):
                 self.submit_remote("J1", 60)
                 watch = client.submit(self.ask, self.helper, "wait", "J1", "--for", "22s")
                 attempt = self.remote_running("J1")
+                live, = self.ask(self.queue, "show", "J1", "--log")["data"]["jobs"]
+                self.assertEqual(live["state"], "running")
+                self.assertIn("batch.log", live["log"])
+                self.assertTrue(any("Matrix factorization" in line for line in live["log"]))
 
             with self.subTest(check="while disconnected"):
                 self.ask(self.helper, "list", code=5)

@@ -6,6 +6,8 @@ pub mod python;
 mod recovery;
 pub mod remote;
 pub mod size;
+mod tails;
+pub use tails::log_lines;
 #[cfg(test)]
 mod tests;
 mod usage;

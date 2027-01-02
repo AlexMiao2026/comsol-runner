@@ -18,6 +18,7 @@ pub(super) struct Reading(Arc<Mutex<Snapshot>>);
 
 #[derive(Default)]
 struct Snapshot {
+    logs: comsolq_engine::runs::worker::remote::Tails,
     start: i64,
     done: u32,
     total: Option<u32>,
@@ -38,6 +39,10 @@ pub(crate) fn merge_progress(job: &mut Job, done: u32, total: Option<u32>, perce
 }
 
 impl Reading {
+    pub(super) fn logs(&self) -> comsolq_engine::runs::worker::remote::Tails {
+        self.0.lock().unwrap().logs.clone()
+    }
+
     pub(super) fn observe(&self, update: &Update, at: i64) {
         let mut s = self.0.lock().unwrap();
         match update {
@@ -62,6 +67,11 @@ impl Reading {
             return false;
         }
         let mut changed = merge_progress(job, s.done, s.total, s.percent);
+        let offsets = s.logs.offsets();
+        if offsets != job.log_offsets {
+            job.log_offsets = offsets;
+            changed = true;
+        }
         if job.state == JobState::Running && !job.paused {
             if s.collecting && (job.stage.is_empty() || job.stage == BUILDING) {
                 job.stage = COLLECTING.into();
@@ -83,6 +93,17 @@ impl Reading {
 }
 
 impl Readings {
+    pub(crate) fn log(&self, id: &str, start: i64, count: u32) -> Option<Vec<String>> {
+        let reading = self.0.lock().unwrap().get(id).cloned()?;
+        let snapshot = reading.0.lock().unwrap();
+        if snapshot.start != start {
+            return None;
+        }
+        let logs = snapshot.logs.clone();
+        drop(snapshot);
+        (logs.offsets() != [0; 2]).then(|| logs.lines(count))
+    }
+
     pub(super) fn register(&self, id: &str, start: i64) -> Reading {
         let reading = Reading(Arc::new(Mutex::new(Snapshot { start, ..Snapshot::default() })));
         self.0.lock().unwrap().insert(id.into(), reading.clone());

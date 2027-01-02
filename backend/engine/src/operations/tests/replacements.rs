@@ -19,8 +19,16 @@ fn stale_stop_kill_and_remove_leave_the_replacement_and_other_runs_untouched() {
         for (keep, waiting_only) in [(true, false), (false, false), (true, true)] {
             let action = Action::Stop { jobs: vec![label.into()], mine: false, waiting_only, keep, note: None };
             let request = Request { context: context(), action };
-            let error = act(&mut db, BY, &request, &State::default(), &Default::default(), &mut Delivery::default())
-                .unwrap_err();
+            let error = act(
+                &mut db,
+                BY,
+                &request,
+                &State::default(),
+                &Default::default(),
+                &mut Delivery::default(),
+                &Default::default(),
+            )
+            .unwrap_err();
             assert!(error.to_string().contains("J2.3 was replaced by J3"));
         }
     }
@@ -48,7 +56,7 @@ fn a_replacement_is_part_of_the_original_batch() {
 fn guarded_set(db: &Connection, ids: &[&str], change: Changes) -> Action {
     let state = State { jobs: crate::queue::read(db).unwrap().jobs, ..State::default() };
     let jobs: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let shown = reports::show(db, &jobs, None, false, &state).unwrap();
+    let shown = reports::show(db, &jobs, None, false, &state, &Default::default()).unwrap();
     let expected = shown.data["jobs"]
         .as_array()
         .unwrap()

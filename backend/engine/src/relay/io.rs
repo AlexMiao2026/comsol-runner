@@ -2,6 +2,7 @@ use super::wire::{Frame, now_ms};
 use super::{CALLS, Error, HEARTBEAT, Handler, Peer, Reply, SILENCE, Session, State, Transport};
 use serde_json::Value;
 use std::io::{BufReader, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -172,16 +173,16 @@ fn read(
                 if workers.is_none() {
                     state.skew_ms = clock.saturating_sub(sent.midpoint(now_ms()));
                     drop(state);
-                    workers = Some(pool(session, &handle));
+                    workers = Some(Pool::new());
                     ready.try_send(Ok(())).map_err(|_| Error::Closed)?;
                 }
             }
             Frame::Reply { id, result } if workers.is_some() => link.answer(id, result),
             Frame::Call { id, deadline, method, body } if id > last_id => {
-                let jobs = workers.as_ref().ok_or(Error::Invalid)?;
+                let pool = workers.as_mut().ok_or(Error::Invalid)?;
                 last_id = id;
                 let deadline = deadline.saturating_sub(link.state.lock().unwrap().skew_ms);
-                match jobs.try_send(Job { id, deadline, method, body }) {
+                match pool.send(session, &handle, Job { id, deadline, method, body }) {
                     Err(TrySendError::Full(_)) => link.send(Frame::Reply { id, result: Err(Error::Busy) })?,
                     Err(TrySendError::Disconnected(_)) => return Err(Error::Closed),
                     Ok(()) => {}
@@ -200,11 +201,34 @@ struct Job {
     body: Value,
 }
 
-fn pool(session: &Weak<Session>, handle: &Arc<Handler>) -> SyncSender<Job> {
-    let (jobs, incoming) = mpsc::sync_channel::<Job>(HANDLERS);
-    let incoming = Arc::new(Mutex::new(incoming));
-    for _ in 0..HANDLERS {
-        let incoming = Arc::clone(&incoming);
+// Task links normally have one caller. Grow the pool only for concurrent requests.
+struct Pool {
+    jobs: SyncSender<Job>,
+    incoming: Arc<Mutex<Receiver<Job>>>,
+    pending: Arc<AtomicUsize>,
+    threads: usize,
+}
+
+impl Pool {
+    fn new() -> Self {
+        let (jobs, incoming) = mpsc::sync_channel(HANDLERS);
+        Self { jobs, incoming: Arc::new(Mutex::new(incoming)), pending: Arc::default(), threads: 0 }
+    }
+
+    fn send(&mut self, session: &Weak<Session>, handle: &Arc<Handler>, job: Job) -> Result<(), TrySendError<Job>> {
+        let count = self.pending.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.threads < HANDLERS && count > self.threads {
+            self.start(session, handle);
+        }
+        self.jobs.try_send(job).inspect_err(|_| {
+            self.pending.fetch_sub(1, Ordering::Relaxed);
+        })
+    }
+
+    fn start(&mut self, session: &Weak<Session>, handle: &Arc<Handler>) {
+        self.threads += 1;
+        let incoming = self.incoming.clone();
+        let pending = self.pending.clone();
         let handle = Arc::clone(handle);
         let session = session.clone();
         thread::spawn(move || {
@@ -221,6 +245,7 @@ fn pool(session: &Weak<Session>, handle: &Arc<Handler>) -> SyncSender<Job> {
                 } else {
                     handle(&peer, &method, body).map_err(Error::Refused)
                 };
+                pending.fetch_sub(1, Ordering::Relaxed);
                 if peer.0.send(Frame::Reply { id, result }).is_err() {
                     peer.close();
                     break;
@@ -228,5 +253,4 @@ fn pool(session: &Weak<Session>, handle: &Arc<Handler>) -> SyncSender<Job> {
             }
         });
     }
-    jobs
 }
