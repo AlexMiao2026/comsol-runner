@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from builder import host, selection, targets, test
-from builder.plan import CARGO, CHECKS, DEFERRED, HOST_CHECKS, plan, select
+from builder.plan import CARGO, CHECKS, CONTRACTS, DEFERRED, HOST_CHECKS, plan, select
 from scratch import scratch
 from testing import suites
 
@@ -710,6 +710,76 @@ class Summary(unittest.TestCase):
         self.assertEqual([(step["id"], step["needs"], step["host"]) for step in windows["steps"]],
                          [("contract", [], "windows"), ("pages-apart", [], "any"), ("typescript", ["contract"], "any")])
         self.assertEqual(windows["pending"], [])
+
+    def declared_uses(self, path):
+        """What the suite declarations say about a changed path, read here from suite.json without the planner."""
+        declared = {file.parent.name: json.loads(file.read_text(encoding="utf-8"))
+                    for file in suites.MODULES.glob("*/suite.json")}
+        loaded = suites.load(CHECKS)
+        home = suites.owner(path, loaded).id
+        found = {}
+        for name in declared[home]["checks"]:
+            pairs = found.setdefault(name, {(home, "owner")})
+            if name in HOST_CHECKS:
+                pairs.add((name, "platform"))
+            if name in CONTRACTS:
+                pairs.add((name, "contract"))
+            elif (name in declared and name != home and name in declared[name]["checks"]
+                  and not any(pattern.fullmatch(path) for pattern in loaded[name].patterns)):
+                pairs.add((name, "imports"))
+        return found
+
+    def test_steps_name_the_modules_that_use_a_changed_path(self):
+        def consumers(paths, platform="darwin", node="edit"):
+            return {step["id"]: {(item["module"], item["kind"]) for item in step.get("consumers", ())}
+                    for step in summarized(paths, node, platform)[1]["steps"]}
+        self.assertEqual(consumers(["backend/engine/src/schedule/mod.rs"]), {
+            "engine": {("schedule-api", "owner"), ("engine", "imports")}, "schedule": {("schedule-api", "owner")}})
+        self.assertEqual(consumers(["backend/engine/src/schedule/forecast.rs"]), {
+            "queue": {("forecast", "owner"), ("queue", "imports")}, "schedule": {("forecast", "owner")}})
+        contract = {("contract", "owner")}
+        self.assertEqual(consumers(["frontend/windows/src/shared/contract.ts"], "win32"), {
+            "contract": {*contract, ("contract", "platform"), ("contract", "contract")},
+            "pages-apart": contract, "typescript": contract})
+        with patch.object(host, "WINDOWS", True):
+            self.assertEqual(consumers(["backend/engine/src/runs/windows.rs"], "win32"),
+                             {"runs": {("runs-windows", "owner"), ("runs-windows", "platform")}})
+        # A host regression run names what each absorbed check stood for.
+        (regression,) = consumers(["backend/engine/src/schedule/mod.rs"], node="release").values()
+        self.assertEqual(regression, {("schedule-api", "owner"), ("engine", "imports")})
+        # Requests without a changed path name no consumer.
+        for step in [*summarized(modules=["shared"])[1]["steps"], *summarized(rules=True)[1]["steps"]]:
+            self.assertNotIn("consumers", step)
+        # Every single changed path: each step names exactly what the declarations say about its checks.
+        for platform in ("darwin", "win32"):
+            for path in samples():
+                native, summary = summarized([path], platform=platform)
+                if not summary["steps"] or path not in native["reasons"]:
+                    continue
+                with self.subTest(path=path, platform=platform):
+                    declared = self.declared_uses(path)
+                    absorbed = select([path], platform=platform)[1]["absorbed"]
+                    for step, unit in zip(summary["steps"], [u for u in test.schedule(native, [path])
+                                                             if u["id"] in {s["id"] for s in summary["steps"]}]):
+                        expected = {pair for name, pairs in declared.items()
+                                    if absorbed.get(name, name) in unit["checks"] for pair in pairs}
+                        self.assertEqual({(i["module"], i["kind"]) for i in step.get("consumers", ())}, expected)
+
+    def test_consumers_follow_the_reader_limits(self):
+        _, summary = summarized(["backend/engine/src/schedule/mod.rs"])
+        step = summary["steps"][0]
+        many = [dict(module=f"m{index}", kind="imports") for index in range(selection.MAX_CONSUMERS)]
+        selection.check(dict(summary, steps=[dict(step, consumers=many)]))
+        for broken in (many + [dict(module="extra", kind="imports")], [many[0], many[0]],
+                       [dict(module="a\x07", kind="owner")], [dict(module=" ", kind="owner")],
+                       [dict(module="a", kind="x" * 1025)]):
+            with self.assertRaises(ValueError):
+                selection.check(dict(summary, steps=[dict(step, consumers=broken)]))
+        scope = selection._Scope({"reasons": {}}, {"owners": {}, "absorbed": {},
+                                                   "consumers": {"a": {(f"m{i}", "owner") for i in range(513)}}})
+        self.assertEqual(scope.consumers(["a"]), [])
+        scope.uses["a"].pop()
+        self.assertEqual(len(scope.consumers(["a"])), 512)
 
     def test_scope_is_exact(self):
         whole = summarized(["backend/pages/src/window.rs"])[1]["steps"]

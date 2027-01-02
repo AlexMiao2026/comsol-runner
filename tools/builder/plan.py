@@ -51,6 +51,8 @@ REPLAY = {
     "engine": f"The engine sizing replay case is ignored here. It runs in {REGRESSION}.",
     "engine-shared": f"The shared door replay case is ignored here. It runs in {REGRESSION}.",
 }
+# Checks that compare a contract the backend generates for a window.
+CONTRACTS = ("contract",)
 # Page views and shared messages reach both native windows.
 WIRE = ("backend/shared/", "backend/pages/src/")
 
@@ -80,7 +82,7 @@ def select(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None,
     selected, unknown, reasons = set(), [], {}
     manual = {}
     preferences, obligations = [], []
-    owners, absorbed = {}, {}
+    owners, absorbed, consumers = {}, {}, {}
     tier = 0
 
     def duty(key, kind, text, **fields):
@@ -119,6 +121,8 @@ def select(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None,
         if suite:
             owners[path] = suite.id
             select_suite(suite, path)
+            for name in suite.checks:
+                consumers.setdefault(name, set()).update(uses(suites, suite, name, path))
             if path in REPLAY_FILES and "replay" not in reasons[path]:
                 selected.add("replay")
                 reasons[path].append("replay")
@@ -224,4 +228,21 @@ def select(paths, node="edit", rules=False, *, modules=(), checks=(), mode=None,
               "deferred": sorted(deferred | (selected & set(DEFERRED))),
               "unknown": unknown, "manual": manual, "gaps": list(dict.fromkeys(item["reason"] for item in duties)),
               "execution": execution(preferences, mode, reason)}
-    return native, {"duties": duties, "owners": owners, "absorbed": absorbed}
+    return native, {"duties": duties, "owners": owners, "absorbed": absorbed, "consumers": consumers}
+
+
+def uses(suites, suite, name, path):
+    """Who a check selected by a changed path stands for, as (module, kind) pairs, from the suite declarations.
+
+    The owning suite is the owner. A host check is a platform consumer and a contract check a shared
+    contract. Another module whose own check runs here, and whose paths do not include this one, uses it.
+    """
+    found = {(suite.id, "owner")}
+    home = suites.get(name)
+    if name in HOST_CHECKS:
+        found.add((name, "platform"))
+    if name in CONTRACTS:
+        found.add((name, "contract"))
+    elif home and name in home.checks and home.id != suite.id and not any(p.fullmatch(path) for p in home.patterns):
+        found.add((home.id, "imports"))
+    return found

@@ -22,6 +22,8 @@ VERSION = 1
 MAX_BYTES = 262_144
 MAX_TEXT = 1024
 MAX_ITEMS = 4096
+# Builder's reader accepts this many consumers on one step.
+MAX_CONSUMERS = 512
 VARIABLE = "BUILDER_TEST_SELECTION"
 # Besides the runner's own code, these decide what is selected and how it is proved.
 RULES = ("tools/builder/*.py", "tools/testing/*.py", "tools/testing/modules/*/suite.json")
@@ -58,6 +60,7 @@ class _Scope:
 
     def __init__(self, native, detail):
         self.reasons, self.owners, self.absorbed = native["reasons"], detail["owners"], detail["absorbed"]
+        self.uses = detail["consumers"]
 
     def holder(self, check):
         while check in self.absorbed:
@@ -71,6 +74,11 @@ class _Scope:
         keys = self.keys(checks)
         return sorted({key.removeprefix("module:") if key.startswith("module:") else self.owners[key]
                        for key in keys if not key.startswith("check:")})
+
+    def consumers(self, checks):
+        """Who the changed paths behind these checks stand for. Too many to name is the same as none."""
+        found = sorted({pair for name, pairs in self.uses.items() if self.holder(name) in checks for pair in pairs})
+        return [dict(module=module, kind=kind) for module, kind in found] if len(found) <= MAX_CONSUMERS else []
 
     def why(self, checks):
         def text(key):
@@ -129,9 +137,11 @@ def summarize(root, native, detail, units, request, refused=None):
             if native["retained"] and name == "regression":
                 reasons.append("Host regression replaces " + ", ".join(native["retained"]))
             reasons += notes or ([] if reasons else request["flags"])
+            consumers = scope.consumers(checks)
             steps.append(dict(id=name, kind="cargo" if "process" in unit else KINDS[name],
                               host=_host(checks), target=unit["target"], filters=unit["filters"],
-                              needs=list(unit["needs"]), covers=covers, reasons=reasons))
+                              needs=list(unit["needs"]), covers=covers, reasons=reasons,
+                              **({"consumers": consumers} if consumers else {})))
     closing = {step["id"]: step for step in steps}
     for item in duties.values():
         if item["kind"] == "note":
@@ -187,6 +197,12 @@ def check(selection):
     if any(len(items) != len(set(items)) for items in ids):
         raise ValueError("Repeated selection step or pending ID")
     ids = [*ids[0], *ids[1]]
+    for step in selection["steps"]:
+        pairs = [(item["module"], item["kind"]) for item in step.get("consumers", ())]
+        if len(pairs) > MAX_CONSUMERS or len(set(pairs)) != len(pairs):
+            raise ValueError(f"Step {step['id']} must name at most {MAX_CONSUMERS} unique consumers")
+    lists += [[value for item in step.get("consumers", ()) for value in (item["module"], item["kind"])]
+              for step in selection["steps"]]
     labels = [*(value for items in lists for value in items), *ids,
               *(item["reason"] for item in selection["pending"])]
     if (not all(map(_label, labels)) or not all(_path(path) for items in paths for path in items)

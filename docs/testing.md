@@ -200,6 +200,13 @@ plan.py: checks, deferred, gaps -> test.py schedule: units in run order -> selec
 run: history steps of each unit -> one outcome: passed, failed, blocked, partial or skipped
 ```
 
+A step from changed paths names its `consumers`, each a `module` and a `kind`, read from the suite
+declarations. `owner` is the suite that owns a changed path. `imports` is another module whose own
+check runs because that suite lists it and whose paths do not include the file, such as `engine` for
+`schedule/mod.rs`. `platform` is a host check such as `runs-windows`, and `contract` the generated
+Windows contract check. A step for `--module`, `--check` or `--rules` names none. A step that would
+name more than 512 names none.
+
 A Cargo step has the target before `--`, then its filters and each required case as `--require`.
 A whole target has no filter before those cases. Inspection steps (`pages-apart`, `colours`,
 `links`, `example`) only read files. They never stand for a process, a Windows launch or file
