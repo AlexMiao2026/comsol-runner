@@ -280,14 +280,14 @@ export type QueueFieldKind = "machine" | "cores" | "priority" | "memory" | "gpu"
 /**
  * What the owner does on this page.
  */
-export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { expected: string, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
+export type QueueIntent = { "look": { look: Look, } } | { "project": { name: string, } } | { "find": { text: string, } } | { "timelineLook": { look: Look, } } | { "timelineProject": { name: string, } } | { "timelineFind": { text: string, } } | { "span": { minutes: number, } } | { "pan": { forward: boolean, } } | "live" | { "compressIdle": { enabled: boolean, } } | { "focus": { at: number, } } | { "zoom": { at: number, inward: boolean, } } | { "width": { pixels: number, } } | { "resizeLanes": { heights: Array<LaneHeight>, } } | { "open": { id: string, } } | { "pick": { run: string, } } | "allEnded" | "toggleRunning" | "toggleQueued" | "toggleFinished" | { "showRam": { enabled: boolean, } } | { "showNext": { enabled: boolean, } } | "olderRuns" | "refreshLog" | { "tick": { id: string, ticked: boolean, } } | { "tickAll": { ticked: boolean, } } | { "edit": { expected: string, value: QueueEdit, } } | { "command": { target: string | null, command: QueueCommand, } } | { "confirmStop": { keep: boolean, note: string, } } | "cancelStop" | { "step": { id: string, down: boolean, } } | { "dragRow": { id: string, anchor: string, after: boolean, } } | "drop" | "cancelDrag" | { "pause": { paused: boolean, } } | { "openSettings": { machine: string, } } | { "files": { job: string, } };
 export type QueueOption = { name: string, picked: boolean, hue: number | null,
 /**
  * None for the placeholder when the jobs have different settings.
  */
 edit: QueueEdit | null, };
 export type QueuePreview = { id: string, anchor: string, after: boolean, title: string, text: string, warning: string, ready: boolean, bad: boolean, };
-export type QueueView = { choices: Array<Array<QueueField>>, reuseLists: boolean, counts: Array<Count>,
+export type QueueView = { choices: Array<Array<QueueField>>, reuseLists: boolean, counts: Array<Count>, timelineCounts: Array<Count>, timelineProjects: Array<Project>, timelineFind: string,
 /**
  * Whether new starts are paused.
  */
@@ -295,7 +295,7 @@ finish: string, paused: boolean, spans: Array<Span>, timeline: RunTimeline, sche
 /**
  * A running job opened from the chart.
  */
-selected: Row | null, active: Array<Row>, collapsed: boolean, waitingTitle: string, rows: Array<Row>, finishedTitle: string, finished: Array<Row>, tickAll: QueueCheck | null, bulk: QueueBulk | null, stop: StopPrompt | null, preview: QueuePreview | null,
+selected: Row | null, previewRevision: number, runningTitle: string, runningCollapsed: boolean, queuedCollapsed: boolean, active: Array<Row>, collapsed: boolean, waitingTitle: string, rows: Array<Row>, finishedTitle: string, finished: Array<Row>, tickAll: QueueCheck | null, bulk: QueueBulk | null, stop: StopPrompt | null, preview: QueuePreview | null,
 /**
  * What the button for more ended jobs says. Empty: there are no more.
  */

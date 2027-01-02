@@ -39,22 +39,6 @@ public struct QueuePage: View {
                     VStack(spacing: area.size.height < 740 ? 6 : 10) {
                         HStack {
                             Text("Queen").font(.system(size: 24, weight: .semibold))
-                            projects.frame(width: 162)
-                            let picked = view.counts.first(where: \.picked)
-                            Menu {
-                                Button("All states") {
-                                    if let picked { act(.look(look: picked.look)) }
-                                }
-                                ForEach(view.counts, id: \.look) { count in
-                                    Button("\(count.word.capitalized) (\(count.jobs))") {
-                                        if !count.picked { act(.look(look: count.look)) }
-                                    }
-                                }
-                            } label: {
-                                Text(picked.map { "\($0.word.capitalized) (\($0.jobs))" } ?? "All states")
-                            }
-                            .fixedSize()
-                            .accessibilityLabel("Jobs by state")
                             Spacer()
                             Button(view.paused ? "Resume queue" : "Pause queue",
                                    systemImage: view.paused ? "play.fill" : "pause.fill") {
@@ -64,11 +48,18 @@ public struct QueuePage: View {
                             .foregroundStyle(view.paused ? Palette.warn : Palette.text)
                             .help(view.paused ? view.finish : "Start nothing new. Running jobs go on.")
                         }
-                        HStack {
-                            Text("Run timeline").font(.system(size: 15, weight: .semibold))
-                            Spacer()
-                            TimelineControls(schedule: view.schedule, options: options, act: act)
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                timelineHeading
+                                Spacer()
+                                TimelineControls(schedule: view.schedule, options: options, act: act)
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                timelineHeading
+                                TimelineControls(schedule: view.schedule, options: options, act: act)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18).padding(.vertical, 9)
                         .background(Palette.panel, in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
                     }
@@ -111,6 +102,7 @@ public struct QueuePage: View {
             HStack(spacing: compact ? 6 : 10) {
                 Text("Job queue").font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader).fixedSize()
+                filters(timeline: false)
                 Spacer(minLength: 0)
                 SearchField(text: view.find, hint: "Find jobs", width: compact ? 116 : 180) { act(.find(text: $0)) }
             }
@@ -124,19 +116,47 @@ public struct QueuePage: View {
         }
     }
 
-    private var projects: some View {
-        let picked = view.projects.first { $0.choice.picked }?.choice.name ?? ""
-        return Picker("Project", selection: Binding(get: { picked }, set: { name in
-            if name != picked { act(.project(name: name)) }
+    private var timelineHeading: some View {
+        HStack {
+            Text("Run timeline").font(.system(size: 15, weight: .semibold)).fixedSize()
+            filters(timeline: true)
+            SearchField(text: view.timelineFind, hint: "Find runs", width: 132) { act(.timelineFind(text: $0)) }
+        }
+    }
+
+    @ViewBuilder
+    private func filters(timeline: Bool) -> some View {
+        let projects = timeline ? view.timelineProjects : view.projects
+        let counts = timeline ? view.timelineCounts : view.counts
+        let project = projects.first { $0.choice.picked }?.choice.name ?? ""
+        let picked = counts.first(where: \.picked)
+        let choose: (Look) -> Void = { act(timeline ? .timelineLook(look: $0) : .look(look: $0)) }
+        Picker(timeline ? "Timeline project" : "Queue project", selection: Binding(get: { project }, set: { name in
+            if name != project { act(timeline ? .timelineProject(name: name) : .project(name: name)) }
         })) {
             Label("All projects", systemImage: "folder").tag("")
-            ForEach(view.projects, id: \.choice.name) { project in
-                Text(project.choice.name).tag(project.choice.name)
+            ForEach(projects, id: \.choice.name) { option in
+                Text(option.choice.name).tag(option.choice.name)
             }
         }
         .pickerStyle(.menu)
         .labelsHidden()
-        .help(picked.isEmpty ? "Show jobs from all projects" : picked)
+        .frame(width: 150)
+        .help(project.isEmpty ? "Show jobs from all projects" : project)
+        Menu {
+            Button("All states") {
+                if let picked { choose(picked.look) }
+            }
+            ForEach(counts, id: \.look) { count in
+                Button("\(count.word.capitalized) (\(count.jobs))") {
+                    if !count.picked { choose(count.look) }
+                }
+            }
+        } label: {
+            Text(picked.map { "\($0.word.capitalized) (\($0.jobs))" } ?? "All states")
+        }
+        .fixedSize()
+        .accessibilityLabel(timeline ? "Timeline state" : "Queue state")
     }
 }
 

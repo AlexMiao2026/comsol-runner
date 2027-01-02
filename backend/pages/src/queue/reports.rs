@@ -125,9 +125,9 @@ impl Memory {
         owner_work(
             Action::History {
                 before,
-                project: self.project.clone(),
-                state: self.look.map(|look| look.word().into()),
-                search: (!self.find.trim().is_empty()).then(|| self.find.trim().into()),
+                project: self.list_filters.project.clone(),
+                state: self.list_filters.look.map(|look| look.word().into()),
+                search: (!self.list_filters.find.trim().is_empty()).then(|| self.list_filters.find.trim().into()),
                 last_seconds: None,
             },
             false,

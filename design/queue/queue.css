@@ -3,8 +3,8 @@
 #page-queue { overflow: auto; }
 #page-queue > * { flex-shrink: 0; }
 #page-queue #list { flex: 1 0 170px; padding-bottom: 0; scrollbar-gutter: stable; }
-.finished-heading { display: flex; justify-content: space-between; padding: 2px var(--side); border-block: 1px solid var(--edge); background: var(--raised); }
-.finished-heading button.plain:first-child { font-weight: 600; color: var(--text); }
+.group-heading { display: flex; justify-content: space-between; padding: 2px var(--side); border-block: 1px solid var(--edge); background: var(--raised); }
+.group-heading button.plain:first-child { font-weight: 600; color: var(--text); }
 #page-queue .table > .head { min-height: 30px; background: var(--panel); font-size: 11.5px; }
 #page-queue h2 { font-size: 13px; font-weight: 600; }
 #page-queue .none { padding: 14px; }
@@ -25,10 +25,10 @@
 .project-picker, .search-jobs { display: flex; align-items: center; position: relative; }
 .project-picker { margin-left: auto; }
 .tools label .icon { position: absolute; left: 8px; color: var(--dim); width: 14px; pointer-events: none; }
-#projects, #find, #pause-queue { font-size: 12px; border-radius: 7px; }
-#projects, #find { width: 130px; padding-left: 26px; text-overflow: ellipsis; }
-#projects { background: var(--raised); cursor: pointer; }
-#projects:has(option:not(:first-child):checked) { border-color: var(--ok); }
+.project-picker select, .search-jobs input, #pause-queue { font-size: 12px; border-radius: 7px; }
+.project-picker select, .search-jobs input { width: 130px; padding-left: 26px; text-overflow: ellipsis; }
+.project-picker select { background: var(--raised); cursor: pointer; }
+.project-picker select:has(option:not(:first-child):checked) { border-color: var(--ok); }
 #pause-queue { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 #pause-queue .icon { width: 13px; }
 #bulk { background: var(--panel); padding: 4px var(--side); min-height: 40px; }
@@ -123,11 +123,11 @@
   .status p { gap: 2px; }
 }
 @media (max-width: 700px) {
-  #page-queue .row, #page-queue .cells, #page-queue .finished-heading { min-width: 690px; }
+  #page-queue .row, #page-queue .cells, #page-queue .group-heading { min-width: 690px; }
 }
 @media (max-width: 520px) {
   #pause-queue { order: -1; margin-left: auto; }
   .tools h2 { order: -2; }
   .tools label { flex: 1 0 40%; }
-  #projects, #find { width: 100%; }
+  .project-picker select, .search-jobs input { width: 100%; }
 }

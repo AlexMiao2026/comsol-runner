@@ -41,6 +41,35 @@ fn recorded_runtime(run: &RunRecord) -> &'static str {
 pub const SPANS: [(u32, &str); 4] = [(15, "15 min"), (60, "1 hour"), (240, "4 hours"), (1440, "24 hours")];
 
 #[derive(Debug, Default)]
+struct Filters {
+    look: Option<Look>,
+    project: Option<String>,
+    find: String,
+}
+
+impl Filters {
+    fn set_project(&mut self, name: String) {
+        self.project = (!name.is_empty()).then_some(name);
+    }
+
+    fn matches_job(&self, state: &State, job: &Job) -> bool {
+        list::matches_jobs(self, &[job]) && (self.look != Some(Look::Running) || last_seen(state, job).is_none())
+    }
+
+    fn matches_record(&self, run: &RunRecord) -> bool {
+        self.look.is_none_or(|look| Look::from_state(run.state) == look)
+            && self.project.as_ref().is_none_or(|project| *project == run.project)
+            && (self.find.is_empty()
+                || matches_run(
+                    &self.find,
+                    &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name, recorded_runtime(run)]
+                        .join(" "),
+                    run.experiment.as_ref().map(|e| e.display_id.as_str()),
+                ))
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct Memory {
     /// The job or batch whose details are shown, and the run picked in it.
     open: Option<String>,
@@ -48,9 +77,11 @@ pub struct Memory {
     /// Queen and Jobs share the report cache but remember different selections.
     other_selection: Option<String>,
     inspecting: bool,
-    look: Option<Look>,
-    project: Option<String>,
-    find: String,
+    list_filters: Filters,
+    timeline_filters: Filters,
+    running_collapsed: bool,
+    queued_collapsed: bool,
+    preview_revision: u32,
     all_ended: bool,
     collapsed: bool,
     show_ram: bool,
@@ -80,6 +111,15 @@ pub enum QueueIntent {
         name: String,
     },
     Find {
+        text: String,
+    },
+    TimelineLook {
+        look: Look,
+    },
+    TimelineProject {
+        name: String,
+    },
+    TimelineFind {
         text: String,
     },
     /// Minutes on the time axis, 0 for all.
@@ -119,6 +159,8 @@ pub enum QueueIntent {
         run: String,
     },
     AllEnded,
+    ToggleRunning,
+    ToggleQueued,
     ToggleFinished,
     ShowRam {
         enabled: bool,
@@ -219,6 +261,9 @@ pub struct QueueView {
     pub choices: Vec<Vec<QueueField>>,
     pub reuse_lists: bool,
     pub counts: Vec<Count>,
+    pub timeline_counts: Vec<Count>,
+    pub timeline_projects: Vec<Project>,
+    pub timeline_find: String,
     /// Whether new starts are paused.
     pub finish: String,
     pub paused: bool,
@@ -229,6 +274,10 @@ pub struct QueueView {
     pub find: String,
     /// A running job opened from the chart.
     pub selected: Option<Box<Row>>,
+    pub preview_revision: u32,
+    pub running_title: String,
+    pub running_collapsed: bool,
+    pub queued_collapsed: bool,
     pub active: Vec<Row>,
     pub collapsed: bool,
     pub waiting_title: String,
@@ -345,14 +394,22 @@ impl Memory {
 
     pub fn act(&mut self, intent: QueueIntent, state: &State) -> Next {
         use QueueIntent::*;
-        let selecting_project = matches!(intent, Project { .. });
+        let selecting_project = matches!(intent, Project { .. } | TimelineProject { .. });
         if !matches!(intent, DragRow { .. } | Drop | Width { .. }) {
             self.drag = None;
         }
         match intent {
-            Look { look } => self.look = toggled(&self.look, look),
-            Project { name } => self.project = if name.is_empty() { None } else { toggled(&self.project, name) },
-            Find { text } => self.find = text,
+            Look { look } => {
+                self.list_filters.look = toggled(&self.list_filters.look, look);
+                if let Some(look) = self.list_filters.look {
+                    *self.collapsed_group(look) = false;
+                }
+            }
+            Project { name } => self.list_filters.set_project(name),
+            Find { text } => self.list_filters.find = text,
+            TimelineLook { look } => self.timeline_filters.look = toggled(&self.timeline_filters.look, look),
+            TimelineProject { name } => self.timeline_filters.set_project(name),
+            TimelineFind { text } => self.timeline_filters.find = text,
             Span { minutes } => self.axis.span(minutes),
             Pan { forward } => self.axis.pan(forward),
             Live => self.axis.live(),
@@ -362,16 +419,17 @@ impl Memory {
             Width { pixels } => self.axis.width(pixels),
             ResizeLanes { heights } => self.lane_heights.resize(heights),
             Open { id } => {
-                let reveal = self.collapsed
-                    && (self.jobs(state).any(|job| job.id == id && job.is_ended())
-                        || self.plot_records(state).any(|run| timeline::job_key(run) == id));
-                if reveal {
-                    self.collapsed = false;
-                }
+                let group = self.jobs(state).find(|job| job.id == id).map(self::Look::of).or_else(|| {
+                    self.plot_records(state)
+                        .find(|run| timeline::job_key(run) == id)
+                        .map(|r| self::Look::from_state(r.state))
+                });
+                let reveal = group.is_some_and(|look| std::mem::take(self.collapsed_group(look)));
                 if self.selected_id() == Some(&id) && !reveal {
                     (self.open, self.run) = (None, None);
                 } else {
                     self.open(id, state);
+                    self.preview_revision = self.preview_revision.wrapping_add(1);
                 }
                 return self.show_log(state, true);
             }
@@ -381,6 +439,8 @@ impl Memory {
                     return self.show_log(state, true);
                 }
             }
+            ToggleRunning => self.running_collapsed = !self.running_collapsed,
+            ToggleQueued => self.queued_collapsed = !self.queued_collapsed,
             ToggleFinished => self.collapsed = !self.collapsed,
             ShowRam { enabled } => self.show_ram = enabled,
             ShowNext { enabled } => self.hide_next = !enabled,
@@ -416,16 +476,24 @@ impl Memory {
         if selecting_project { self.first_project_run(state) } else { Next::Draw }
     }
 
-    /// Load shared history until the selected project has a match, even if it has only older runs.
-    pub(crate) fn first_project_run(&mut self, state: &State) -> Next {
-        if let Some(project) = &self.project
-            && state.project_counts.contains_key(project)
-            && !self.timeline.records(state).iter().any(|run| &run.project == project)
-        {
-            self.timeline.older(state)
-        } else {
-            Next::Draw
+    fn collapsed_group(&mut self, look: Look) -> &mut bool {
+        match look {
+            Look::Running => &mut self.running_collapsed,
+            Look::Waiting | Look::Paused => &mut self.queued_collapsed,
+            Look::Done | Look::Failed | Look::Stopped => &mut self.collapsed,
         }
+    }
+
+    /// Either panel can request a project whose runs only appear on older pages.
+    pub(crate) fn first_project_run(&mut self, state: &State) -> Next {
+        for project in [&self.list_filters.project, &self.timeline_filters.project].into_iter().flatten() {
+            if state.project_counts.contains_key(project)
+                && !self.timeline.records(state).iter().any(|run| &run.project == project)
+            {
+                return self.timeline.older(state);
+            }
+        }
+        Next::Draw
     }
 
     pub(crate) fn answered(&mut self, request: &Request, answer: &Answer) -> bool {
@@ -472,27 +540,10 @@ impl Memory {
         self.run.as_deref().or(self.open.as_deref())
     }
 
-    fn matches_job(&self, state: &State, job: &Job) -> bool {
-        list::matches_jobs(self, &[job]) && (self.look != Some(Look::Running) || last_seen(state, job).is_none())
-    }
-
-    fn matches_record(&self, run: &RunRecord) -> bool {
-        self.look.is_none_or(|look| Look::from_state(run.state) == look)
-            && self.project.as_ref().is_none_or(|project| *project == run.project)
-            && (self.find.is_empty()
-                || matches_run(
-                    &self.find,
-                    &[&*run.source, &run.id, &run.name, &run.project, &run.machine_name, recorded_runtime(run)]
-                        .join(" "),
-                    run.experiment.as_ref().map(|e| e.display_id.as_str()),
-                ))
-    }
-
     /// Jobs has its own filters, but uses the same batch grouping and history as the timeline.
     pub(crate) fn enter_project(&mut self, name: String, state: &State) -> Next {
-        self.find.clear();
-        self.look = None;
-        self.project = None;
+        self.list_filters = Filters::default();
+        self.timeline_filters = Filters { project: Some(name.clone()), ..Filters::default() };
         self.act(QueueIntent::Project { name }, state)
     }
 
@@ -588,8 +639,10 @@ impl Memory {
                 }
             }
             // A cleared history or a new queue can remove the selected option entirely.
-            if self.project.as_ref().is_some_and(|name| !seen.contains(name)) {
-                self.project = None;
+            for filters in [&mut self.list_filters, &mut self.timeline_filters] {
+                if filters.project.as_ref().is_some_and(|name| !seen.contains(name)) {
+                    filters.project = None;
+                }
             }
         }
         self.reconcile(state);
@@ -617,35 +670,58 @@ impl Memory {
             .filter(|part| matches!(part.look, Look::Waiting | Look::Paused))
             .map(|part| part.runs)
             .sum::<u32>();
+        let options = |filters: &Filters| {
+            projects
+                .iter()
+                .map(|project| Project {
+                    hue: project_hue(state, project),
+                    choice: Choice { name: project.clone(), picked: filters.project.as_ref() == Some(project) },
+                })
+                .collect()
+        };
+        let counts = self.counts(state, all_jobs, &self.list_filters);
+        let timeline_counts = if self.timeline_filters.project == self.list_filters.project {
+            counts
+                .iter()
+                .cloned()
+                .map(|mut count| {
+                    count.picked = self.timeline_filters.look == Some(count.look);
+                    count
+                })
+                .collect()
+        } else {
+            self.counts(state, all_jobs, &self.timeline_filters)
+        };
         QueueView {
             choices: Vec::new(),
             reuse_lists: cached.is_some(),
-            counts: self.counts(state, all_jobs),
+            counts,
+            timeline_counts,
+            timeline_projects: options(&self.timeline_filters),
+            timeline_find: self.timeline_filters.find.clone(),
             finish: if state.paused { "Paused, nothing new starts".into() } else { String::new() },
             paused: state.paused,
             spans: self.options().spans,
             timeline: if desktop {
                 RunTimeline { title: String::new(), tracks: vec![], more: self.timeline.more(state) }
             } else {
-                self.timeline.view(state, self.project.as_deref())
+                self.timeline.view(state, self.timeline_filters.project.as_deref())
             },
             schedule: schedule::view(self, &data, rows),
-            projects: projects
-                .iter()
-                .map(|project| Project {
-                    hue: project_hue(state, project),
-                    choice: Choice { name: project.clone(), picked: self.project.as_ref() == Some(project) },
-                })
-                .collect(),
-            find: self.find.clone(),
-            tick_all: self.check_all(rows),
+            projects: options(&self.list_filters),
+            find: self.list_filters.find.clone(),
+            tick_all: if self.queued_collapsed { None } else { self.check_all(rows) },
             bulk: self.bulk(&data).map(Box::new),
             stop: self.stop.as_ref().map(|stop| stop.prompt.clone()),
             preview: self.preview().map(Box::new),
             selected: if all_jobs { None } else { list::selected(self, &data).map(Box::new) },
+            preview_revision: self.preview_revision,
+            running_title: format!("Running · {}", active.len()),
+            running_collapsed: self.running_collapsed,
+            queued_collapsed: self.queued_collapsed,
             active,
             collapsed: self.collapsed,
-            waiting_title: format!("Waiting · {waiting}"),
+            waiting_title: format!("Queued · {waiting}"),
             rows: list.rows,
             finished_title: format!("Finished · {ended}"),
             finished,
@@ -654,14 +730,14 @@ impl Memory {
         }
     }
 
-    fn counts(&self, state: &State, all_jobs: bool) -> Vec<Count> {
+    fn counts(&self, state: &State, all_jobs: bool, filters: &Filters) -> Vec<Count> {
         let total = |look| {
             state
                 .jobs
                 .iter()
                 .filter(|job| {
                     fits(look, job)
-                        && (all_jobs || self.project.as_ref().is_none_or(|p| p == &job.project))
+                        && (all_jobs || filters.project.as_ref().is_none_or(|p| p == &job.project))
                         && (all_jobs || look != Look::Running || last_seen(state, job).is_none())
                 })
                 .count() as u64
@@ -669,7 +745,7 @@ impl Memory {
         let ended = if all_jobs {
             queue::RunCounts { done: total(Look::Done), failed: total(Look::Failed), stopped: total(Look::Stopped) }
         } else {
-            self.timeline.counts(state, self.project.as_deref())
+            self.timeline.counts(state, filters.project.as_deref())
         };
         [
             (Look::Running, total(Look::Running)),
@@ -684,7 +760,7 @@ impl Memory {
             look,
             jobs,
             word: if !all_jobs && look == Look::Waiting { "queued" } else { look.word() }.into(),
-            picked: self.look == Some(look),
+            picked: filters.look == Some(look),
         })
         .collect()
     }

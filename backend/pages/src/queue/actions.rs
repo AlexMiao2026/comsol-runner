@@ -97,6 +97,9 @@ impl Memory {
     }
 
     pub(super) fn tick_all(&mut self, state: &State, ticked: bool) {
+        if ticked && self.queued_collapsed {
+            return;
+        }
         self.ticked.clear();
         if ticked {
             self.ticked = list::open(self, state).into_iter().map(|entry| entry.id.to_owned()).collect();

@@ -84,6 +84,7 @@ fn job_hues_follow_numbers_across_attempts_and_views_even_in_one_project() {
     }
     page.act(QueueIntent::Project { name: "fan-noise".into() }, &state);
     page.act(QueueIntent::Look { look: Look::Stopped }, &state);
+    page.act(QueueIntent::TimelineLook { look: Look::Stopped }, &state);
     let filtered = page.view(&state);
     assert_eq!(filtered.schedule.lanes[0].clips, [clips[2].clone()]);
     assert_eq!(filtered.finished.len(), 1);

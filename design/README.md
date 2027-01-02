@@ -30,7 +30,7 @@ is a separate A/B candidate. Its entry, styles and scripts stay inside the exper
 
 | Layout | Files in the same folder |
 |---|---|
-| [Queen](queue/queue.html) | `queue.js` shares filters between the timeline and the queue. `list.js`, `menu.js` and `drag.js` handle rows, actions and ordering. `timeline.js`, `schedule.js`, `memory.js` and `resize.js` draw the time axis, job rows, resource meters and memory readings and set lane heights. `queue.css`, `axis.css` and `dusk.css` style these parts. |
+| [Queen](queue/queue.html) | `queue.js` keeps separate filters for the timeline and the queue. `list.js`, `menu.js` and `drag.js` handle rows, actions and ordering. `timeline.js`, `schedule.js`, `memory.js` and `resize.js` draw the time axis, job rows, resource meters and memory readings and set lane heights. `queue.css`, `axis.css` and `dusk.css` style these parts. |
 | [Jobs](jobs/jobs.html) | `jobs.js` owns search, selection and the inspector. `detail.js` draws batch runs, parameters, controls and logs. `jobs.css` and `dusk.css` style both panes. |
 | [Projects](projects/projects.html) | `projects.js` and `projects.css` group jobs and storage by project and link to the other pages through the window. |
 | [Files](files/files.html) | `files.js` keeps the same selection across the list, tree and removal review. `files.css` and `dusk.css` style both views. |

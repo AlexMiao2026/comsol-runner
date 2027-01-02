@@ -21,7 +21,7 @@ pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
         if run.source.is_empty()
             && let Some(job) = local.remove(&run.id)
         {
-            if !filter || page.matches_job(state, job) || page.matches_record(run) {
+            if !filter || page.list_filters.matches_job(state, job) || page.list_filters.matches_record(run) {
                 let mut row = list::row(page, data, &Entry::single(job), None);
                 row.system = recorded_system(run).or(row.system);
                 if !run.machine_name.is_empty() && state.machine(&run.machine).is_none() {
@@ -29,12 +29,14 @@ pub(super) fn rows(page: &Memory, data: &Data, filter: bool) -> Vec<Row> {
                 }
                 ended.push((run.end_ms, row));
             }
-        } else if !filter || page.matches_record(run) {
+        } else if !filter || page.list_filters.matches_record(run) {
             ended.push((run.end_ms, archive(page, state, run)));
         }
     }
     // The engine keeps whole local batches, even if only their latest run fits on the first history page.
-    for job in page.jobs(state).filter(|j| local.contains_key(&j.id) && (!filter || page.matches_job(state, j))) {
+    for job in
+        page.jobs(state).filter(|j| local.contains_key(&j.id) && (!filter || page.list_filters.matches_job(state, j)))
+    {
         let end = (job.ended_at.unwrap_or_default() * 1000.0).round() as i64;
         ended.push((end, list::row(page, data, &Entry::single(job), None)));
     }

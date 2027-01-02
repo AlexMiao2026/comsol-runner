@@ -54,7 +54,7 @@ before moving on to lower priorities.
 
 | Page | To try |
 |---|---|
-| [Queen](design/queue/queue.html) | Choose a project to filter the counts, timeline and queue. Click a row or bar to toggle its preview. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
+| [Queen](design/queue/queue.html) | Filter Run timeline and Job queue independently by project, state or text. Expand or collapse Running, Queued and Finished. Click a row or bar to toggle its preview. Right-click a waiting row or a **Next up** bar to change resources or priority. Drag the handle to move a job and take the target row's priority. Expand **Finished** to check start and end times. |
 | [Jobs](design/jobs/jobs.html) | Choose **Open in Jobs** on Queen to inspect a run. Search, filter by status, inspect parameters and logs, or change a queued job's settings. |
 | [Projects](design/projects/projects.html) | Search or filter the project list. Open a job, view storage by category or go to Queen or Files with the project selected. |
 | [Files](design/files/files.html) | Sort by type, creation time or last change. Select files and switch between **List** and **Tree**. Copy paths, choose **Remove**, review the exact paths and try undo. |

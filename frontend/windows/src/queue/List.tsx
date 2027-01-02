@@ -11,24 +11,51 @@ import { inspect, useJobMenu } from "./useJobMenu";
 
 /** Keep active, queued and finished rows on one grid, including while a drag scrolls it. */
 export function List({ view }: { view: QueueView }) {
+  const table = useRef<HTMLDivElement>(null);
+  // A restored preview stays mounted for keyboard access, but only a new Open requests scrolling.
+  const previous = useRef(view.previewRevision);
+  useLayoutEffect(() => {
+    if (previous.current === view.previewRevision) return;
+    previous.current = view.previewRevision;
+    table.current?.querySelector(".opened")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [view.previewRevision]);
+  const project = view.projects.find(item => item.choice.picked)?.choice.name;
+  const state = view.counts.find(count => count.picked)?.look;
+  useLayoutEffect(() => { table.current?.scrollTo({ top: 0 }); }, [project, state, view.find]);
+
+  const queuedStart = 2 + (view.runningCollapsed ? 0 : view.active.length);
+  const finishedStart = queuedStart + (view.queuedCollapsed ? 0 : view.rows.length);
   return (
-    <div id="list" className="table" role="table" aria-label="Job queue"
-      aria-rowcount={1 + view.active.length + view.rows.length + (view.collapsed ? 0 : view.finished.length)}>
+    <div ref={table} id="list" className="table" role="table" aria-label="Job queue"
+      aria-rowcount={finishedStart - 1 + (view.collapsed ? 0 : view.finished.length)}>
       <Header tickAll={view.tickAll} />
-      <div id="active" role="rowgroup">{view.active.map((row, i) => <JobRow key={row.id} row={row} index={i + 2} />)}</div>
-      <div id="rows" role="rowgroup"><Rows entries={view.rows} start={view.active.length + 2} /></div>
-      {!view.active.length && view.nothing && <p className="none">{view.nothing}</p>}
-      <div className="finished-heading">
-        <button type="button" className="small plain" aria-expanded={!view.collapsed} aria-controls="ended"
-          onClick={() => act("toggleFinished")}><Icon shape="chevron" />{view.finishedTitle}</button>
-      </div>
-      <div id="ended" role="rowgroup" hidden={view.collapsed}>
-        {!view.collapsed && <Rows entries={view.finished} start={view.active.length + view.rows.length + 2} />}
+      <Group id="active" title={view.runningTitle} collapsed={view.runningCollapsed} toggle="toggleRunning">
+        {view.active.map((row, i) => <JobRow key={row.id} row={row} index={i + 2} />)}
+      </Group>
+      <Group id="rows" title={view.waitingTitle} collapsed={view.queuedCollapsed} toggle="toggleQueued">
+        <Rows entries={view.rows} start={queuedStart} />
+        {view.nothing && <p className="none">{view.nothing}</p>}
+      </Group>
+      <Group id="ended" title={view.finishedTitle} collapsed={view.collapsed} toggle="toggleFinished">
+        <Rows entries={view.finished} start={finishedStart} />
         {!view.finished.length && <p className="none">No finished jobs.</p>}
         {view.timeline.more && <button type="button" className="small" id="older-runs" onClick={() => act("olderRuns")}>{view.timeline.more}</button>}
-      </div>
+      </Group>
     </div>
   );
+}
+
+function Group({ id, title, collapsed, toggle, children }: {
+  id: string; title: string; collapsed: boolean; toggle: "toggleRunning" | "toggleQueued" | "toggleFinished";
+  children: React.ReactNode;
+}) {
+  return <>
+    <div className="group-heading">
+      <button type="button" className="small plain" aria-expanded={!collapsed} aria-controls={id}
+        onClick={() => act(toggle)}><Icon shape="chevron" />{title}</button>
+    </div>
+    <div id={id} role="rowgroup" aria-label={title} hidden={collapsed}>{!collapsed && children}</div>
+  </>;
 }
 
 const rowKey = (row: Row) => row.id;
@@ -72,13 +99,9 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
   const { id, look, preview, controls, movable } = row;
   const [gripMenu, setGripMenu] = useState<PriorityPopup>();
   const priority = controls.fields.find((field) => field.kind === "priority");
-  const element = useRef<HTMLDivElement>(null);
   const opened = preview.length > 0;
   const selected = opened ? row.detail?.controls.target ?? id : undefined;
   const { triggers, menu } = useJobMenu(selected ?? id, controls);
-  useLayoutEffect(() => {
-    if (selected) element.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected]);
   const open = () => act({ open: { id: selected ?? id } });
   const inline = (kind: QueueFieldKind, text: string) => {
     const field = controls.fields.find((field) => field.kind === kind);
@@ -86,7 +109,7 @@ const JobRow = memo(function JobRow({ row, index }: { row: Row; index: number })
   };
   const classes = ["row", `hue-${row.hue}`, look, opened && "opened", row.ticked && "ticked", row.boundary && "boundary"];
   return (
-    <div ref={element} className={classes.filter(Boolean).join(" ")} role="row" aria-rowindex={index} data-entry={id} data-movable={movable} {...triggers}>
+    <div className={classes.filter(Boolean).join(" ")} role="row" aria-rowindex={index} data-entry={id} data-movable={movable} {...triggers}>
       <div className="cells" onClick={(event) => { if (!(event.target as Element).closest("button, select, input")) open(); }}>
         <div role="cell">
           {movable ? (

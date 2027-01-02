@@ -154,7 +154,15 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
         .chain(memory.chart.periods.iter().flatten().copied());
     let (window, mut schedule) = axis.layout(runs, now);
     let selected = memory.selected_id();
-    let entries: HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    // A list filter can hide a whole batch while its next run remains on the timeline.
+    let filters = &memory.list_filters;
+    let entries: HashSet<_> = if memory.hide_next || state.next_up.is_empty() {
+        HashSet::new()
+    } else if filters.look.is_none() && filters.project.is_none() && filters.find.is_empty() {
+        rows.iter().map(|row| row.id.as_str()).collect()
+    } else {
+        list::waiting_entries(state).into_iter().map(|entry| entry.id).collect()
+    };
     for Track { mut lane, runs, next, limit } in tracks {
         if lane.rows == 0 {
             continue;
@@ -174,7 +182,7 @@ pub(super) fn view(memory: &mut Memory, data: &list::Data, rows: &[list::Row]) -
             // A held retry can have its own row alongside a group from the same batch.
             let entry = entries.get(job.id.as_str()).or_else(|| entries.get(job.submission()));
             if let Some(entry) = entry
-                && memory.matches_job(state, job)
+                && memory.timeline_filters.matches_job(state, job)
             {
                 let clip =
                     candidate(data, item, job, entry, &lane.name, lane.next_up.len() as u32, selected == Some(&job.id));
@@ -385,7 +393,8 @@ fn tracks<'a>(
                 cores,
                 look: Look::from_state(record.state),
                 offline: false,
-                matches: job.is_some_and(|j| memory.matches_job(state, j)) || memory.matches_record(record),
+                matches: job.is_some_and(|j| memory.timeline_filters.matches_job(state, j))
+                    || memory.timeline_filters.matches_record(record),
                 slots: vec![],
             },
         );
@@ -420,7 +429,7 @@ fn tracks<'a>(
                 cores,
                 look: Look::of(job),
                 offline: seen.is_some(),
-                matches: memory.matches_job(state, job),
+                matches: memory.timeline_filters.matches_job(state, job),
                 slots: vec![],
             },
         );

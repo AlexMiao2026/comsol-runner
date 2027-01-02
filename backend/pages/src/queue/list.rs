@@ -108,15 +108,15 @@ impl<'a> Entry<'a> {
     }
 }
 
-pub(super) fn matches_jobs(memory: &Memory, jobs: &[&Job]) -> bool {
+pub(super) fn matches_jobs(filters: &super::Filters, jobs: &[&Job]) -> bool {
     let job = jobs[0];
-    if memory.project.as_ref().is_some_and(|project| job.project != *project) {
+    if filters.project.as_ref().is_some_and(|project| job.project != *project) {
         return false;
     }
-    if memory.look.is_some_and(|look| !jobs.iter().any(|j| fits(look, j))) {
+    if filters.look.is_some_and(|look| !jobs.iter().any(|j| fits(look, j))) {
         return false;
     }
-    if memory.find.is_empty() {
+    if filters.find.is_empty() {
         return true;
     }
     let mut text = [job.submission(), &job.name, &job.project, &job.agent].join(" ");
@@ -124,7 +124,7 @@ pub(super) fn matches_jobs(memory: &Memory, jobs: &[&Job]) -> bool {
         text.extend([" ", &job.id, " ", &job.file, " ", job.runtime()]);
         text.extend(job.params.iter().flat_map(|(name, value)| [" ", name, " ", value]));
     }
-    super::matches_run(&memory.find, &text, job.experiment.as_ref().map(|e| e.display_id.as_str()))
+    super::matches_run(&filters.find, &text, job.experiment.as_ref().map(|e| e.display_id.as_str()))
 }
 
 fn queue_order(a: &Job, b: &Job) -> Ordering {
@@ -149,7 +149,8 @@ pub(super) fn waiting_entries(state: &State) -> Vec<Entry<'_>> {
 }
 
 pub(super) fn open<'a>(memory: &Memory, state: &'a State) -> Vec<Entry<'a>> {
-    let mut open: Vec<_> = waiting_entries(state).into_iter().filter(|e| matches_jobs(memory, &e.jobs)).collect();
+    let mut open: Vec<_> =
+        waiting_entries(state).into_iter().filter(|e| matches_jobs(&memory.list_filters, &e.jobs)).collect();
     sort_open(&mut open);
     open
 }
@@ -191,7 +192,7 @@ pub(super) fn active(memory: &Memory, data: &Data, filter: bool) -> Vec<Row> {
         .state
         .jobs
         .iter()
-        .filter(|job| job.is_active() && (!filter || memory.matches_job(data.state, job)))
+        .filter(|job| job.is_active() && (!filter || memory.list_filters.matches_job(data.state, job)))
         .collect::<Vec<_>>();
     jobs.sort_by(|a, b| a.start.unwrap_or_default().total_cmp(&b.start.unwrap_or_default()));
     jobs.into_iter().map(|job| row(memory, data, &Entry::single(job), None)).collect()
@@ -199,16 +200,21 @@ pub(super) fn active(memory: &Memory, data: &Data, filter: bool) -> Vec<Row> {
 
 pub(super) fn selected(memory: &Memory, data: &Data) -> Option<Row> {
     let id = memory.selected_id()?;
-    let job =
-        data.state.jobs.iter().find(|job| job.id == id && job.is_active() && memory.matches_job(data.state, job))?;
+    let job = data
+        .state
+        .jobs
+        .iter()
+        .find(|job| job.id == id && job.is_active() && memory.list_filters.matches_job(data.state, job))?;
     Some(row(memory, data, &Entry::single(job), None))
 }
 
 /// What runs comes first, then what waits in the order of the queue, then what has ended, newest first.
 pub(super) fn all(memory: &Memory, data: &Data) -> List {
     let state = data.state;
-    let (mut open, mut ended): (Vec<_>, Vec<_>) =
-        Entry::all(state.jobs.iter()).into_iter().filter(|e| matches_jobs(memory, &e.jobs)).partition(Entry::is_open);
+    let (mut open, mut ended): (Vec<_>, Vec<_>) = Entry::all(state.jobs.iter())
+        .into_iter()
+        .filter(|e| matches_jobs(&memory.list_filters, &e.jobs))
+        .partition(Entry::is_open);
     sort_open(&mut open);
     // History has already been filtered by the engine, including matches across runs of one batch.
     ended.extend(Entry::all(memory.reports.older(state)));
@@ -220,7 +226,7 @@ pub(super) fn all(memory: &Memory, data: &Data) -> List {
         () => "Nothing matches.",
     };
     let found = ended.len();
-    if !memory.all_ended && memory.look.is_none() && memory.find.is_empty() {
+    if !memory.all_ended && memory.list_filters.look.is_none() && memory.list_filters.find.is_empty() {
         let mut n = 0;
         ended.retain(|e| {
             n += 1;

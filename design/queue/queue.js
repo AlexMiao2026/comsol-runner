@@ -1,4 +1,4 @@
-/* Queen keeps the schedule and the list on the same filters. */
+/* Queen keeps separate filters for the schedule and the list. */
 (function () {
   "use strict";
 
@@ -7,9 +7,10 @@
 
   const queue = panel.page("queue");
 
+  const timelineFilters = { state: "", project: "", text: "" };
   const selection = panel.makeSelection();
   const view = {
-    collapsed: false,
+    collapsed: new Set(),
     ticked: new Set(), // ids of jobs and batches
     state: "", project: "", text: "",
   };
@@ -18,63 +19,76 @@
     return isActive(job) && !job.lastSeen;
   }
 
-  function matches(entry) {
-    if (view.project && entry.project !== view.project) return false;
-    if (view.state && !entry.jobs.some((j) => view.state === "running" ? runningNow(j) : j.state === view.state)) return false;
-    return panel.matchesText(entry, view.text);
+  function matches(entry, filters = view) {
+    if (filters.project && entry.project !== filters.project) return false;
+    if (filters.state && !entry.jobs.some((j) => filters.state === "running" ? runningNow(j) : j.state === filters.state)) return false;
+    return panel.matchesText(entry, filters.text);
   }
 
-  // ------------------------------------------------------------------ state of the whole queue
+  function filtersFor(prefix, filters) {
+    const project = $(prefix + "projects"), state = $(prefix + "counts"), find = $(prefix + "find");
+    project.before(icon("folder"));
+    find.before(icon("search"));
+    const update = () => {
+      Object.assign(filters, { project: project.value, state: state.value, text: find.value.trim().toLowerCase() });
+      if (filters === view) {
+        $("list").scrollTop = 0;
+        if (state.value) view.collapsed.delete(state.value === "waiting" ? "queued" : state.value === "running" ? "running" : "finished");
+      }
+      panel.draw();
+    };
+    project.onchange = state.onchange = find.oninput = update;
+    return (known, all) => {
+      if (!known.includes(filters.project)) filters.project = "";
+      redraw(project, known, () => [new Option("All projects", ""), ...known.map((name) => new Option(name, name))]);
+      project.value = filters.project;
+      const jobs = filters.project ? all.filter((job) => job.project === filters.project) : all;
+      const counts = STATES.map(([key, word, test]) => [key, word, (!filters.project ? panel.state.runCounts[key] : undefined) ?? jobs.filter(test).length]);
+      redraw(state, counts, () => [new Option("All states", ""),
+        ...counts.map(([key, word, n]) => new Option(word[0].toUpperCase() + word.slice(1) + " (" + n + ")", key))]);
+      state.value = filters.state;
+    };
+  }
+
+  const drawTimelineFilters = filtersFor("timeline-", timelineFilters);
+  const drawQueueFilters = filtersFor("", view);
 
   function draw() {
-    const { projects, paused, runCounts } = panel.state;
+    const { projects, paused } = panel.state;
     const all = [...panel.jobs.values()];
     const known = [...new Set([...projects, ...all.map((job) => job.project)])].filter(Boolean);
-    if (!known.includes(view.project)) view.project = "";
-    redraw($("projects"), known, () => [new Option("All projects", ""), ...known.map((name) => new Option(name, name))]);
-    $("projects").value = view.project;
-    const jobs = view.project ? all.filter((job) => job.project === view.project) : all;
-    const counts = STATES.map(([state, word, test]) => [state, word, (!view.project ? runCounts[state] : undefined) ?? jobs.filter(test).length]);
-    redraw($("counts"), counts, () => [new Option("All states", ""),
-      ...counts.map(([state, word, n]) => new Option(word[0].toUpperCase() + word.slice(1) + " (" + n + ")", state))]);
-    $("counts").value = view.state;
+    drawTimelineFilters(known, all);
+    drawQueueFilters(known, all);
     redraw($("pause-queue"), paused, () => [icon(paused ? "running" : "paused"), paused ? "Resume queue" : "Pause queue"]);
     $("pause-queue").title = paused ? "Let the queue go on" : "Start nothing new. Running jobs go on.";
-    $("reset-filter").hidden = !view.state;
-    if (view.state) panel.setText($("reset-filter"), panel.STATUS[view.state] + "  ×");
     queue.drawTracks();
     queue.drawList();
   }
 
-  $("reset-filter").onclick = () => { view.state = ""; panel.draw(); };
+  window.addEventListener("pagechange", () => {
+    if (!$("page-queue").hidden) $("list").scrollTop = $("page-queue").scrollTop = 0;
+  });
   queue.arrive = ({ project }) => {
-    Object.assign(view, { project, state: "", text: "" });
-    $("find").value = "";
-    $("list").scrollTop = $("page-queue").scrollTop = 0;
+    for (const filters of [view, timelineFilters]) Object.assign(filters, { project, state: "", text: "" });
+    $("find").value = $("timeline-find").value = "";
     draw();
   };
-  $("projects").before(icon("folder"));
-  $("find").before(icon("search"));
   $("compress-idle").prepend(icon("compress"));
-  $("counts").addEventListener("change", (event) => {
-    view.state = event.target.value;
-    if (["done", "failed", "stopped"].includes(view.state)) view.collapsed = false;
-    panel.draw();
-  });
-  $("projects").addEventListener("change", (e) => { view.project = e.target.value; panel.draw(); });
-  $("toggle-finished").addEventListener("click", () => {
-    view.collapsed = !view.collapsed;
-    if (view.collapsed && $("ended").querySelector(".opened")) selection.select(null);
-    panel.draw();
-  });
+  for (const group of ["running", "queued", "finished"]) {
+    $("toggle-" + group).onclick = () => {
+      if (!view.collapsed.delete(group)) view.collapsed.add(group);
+      panel.draw();
+    };
+  }
   $("pause-queue").addEventListener("click", () => send({ action: "queue", paused: !panel.state.paused }));
-  $("find").addEventListener("input", (e) => { view.text = e.target.value.trim().toLowerCase(); panel.draw(); });
   $("older-runs").addEventListener("click", () => window.sampleEngine.olderRuns());
   function open(id) {
     const { open, run } = selection;
-    selection.select(id === open || id === run ? null : id);
+    const job = panel.jobOf(id);
+    const group = job && (isActive(job) ? "running" : isWaiting(job) ? "queued" : "finished");
+    const reveal = group && view.collapsed.delete(group);
+    selection.select(!reveal && (id === open || id === run) ? null : id);
     const selected = selection.open;
-    if (selected && panel.isEnded(panel.jobOf(selected) || {})) view.collapsed = false;
     panel.draw();
     if (selected) $("list").querySelector(".opened")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -84,5 +98,5 @@
     panel.show("jobs", { id: target });
   }
 
-  Object.assign(queue, { view, selection, draw, matches, open, inspect });
+  Object.assign(queue, { view, timelineFilters, selection, draw, matches, open, inspect });
 })();

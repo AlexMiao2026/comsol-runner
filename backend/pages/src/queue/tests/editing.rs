@@ -270,6 +270,8 @@ fn next_up_links_to_visible_rows_and_keeps_the_selected_run_when_a_batch_splits(
     assert_eq!(value(preview(&batch), "Peak RAM"), None);
     page.act(QueueIntent::Open { id: initial[2].job.clone() }, &state);
     page.act(QueueIntent::Find { text: "J142.15".into() }, &state);
+    assert_eq!(clips(page.view(&state)).len(), initial.len());
+    page.act(QueueIntent::TimelineFind { text: "J142.15".into() }, &state);
     let grouped = page.view(&state);
     assert_eq!(value(preview(&grouped), "Run"), Some("J142.15"));
     assert_eq!(value(preview(&grouped), "Note"), Some("Waiting for cores on Mac."));

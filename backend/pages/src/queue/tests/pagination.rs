@@ -34,6 +34,7 @@ fn only_missing_local_runs_load_once_and_keep_search_logs_files_and_rerun() {
     }
     for text in ["Housing.java", "spacing 42"] {
         page.act(QueueIntent::Find { text: text.into() }, &state);
+        page.act(QueueIntent::TimelineFind { text: text.into() }, &state);
         let view = page.view(&state);
         let [row] = view.finished.as_slice() else { panic!() };
         let [clip] = view.schedule.lanes[0].clips.as_slice() else { panic!() };
@@ -52,11 +53,12 @@ fn only_missing_local_runs_load_once_and_keep_search_logs_files_and_rerun() {
 }
 
 #[test]
-fn project_choice_switches_and_resets_the_same_jobs_in_counts_rows_and_slots() {
+fn project_choices_filter_counts_rows_and_slots_independently() {
     let state = Example::load().state;
     let mut page = Memory::default();
     let all = page.view(&state);
     for project in ["fan-noise", "layer-stack", "snap-clip"] {
+        let previous = page.view(&state);
         page.act(QueueIntent::Project { name: project.into() }, &state);
         let shown = page.view(&state);
         let choices = shown.projects.iter().filter(|p| p.choice.picked).map(|p| p.choice.name.as_str());
@@ -66,7 +68,14 @@ fn project_choice_switches_and_resets_the_same_jobs_in_counts_rows_and_slots() {
             let expected = state.jobs.iter().filter(|job| job.project == project && fits(count.look, job)).count();
             assert_eq!(count.jobs, expected as u64);
         }
-        for (lane, original) in shown.schedule.lanes.iter().zip(&all.schedule.lanes) {
+        assert_eq!(shown.schedule, previous.schedule);
+        assert_eq!(shown.timeline_counts, previous.timeline_counts);
+        page.act(QueueIntent::TimelineProject { name: project.into() }, &state);
+        let both = page.view(&state);
+        assert_eq!(both.timeline_counts, shown.counts);
+        assert_eq!(both.rows, shown.rows);
+        assert_eq!(both.finished, shown.finished);
+        for (lane, original) in both.schedule.lanes.iter().zip(&all.schedule.lanes) {
             for (visible, source) in [
                 (&lane.clips, &original.clips),
                 (&lane.progress, &original.progress),
@@ -85,6 +94,7 @@ fn project_choice_switches_and_resets_the_same_jobs_in_counts_rows_and_slots() {
         }
     }
     page.act(QueueIntent::Project { name: String::new() }, &state);
+    page.act(QueueIntent::TimelineProject { name: String::new() }, &state);
     assert_eq!(page.view(&state), all);
     page.act(QueueIntent::Project { name: "fan-noise".into() }, &state);
     let mut other = state.clone();
@@ -107,6 +117,7 @@ fn an_imported_project_outside_the_loaded_pages_has_its_full_counts_and_reaches_
     assert!(all.projects.iter().any(|p| p.choice.name == name));
     assert_eq!(all.timeline.title, "Run history · 181");
     let query = request(page.act(QueueIntent::Project { name: name.into() }, &state));
+    page.act(QueueIntent::TimelineProject { name: name.into() }, &state);
     let selected = page.view(&state);
     assert_eq!(selected.counts.iter().map(|c| c.jobs).collect::<Vec<_>>(), [0, 0, 1, 1, 0]);
     assert_eq!(selected.timeline.title, "Run history · 2");
@@ -129,6 +140,7 @@ fn an_imported_project_outside_the_loaded_pages_has_its_full_counts_and_reaches_
     assert_eq!(shown.schedule.lanes[0].clips.len(), 2);
     assert!(shown.timeline.more.is_empty());
     page.act(QueueIntent::Project { name: String::new() }, &state);
+    page.act(QueueIntent::TimelineProject { name: String::new() }, &state);
     let reset = page.view(&state);
     assert_eq!(reset.counts, all.counts);
     assert!(!reset.timeline.more.is_empty());
@@ -165,6 +177,7 @@ fn opening_the_queue_loads_the_second_page_once_and_reports_the_full_counts() {
     assert!(view.projects.iter().any(|p| p.choice.name == "motor-mount"));
     state.run_counts = Some(counts);
     page.act(QueueIntent::Project { name: "motor-mount".into() }, &state);
+    page.act(QueueIntent::TimelineProject { name: "motor-mount".into() }, &state);
     let project = page.view(&state);
     assert_eq!(project.counts.iter().map(|c| c.jobs).collect::<Vec<_>>(), [0, 0, 13, 1, 1]);
     assert_eq!(project.timeline.title, "Run history · 15");
@@ -174,7 +187,9 @@ fn opening_the_queue_loads_the_second_page_once_and_reports_the_full_counts() {
         row.project == "motor-mount" && row.archive && row.system == Some(crate::shared::System::Mac) && !row.last_seen
     }));
     page.act(QueueIntent::Look { look: Look::Failed }, &state);
+    page.act(QueueIntent::TimelineLook { look: Look::Failed }, &state);
     page.act(QueueIntent::Find { text: "second fan".into() }, &state);
+    page.act(QueueIntent::TimelineFind { text: "second fan".into() }, &state);
     let view = page.view(&state);
     let clips: Vec<_> = view.schedule.lanes.iter().flat_map(|lane| &lane.clips).collect();
     let [clip] = clips.as_slice() else { panic!() };

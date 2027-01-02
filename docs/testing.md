@@ -564,8 +564,10 @@ changes, removal previews and saved preferences.
 After Queen changes, allow two more minutes with the [Queen page](../design/queue/queue.html).
 No engine or COMSOL installation is needed.
 
-1. Choose a project, then a status and a search term. Check the project counts, matching bars,
-   queue positions and finished rows. Clear all three filters. At 24 hours, check the IDs of short runs.
+1. Choose different projects, states and search terms in Run timeline and Job queue. Check that each
+   panel keeps its own counts and results, including Next up. Collapse each group and open a matching bar.
+   Preview a late finished row, switch to Jobs and return. Check the table starts at Running and the preview
+   stays open below. Clear both sets of filters. At 24 hours, check the IDs of short runs.
 2. In Settings, lower the Windows core limit from 24 to 16. Check that slots 17–24 disappear and
    earlier slots keep their jobs. Restore 24 and check the hidden parts return.
 3. Open the [offline example](../design/app.html#scene=offline). The Mac's progress and elapsed

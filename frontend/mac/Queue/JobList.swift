@@ -32,6 +32,10 @@ struct JobList: View, Equatable {
         let a = lhs.view, b = rhs.view
         return lhs.columns == rhs.columns && a.active == b.active && a.rows == b.rows &&
             a.finished == b.finished && a.choices == b.choices && a.tickAll == b.tickAll &&
+            a.runningCollapsed == b.runningCollapsed && a.queuedCollapsed == b.queuedCollapsed &&
+            a.runningTitle == b.runningTitle && a.waitingTitle == b.waitingTitle &&
+            a.previewRevision == b.previewRevision && a.find == b.find &&
+            a.projects == b.projects && a.counts == b.counts &&
             a.nothing == b.nothing && a.collapsed == b.collapsed &&
             a.finishedTitle == b.finishedTitle && a.timeline.more == b.timeline.more
     }
@@ -43,19 +47,25 @@ struct JobList: View, Equatable {
     let jobs: (JobsIntent) -> Void
     let act: Act
 
-    // Two clips can select different runs in the same visible row.
-    private struct Selection: Equatable {
-        let row: String
-        let target: String
-    }
-
-    private var selection: Selection? {
-        for section in [view.active, view.rows, view.collapsed ? [] : view.finished] {
-            if let row = section.first(where: { !$0.preview.isEmpty }) {
-                return Selection(row: row.id, target: row.previewTarget)
-            }
+    private var previewRow: String? {
+        for section in [view.runningCollapsed ? [] : view.active, view.queuedCollapsed ? [] : view.rows,
+                        view.collapsed ? [] : view.finished] {
+            if let row = section.first(where: { !$0.preview.isEmpty }) { return row.id }
         }
         return nil
+    }
+
+    private func heading(_ title: String, _ collapsed: Bool, _ toggle: QueueIntent) -> some View {
+        Button { act(toggle) } label: {
+            Label(title, systemImage: collapsed ? "chevron.right" : "chevron.down")
+                .font(.strong)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Palette.raised)
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
     }
 
     var body: some View {
@@ -63,22 +73,14 @@ struct JobList: View, Equatable {
             head
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    rows(view.active)
-                    if !view.active.isEmpty { Palette.edge.frame(height: 1) }
-                    rows(view.rows)
-                    if view.active.isEmpty, !view.nothing.isEmpty {
-                        Text(view.nothing).foregroundStyle(Palette.dim).padding(14)
+                    heading(view.runningTitle, view.runningCollapsed, .toggleRunning)
+                    if !view.runningCollapsed { rows(view.active) }
+                    heading(view.waitingTitle, view.queuedCollapsed, .toggleQueued)
+                    if !view.queuedCollapsed {
+                        rows(view.rows)
+                        if !view.nothing.isEmpty { Text(view.nothing).foregroundStyle(Palette.dim).padding(14) }
                     }
-                    HStack {
-                        Button(view.finishedTitle, systemImage: view.collapsed ? "chevron.right" : "chevron.down") {
-                            act(.toggleFinished)
-                        }.font(.strong)
-                        Spacer()
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                    .frame(height: 32)
-                    .background(Palette.raised)
+                    heading(view.finishedTitle, view.collapsed, .toggleFinished)
                     if !view.collapsed {
                         rows(view.finished)
                         if view.finished.isEmpty { Text("No finished jobs.").foregroundStyle(Palette.dim).padding(14) }
@@ -92,9 +94,12 @@ struct JobList: View, Equatable {
                 .dragRegion(.content)
             }
             .scrollPosition($position)
-            .onChange(of: selection, initial: true) { _, selected in
-                if let selected { position.scrollTo(id: selected.row) }
+            .onChange(of: view.previewRevision) {
+                if let previewRow { position.scrollTo(id: previewRow) }
             }
+            .onChange(of: view.find) { position.scrollTo(edge: .top) }
+            .onChange(of: view.projects.first { $0.choice.picked }?.choice.name) { position.scrollTo(edge: .top) }
+            .onChange(of: view.counts.first(where: \.picked)?.look) { position.scrollTo(edge: .top) }
             .scrollBounceBehavior(.basedOnSize)
             .dragRegion(.list)
         }

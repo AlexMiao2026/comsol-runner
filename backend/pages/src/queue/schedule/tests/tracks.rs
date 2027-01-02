@@ -48,13 +48,13 @@ fn split_runs_keep_every_slot_through_filtering_and_loading_an_older_page() {
     assert_eq!(all.lanes[0].rows, 3);
     assert_eq!(bands(&all, "0:J4"), [(0, 1)]);
     assert!(all.lanes[0].clips.last().unwrap().about.contains("Slots 1–2, 5–6"));
-    page.act(QueueIntent::Find { text: "J4".into() }, &state);
+    page.act(QueueIntent::TimelineFind { text: "J4".into() }, &state);
     let filtered = view(&mut page, &state);
     assert_eq!(filtered.lanes[0].clips.len(), 1);
     assert_eq!(bands(&filtered, "0:J4"), [(0, 1)]);
     assert_eq!(filtered.lanes[0].rows, 1);
     assert!(filtered.lanes[0].clips[0].about.contains("Slots 1–2, 5–6"));
-    page.act(QueueIntent::Find { text: String::new() }, &state);
+    page.act(QueueIntent::TimelineFind { text: String::new() }, &state);
     state.timeline.runs.push(record("J5", -5, 15, 3));
     state.timeline.total += 1;
     let more = view(&mut page, &state);
@@ -131,6 +131,7 @@ fn an_offline_job_stops_at_its_last_report_and_becomes_live_again_in_place() {
     assert!((clip.left + clip.width - 2. / 3.).abs() < 1e-8);
     assert!(clip.about.contains("Last seen") && clip.about.contains("61%"));
     page.act(QueueIntent::Look { look: Look::Running }, &state);
+    page.act(QueueIntent::TimelineLook { look: Look::Running }, &state);
     let filtered = page.view(&state);
     assert!(filtered.active.is_empty() && filtered.schedule.lanes[remote].clips.is_empty());
     state.machines[remote].online = true;
@@ -284,7 +285,7 @@ fn progress_shares_one_row_with_a_split_run_and_next_up_stacks_separately() {
     assert_eq!(earlier.lanes[0].progress, lane.progress);
     assert_eq!(earlier.lanes[0].next_up, lane.next_up);
     page.act(QueueIntent::Open { id: "J4".into() }, &state);
-    page.act(QueueIntent::Find { text: "J4".into() }, &state);
+    page.act(QueueIntent::TimelineFind { text: "J4".into() }, &state);
     let filtered = view(&mut page, &state);
     let shown = &filtered.lanes[0];
     assert_eq!(shown.resources, lane.resources);

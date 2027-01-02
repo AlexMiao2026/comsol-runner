@@ -661,7 +661,7 @@ Projects. Every page has a plain dark header without artwork.
 
 | Page | Shows | What the owner does there |
 |---|---|---|
-| [Queen](../design/queue/queue.html) | A shared timeline, active jobs, queued jobs and a collapsible Finished section. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
+| [Queen](../design/queue/queue.html) | A timeline and three collapsible groups, Running, Queued and Finished. The table includes start time, end time and elapsed time. | zoom and pan, change queue order and priority, pause the queue or open a job |
 | [Jobs](../design/jobs/jobs.html) | A searchable list with its own status filter. The selected job shows its parameters, resources, progress and log. | reverse the list, inspect a batch run, edit a waiting job, stop or retry a run, show its files |
 | [Projects](../design/projects/projects.html) | A searchable list and a detail pane like Jobs. The selected project shows counts by status, jobs and storage by category. | filter and sort projects, inspect a job, open Queen or Files filtered to this project |
 | [Files](../design/files/files.html) | A sortable file list with name, type, project, job, category, size, creation time and last change. Tree keeps the folder hierarchy and folder totals. | search, sort by any column, switch views with the same selection, copy paths, show in folder, [remove and undo](#cleaning) |
@@ -672,9 +672,10 @@ Projects. Every page has a plain dark header without artwork.
   listing is read. A dash means the time is unavailable. Opening a folder from a job goes
   directly to Tree. Switching between Tree and List keeps the selection.
 - **Project** shows the name given at submission with `--project`, or the project folder name by
-  default. Choosing a project filters the counts, timeline and rows together. Ownership still
+  default. Run timeline and Job queue each have their own project, state counts and search.
+  Opening Queen from Projects sets both project pickers. Ownership still
   follows the original project folder and computer.
-- **Job queue** puts counts in the state filter beside the project picker. The Runtime column shows
+- **Job queue** opens at the top on return. Opening a job reveals its group and scrolls to its preview. The Runtime column shows
   COMSOL or Python for simulations and Replay for a replay. The Status column shows
   progress and a percentage for active jobs, a position for queued jobs and the outcome for finished runs.
 - **History** assigns numbered slots to booked cores on each computer. The configured core limit

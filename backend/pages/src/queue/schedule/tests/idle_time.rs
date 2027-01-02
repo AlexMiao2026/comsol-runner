@@ -56,12 +56,12 @@ fn compress_global_idle_between_runs_and_through_now_even_when_a_machine_is_filt
         assert!(all.marks.iter().all(|m| m.at < gap.left || m.at > gap.left + gap.width));
     }
     assert_eq!(all.range, initial.range);
-    page.act(QueueIntent::Find { text: "J3".into() }, &state);
+    page.act(QueueIntent::TimelineFind { text: "J3".into() }, &state);
     let filtered = page.view(&state).schedule;
     assert_eq!(all.gaps, filtered.gaps);
     assert_eq!(filtered.lanes[0].clips, [all.lanes[0].clips[1].clone()]);
     assert!(filtered.lanes[1].clips.is_empty());
-    page.act(QueueIntent::Find { text: String::new() }, &state);
+    page.act(QueueIntent::TimelineFind { text: String::new() }, &state);
     page.act(QueueIntent::CompressIdle { enabled: false }, &state);
     assert_eq!(page.view(&state).schedule, initial);
 }

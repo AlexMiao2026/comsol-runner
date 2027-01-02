@@ -1,21 +1,20 @@
-/* Project and job state filters sit above both views they affect. */
+/* Each panel owns its filters. */
 #page-queue { container-type:inline-size; }
 #page-queue h2 { font-size:17px; font-weight:600; letter-spacing:-.35px; }
-.intro { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 #page-queue .mast { flex-wrap:wrap; padding-bottom:5px; }
-#counts { height:34px; padding-inline:10px; border-radius:20px; font-size:13px; }
-#projects,#pause-queue,#find { font-size:13px; height:34px; }
+.state-picker { height:34px; padding-inline:10px; border-radius:20px; font-size:13px; }
+.project-picker select,#pause-queue,.search-jobs input { font-size:13px; height:34px; }
 #pause-queue { background:#f8f8fa; color:#151516; border-radius:22px; border:0; gap:7px; padding:0 15px; }
 #pause-queue:hover { background:#ffdac6; }
 #pause-queue .icon { width:15px; stroke-width:2.5; }
 .project-picker, .search-jobs { margin:0; }
 .project-picker .icon,.search-jobs .icon { width:15px; height:15px; color:var(--text); position:absolute; left:12px; pointer-events:none; }
-#projects,#find { appearance:none; width:auto; padding-left:35px; font-weight:500; }
-#projects { padding-right:32px; border:1px solid #ffffff36; border-radius:20px; background:#161618; }
+.project-picker select,.search-jobs input { appearance:none; width:auto; padding-left:35px; font-weight:500; }
+.project-picker select { padding-right:32px; border:1px solid #ffffff36; border-radius:20px; background:#161618; }
 .project-picker .icon { z-index:1; }
 #pause-queue { order:0; margin-left:auto; }
 .project-picker:after { content:""; position:absolute; right:14px; top:12px; width:6px; height:6px; transform:rotate(45deg); border:solid white; border-width:0 1.5px 1.5px 0; pointer-events:none; }
-#projects:hover { background:#252527; }
+.project-picker select:hover { background:#252527; }
 #page-queue .running { --state:#70e3ad; }
 #page-queue .waiting { --state:#abbfff; }
 #page-queue .done { --state:#d3d4d9; }
@@ -31,8 +30,8 @@
 
 /* Shared time axis */
 .timeline-card { margin:var(--gap-page) 0; background:var(--panel); border-radius:var(--radius); padding:0 var(--side) 8px; }
-.timeline-top { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0 11px; }
-#history { gap:8px; }
+.timeline-top { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:14px 0 11px; }
+#history { gap:8px; margin-left:auto; }
 #history button,#zoom { background:transparent; color:#d0d0d6; border:0; border-radius:18px; font-size:12.5px; min-height:27px; }
 #history .segments { background:#202023; padding:3px; border-radius:20px; gap:1px; }
 #history .segments button { padding:0 8px; font-size:15px; }
@@ -85,10 +84,10 @@
 .ram-strip strong.good { font-weight:500; }
 /* The job rows have one scroll area with a sticky header. */
 #tools { padding:13px var(--side); background:var(--panel); border:0; border-radius:var(--radius) var(--radius) 0 0; gap:12px; }
-#find { width:218px; background:#1d1d20; border-color:#313135; border-radius:10px; }
+.search-jobs input { width:218px; background:#1d1d20; border-color:#313135; border-radius:10px; }
 .search-jobs { margin-left:auto; }
 #tools .search-jobs .icon { left:11px; width:15px; }
-#reset-filter { font-size:12px; }
+
 #page-queue #list { border-radius:0 0 var(--radius) var(--radius); border-top:0; }
 #page-queue .table > .head { font-size:12px; min-height:35px; background:#1d1d20; color:#c1c1c7; }
 #page-queue .cells {
@@ -133,7 +132,7 @@
   #page-queue .head>:not(.c-tick) { display:none; }
   #page-queue .head .c-tick { display:flex; align-items:center; gap:8px; }
   #page-queue .head .c-tick:after { content:"Select queued jobs"; }
-  #page-queue .row,#page-queue .finished-heading { min-width:0; }
+  #page-queue .row,#page-queue .group-heading { min-width:0; }
   #page-queue .row>.cells {
     min-width:0; grid-template-columns:20px 16px 80px minmax(0,1fr) 80px 56px 84px 110px 55px;
     gap:6px 8px; grid-template-areas:
@@ -171,14 +170,14 @@
   .ram-label b { margin-left:0; }
 }
 @container (max-width:685px) {
-  .timeline-top { display:grid; gap:8px; }
+  .timeline-top { gap:8px; }
   #history { gap:6px; }
   #history button,#history #live-time,#history .segments button { font-size:12px; padding-inline:6px; }
   #history .segments { padding:2px; }
 
-  #pause-queue,#projects { font-size:12px; }
+  #pause-queue,.project-picker select { font-size:12px; }
   #page-queue .tools { gap:6px; }
-  #find { width:100%; }
+  .search-jobs input { width:100%; }
   #page-queue .row>.cells {
     grid-template-columns:16px 14px 72px minmax(63px,1.2fr) minmax(35px,.72fr) 56px 45px;
     gap:4px 5px; grid-template-areas:
@@ -242,10 +241,20 @@
 
 @media(max-width:535px) {
   #page-queue .mast { gap:6px; padding-inline:1px; }
-  #page-queue .intro { gap:7px; }
   #page-queue .mast h2 { font-size:21px; }
-  #projects { max-width:133px; padding-inline:28px 22px; }
+  .project-picker select { max-width:133px; padding-inline:28px 22px; }
   #pause-queue { padding-inline:10px; gap:4px; }
   .project-picker .icon { left:9px; }
   .project-picker:after { right:10px; }
+}
+
+#page-queue .project-picker select { width:150px; }
+#page-queue .timeline-top .search-jobs { margin:0; }
+#page-queue .timeline-top input { width:140px; }
+#page-queue .group-heading button { width:100%; text-align:left; }
+@container (max-width:640px) {
+  #page-queue :is(.timeline-top,#tools) { gap:6px; }
+  #page-queue :is(.timeline-top,#tools) h2 { flex-basis:100%; }
+  #page-queue :is(.timeline-top,#tools) label { flex:1 1 120px; min-width:0; }
+  #page-queue :is(.timeline-top,#tools) :is(label input,label select) { width:100%; max-width:none; }
 }

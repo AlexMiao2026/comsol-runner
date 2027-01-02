@@ -10,7 +10,7 @@
 
   function drawList() {
     const all = panel.entries;
-    const shown = all.filter(matches);
+    const shown = all.filter(entry => matches(entry));
     const active = shown.filter((entry) => entry.active.length);
     const waiting = shown.filter((entry) => entry.waiting.length);
     const ended = shown.filter(isEnded);
@@ -19,17 +19,22 @@
       entry.boundary = i > 0 && entry.priority !== waiting[i - 1].priority;
     });
     for (const id of view.ticked) if (!all.some((entry) => entry.id === id && entry.waiting.length)) view.ticked.delete(id);
-    keyed($("active"), active, (e) => e.id, makeRow);
+    function group(name, entries, count = entries.length) {
+      const button = $("toggle-" + name);
+      const collapsed = view.collapsed.has(name);
+      const region = $(button.getAttribute("aria-controls"));
+      region.hidden = collapsed;
+      button.setAttribute("aria-expanded", String(!collapsed));
+      setText(button, (collapsed ? "▸ " : "▾ ") + name[0].toUpperCase() + name.slice(1) + " · " + count);
+      keyed(name === "finished" ? $("ended-rows") : region, collapsed ? [] : entries, (e) => e.id, makeRow);
+    }
+    group("running", active, active.reduce((n, e) => n + e.active.length, 0));
+    group("queued", waiting, waiting.reduce((n, e) => n + e.waiting.length, 0));
+    group("finished", ended);
     queue.waitingRows = new Map(waiting.map((entry) => [entry.id, entry]));
-    keyed($("rows"), waiting, (e) => e.id, makeRow);
-    $("ended").hidden = view.collapsed;
-    keyed($("ended-rows"), view.collapsed ? [] : ended, (e) => e.id, makeRow);
-    $("toggle-finished").setAttribute("aria-expanded", String(!view.collapsed));
-    setText($("toggle-finished"), (view.collapsed ? "▸" : "▾") + " Finished · " + ended.length);
     $("older-runs").hidden = panel.state.timeline.runs.length >= panel.state.timeline.total;
-    $("no-jobs").hidden = Boolean(active.length || waiting.length);
     $("no-ended").hidden = Boolean(ended.length);
-    drawBulk(waiting);
+    drawBulk(view.collapsed.has("queued") ? [] : waiting);
   }
 
   // ------------------------------------------------------------------ one row

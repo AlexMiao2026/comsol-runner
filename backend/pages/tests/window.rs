@@ -71,7 +71,8 @@ fn the_queue_counts_filters_and_opens() {
         counts,
         [(Look::Running, 4), (Look::Waiting, 34), (Look::Done, 14), (Look::Failed, 1), (Look::Stopped, 0)]
     );
-    assert_eq!(all.waiting_title, "Waiting · 34");
+    assert_eq!(all.running_title, "Running · 4");
+    assert_eq!(all.waiting_title, "Queued · 34");
     assert_eq!(all.finished_title, "Finished · 15");
     assert_eq!(all.finished.len(), 15);
     assert_eq!(all.active.len(), 4);
@@ -100,7 +101,9 @@ fn the_queue_counts_filters_and_opens() {
     assert_eq!(failed.finished.len(), 1);
     assert_eq!(failed.finished[0].machine, "Mac");
     assert_eq!(failed.finished[0].priority, "Mid");
-    let clips = failed.schedule.lanes.iter().flat_map(|lane| &lane.clips).collect::<Vec<_>>();
+    assert_eq!(failed.schedule, all.schedule);
+    let filtered = seen.queue(QueueIntent::TimelineLook { look: Look::Failed });
+    let clips = filtered.schedule.lanes.iter().flat_map(|lane| &lane.clips).collect::<Vec<_>>();
     assert!(!clips.is_empty() && clips.iter().all(|clip| clip.look == Look::Failed));
     seen.queue(QueueIntent::Look { look: Look::Failed });
     let found = seen.queue(QueueIntent::Find { text: "clip 14".into() });
@@ -109,6 +112,8 @@ fn the_queue_counts_filters_and_opens() {
         ["J143"],
         "a width of 14 mm occurs in one batch"
     );
+    assert_eq!(found.schedule, filtered.schedule);
+    seen.queue(QueueIntent::TimelineLook { look: Look::Failed });
     seen.queue(QueueIntent::Find { text: String::new() });
 
     let open = seen.queue(QueueIntent::Open { id: "J143.4".into() });

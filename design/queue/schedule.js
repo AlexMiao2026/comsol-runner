@@ -44,7 +44,7 @@
   function allocate(runs, items) {
     const laneOf = (machine) => ({ ...machine, slots: [], ends: [], clips: [], next: 0, booked: 0, waiting: 0 });
     const lanes = new Map(panel.state.machines.map((machine) => [machine.id, laneOf(machine)]));
-    const show = (job) => queue.matches({ ...job, jobs: [job] });
+    const show = (job) => queue.matches({ ...job, jobs: [job] }, queue.timelineFilters);
     for (const { job, start, end } of runs) {
       const { machine, cores } = job;
       if (!lanes.has(machine)) lanes.set(machine, laneOf({ id: machine, name: job.machineName, system: job.system, cores: job.machineCores || 0 }));
